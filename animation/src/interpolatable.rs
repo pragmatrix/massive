@@ -75,7 +75,7 @@ impl Interpolatable for PixelCamera {
     fn interpolate(from: &Self, to: &Self, t: f64) -> Self {
         PixelCamera {
             look_at: interpolate(&from.look_at, &to.look_at, t),
-            distance: interpolate_ratio(from.distance, to.distance, t),
+            distance: interpolate(&from.distance, &to.distance, t),
             fovy: interpolate(&from.fovy, &to.fovy, t),
         }
     }
