@@ -39,126 +39,151 @@ renderer resolved it, frame by frame.
   (`reparenting::shown_placement`). A new group starts its matrix at the inverse of its own start,
   so that its slots need no conversion when they move in (`ProjectPresenter::animate_in_from`).
 
-All three fixes are in place, and each one patches a consequence of the same cause: the animations
-run in local coordinates, but what the user should see move smoothly is the absolute position.
+All three fixes are in place, and each one patches a consequence of the same cause. The animations
+run in local coordinates, while what the user should see move smoothly is the absolute position.
 
 ## Decision
 
 Structural animations of scene locations run in absolute space, in one structural animator in the
-desktop. The scene keeps its location tree, and presenters keep setting local transforms relative
-to their parents.
+desktop. The scene keeps its nested location tree, and presenters keep setting local targets
+relative to their parents.
 
-- **Presenters set targets, not animations.** A presenter hands its location to the animator. It
-  then sets the location's local target and parent through the animator and says whether a change
-  animates. It no longer owns a movement for its placement.
-- **The animator animates absolute transforms.** For each location whose transform changes with
-  an animation, the animator takes the absolute transform presented at that moment as the start.
-  It composes the new local transform with the parent's absolute target to get the absolute target.
-  It interpolates between the two. A location without an animation of its own rides on its parent,
-  as today.
-- **Re-parenting keeps the presented position by itself.** Moving a location under another parent
-  changes neither its presented absolute transform nor the start of its next animation. The
-  animator only sees a new parent and a new local target.
-- **A changed target carries over to the running animations below it.** When a location's absolute
-  target changes, each descendant with a running animation blends toward its new absolute target.
-  A descendant without an animation of its own rides along and needs nothing. A blend ends when its
-  newest animation ends, so a child never finishes before its parent. A child that starts riding
-  again therefore starts where its parent's target puts it, and does not jump.
-- **A snapping change snaps the running animations below it.** When a location's change does not
-  animate, every descendant with a running animation snaps to its target as well. A window resize
-  then does not leave children animating while their parent jumps.
+- **Presenters set targets, not animations.** A presenter gets its location from the structural
+  animator. It sets the location's local target and parent through that handle and says whether a
+  change animates. It no longer owns a movement for its placement transform.
+- **Every managed location always holds its own absolute `Animated<Transform>`.** There is no
+  separate riding-versus-moving mode and no pinning step. Once a location has been shown, its
+  current absolute transform lives directly in its `Animated<Transform>`.
+- **Re-parenting needs no coordinate conversion.** Moving a location under another parent only
+  updates the parent link in the animator and on the scene location. The location's animated
+  absolute transform stays untouched, so the next animation starts from wherever the location is
+  shown on screen.
+- **Operations from one transaction flush together.** Presenters enqueue operations into a shared
+  queue on the animator. Only the first operation on an empty queue schedules a `Movement::modify`.
+  When the movement runtime drains actions at the end of the cycle, that single `modify` applies
+  every queued operation in order and retargets all locations once. Parents and children therefore
+  move directly to their final transaction targets without intermediate blends.
+- **First placement follows the parent's current frame.** When a location receives its first target
+  under an animating parent, it starts at the parent's presented absolute transform times its local
+  target and animates to its absolute target. When the parent is settled, both transforms are equal,
+  so the location appears at its target immediately without animating.
+- **A non-animating change snaps its subtree.** When `set_target` is called with `animate: false`,
+  such as on a window resize, that location and every descendant snap directly to their new absolute
+  targets. Initial placement does not snap descendants, so placing a newly created group's matrix
+  does not snap slots that were just re-parented into it.
 - **Each location's path is its own.** No presented transform is the product of several running
-  animations, so opposite scales, interrupted levels and re-parented levels cannot swing anymore.
-  An interruption blends the running animation into the new one, because blending only affects the
+  animations, so opposite scales, interrupted levels, and re-parented levels cannot swing anymore.
+  An interruption blends the running animation into the new one through
+  [`BlendedAnimation`](../../animation/src/blended_animation.rs), because blending affects only that
   one location.
+- **Lifetime follows `Drop`, with no separate release mode.** Dropping a `StructuralLocation`
+  removes its node from the animator. A project whose header fades out passes its
+  `StructuralLocation` to the header's `fade_out`, where the header's movement keeps it alive via
+  `Movement::release_when_settled` until the fade completes.
 
-The animator is one movement in the desktop's movement runtime. It owns the scene location and
-transform handles of the locations it animates, so it knows each one's parent and local target. On
-every frame it advances the running animations and composes the absolute transform that each
-location presents. It then writes back each local transform as the inverse of the parent's
-presented absolute transform times the location's own. The renderer and the scene protocol stay as
-they are, because the renderer keeps seeing plain transform updates.
+The structural animator is one movement in the desktop's movement runtime. It owns the scene
+location and transform handles of every location it manages. On every animating frame, it advances
+each location's absolute `Animated<Transform>` and writes back the local transform that reproduces
+it under the parent (`parent_abs.inverse() * own_abs`), or writes the exact `local_target` when
+neither the location nor its parent is animating. The renderer and the scene protocol stay
+unchanged, because the renderer keeps seeing plain transform updates.
+
+```mermaid
+flowchart LR
+    P["Presenters (set_parent, show_at, set_target)"] -->|"enqueue Op"| Q["Pending Op queue (1 modify per cycle)"]
+    Q -->|"run_actions"| R["Apply ops + single retarget pass"]
+    R -->|"each animating frame"| A["Advance absolute Animated Transform"]
+    A -->|"parent_abs^-1 * own_abs"| S["Scene nested Transform handles"]
+    S -->|"parent_abs * local = own_abs"| Ren["Renderer (unchanged)"]
+```
 
 Because the animator is a movement, it advances with the same animation time as every other
-movement, keeps frames coming while it animates, and snaps single locations inside its value.
+movement, keeps frames coming while any location animates, and snaps cleanly when the movement is
+snapped.
 
-The animator animates transforms only. A placement also has a size, but sizes do not compose along
+The animator animates transforms only. A placement also has a size, and sizes do not compose along
 the location tree, so a size cannot swing the way nested transforms do. A presenter that draws its
-size, such as a launcher drawing its background, keeps animating the size in its own movement, on
-the same duration and curve. Alpha fades, colors and other values that do not nest stay in the
-presenters' movements as well.
+size, such as a launcher drawing its background, keeps animating the size in its own movement on the
+same duration and curve. Alpha fades, colors, and other non-nesting values stay in the presenters'
+movements as well. Keeping the scene tree nested preserves inherited `Location::alpha` and aligns
+with the uniform stage locations of
+[ADR 0046](0046-projects-and-launchers-are-layout-stages.md), where the animator's per-frame
+absolute transforms can also feed connector routing directly without a separate composition pass.
 
 The animator lives in `massive-desktop`, not in `massive-animation`. It writes scene transforms,
 and `massive-animation` does not depend on `massive-scene`. The desktop is its only user.
 
 ## The structural animator
 
-This section sketches the animator's types and functions. Names and signatures may change in the
-implementation, but the split of state and the steps should not.
+This section sketches the animator's types and steps. Names and signatures may adjust during
+implementation, while the state model and single-pass flow stay the same.
 
 ### Types
 
 ```rust
-/// The entry point through which presenters create the locations it animates. Its clones share
-/// one movement.
+/// The entry point through which presenters create managed locations. Clones share one movement
+/// and one pending operation queue.
 #[derive(Clone)]
 pub struct StructuralAnimator {
     movement: Arc<Movement<Structure>>,
+    pending: Arc<Mutex<Vec<Op>>>,
 }
 
 /// A scene location whose transform the animator owns. The presenter keeps it in place of its
-/// location handle. Dropping it removes the location.
+/// `Handle<Location>`. Dropping it enqueues removal of the node.
 pub struct StructuralLocation {
     id: Id<Location>,
     animator: StructuralAnimator,
 }
 
-/// The movement's value. It holds every location the animator knows.
+/// The movement's value. It holds every managed location in one flat table.
 struct Structure {
     nodes: HashMap<Id<Location>, Node>,
-    /// The nodes that present an absolute transform of their own, so that a frame visits only
-    /// them.
-    moving: HashSet<Id<Location>>,
-    /// The nodes that snapped in the change being processed. It is empty between changes.
-    snapped: HashSet<Id<Location>>,
 }
 
 struct Node {
-    /// The scene location. Its parent is the node's parent.
+    /// The managed parent, or `None` when this node hangs directly under a frame.
+    parent: Option<Id<Location>>,
+    /// The scene location handle. Its scene parent matches `parent` or the top node's frame.
     location: Handle<Location>,
-    /// The local transform the scene shows.
+    /// The local transform handle written to the scene.
     transform: Handle<Transform>,
-    /// The local target. It is `None` until the first target arrives.
-    target: Option<Transform>,
-    presentation: Presentation,
-    /// The node is removed as soon as it rides.
-    releasing: bool,
-}
-
-enum Presentation {
-    /// The node shows its local target under its parent.
-    Rides,
-    /// The node shows an absolute transform of its own, animated toward its absolute target.
-    Moves(Animated<Transform>),
+    /// The desired transform relative to `parent`, or `None` until the first target arrives.
+    local_target: Option<Transform>,
+    /// The presented transform in frame (absolute) space, or `None` until shown.
+    presented: Option<Animated<Transform>>,
 }
 ```
 
-All transforms are the scene's transforms, pivoted at the origin of the location's rectangle. Those
-are what the scene composes along the tree, and `Interpolatable for Transform` already zooms about
-the fixed point between two of them.
+All transforms are scene transforms pivoted at the origin of the location's rectangle. Those are
+what the scene composes along the tree, and `Interpolatable for Transform` already zooms about the
+fixed point between two of them.
 
-Absolute means relative to a frame. A frame is a location the animator neither knows nor moves,
-such as the desktop's location that the root project hangs under. A node whose parent is a frame
-is a top node, and its absolute transform is its local one. `set_parent` accepts only a
-`StructuralLocation`, so re-parenting never moves a node into another frame, and every absolute
-transform that the animator compares is relative to the same frame.
+Absolute means relative to a frame. A frame is a scene location that the animator neither knows nor
+moves, such as the desktop's root location that the root project hangs under. A node created with
+`insert_top` has `parent: None`, so its absolute transform equals its local transform. Storing
+`parent: Option<Id<Location>>` explicitly avoids confusing a dropped parent with a frame when
+sibling fields drop in declaration order. `set_parent` accepts only a `&StructuralLocation`, so
+re-parenting never moves a node into another frame, and every absolute transform compared by the
+animator shares the same frame.
+
+```mermaid
+flowchart TD
+    Frame["Frame (desktop_location, unmanaged)"]
+    P["Project Node — parent: None, presented: abs_P"]
+    M["Matrix Node — parent: Some(Project), presented: abs_M"]
+    L["Launcher Node — parent: Some(Matrix), presented: abs_L"]
+
+    Frame -->|"scene transform = abs_P"| P
+    P -->|"scene transform = abs_P^-1 * abs_M"| M
+    M -->|"scene transform = abs_M^-1 * abs_L"| L
+```
 
 ### Entry points
 
 ```rust
 impl StructuralAnimator {
-    /// Mounts the animator's movement. The desktop creates one and hands clones to the presenters
-    /// of slot content.
+    /// Mounts the animator's movement. The desktop creates one and hands clones to presenters.
     pub fn new() -> Self;
     /// Creates a top node under `frame`.
     pub fn insert_top(&self, frame: Id<Location>) -> StructuralLocation;
@@ -168,129 +193,182 @@ impl StructuralAnimator {
 
 impl StructuralLocation {
     pub fn id(&self) -> Id<Location>;
-    /// Sets the local target. The first target is shown at once, unless `show_at` came first.
+    /// Sets the local target relative to the current parent.
     pub fn set_target(&self, target: Transform, animate: bool);
-    /// Shows the location at `local` before its first target, so that the first target animates
-    /// from there. A new group starts at the bounds of its slots this way.
+    /// Places the location at `local` relative to its parent before its first target arrives,
+    /// so that the first target animates from there. A new group starts at its slots' bounds
+    /// this way.
     pub fn show_at(&self, local: Transform);
-    /// Moves the location under `parent` and keeps it where it is shown.
+    /// Moves the location under `parent` while keeping its presented absolute position.
     pub fn set_parent(&self, parent: &StructuralLocation);
-    /// Removes the location once its animation has ended. A project that fades out uses it.
-    pub fn release_when_settled(self);
 }
 ```
 
-`insert_top` and `insert_under` create the scene location and its transform at once, so that the
-presenter knows the id and can attach its visuals and children in the same call. They then move
-the two handles into the movement. Every other entry point queues a `modify` on the movement.
-`Drop` queues the removal, which drops the handles, and the scene removes the location.
+`insert_top` and `insert_under` submit the scene location and its transform immediately so the
+presenter knows `id` and can attach visuals or child locations in the same call. They then enqueue
+an `Op::Insert` that moves both handles into `Structure`. Every other entry point and `Drop`
+enqueues an `Op` onto `pending`.
 
-A presenter's `set_placement` calls `set_target` with its placement's transform pivoted at the
-origin, and keeps the size for itself. Re-parenting calls `set_parent`, and nothing else.
+Whenever `pending` transitions from empty to non-empty, the animator calls `movement.modify` once
+with a flush closure. Subsequent operations in the same transaction simply append to `pending`
+without scheduling extra modifies.
 
-### A change
+### Flushing a transaction
 
-Each modify applies its change to the node and then runs `retarget`.
+When `MovementRuntime::run_actions` runs the single flush closure, it drains `pending` and performs
+two passes.
 
-- **`set_target`** stores the target. The first target, and a target that does not animate, snap.
-  Any other target pins the node.
-- **`show_at`** pins the node at its parent's presented absolute transform times `local`.
-- **`set_parent`** pins the node while it still hangs under its previous parent, and then switches
-  the scene location's parent. Pinning first keeps the presented absolute transform.
+1. **Apply queued operations in order.**
+   - `Insert`: inserts the `Node` into `nodes`.
+   - `Remove`: removes the `Node` from `nodes`, dropping its scene handles.
+   - `SetParent`: sets `node.parent = Some(parent)` and calls `node.location.set_parent(parent)`.
+     `node.presented` is already in absolute space and stays untouched.
+   - `ShowAt`: resolves `parent`'s current `presented` absolute transform and sets
+     `node.presented = Some((parent_presented * local).into())`. Because `SetTarget` only updates
+     `local_target` in this pass, `parent`'s presented transform still reflects what is on screen
+     regardless of operation order.
+   - `SetTarget`: stores `node.local_target = Some(target)`. When `animate` is `false`, inserts
+     the node's id into a local `snapped: HashSet<Id<Location>>`.
 
-Three internal steps carry the rules:
+2. **Retarget once (memoized top-down).**
+   For every node whose `local_target` and ancestor targets are all present:
+   - Compose `abs_target = parent_abs_target * local_target` (or `local_target` for a top node).
+   - If the node or any ancestor is in `snapped`, set `node.presented = Some(abs_target.into())`.
+   - Else if `node.presented` is `None` (the node's first target), initialize `node.presented` at
+     `parent_presented * local_target` (or `abs_target` for a top node), then call
+     `animate_if_changed_with` toward `abs_target`. When the parent is settled, both transforms are
+     equal, so no animation starts. When the parent is already moving, the new child starts in the
+     parent's current frame and rides smoothly with it.
+   - Else (`node.presented` already exists), call `animate_if_changed_with` toward `abs_target`,
+     blending smoothly with any running animation.
 
-- **Pinning** turns a riding node into a moving one, at the absolute transform it presents. What it
-  shows does not change. A moving node is pinned already, and a node that was never shown has
-  nothing to pin. Both stay as they are.
-- **Snapping** turns a node into a riding one, adds it to `snapped`, and writes its local target to
-  the scene.
-- **`retarget`** visits each moving node. If one of its ancestors is in `snapped`, the node snaps
-  too. Otherwise it composes its absolute target from its local target and the absolute targets of
-  its parents. When that differs from the target of its animation, it animates toward it with
-  `Animated::animate_with`, which blends with the running animation. A node whose parent has no
-  target yet keeps its pinned transform until a later change places the parent. At the end,
-  `retarget` clears `snapped`.
+Because all operations from a transaction apply before `retarget` runs, a parent and child that both
+update in the same transaction never create an intermediate blend toward `old_parent * new_child`.
+`snapped` is a local variable of the flush closure rather than persistent state on `Structure`.
 
-`retarget` runs in every modify, not once per frame. Starting an animation needs the animation
-allocator, which records when the animation ends so that frames keep coming, and only a modify
-receives one. The cost per change is the number of moving nodes times the nesting depth. Composed
-transforms are memoized within one `retarget`, so siblings and deeper descendants reuse them. The
-walk up from each moving node also finds a grandparent that changed while the parent in between
-rides along, so no list of children is needed.
+```mermaid
+sequenceDiagram
+    participant T as Desktop Transaction
+    participant Q as Pending Op Queue
+    participant S as Structure (1 modify)
 
-### A frame
+    Note over T: User groups L1 under new Project P1 / Matrix M1
+    T->>Q: Insert(P1 under M0), Insert(M1 under P1)
+    Note over Q: Empty to non-empty schedules 1 modify
+    T->>Q: SetParent(L1 under M1)
+    T->>Q: ShowAt(P1, group_start)
+    T->>Q: SetTarget(P1, P1_local, true)
+    T->>Q: SetTarget(M1, M1_local, true)
+    T->>Q: SetTarget(L1, L1_local, true)
 
-The movement's apply closure runs on every frame while an animation runs, and after each modify.
+    Note over S: Cycle end: MovementRuntime::run_actions
+    Q->>S: Drain all 7 ops in order
+    Note over S: L1 keeps its old abs transform; P1 starts at M0_abs * group_start
+    Note over S: Single retarget pass starts 1 clean animation per node
+    Note over S: Single apply pass writes initial local transforms (no jump)
+```
 
-1. Each moving node's animation proceeds to the frame's time.
-2. A node whose animation has ended rides again and writes its local target. Any other moving node
-   writes the inverse of its parent's presented absolute transform times its own. A node whose
-   parent has no presented transform yet is skipped. Its parent gets placed by a later change in
-   the same transaction.
-3. A releasing node that rides is removed.
+### Applying a frame
 
-Riding nodes are not visited. The renderer composes them under their parents, as today. A snap of
-the whole movement, which no presenter needs, ends every animation and lets every node ride.
+The movement's apply closure runs right after the flush closure (at the movement's last drawn time,
+keeping new animations at `t = 0`) and on every subsequent animation frame until all animations
+settle.
 
-The presented absolute transform of a moving node is its animation's current value. That of a
-riding node is its parent's presented absolute transform times its local target. Both are
-memoized within one frame.
+1. Advance every node's `presented` animation to `progress` (memoizing resolved absolute transforms
+   top-down).
+2. For each node with `presented: Some(abs)`:
+   - If neither the node nor its direct parent is actively animating and both have a `local_target`,
+     write `node.local_target` via `update_if_changed`. Settled nodes therefore hold their exact
+     local target with no floating-point inversion residual and emit no scene updates when an
+     unrelated subtree animates.
+   - Otherwise, write `parent_abs.inverse() * abs` (or `abs` for a top node) via
+     `update_if_changed`.
+
+When `MovementAction::Snap` sends `AnimationProgress::Snap`, `proceed_with` finishes every
+animation to its target, and step 2 writes every node's exact `local_target`.
+
+When a parent moves rigidly and a child's local target does not change, both `zoom_toward`
+([interpolatable.rs](../../animation/src/interpolatable.rs)) and `BlendedAnimation` commute with
+right-multiplication by a constant local transform, so `parent_abs.inverse() * own_abs` stays equal
+to `local_target` throughout the motion.
 
 ## What this simplifies
 
-Implementing this decision removes the following, which exists only because animations run in
-local coordinates:
+Implementing this decision removes the following, which exists only because animations run in local
+coordinates:
 
 - The conversion on re-parenting: `AnimatedPlacement::rebase`, `reparent` on `LauncherPresenter` and
   `ProjectPresenter`, and `shown_placement` and `shown_matrix_transform` in
-  [reparenting.rs](../../desktop/src/desktop_system/reparenting.rs). `reparenting::apply` would only
-  move the hierarchy node and attach the scene location to the new matrix.
+  [reparenting.rs](../../desktop/src/desktop_system/reparenting.rs). `reparenting::apply` only moves
+  the hierarchy node and calls `set_parent` on the presenter's `StructuralLocation`.
 - `presented_placement` on the slot content, project, and matrix presenters, and
   `MovementRuntime::inspect`, through which they read their presented placement for the conversion.
-  `grouping::slot_bounds` would read placements.
-- The matrix's start at the inverse of its project's start (`matrix_start`). A new group would start
-  at the bounds of its slots, and its matrix at its placement, like any other location.
+  `grouping::slot_bounds` reads placements from layout state.
+- The matrix's start at the inverse of its project's start (`matrix_start`). A new group calls
+  `show_at` at the bounds of its slots, and its matrix starts in the group's current frame
+  automatically through the first-placement rule.
 - The rule that `AnimatedPlacement` replaces a running animation instead of blending it. Each
-  location could blend again, and an interruption would no longer change the speed abruptly.
-- The fixed-point zoom and the ratio interpolation as a correctness measure. They could stay because
-  ratio steps look even when zooming, but no product of animations depends on them anymore.
-- The per-presenter placement movements and `AnimatedPlacement` itself, with their mounting, their
-  `set_placement` helpers, and the first-placement rule that each presenter repeats.
+  location blends again, and an interruption no longer changes speed abruptly.
+- Fixed-point zoom and ratio interpolation as a correctness requirement against nested scale
+  swelling. They stay because ratio steps look even when zooming and keep rigid parent-child motion
+  aligned, while no product of independent animations depends on them anymore.
+- Per-presenter placement movements and `AnimatedPlacement` itself, with their mounting, their
+  `set_placement` helpers, and the repeated first-placement logic.
 
 ## Feasibility
 
-The desktop already keeps every location's parent and local transform in the scene's handles, so
-the animator can compose start and target transforms without the renderer. Because the animator
-is a movement, the animation clock, requests for frames, and snapping need nothing new
+The desktop already keeps every location's parent and local transform in scene handles, so the
+animator can compose start and target transforms without involving the renderer. Because the
+animator is a movement, the animation clock, frame requests, and snapping need nothing new
 ([ADR 0008](archive/0008-task-local-ui-contexts.md)). What has to change:
 
-- **Handing over locations.** Each presenter of slot content and each project matrix gets its
-  location from the animator instead of creating it and mounting a movement of its own.
-  Re-parenting tells the animator the new parent.
-- **Sizes.** A launcher keeps animating its size for its background in its own movement.
+- **Handing over locations.** Each presenter of slot content and each project matrix gets a
+  `StructuralLocation` from the animator instead of creating a raw `Handle<Location>` and mounting
+  its own placement movement. Re-parenting calls `set_parent` on that handle.
+- **Fading out a project.** [`TitleBarPresenter::fade_out`](../../desktop/src/projects/title_bar_presenter.rs)
+  accepts a `keep: impl Any + Send + Sync` (mirroring `Movement::release_when_settled`), and
+  `ProjectPresenter::fade_out` passes its `StructuralLocation` as `keep`. The project's location
+  stays alive and continues any running motion for the exact duration of the header's fade, then
+  drops through the normal `Drop` path. Even if the project's handle dropped earlier, the lifetime
+  stage of [ADR 0040](0040-a-lifetime-stage-before-the-renderer-decides-when-scene-objects-end.md)
+  would keep the scene location alive while the header referenced it, while passing `keep` also
+  lets the project finish its motion smoothly during the fade.
+- **Sizes.** A launcher keeps animating its size for its background in its own movement, alongside
+  its fade and background color, on the same duration and curve.
 - **Completion.** Nothing in the desktop reads the end of a placement animation today, so no
-  completion event has to move along.
+  completion event has to move.
 
-Hit testing and the camera read placements, not presented transforms, so they stay as they are. The
-camera's zoom is not a location in the tree, so the screen still shows the camera's animation
-multiplied by the placements'. Interpolating the camera's distance by ratio keeps that product even.
+Hit testing and the camera read layout placements, not presented transforms, so they stay as they
+are. The camera's zoom is not a location in the tree, so the screen still shows the camera's
+animation multiplied by the placements'. Interpolating the camera's distance by ratio keeps that
+product even.
 
 ## Considered options
 
-- **The animator in the renderer's location resolution.** The renderer already composes the
-  presented transform of each location, and an animator there would keep animating while the
-  desktop's task is stalled. But movements would still run in the desktop and need the same
-  animation time, so each submission would have to carry the time of its animation cycle. The
-  renderer applies a submission one frame after the tick it was built for, so animating at its own
-  vblank would put structural animations a frame ahead of movements. Transform changes in the scene
-  protocol would need to say whether they animate. And the renderer resolves a location only when
-  it changes, so every running animation would have to invalidate its subtree on every frame. That
-  makes two animation systems with a clock shared between them, while nothing asks for animations
-  that survive a stalled task.
-- **A flat scene for slot content.** Launchers and projects would hang directly under the desktop's
-  location with absolute transforms, which solves the same problems. But every change of a project
-  would have to update every slot below it, because nothing rides on its parent anymore, and the
-  scene would lose the structure that hit testing and the renderer use.
-- **Keep the local animations with their fixes.** This is the state today, and it works. Each new
-  kind of nesting or interruption can bring another case like the three above.
+- **Keep a riding-versus-moving state machine inside `StructuralAnimator`.** An earlier draft of
+  this ADR split nodes into `Rides` (skip on frame) and `Moves` (animate in absolute space), with
+  separate `moving` and `snapped` sets, explicit pinning on `set_parent`, `retarget` on every
+  `modify`, and a `releasing` flag. That optimization introduced several interacting invariants. A
+  child had to stay in `Moves` while its parent still moved even when the child's absolute target
+  did not change. Per-change modifies risked spurious intermediate blends. First placement could not
+  snap newly re-parented descendants. Dropping the `Rides`/`Moves` split and flushing queued
+  operations once per cycle eliminates all of those states, while desktop node counts (tens to low
+  hundreds) make visiting `nodes` on animating frames negligible.
+- **Flatten 2D structural containers out of the scene.** Projects and matrices draw nothing on their
+  own. Project headers and launchers could therefore hang directly under `desktop_location` and
+  animate desktop-relative `TransformedRect` values in their own movements. That would delete
+  `ProjectMatrixPresenter` and avoid any central animator or `Size`/`Transform` split. This option
+  was rejected because it splits the tree into two coordinate conventions: desktop-space down to
+  launchers and headers, and local space inside launchers and instances where 3D visor rotation and
+  subtree alpha live. It also gives up uniform nested `Location` parenting for future stages that
+  draw, clip, or fade subtrees ([ADR 0046](0046-projects-and-launchers-are-layout-stages.md)).
+- **Run the animator in the renderer's location resolution.** The renderer already composes each
+  location's presented transform, and animating there would keep running while the desktop's task is
+  stalled. Movements would still run in the desktop and need the same animation time, so every
+  submission would have to carry its cycle time. The renderer applies a submission one frame after
+  the tick it was built for, so animating at its own vblank would put structural animations one
+  frame ahead of movements. Transform changes in the scene protocol would also have to specify
+  whether they animate, creating two animation systems for no current need.
+- **Keep local animations with their fixes.** This is the state today, and it works. Interruptions
+  cannot blend across nested levels without diverging, and each new kind of nesting or re-parenting
+  risks another case like the three in Context.
