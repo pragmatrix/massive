@@ -266,7 +266,7 @@ sequenceDiagram
 
     Note over S: Cycle end: MovementRuntime::run_actions
     Q->>S: Drain all 7 ops in order
-    Note over S: L1 keeps its old abs transform; P1 starts at M0_abs * group_start
+    Note over S: L1 keeps its old abs transform, P1 starts at M0_abs * group_start
     Note over S: Single retarget pass starts 1 clean animation per node
     Note over S: Single apply pass writes initial local transforms (no jump)
 ```
