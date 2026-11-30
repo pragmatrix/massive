@@ -123,8 +123,9 @@ impl ServerHandler for Bridge {
         let (capabilities, instructions) = match self {
             Self::Bound { .. } => (
                 ServerCapabilities::builder().enable_tools().build(),
-                "Tools of the MCP root on the massive desktop that this process works in. Ids \
-                 are valid only while the desktop runs."
+                "Tools of the MCP root on the massive desktop that this process works in. The \
+                 instances it covers are open on the user's screen and shared with them. Ids are \
+                 valid only while the desktop runs."
                     .to_string(),
             ),
             // Without the tools capability, MCP clients know that the server offers no tools.
