@@ -102,11 +102,14 @@ movement, keeps frames coming while any location animates, and snaps cleanly whe
 snapped.
 
 The animator animates transforms only. A placement also has a size, and sizes do not compose along
-the location tree, so a size cannot swing the way nested transforms do. A presenter that draws its
-size, such as a launcher drawing its background, keeps animating the size in its own movement on the
-same duration and curve. Alpha fades, colors, and other non-nesting values stay in the presenters'
-movements as well. Keeping the scene tree nested preserves inherited `Location::alpha` and aligns
-with the uniform stage locations of
+the location tree, so a size cannot swing the way nested transforms do. A launcher's logical size is
+always one slot extent ([launcher_presenter.rs](../../desktop/src/projects/launcher_presenter.rs),
+[matrix_layout.rs](../../desktop/src/projects/matrix_layout.rs)), which changes only on window
+resize when placements snap. A launcher therefore needs no animated size movement and updates its
+background rectangle directly on `set_placement`. Any presenter whose size does animate keeps
+animating that size in its own movement on the same duration and curve. Alpha fades, colors, and
+other non-nesting values stay in the presenters' movements as well. Keeping the scene tree nested
+preserves inherited `Location::alpha` and aligns with the uniform stage locations of
 [ADR 0046](0046-projects-and-launchers-are-layout-stages.md), where the animator's per-frame
 absolute transforms can also feed connector routing directly without a separate composition pass.
 
@@ -292,6 +295,16 @@ When a parent moves rigidly and a child's local target does not change, both `zo
 right-multiplication by a constant local transform, so `parent_abs.inverse() * own_abs` stays equal
 to `local_target` throughout the motion.
 
+Today `zoom_toward` applies when both ends share the same rotation, and `Transform::interpolate`
+falls back to linear translation and quaternion slerp when rotations differ. If a managed parent
+later rotates in 3D, linear translation would move an offset child along a straight chord instead of
+a circular arc. Generalizing `zoom_toward` in
+[interpolatable.rs](../../animation/src/interpolatable.rs) from 2D scale-and-translate to the full
+3D similarity group `Sim(3)` (screw-motion plus ratio-scale exponential map) preserves the same
+conjugation invariance under arbitrary 3D rotations, translations, and uniform scales. Rigid
+children then follow the exact 3D circular arc around their rotating parent without re-introducing a
+riding mode or changing `StructuralAnimator`.
+
 ## What this simplifies
 
 Implementing this decision removes the following, which exists only because animations run in local
@@ -333,8 +346,10 @@ animator is a movement, the animation clock, frame requests, and snapping need n
   stage of [ADR 0040](0040-a-lifetime-stage-before-the-renderer-decides-when-scene-objects-end.md)
   would keep the scene location alive while the header referenced it, while passing `keep` also
   lets the project finish its motion smoothly during the fade.
-- **Sizes.** A launcher keeps animating its size for its background in its own movement, alongside
-  its fade and background color, on the same duration and curve.
+- **Sizes.** `LauncherPresenter` updates its background rectangle directly when `set_placement` runs
+  instead of animating its size, because a launcher's logical size is fixed to one slot extent and
+  changes only on window resize when placements snap. Its existing movement keeps only its fade and
+  background color animations.
 - **Completion.** Nothing in the desktop reads the end of a placement animation today, so no
   completion event has to move.
 
@@ -362,13 +377,25 @@ product even.
   launchers and headers, and local space inside launchers and instances where 3D visor rotation and
   subtree alpha live. It also gives up uniform nested `Location` parenting for future stages that
   draw, clip, or fade subtrees ([ADR 0046](0046-projects-and-launchers-are-layout-stages.md)).
+- **Decouple transform parentage from alpha parentage in `massive-scene` (`Location::transform_parent`).**
+  Adding an optional `transform_parent` to `Location` would let a node keep its layout parent for
+  inherited alpha while expressing its transform directly in `desktop_location` space. Using that
+  to drop `StructuralAnimator` and pass desktop-absolute placements straight to presenters was
+  rejected because it makes desktop presenters non-relative, breaking the local-only stage boundary
+  of [ADR 0046](0046-projects-and-launchers-are-layout-stages.md). Using `transform_parent` inside
+  `StructuralAnimator` keeps presenters relative, yet only saves the `parent_abs.inverse() * own_abs`
+  multiplication in the apply loop, which does not justify widening `Location` and the scene
+  protocol.
 - **Run the animator in the renderer's location resolution.** The renderer already composes each
   location's presented transform, and animating there would keep running while the desktop's task is
   stalled. Movements would still run in the desktop and need the same animation time, so every
   submission would have to carry its cycle time. The renderer applies a submission one frame after
   the tick it was built for, so animating at its own vblank would put structural animations one
-  frame ahead of movements. Transform changes in the scene protocol would also have to specify
-  whether they animate, creating two animation systems for no current need.
+  frame ahead of movements such as camera zoom, title bar width, and fades. Moving structural
+  animations into the renderer would also hide live animated positions from the desktop's connector
+  routing in [ADR 0046](0046-projects-and-launchers-are-layout-stages.md), require `massive-renderer`
+  and `massive-scene` to gain animation concepts, and create two animation systems for no current
+  need.
 - **Keep local animations with their fixes.** This is the state today, and it works. Interruptions
   cannot blend across nested levels without diverging, and each new kind of nesting or re-parenting
   risks another case like the three in Context.
