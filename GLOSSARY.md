@@ -224,6 +224,10 @@ _Avoid_: background card, side panel
 The shared layout transition animation used for placement changes, including transform and visibility alpha transitions.
 _Avoid_: ad-hoc tween, per-feature animation
 
+**Structural animator**:
+The one movement in the desktop that runs the structural animations of scene locations in absolute space. Presenters get their locations from it and set local targets on them, and it writes the local transforms that show the animated absolute ones (ADR 0048).
+_Avoid_: animation controller, placement animator
+
 **Visibility alpha**:
 An animation channel that drives fade-in and fade-out based on placement visibility and composes with view alpha.
 _Avoid_: opacity hack, visual-only alpha
