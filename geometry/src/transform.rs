@@ -100,15 +100,15 @@ impl Transform {
         }
     }
 
-    /// This transform raised to the power `t`, the part `t` of the way from the identity to it
-    /// along the 3D similarity geodesic (`Sim(3)`).
+    /// This transform raised to the power `t`, the part `t` of the way from the identity to it by
+    /// screw interpolation in `Sim(3)`, the group of 3D similarity transforms.
     ///
     /// Along the rotation axis, the transform scales by ratio about its fixed point, as a pure 2D
     /// zoom does (`a_zoom_keeps_its_fixed_point_in_place`). In the plane perpendicular to the axis,
     /// the Lie-group exponential reduces to a single complex ratio. That ratio is written with
     /// `exp_m1` and `sin(theta / 2)^2`, so scales near 1 and tiny angles stay precise without
     /// cancellation. Precision matters near a scale of 1, because the fixed point of such a zoom
-    /// lies far away. A scale of exactly 1 moves linearly.
+    /// lies far away. Without rotation, a scale of exactly 1 moves linearly.
     pub fn powf(self, t: f64) -> Self {
         debug_assert!(
             self.scale.is_finite() && self.scale > 0.0,
@@ -126,7 +126,7 @@ impl Transform {
             scale_t_m1 / scale_m1
         };
 
-        // Flip to the positive hemisphere so the geodesic always takes the shortest rotation arc
+        // Flip to the positive hemisphere so the screw path always takes the shortest rotation arc
         // (`a_negated_quaternion_still_turns_the_short_way`).
         let q = if self.rotate.w < 0.0 {
             -self.rotate

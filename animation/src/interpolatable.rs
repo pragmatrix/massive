@@ -44,14 +44,13 @@ impl Interpolatable for Vector3 {
     }
 }
 
-/// Interpolates along the 3D similarity geodesic (`Sim(3)`), combining screw-motion rotation,
-/// translation, and ratio scaling.
+/// Uses screw interpolation in `Sim(3)`, the group of 3D similarity transforms, so rotation,
+/// translation, and ratio scaling change together along one screw path (`Transform::powf`).
 ///
-/// A child whose local transform `L` stays constant follows a moving, scaling, or 3D rotating
-/// parent along the same trajectory in absolute space, because `interpolate(A * L, B * L, t)`
-/// equals `interpolate(A, B, t) * L` (ADR 0048,
-/// `a_child_follows_a_rotating_and_scaling_3d_parent_rigidly`). An exact half-turn is the
-/// exception. Its turn direction is undefined, so parent and child may turn opposite ways.
+/// A child with a constant local transform `L` follows its parent rigidly, because
+/// `interpolate(A * L, B * L, t) == interpolate(A, B, t) * L` (ADR 0048,
+/// `a_child_follows_a_rotating_and_scaling_3d_parent_rigidly`). An exact half-turn has no defined
+/// direction, so parent and child may turn opposite ways.
 ///
 /// Scales interpolate by ratio, so nested opposite scales multiply without overshoot
 /// (`opposite_scales_multiply_without_overshoot`).
@@ -62,7 +61,7 @@ impl Interpolatable for Transform {
 }
 
 /// Interpolates the transforms pivoted at their origins, because the pivot at the center moves when
-/// the size changes. The geodesic needs both ends pivoted at the same point.
+/// the size changes. The screw interpolation needs both ends pivoted at the same point.
 impl Interpolatable for TransformedRect {
     fn interpolate(from: &Self, to: &Self, t: f64) -> Self {
         let size = interpolate(&from.size, &to.size, t);

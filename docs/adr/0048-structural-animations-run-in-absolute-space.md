@@ -77,13 +77,13 @@ relative to their parents.
   [`BlendedAnimation`](../../animation/src/blended_animation.rs), because blending affects only that
   one location.
 - **Transforms interpolate in full 3D (`Sim(3)`).** `Interpolatable for Transform`
-  ([interpolatable.rs](../../animation/src/interpolatable.rs)) interpolates along the 3D similarity
-  geodesic, combining screw-motion rotation, translation, and ratio scaling. Interpolating from
-  `A * L` to `B * L` gives the interpolation from `A` to `B` followed by `L`, and `BlendedAnimation`
-  blends through the same interpolation. A child whose local target is unchanged therefore follows
-  a moving, scaling, or 3D rotating parent rigidly without a separate riding mode. An exact
-  half-turn is the exception. Its turn direction is undefined, so parent and child may turn
-  opposite ways.
+  ([interpolatable.rs](../../animation/src/interpolatable.rs)) uses screw interpolation in `Sim(3)`,
+  the group of 3D similarity transforms, so rotation, translation, and ratio scaling change together
+  along one screw path. Because `interpolate(A * L, B * L, t) == interpolate(A, B, t) * L`, and
+  `BlendedAnimation` blends through the same interpolation, a child whose local target is unchanged
+  follows a moving, scaling, or 3D rotating parent rigidly without a separate riding mode. An exact
+  half-turn is the exception. Its turn direction is undefined, so parent and child may turn opposite
+  ways.
 - **Ends that differ in rotation move along arcs.** Before `Sim(3)`, such transforms moved their
   translation along a straight line. Now visor panels, the focus outline, title bars, and the
   camera follow the arc of the rotation. A camera move between a turned and a flat view bows
@@ -171,8 +171,8 @@ struct Node {
 ```
 
 All transforms are scene transforms pivoted at the origin of the location's rectangle. Those are
-what the scene composes along the tree, and `Interpolatable for Transform` interpolates them along
-the 3D similarity geodesic (`Sim(3)`).
+what the scene composes along the tree, and `Interpolatable for Transform` interpolates them by
+screw interpolation in `Sim(3)`, the group of 3D similarity transforms.
 
 Absolute means relative to a frame. A frame is a scene location that the animator neither knows nor
 moves, such as the desktop's root location that the root project hangs under. A node created with
@@ -303,13 +303,14 @@ When `MovementAction::Snap` sends `AnimationProgress::Snap`, `proceed_with` fini
 animation to its target, and step 2 writes every node's exact `local_target`.
 
 When a parent moves, scales, or rotates in 3D and a child's local target does not change, the
-`Sim(3)` geodesic ([interpolatable.rs](../../animation/src/interpolatable.rs)) and
+`Sim(3)` screw interpolation ([interpolatable.rs](../../animation/src/interpolatable.rs)) and
 `BlendedAnimation` commute with right-multiplication by any constant 3D local transform. The
 child's independent absolute animation therefore equals `parent_abs * local_target` at every step,
-keeping rigid children locked to their parent along exact 3D circular arcs and fixed-point zooms
-without re-introducing a riding mode. A relative half-turn of exactly 180 degrees is the exception,
-because its turn direction is undefined. Rounding can then make parent and child turn opposite
-ways. No desktop animation turns that far today, because visor yaws stay within 90 degrees.
+keeping rigid children locked to their parent along exact 3D screw paths (circular arcs when the
+scale stays constant) and fixed-point zooms without re-introducing a riding mode. A relative
+half-turn of exactly 180 degrees is the exception, because its turn direction is undefined. Rounding
+can then make parent and child turn opposite ways. No desktop animation turns that far today,
+because visor yaws stay within 90 degrees.
 
 ## What this simplifies
 
