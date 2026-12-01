@@ -130,6 +130,7 @@ where
 }
 
 /// Asserts that two transforms map alike within `eps`, counting `q` and `-q` as one rotation.
+/// Shared with the tests of `blended_animation`.
 #[cfg(test)]
 pub fn assert_transforms_close(actual: Transform, expected: Transform, eps: f64, step: f64) {
     let translate_err = (actual.translate - expected.translate).length();
@@ -146,11 +147,17 @@ pub fn assert_transforms_close(actual: Transform, expected: Transform, eps: f64,
         actual.scale,
         expected.scale
     );
-    // Quaternions `q` and `-q` represent the same rotation.
-    let rot_dot = actual.rotate.dot(expected.rotate).abs();
+    // `q` and `-q` are the same rotation, so `expected` takes the sign of `actual` before the
+    // distance is measured. The distance grows linearly with the angle, unlike `1 - |dot|`.
+    let aligned = if actual.rotate.dot(expected.rotate) < 0.0 {
+        -expected.rotate
+    } else {
+        expected.rotate
+    };
+    let rotate_err = (actual.rotate - aligned).length();
     assert!(
-        (1.0 - rot_dot) < eps,
-        "rotate mismatch at {step}: actual={:?}, expected={:?}, dot={rot_dot}",
+        rotate_err < eps,
+        "rotate mismatch at {step}: actual={:?}, expected={:?}, err={rotate_err}",
         actual.rotate,
         expected.rotate
     );
