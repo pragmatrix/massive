@@ -14,6 +14,7 @@ mod instance_presenter;
 mod policy;
 mod projects;
 mod security;
+mod structural_animator;
 mod targeted_event;
 mod tools;
 mod view_presenter;

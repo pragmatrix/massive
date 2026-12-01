@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn startup_setup_snaps_camera_to_the_focused_instance() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let (mut system, receiver) = system();
         let mut instance_manager = instance_manager(&receiver);
         let launcher = system
@@ -44,7 +44,7 @@ async fn startup_setup_snaps_camera_to_the_focused_instance() -> Result<()> {
 /// included.
 #[tokio::test]
 async fn nested_project_launcher_scene_transform_matches_its_placement() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let (mut system, receiver) = system_from(NESTED_PROJECT_CONFIG);
         let mut instance_manager = instance_manager(&receiver);
         let frame = massive_applications::begin_frame();
@@ -102,7 +102,7 @@ const NESTED_PROJECT_CONFIG: &str = r#"
 "#;
 
 async fn cmd_t_keeps_camera_stable(config: &str) -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let (mut system, mut instance_manager, launcher) = fullscreen_system(config)?;
 
@@ -137,7 +137,7 @@ async fn cmd_t_keeps_camera_stable(config: &str) -> Result<()> {
 /// the release itself changes nothing (ADR 0043).
 #[tokio::test]
 async fn the_camera_catches_up_with_the_focus_after_a_gesture() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,

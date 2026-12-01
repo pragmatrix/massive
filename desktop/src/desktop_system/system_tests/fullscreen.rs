@@ -7,7 +7,7 @@ use super::*;
 /// just the launcher's own measurement.
 #[tokio::test]
 async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let (mut system, receiver) = system();
         let mut instance_manager = instance_manager(&receiver);
         let frame = massive_applications::begin_frame();
@@ -170,7 +170,7 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
 
 #[tokio::test]
 async fn fullscreen_request_enters_native_fullscreen_before_toggling_instance_mode() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
         let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
@@ -224,7 +224,7 @@ async fn fullscreen_request_enters_native_fullscreen_before_toggling_instance_mo
 /// fullscreen, because the host records the live state before every event (ADR 0043).
 #[tokio::test]
 async fn a_fullscreen_request_decides_from_the_recorded_live_state() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let (mut system, mut instance_manager, _launcher) = fullscreen_system(CONFIG)?;
         assert!(!system.window_state.is_fullscreen);
@@ -249,7 +249,7 @@ async fn a_fullscreen_request_decides_from_the_recorded_live_state() -> Result<(
 #[tokio::test]
 async fn native_fullscreen_resize_keeps_the_presented_camera_on_the_focused_instance() -> Result<()>
 {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
         let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
@@ -291,7 +291,7 @@ async fn native_fullscreen_resize_keeps_the_presented_camera_on_the_focused_inst
 #[tokio::test]
 async fn native_window_resize_remeasures_a_fullscreen_instance_at_window_resolution() -> Result<()>
 {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
         let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
@@ -332,7 +332,7 @@ async fn native_window_resize_remeasures_a_fullscreen_instance_at_window_resolut
 #[tokio::test]
 async fn a_new_base_instance_in_a_fullscreen_launcher_frames_fullscreen_from_its_first_commit()
 -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
 

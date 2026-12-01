@@ -18,6 +18,7 @@ use crate::desktop_system::{
 use crate::policy::colors;
 use crate::policy::constants::hover_outline;
 use crate::policy::when::{self, PressingEscape};
+use crate::structural_animator::StructuralLocation;
 
 /// Presents desktop-level visuals and scene anchors.
 ///
@@ -26,12 +27,13 @@ use crate::policy::when::{self, PressingEscape};
 /// - Presents the hover outline visual.
 #[derive(Debug)]
 pub struct DesktopPresenter {
-    pub location: Handle<Location>,
+    /// The root location of the structural animator. The root project hangs below it.
+    pub location: StructuralLocation,
     hover_movement: Movement<HoverMovement>,
 }
 
 impl DesktopPresenter {
-    pub fn new(location: Handle<Location>) -> Self {
+    pub fn new(location: StructuralLocation) -> Self {
         let (mut hover_scene_transform, hover_location) = identity_location().submit();
         let mut hover_visual = create_hover_shapes(None)
             .into_visual()

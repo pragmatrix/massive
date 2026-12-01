@@ -27,6 +27,7 @@ use crate::instance_manager::InstanceManager;
 use crate::instance_presenter::{InstanceKind, InstanceRoot, InstanceTitleBarMetrics};
 use crate::projects::persistence::parse_configuration;
 use crate::projects::{self, FullScreenMode, SlotAssignment, SlotContent, SlotPosition};
+use crate::structural_animator;
 use crate::tools::ToolCatalog;
 use crate::window_state::WindowState;
 
@@ -141,6 +142,12 @@ fn run(
     let changes = system.plan(command)?;
     system.transact(changes, instance_manager, TransactionEffectsMode::Setup)?;
     Ok(())
+}
+
+/// Runs `future` with the task context and the structural animator installed, as the desktop's
+/// task runs.
+async fn with_desktop_context<F: Future>(future: F) -> F::Output {
+    task_context::with_context(task_context(), structural_animator::scope(future)).await
 }
 
 fn task_context() -> TaskContext {

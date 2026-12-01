@@ -1,4 +1,3 @@
-mod animated_placement;
 mod launcher_presenter;
 mod matrix_layout;
 pub mod persistence;

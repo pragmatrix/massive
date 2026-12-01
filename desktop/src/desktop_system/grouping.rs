@@ -12,9 +12,7 @@ use super::configuration_planning::plan_add_project_topology;
 use super::layout_state::DesktopLayoutState;
 use super::reparenting;
 use super::selection::Selection;
-use super::{
-    Aggregates, DesktopTarget, FocusIntent, FocusableTarget, KeyboardFocusReason, ProjectPart,
-};
+use super::{DesktopTarget, FocusIntent, FocusableTarget, KeyboardFocusReason, ProjectPart};
 use crate::policy::when::UngroupingFocus;
 use crate::projects::{
     ProjectId, RuntimeConfiguration, SlotContent, SlotPosition, group_landings, matrix_bounding_box,
@@ -58,24 +56,21 @@ pub fn plan(
 }
 
 /// The bounds of the contents of `slots` of `parent`, in the coordinates of the parent's matrix, as
-/// they are shown now.
+/// layout placed them.
 pub fn slot_bounds(
     parent: ProjectId,
     slots: &[SlotPosition],
-    aggregates: &Aggregates,
+    configuration: &RuntimeConfiguration,
     layout_state: &DesktopLayoutState,
 ) -> Rect {
     slots
         .iter()
         .map(|&slot| {
-            let content = aggregates
-                .configuration
+            let content = configuration
                 .content_at(parent, slot)
                 .expect("a grouped slot has content");
-            let placement =
-                reparenting::shown_placement(&content.target(), aggregates, layout_state)
-                    .expect("a grouped content is shown or placed");
-            placement_rect(placement)
+            let placement = layout_state.local_placement(&content.target());
+            placement_rect(DesktopLayoutState::transformed_rect(&placement))
         })
         .reduce(|bounds, rect| bounds.joined(rect))
         .expect("grouping takes at least one slot")

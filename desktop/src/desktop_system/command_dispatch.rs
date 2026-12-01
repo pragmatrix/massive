@@ -591,7 +591,7 @@ impl DesktopSystem {
                 DesktopEffect::Measure(under).mark();
             }
             TopologyChange::Reparent { what, under } => {
-                reparenting::apply(what, under, &mut self.aggregates, &self.layout_state)?;
+                reparenting::apply(what, under, &mut self.aggregates)?;
             }
             TopologyChange::Remove(target) => {
                 // A removed subtree may still hold pointer and/or keyboard focus. Clear pointer
@@ -671,8 +671,12 @@ impl DesktopSystem {
             } => {
                 // The grouped slots leave the parent's configuration below, so their bounds are
                 // read first.
-                let bounds =
-                    grouping::slot_bounds(parent, &slots, &self.aggregates, &self.layout_state);
+                let bounds = grouping::slot_bounds(
+                    parent,
+                    &slots,
+                    &self.aggregates.configuration,
+                    &self.layout_state,
+                );
                 self.aggregates
                     .configuration
                     .group_slots(parent, &slots, project, &name);
@@ -740,10 +744,11 @@ impl DesktopSystem {
         // A nested project's scene node hangs under the matrix that hosts its slot:
         // its placement is relative to that matrix. The root project — with
         // no parent — is placed in the desktop's own space.
-        let location = match parent.map(|parent| self.aggregates.project_matrix_location(parent)) {
-            Some(location) => location,
-            None => self.desktop_presenter.location.id(),
+        let parent_location = match parent {
+            Some(parent) => self.aggregates.project_matrix_location(parent),
+            None => &self.desktop_presenter.location,
         };
+        let location = parent_location.insert_child();
         let presenter = ProjectPresenter::new(
             id,
             &self.project_header_text(id),
@@ -762,9 +767,12 @@ impl DesktopSystem {
         id: LaunchProfileId,
         name: String,
     ) -> Result<()> {
-        let matrix_location = self.aggregates.project_matrix_location(parent);
+        let location = self
+            .aggregates
+            .project_matrix_location(parent)
+            .insert_child();
         let presenter = LauncherPresenter::new(
-            matrix_location,
+            location,
             id,
             name,
             self.mcp_activation(parent),

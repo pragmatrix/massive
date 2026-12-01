@@ -4,7 +4,7 @@ use super::*;
 
 #[tokio::test]
 async fn a_second_parentless_assign_slot_is_rejected() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let (mut system, receiver) = system();
         let mut instance_manager = instance_manager(&receiver);
 
@@ -55,7 +55,7 @@ async fn a_second_parentless_assign_slot_is_rejected() -> Result<()> {
 /// new launcher takes the focus.
 #[tokio::test]
 async fn add_launcher_inserts_right_of_the_focused_slot_and_focuses_it() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let (mut system, receiver) = system_from(
             r#"
                 startup "/a"
@@ -110,7 +110,7 @@ async fn add_launcher_inserts_right_of_the_focused_slot_and_focuses_it() -> Resu
 /// launcher is re-parented together with everything below it, not removed and assigned again.
 #[tokio::test]
 async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -172,7 +172,7 @@ async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
 /// A project slot that moves into another project carries its own slots and their instances along.
 #[tokio::test]
 async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -230,7 +230,7 @@ async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
 /// holds only the new project, and the new project has the focus.
 #[tokio::test]
 async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -284,7 +284,7 @@ async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<(
 /// returns to its slot with its running instance and takes the focus, and the project is gone.
 #[tokio::test]
 async fn ungroup_reverses_group() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -340,7 +340,7 @@ async fn ungroup_reverses_group() -> Result<()> {
 /// with that launcher.
 #[tokio::test]
 async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -435,7 +435,7 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
 /// stops the instance first and then removes the project (ADR 0024).
 #[tokio::test]
 async fn a_removal_request_stops_the_instances_below() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -470,7 +470,7 @@ async fn a_removal_request_stops_the_instances_below() -> Result<()> {
 /// slot.
 #[tokio::test]
 async fn a_move_request_onto_an_assigned_neighbor_swaps() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -527,7 +527,7 @@ async fn a_move_request_onto_an_assigned_neighbor_swaps() -> Result<()> {
 /// cannot configure MCP, not even for an MCP root that does not cover it (ADR 0036).
 #[tokio::test]
 async fn mcp_is_configured_only_from_outside_every_mcp_root_and_roots_never_nest() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,

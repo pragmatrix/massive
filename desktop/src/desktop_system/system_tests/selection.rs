@@ -74,7 +74,7 @@ fn extend(
 /// and the selection survives that focus change. A later focus change collapses it (ADR 0025).
 #[tokio::test]
 async fn extending_from_an_instance_starts_at_its_launcher_until_the_focus_moves() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -121,7 +121,7 @@ async fn extending_from_an_instance_starts_at_its_launcher_until_the_focus_moves
 /// slots: for two neighboring launchers, it is centered between them and wider than either.
 #[tokio::test]
 async fn the_outline_covers_the_selected_slots() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -154,7 +154,7 @@ async fn the_outline_covers_the_selected_slots() -> Result<()> {
 /// room for the margins, and reaching the last launcher puts the right margin out of view.
 #[tokio::test]
 async fn the_camera_encloses_a_selection_beyond_the_view() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let (mut system, mut instance_manager) = boot(
             r#"
                 startup "/b"
@@ -197,7 +197,7 @@ async fn the_camera_encloses_a_selection_beyond_the_view() -> Result<()> {
 /// (ADR 0026).
 #[tokio::test]
 async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -262,7 +262,7 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
 /// transaction's layout, so the outline finds the new slot measured.
 #[tokio::test]
 async fn the_outline_reads_a_slot_added_in_the_same_transaction() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -299,7 +299,7 @@ async fn the_outline_reads_a_slot_added_in_the_same_transaction() -> Result<()> 
 /// (ADR 0029).
 #[tokio::test]
 async fn selecting_all_slots_of_a_project_ungroups_it() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -350,7 +350,7 @@ async fn selecting_all_slots_of_a_project_ungroups_it() -> Result<()> {
 /// Cmd+Shift+G to the focused project (ADR 0029).
 #[tokio::test]
 async fn selecting_all_root_slots_ungroups_the_focused_project() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -398,7 +398,7 @@ async fn selecting_all_root_slots_ungroups_the_focused_project() -> Result<()> {
 /// selects all of its slots around it, without moving the focus to a corner (ADR 0030).
 #[tokio::test]
 async fn cmd_a_selects_all_slots_around_a_launcher_but_not_from_an_instance() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -471,7 +471,7 @@ fn root_content(system: &DesktopSystem, column: u32) -> Option<SlotContent> {
 /// column, the block stops, because a move never grows the matrix (ADR 0033).
 #[tokio::test]
 async fn a_moved_selection_takes_the_focus_and_the_selection_along() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let (mut system, mut instance_manager) = boot(
             r#"
                 startup "/a"
@@ -509,7 +509,7 @@ async fn a_moved_selection_takes_the_focus_and_the_selection_along() -> Result<(
 /// them too, and the outline covers them (ADR 0035).
 #[tokio::test]
 async fn a_selection_reaches_the_columns_a_wider_sibling_shares() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let (mut system, mut instance_manager) = boot(
             r#"
                 startup "/narrow/n"

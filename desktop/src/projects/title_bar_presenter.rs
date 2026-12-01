@@ -1,3 +1,4 @@
+use std::any::Any;
 use std::iter;
 
 use massive_animation::{Animated, Movement};
@@ -119,7 +120,10 @@ impl TitleBarPresenter {
     }
 
     /// Fades the bar out where it is shown, and drops it once the fade has ended.
-    pub fn fade_out(self) {
+    ///
+    /// `keep` stays alive until then as well. A project passes its own location, so that the bar
+    /// keeps moving with it during the fade.
+    pub fn fade_out(self, keep: impl Any + Send + Sync) {
         self.movement.modify(|movement, context| {
             movement.alpha.animate_with(
                 context,
@@ -130,7 +134,7 @@ impl TitleBarPresenter {
         });
         // The movement owns the bar's other scene objects, so only the text is kept alive here.
         self.movement
-            .release_when_settled((self.text_transform, self.text));
+            .release_when_settled((self.text_transform, self.text, keep));
     }
 
     pub fn set_placement(&mut self, placement: TransformedRect, animate: bool) {

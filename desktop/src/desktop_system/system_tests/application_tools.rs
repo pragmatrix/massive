@@ -24,7 +24,7 @@ use crate::tools::ToolHost;
 /// with `instance_id` added to its input schema.
 #[tokio::test]
 async fn an_application_tool_call_reaches_its_instance_and_returns_its_answer() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let mut desktop = EchoDesktop::new()?;
         let socket = desktop.socket.clone();
         let instance = desktop.instance;
@@ -58,7 +58,7 @@ async fn an_application_tool_call_reaches_its_instance_and_returns_its_answer() 
 /// still gives returns to the agent.
 #[tokio::test]
 async fn a_cancelled_call_reaches_its_instance_which_may_still_answer() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let mut desktop = EchoDesktop::new()?;
         let socket = desktop.socket.clone();
         let instance = desktop.instance;
@@ -80,7 +80,7 @@ async fn a_cancelled_call_reaches_its_instance_which_may_still_answer() -> Resul
 /// call id never reaches the agent.
 #[tokio::test]
 async fn an_answer_from_another_instance_does_not_complete_a_call() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let mut desktop = EchoDesktop::new()?;
         let socket = desktop.socket.clone();
         let instance = desktop.instance;
@@ -114,7 +114,7 @@ async fn an_answer_from_another_instance_does_not_complete_a_call() -> Result<()
 /// the call's connection ends after the agent's cancel.
 #[tokio::test]
 async fn an_instance_gets_at_most_one_cancel_per_call() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let mut desktop = EchoDesktop::new()?;
         let socket = desktop.socket.clone();
         let instance = desktop.instance;

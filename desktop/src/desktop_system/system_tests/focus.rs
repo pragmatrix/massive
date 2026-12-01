@@ -4,7 +4,7 @@ use super::*;
 
 #[tokio::test]
 async fn cmd_enter_on_a_launcher_zooms_first_and_starts_once_fully_in() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let (mut system, receiver) = system_from(CONFIG);
         let mut instance_manager = instance_manager(&receiver);
@@ -69,7 +69,7 @@ async fn cmd_enter_on_a_launcher_zooms_first_and_starts_once_fully_in() -> Resul
 
 #[tokio::test]
 async fn a_click_on_an_empty_matrix_focuses_its_project_and_navigation_continues() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
@@ -116,7 +116,7 @@ async fn a_click_on_an_empty_matrix_focuses_its_project_and_navigation_continues
 #[tokio::test]
 async fn regaining_the_window_focus_after_the_focused_instance_stopped_focuses_a_live_target()
 -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
         let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
@@ -146,7 +146,7 @@ async fn regaining_the_window_focus_after_the_focused_instance_stopped_focuses_a
 
 #[tokio::test]
 async fn a_view_destroyed_while_the_window_is_unfocused_is_not_restored() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
         let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
@@ -204,7 +204,7 @@ fn change_window_focus(
 /// A command that keeps the focus, as MCP issues it, leaves the user where they are (ADR 0036).
 #[tokio::test]
 async fn adding_content_with_a_kept_focus_leaves_the_focus_alone() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -241,7 +241,7 @@ async fn adding_content_with_a_kept_focus_leaves_the_focus_alone() -> Result<()>
 /// on it (ADR 0036).
 #[tokio::test]
 async fn ungrouping_with_a_kept_focus_moves_it_only_off_the_removed_project() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -293,7 +293,7 @@ async fn ungrouping_with_a_kept_focus_moves_it_only_off_the_removed_project() ->
 /// released, even if something else re-lays it out during the press (ADR 0002).
 #[tokio::test]
 async fn a_visor_follows_a_focus_change_during_a_press_only_on_release() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         // Live transactions animate, which needs a frame.
         let frame = massive_applications::begin_frame();
         let (mut system, receiver) = system_from(CONFIG);
