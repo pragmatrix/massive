@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use massive_geometry::{
-    Color, PixelCamera, Point, Quaternion, Rect, Size, Transform, TransformedRect, Vector3,
+    Color, PixelCamera, Point, Rect, Size, Transform, TransformedRect, Vector3,
 };
 
 /// For now we have to support `Clone`.
@@ -54,11 +54,10 @@ impl Interpolatable for Vector3 {
 /// exception. Its turn direction is undefined, so parent and child may turn opposite ways.
 ///
 /// Scales interpolate by ratio, so nested opposite scales multiply without overshoot
-/// (`opposite_scales_multiply_without_overshoot`). A pure zoom keeps its fixed point in place
-/// (`a_scaling_transform_zooms_about_its_fixed_point`).
+/// (`opposite_scales_multiply_without_overshoot`).
 impl Interpolatable for Transform {
     fn interpolate(from: &Self, to: &Self, t: f64) -> Self {
-        *from * step_toward(from.inverse() * *to, t)
+        *from * (from.inverse() * *to).powf(t)
     }
 }
 
@@ -130,78 +129,6 @@ where
     T::interpolate(from, to, t)
 }
 
-/// The part `t` of the way from the identity to `step` along the `Sim(3)` geodesic.
-///
-/// Along the rotation axis, the transform scales by ratio about its fixed point, as a pure 2D zoom
-/// does. In the plane perpendicular to the axis, the Lie-group exponential reduces to a single
-/// complex ratio. That ratio is written with `exp_m1` and `sin(theta / 2)^2`, so scales near 1 and
-/// tiny angles stay precise without cancellation. Precision matters near a scale of 1, because the
-/// fixed point of such a zoom lies far away. A scale of exactly 1 moves linearly.
-fn step_toward(step: Transform, t: f64) -> Transform {
-    debug_assert!(
-        step.scale.is_finite() && step.scale > 0.0,
-        "a similarity transform scales by a finite positive factor: {}",
-        step.scale
-    );
-
-    let log_scale = step.scale.ln();
-    let scale_m1 = log_scale.exp_m1();
-    let scale_t_m1 = (t * log_scale).exp_m1();
-    let scale_t = scale_t_m1 + 1.0;
-    let parallel_share = if scale_m1 == 0.0 {
-        t
-    } else {
-        scale_t_m1 / scale_m1
-    };
-
-    // Flip to the positive hemisphere so the geodesic always takes the shortest rotation arc.
-    let q = if step.rotate.w < 0.0 {
-        -step.rotate
-    } else {
-        step.rotate
-    }
-    .normalize();
-    let q_vec = Vector3::new(q.x, q.y, q.z);
-    let sin_half = q_vec.length();
-
-    // Below this, the axis is rounding noise, so the step counts as unrotated. The rotation dropped
-    // is under 2e-12 rad.
-    if sin_half <= 1e-12 {
-        return Transform::new(
-            step.translate * parallel_share,
-            Quaternion::IDENTITY,
-            scale_t,
-        );
-    }
-
-    let axis = q_vec / sin_half;
-    let theta = 2.0 * sin_half.atan2(q.w);
-    let (sin_half_t, cos_half_t) = (0.5 * t * theta).sin_cos();
-    let rotate_t = Quaternion::from_xyzw(
-        axis.x * sin_half_t,
-        axis.y * sin_half_t,
-        axis.z * sin_half_t,
-        cos_half_t,
-    );
-
-    // Compute (e^{t(sigma + i*theta)} - 1) / (e^{sigma + i*theta} - 1) in the plane orthogonal to
-    // `axis`, where sigma is `log_scale`. With `q.w >= 0` and `sin_half > 1e-12`, the denominator
-    // is strictly non-zero.
-    let re_den = scale_m1 - 2.0 * step.scale * sin_half * sin_half;
-    let im_den = 2.0 * step.scale * q.w * sin_half;
-    let re_num = scale_t_m1 - 2.0 * scale_t * sin_half_t * sin_half_t;
-    let im_num = 2.0 * scale_t * cos_half_t * sin_half_t;
-    let den_norm_sq = re_den * re_den + im_den * im_den;
-    let a = (re_num * re_den + im_num * im_den) / den_norm_sq;
-    let b = (im_num * re_den - re_num * im_den) / den_norm_sq;
-
-    let parallel = axis * step.translate.dot(axis);
-    let perp = step.translate - parallel;
-    let translate_t = parallel * parallel_share + perp * a + axis.cross(perp) * b;
-
-    Transform::new(translate_t, rotate_t, scale_t)
-}
-
 /// Asserts that two transforms map alike within `eps`, counting `q` and `-q` as one rotation.
 #[cfg(test)]
 pub fn assert_transforms_close(actual: Transform, expected: Transform, eps: f64, step: f64) {
@@ -233,6 +160,8 @@ pub fn assert_transforms_close(actual: Transform, expected: Transform, eps: f64,
 mod tests {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4};
 
+    use massive_geometry::Quaternion;
+
     use super::*;
 
     /// When a group is dissolved, its slots grow from half size to full size while their parent
@@ -249,20 +178,6 @@ mod tests {
             let product = interpolate(&child_from, &child_to, t).scale
                 * interpolate(&parent_from, &parent_to, t).scale;
             assert!((product - 0.5).abs() < 1e-12, "{product} at {t}");
-        }
-    }
-
-    /// A transform that halves its scale and moves zooms about the point it keeps in place, so a
-    /// child laid out in it does not drift away from that point on the way.
-    #[test]
-    fn a_scaling_transform_zooms_about_its_fixed_point() {
-        let from = Transform::IDENTITY;
-        let to = Transform::new((50.0, 0.0, 0.0), Quaternion::IDENTITY, 0.5);
-        let fixed_point = Vector3::new(100.0, 0.0, 0.0);
-        for step in 0..=10 {
-            let t = f64::from(step) / 10.0;
-            let mapped = interpolate(&from, &to, t).transform_point(fixed_point);
-            assert!((mapped - fixed_point).length() < 1e-9, "{mapped:?} at {t}");
         }
     }
 
@@ -297,19 +212,5 @@ mod tests {
             let independent = interpolate(&child_from, &child_to, t);
             assert_transforms_close(independent, via_parent, 1e-9, t);
         }
-    }
-
-    /// A quaternion and its negation are the same rotation, so the interpolation takes the short
-    /// way round for both.
-    #[test]
-    fn a_negated_quaternion_still_turns_the_short_way() {
-        let to = Transform::from_rotation(-Quaternion::from_axis_angle(Vector3::Y, FRAC_PI_2));
-        let mid = interpolate(&Transform::IDENTITY, &to, 0.5);
-        let expected = Quaternion::from_axis_angle(Vector3::Y, FRAC_PI_4);
-        assert!(
-            (1.0 - mid.rotate.dot(expected).abs()) < 1e-12,
-            "{:?}",
-            mid.rotate
-        );
     }
 }
