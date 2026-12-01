@@ -1,7 +1,7 @@
 use std::any::Any;
 use std::iter;
 
-use massive_animation::{Animated, Movement};
+use massive_animation::{Animated, Movement, RatioSizedRect};
 use massive_applications::prelude::*;
 use massive_geometry::{Color, Rect, SizePx, Transform, TransformedRect, Vector3};
 use massive_scene::Id;
@@ -56,7 +56,7 @@ impl TitleBarPresenter {
             alpha: 1.0.into(),
         };
         let movement = movement(initial, move |movement, progress| {
-            let placement = *movement.placement.proceed_with(progress);
+            let RatioSizedRect(placement) = *movement.placement.proceed_with(progress);
             let background_color = *movement.background_color.proceed_with(progress);
             location.set_alpha(*movement.alpha.proceed_with(progress));
             scene_transform.update_if_changed(placement.pivoted_at_origin());
@@ -143,12 +143,12 @@ impl TitleBarPresenter {
         self.movement.modify(move |movement, context| {
             // The first placement is set without snapping the movement, which would end a fade-in.
             if !has_placement {
-                movement.placement = placement.into();
+                movement.placement = RatioSizedRect(placement).into();
                 return;
             }
             movement.placement.animate_if_changed_with(
                 context,
-                placement,
+                RatioSizedRect(placement),
                 structural_animation::DURATION,
                 structural_animation::INTERPOLATION,
             );
@@ -195,7 +195,10 @@ impl TitleBarPresenter {
 
 #[derive(Debug)]
 struct TitleBarMovement {
-    placement: Animated<TransformedRect>,
+    /// The bar's size interpolates by ratio, because a project's header is as wide as its project,
+    /// whose scale interpolates by ratio in the structural animator (ADR 0048). A bar's first
+    /// placement is set without an animation, so it never animates from the empty default size.
+    placement: Animated<RatioSizedRect>,
     /// Lives in the movement, because the movement redraws the background on every step.
     background_color: Animated<Color>,
     alpha: Animated<f32>,
