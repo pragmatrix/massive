@@ -2,6 +2,11 @@
 
 ## Status: proposed
 
+> Note: [ADR 0049](0049-structural-animations-lift-into-camera-space-while-moving.md) refines the
+> structural animator described here. Moving locations lift temporarily into `LocationSpace::Camera`
+> alongside the camera's own animation instead of inverting `parent_abs.inverse() * own_abs` in
+> world space.
+
 ## Context
 
 Every presenter of slot content animates its own placement. A launcher, a project and a project's
@@ -391,8 +396,8 @@ animator is a movement, the animation clock, frame requests, and snapping need n
 Hit testing and the camera read layout placements, not presented transforms, so they stay as they
 are. The camera is not a location in the tree, so the screen still shows the camera's animation
 multiplied by the placements'. Content that moves while the camera moves therefore still swings on
-screen. [ADR 0049](0049-the-camera-is-the-root-of-the-structural-animations.md) makes the camera
-the root of the tree.
+screen. [ADR 0049](0049-structural-animations-lift-into-camera-space-while-moving.md) animates the
+camera in the same movement and lifts moving locations into camera space.
 
 ## Considered options
 
