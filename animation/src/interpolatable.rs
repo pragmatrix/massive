@@ -1,7 +1,7 @@
 use std::time::Instant;
 
 use massive_geometry::{
-    Color, PixelCamera, Point, Quaternion, Rect, Size, Transform, TransformedRect, Vector3,
+    Color, PixelCamera, Point, Rect, Size, Transform, TransformedRect, Vector3,
 };
 
 /// For now we have to support `Clone`.
@@ -44,25 +44,24 @@ impl Interpolatable for Vector3 {
     }
 }
 
-/// Zooms about the point both ends map alike, when both ends have the same rotation.
+/// Uses screw interpolation in `Sim(3)`, the group of 3D similarity transforms, so rotation,
+/// translation, and ratio scaling change together along one screw path (`Transform::powf`).
 ///
-/// Nested transforms that scale in opposite directions then keep a child from drifting sideways and
-/// back (ADR 0048, `a_scaling_transform_zooms_about_its_fixed_point`).
+/// A child with a constant local transform `L` follows its parent rigidly, because
+/// `interpolate(A * L, B * L, t) == interpolate(A, B, t) * L` (ADR 0048,
+/// `a_child_follows_a_rotating_and_scaling_3d_parent_rigidly`). An exact half-turn has no defined
+/// direction, so parent and child may turn opposite ways.
+///
+/// Scales interpolate by ratio, so nested opposite scales multiply without overshoot
+/// (`opposite_scales_multiply_without_overshoot`).
 impl Interpolatable for Transform {
     fn interpolate(from: &Self, to: &Self, t: f64) -> Self {
-        if from.rotate == to.rotate {
-            return *from * zoom_toward(from.inverse() * *to, t);
-        }
-        Transform {
-            translate: interpolate(&from.translate, &to.translate, t),
-            rotate: from.rotate.slerp(to.rotate, t),
-            scale: interpolate_ratio(from.scale, to.scale, t),
-        }
+        *from * (from.inverse() * *to).powf(t)
     }
 }
 
 /// Interpolates the transforms pivoted at their origins, because the pivot at the center moves when
-/// the size changes. The zoom about a fixed point needs both ends in the same coordinates.
+/// the size changes. The screw interpolation needs both ends pivoted at the same point.
 impl Interpolatable for TransformedRect {
     fn interpolate(from: &Self, to: &Self, t: f64) -> Self {
         let size = interpolate(&from.size, &to.size, t);
@@ -129,42 +128,46 @@ where
     T::interpolate(from, to, t)
 }
 
-/// Interpolates a positive scale factor in equal ratios instead of equal differences.
-///
-/// Scales multiply on screen. Two ratio interpolations with the same progress multiply to another
-/// one, so their product never overshoots its ends (`opposite_scales_multiply_without_overshoot`).
-fn interpolate_ratio(from: f64, to: f64, t: f64) -> f64 {
-    debug_assert!(from > 0.0 && to > 0.0, "scales are positive: {from}, {to}");
-    from.powf(1.0 - t) * to.powf(t)
-}
-
-/// The part `t` of the way from the identity to `step`, a transform that scales and moves but does
-/// not rotate.
-///
-/// It scales by ratio about the point `step` keeps in place. The translation's share is computed
-/// with `exp_m1`, so a scale near 1, whose fixed point lies far away, stays precise, and a scale of
-/// exactly 1 moves linearly.
-fn zoom_toward(step: Transform, t: f64) -> Transform {
-    debug_assert!(
-        step.scale > 0.0,
-        "a zoom scales by a positive factor: {}",
-        step.scale
+/// Asserts that two transforms map alike within `eps`, counting `q` and `-q` as one rotation.
+/// Shared with the tests of `blended_animation`.
+#[cfg(test)]
+pub fn assert_transforms_close(actual: Transform, expected: Transform, eps: f64, step: f64) {
+    let translate_err = (actual.translate - expected.translate).length();
+    assert!(
+        translate_err < eps,
+        "translate mismatch at {step}: actual={:?}, expected={:?}, err={translate_err}",
+        actual.translate,
+        expected.translate
     );
-    let log_scale = step.scale.ln();
-    let share = if log_scale == 0.0 {
-        t
+    let scale_err = (actual.scale - expected.scale).abs();
+    assert!(
+        scale_err < eps,
+        "scale mismatch at {step}: actual={}, expected={}, err={scale_err}",
+        actual.scale,
+        expected.scale
+    );
+    // `q` and `-q` are the same rotation, so `expected` takes the sign of `actual` before the
+    // distance is measured. The distance grows linearly with the angle, unlike `1 - |dot|`.
+    let aligned = if actual.rotate.dot(expected.rotate) < 0.0 {
+        -expected.rotate
     } else {
-        (t * log_scale).exp_m1() / log_scale.exp_m1()
+        expected.rotate
     };
-    Transform::new(
-        step.translate * share,
-        Quaternion::IDENTITY,
-        (t * log_scale).exp(),
-    )
+    let rotate_err = (actual.rotate - aligned).length();
+    assert!(
+        rotate_err < eps,
+        "rotate mismatch at {step}: actual={:?}, expected={:?}, err={rotate_err}",
+        actual.rotate,
+        expected.rotate
+    );
 }
 
 #[cfg(test)]
 mod tests {
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4};
+
+    use massive_geometry::Quaternion;
+
     use super::*;
 
     /// When a group is dissolved, its slots grow from half size to full size while their parent
@@ -172,27 +175,48 @@ mod tests {
     /// between its start and its end throughout.
     #[test]
     fn opposite_scales_multiply_without_overshoot() {
-        let (child_from, child_to) = (0.5, 1.0);
-        let (parent_from, parent_to) = (1.0, 0.5);
+        let child_from = Transform::from_scale(0.5);
+        let child_to = Transform::from_scale(1.0);
+        let parent_from = Transform::from_scale(1.0);
+        let parent_to = Transform::from_scale(0.5);
         for step in 0..=10 {
             let t = f64::from(step) / 10.0;
-            let product = interpolate_ratio(child_from, child_to, t)
-                * interpolate_ratio(parent_from, parent_to, t);
+            let product = interpolate(&child_from, &child_to, t).scale
+                * interpolate(&parent_from, &parent_to, t).scale;
             assert!((product - 0.5).abs() < 1e-12, "{product} at {t}");
         }
     }
 
-    /// A transform that halves its scale and moves zooms about the point it keeps in place, so a
-    /// child laid out in it does not drift away from that point on the way.
+    /// A child animated independently in absolute space follows a rotating, translating, and
+    /// scaling 3D parent along the exact same trajectory as if it rode on the parent (ADR 0048).
     #[test]
-    fn a_scaling_transform_zooms_about_its_fixed_point() {
-        let from = Transform::IDENTITY;
-        let to = Transform::new((50.0, 0.0, 0.0), Quaternion::IDENTITY, 0.5);
-        let fixed_point = Vector3::new(100.0, 0.0, 0.0);
+    fn a_child_follows_a_rotating_and_scaling_3d_parent_rigidly() {
+        let parent_from = Transform::new(
+            (40.0, -20.0, 10.0),
+            Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), -FRAC_PI_4),
+            1.2,
+        );
+        // The negated quaternion makes the relative rotation's `w` negative, so the hemisphere flip
+        // runs.
+        let parent_to = Transform::new(
+            (-120.0, 80.0, -60.0),
+            -Quaternion::from_axis_angle(Vector3::new(1.0, 2.0, -1.0).normalize(), FRAC_PI_3),
+            0.5,
+        );
+        let local_child = Transform::new(
+            (500.0, -150.0, 75.0),
+            Quaternion::from_axis_angle(Vector3::new(0.0, 0.0, 1.0), FRAC_PI_2),
+            0.75,
+        );
+
+        let child_from = parent_from * local_child;
+        let child_to = parent_to * local_child;
+
         for step in 0..=10 {
             let t = f64::from(step) / 10.0;
-            let mapped = interpolate(&from, &to, t).transform_point(fixed_point);
-            assert!((mapped - fixed_point).length() < 1e-9, "{mapped:?} at {t}");
+            let via_parent = interpolate(&parent_from, &parent_to, t) * local_child;
+            let independent = interpolate(&child_from, &child_to, t);
+            assert_transforms_close(independent, via_parent, 1e-9, t);
         }
     }
 }

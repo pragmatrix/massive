@@ -76,6 +76,18 @@ relative to their parents.
   An interruption blends the running animation into the new one through
   [`BlendedAnimation`](../../animation/src/blended_animation.rs), because blending affects only that
   one location.
+- **Transforms interpolate in full 3D (`Sim(3)`).** `Interpolatable for Transform`
+  ([interpolatable.rs](../../animation/src/interpolatable.rs)) uses screw interpolation in `Sim(3)`,
+  the group of 3D similarity transforms, so rotation, translation, and ratio scaling change together
+  along one screw path. Because `interpolate(A * L, B * L, t) == interpolate(A, B, t) * L`, and
+  `BlendedAnimation` blends through the same interpolation, a child whose local target is unchanged
+  follows a moving, scaling, or 3D rotating parent rigidly without a separate riding mode. An exact
+  half-turn is the exception. Its turn direction is undefined, so parent and child may turn opposite
+  ways.
+- **Ends that differ in rotation move along arcs.** Before `Sim(3)`, such transforms moved their
+  translation along a straight line. Now visor panels, the focus outline, title bars, and the
+  camera follow the arc of the rotation. A camera move between a turned and a flat view bows
+  slightly toward the viewer at its midpoint. This was watched on screen and accepted.
 - **Lifetime follows `Drop`, with no separate release mode.** Dropping a `StructuralLocation`
   removes its node from the animator. A project whose header fades out passes its
   `StructuralLocation` to the header's `fade_out`, where the header's movement keeps it alive via
@@ -159,8 +171,8 @@ struct Node {
 ```
 
 All transforms are scene transforms pivoted at the origin of the location's rectangle. Those are
-what the scene composes along the tree, and `Interpolatable for Transform` already zooms about the
-fixed point between two of them.
+what the scene composes along the tree, and `Interpolatable for Transform` interpolates them by
+screw interpolation in `Sim(3)`, the group of 3D similarity transforms.
 
 Absolute means relative to a frame. A frame is a scene location that the animator neither knows nor
 moves, such as the desktop's root location that the root project hangs under. A node created with
@@ -290,20 +302,15 @@ settle.
 When `MovementAction::Snap` sends `AnimationProgress::Snap`, `proceed_with` finishes every
 animation to its target, and step 2 writes every node's exact `local_target`.
 
-When a parent moves rigidly and a child's local target does not change, both `zoom_toward`
-([interpolatable.rs](../../animation/src/interpolatable.rs)) and `BlendedAnimation` commute with
-right-multiplication by a constant local transform, so `parent_abs.inverse() * own_abs` stays equal
-to `local_target` throughout the motion.
-
-Today `zoom_toward` applies when both ends share the same rotation, and `Transform::interpolate`
-falls back to linear translation and quaternion slerp when rotations differ. If a managed parent
-later rotates in 3D, linear translation would move an offset child along a straight chord instead of
-a circular arc. Generalizing `zoom_toward` in
-[interpolatable.rs](../../animation/src/interpolatable.rs) from 2D scale-and-translate to the full
-3D similarity group `Sim(3)` (screw-motion plus ratio-scale exponential map) preserves the same
-conjugation invariance under arbitrary 3D rotations, translations, and uniform scales. Rigid
-children then follow the exact 3D circular arc around their rotating parent without re-introducing a
-riding mode or changing `StructuralAnimator`.
+When a parent moves, scales, or rotates in 3D and a child's local target does not change, the
+`Sim(3)` screw interpolation ([interpolatable.rs](../../animation/src/interpolatable.rs)) and
+`BlendedAnimation` commute with right-multiplication by any constant 3D local transform. The
+child's independent absolute animation therefore equals `parent_abs * local_target` at every step,
+keeping rigid children locked to their parent along exact 3D screw paths (circular arcs when the
+scale stays constant) and fixed-point zooms without re-introducing a riding mode. A relative
+half-turn of exactly 180 degrees is the exception, because its turn direction is undefined. Rounding
+can then make parent and child turn opposite ways. No desktop animation turns that far today,
+because visor yaws stay within 90 degrees.
 
 ## What this simplifies
 
