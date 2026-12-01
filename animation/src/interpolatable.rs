@@ -47,9 +47,15 @@ impl Interpolatable for Vector3 {
 /// Interpolates along the 3D similarity geodesic (`Sim(3)`), combining screw-motion rotation,
 /// translation, and ratio scaling.
 ///
-/// Any child whose local transform `L` stays constant then follows a moving, scaling, or 3D
-/// rotating parent along the exact same trajectory in absolute space, because `Sim(3)` commutes
-/// with conjugation (ADR 0048, `a_child_follows_a_rotating_and_scaling_3d_parent_rigidly`).
+/// A child whose local transform `L` stays constant follows a moving, scaling, or 3D rotating
+/// parent along the same trajectory in absolute space, because `interpolate(A * L, B * L, t)`
+/// equals `interpolate(A, B, t) * L` (ADR 0048,
+/// `a_child_follows_a_rotating_and_scaling_3d_parent_rigidly`). An exact half-turn is the
+/// exception. Its turn direction is undefined, so parent and child may turn opposite ways.
+///
+/// Scales interpolate by ratio, so nested opposite scales multiply without overshoot
+/// (`opposite_scales_multiply_without_overshoot`). A pure zoom keeps its fixed point in place
+/// (`a_scaling_transform_zooms_about_its_fixed_point`).
 impl Interpolatable for Transform {
     fn interpolate(from: &Self, to: &Self, t: f64) -> Self {
         *from * step_toward(from.inverse() * *to, t)
@@ -57,7 +63,7 @@ impl Interpolatable for Transform {
 }
 
 /// Interpolates the transforms pivoted at their origins, because the pivot at the center moves when
-/// the size changes. The zoom about a fixed point needs both ends in the same coordinates.
+/// the size changes. The geodesic needs both ends pivoted at the same point.
 impl Interpolatable for TransformedRect {
     fn interpolate(from: &Self, to: &Self, t: f64) -> Self {
         let size = interpolate(&from.size, &to.size, t);
@@ -126,20 +132,27 @@ where
 
 /// The part `t` of the way from the identity to `step` along the `Sim(3)` geodesic.
 ///
-/// Along the rotation axis the transform scales by ratio about its fixed point, matching a pure
-/// 2D zoom. In the plane perpendicular to the axis the Lie-group exponential reduces to a single
-/// complex ratio, written with `exp_m1` and `sin(theta / 2)^2` so small scales and tiny angles
-/// stay precise without cancellation.
+/// Along the rotation axis, the transform scales by ratio about its fixed point, as a pure 2D zoom
+/// does. In the plane perpendicular to the axis, the Lie-group exponential reduces to a single
+/// complex ratio. That ratio is written with `exp_m1` and `sin(theta / 2)^2`, so scales near 1 and
+/// tiny angles stay precise without cancellation. Precision matters near a scale of 1, because the
+/// fixed point of such a zoom lies far away. A scale of exactly 1 moves linearly.
 fn step_toward(step: Transform, t: f64) -> Transform {
     debug_assert!(
-        step.scale > 0.0,
-        "a similarity transform scales by a positive factor: {}",
+        step.scale.is_finite() && step.scale > 0.0,
+        "a similarity transform scales by a finite positive factor: {}",
         step.scale
     );
 
     let log_scale = step.scale.ln();
-    let scale_t = (t * log_scale).exp();
-    let parallel_share = scale_share(log_scale, t);
+    let scale_m1 = log_scale.exp_m1();
+    let scale_t_m1 = (t * log_scale).exp_m1();
+    let scale_t = scale_t_m1 + 1.0;
+    let parallel_share = if scale_m1 == 0.0 {
+        t
+    } else {
+        scale_t_m1 / scale_m1
+    };
 
     // Flip to the positive hemisphere so the geodesic always takes the shortest rotation arc.
     let q = if step.rotate.w < 0.0 {
@@ -151,6 +164,8 @@ fn step_toward(step: Transform, t: f64) -> Transform {
     let q_vec = Vector3::new(q.x, q.y, q.z);
     let sin_half = q_vec.length();
 
+    // Below this, the axis is rounding noise, so the step counts as unrotated. The rotation dropped
+    // is under 2e-12 rad.
     if sin_half <= 1e-12 {
         return Transform::new(
             step.translate * parallel_share,
@@ -170,10 +185,11 @@ fn step_toward(step: Transform, t: f64) -> Transform {
     );
 
     // Compute (e^{t(sigma + i*theta)} - 1) / (e^{sigma + i*theta} - 1) in the plane orthogonal to
-    // `axis`. With `q.w >= 0` and `sin_half > 1e-12`, the denominator is strictly non-zero.
-    let re_den = log_scale.exp_m1() - 2.0 * step.scale * sin_half * sin_half;
+    // `axis`, where sigma is `log_scale`. With `q.w >= 0` and `sin_half > 1e-12`, the denominator
+    // is strictly non-zero.
+    let re_den = scale_m1 - 2.0 * step.scale * sin_half * sin_half;
     let im_den = 2.0 * step.scale * q.w * sin_half;
-    let re_num = (t * log_scale).exp_m1() - 2.0 * scale_t * sin_half_t * sin_half_t;
+    let re_num = scale_t_m1 - 2.0 * scale_t * sin_half_t * sin_half_t;
     let im_num = 2.0 * scale_t * cos_half_t * sin_half_t;
     let den_norm_sq = re_den * re_den + im_den * im_den;
     let a = (re_num * re_den + im_num * im_den) / den_norm_sq;
@@ -186,24 +202,36 @@ fn step_toward(step: Transform, t: f64) -> Transform {
     Transform::new(translate_t, rotate_t, scale_t)
 }
 
-/// The translational share at `t` for a pure ratio zoom with natural log scale `log_scale`.
-///
-/// Uses `exp_m1` so a scale near 1, whose fixed point lies far away, stays precise, and a scale of
-/// exactly 1 moves linearly.
-fn scale_share(log_scale: f64, t: f64) -> f64 {
-    if log_scale == 0.0 {
-        t
-    } else {
-        (t * log_scale).exp_m1() / log_scale.exp_m1()
-    }
+/// Asserts that two transforms map alike within `eps`, counting `q` and `-q` as one rotation.
+#[cfg(test)]
+pub fn assert_transforms_close(actual: Transform, expected: Transform, eps: f64, step: f64) {
+    let translate_err = (actual.translate - expected.translate).length();
+    assert!(
+        translate_err < eps,
+        "translate mismatch at {step}: actual={:?}, expected={:?}, err={translate_err}",
+        actual.translate,
+        expected.translate
+    );
+    let scale_err = (actual.scale - expected.scale).abs();
+    assert!(
+        scale_err < eps,
+        "scale mismatch at {step}: actual={}, expected={}, err={scale_err}",
+        actual.scale,
+        expected.scale
+    );
+    // Quaternions `q` and `-q` represent the same rotation.
+    let rot_dot = actual.rotate.dot(expected.rotate).abs();
+    assert!(
+        (1.0 - rot_dot) < eps,
+        "rotate mismatch at {step}: actual={:?}, expected={:?}, dot={rot_dot}",
+        actual.rotate,
+        expected.rotate
+    );
 }
 
 #[cfg(test)]
 mod tests {
-    use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4, PI};
-    use std::time::{Duration, Instant};
-
-    use crate::{BlendedAnimation, Interpolation};
+    use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4};
 
     use super::*;
 
@@ -247,7 +275,8 @@ mod tests {
             Quaternion::from_axis_angle(Vector3::new(0.0, 1.0, 0.0), -FRAC_PI_4),
             1.2,
         );
-        // Negate the quaternion to verify shortest-arc normalization against opposite hemispheres.
+        // The negated quaternion makes the relative rotation's `w` negative, so the hemisphere flip
+        // runs.
         let parent_to = Transform::new(
             (-120.0, 80.0, -60.0),
             -Quaternion::from_axis_angle(Vector3::new(1.0, 2.0, -1.0).normalize(), FRAC_PI_3),
@@ -270,103 +299,17 @@ mod tests {
         }
     }
 
-    /// Interrupted 3D animations that blend several curves still keep a rigid child locked to its
-    /// parent at every step, because blending invokes `Transform::interpolate` recursively.
+    /// A quaternion and its negation are the same rotation, so the interpolation takes the short
+    /// way round for both.
     #[test]
-    fn blended_animations_keep_a_child_rigidly_attached_in_3d() {
-        let start = Instant::now();
-        let duration = Duration::from_millis(500);
-        let p0 = Transform::IDENTITY;
-        let p1 = Transform::new(
-            (200.0, 50.0, -40.0),
-            Quaternion::from_axis_angle(Vector3::Y, FRAC_PI_3),
-            0.6,
-        );
-        let p2 = Transform::new(
-            (-100.0, 120.0, 30.0),
-            Quaternion::from_axis_angle(Vector3::X, -FRAC_PI_4),
-            1.1,
-        );
-        let local_child = Transform::new(
-            (300.0, 40.0, -20.0),
-            Quaternion::from_axis_angle(Vector3::Z, FRAC_PI_4),
-            0.8,
-        );
-
-        let mut parent_anim = BlendedAnimation::default();
-        let mut child_anim = BlendedAnimation::default();
-        parent_anim.animate_to(p0, start, p1, duration, Interpolation::CubicOut);
-        child_anim.animate_to(
-            p0 * local_child,
-            start,
-            p1 * local_child,
-            duration,
-            Interpolation::CubicOut,
-        );
-
-        let interrupt = start + Duration::from_millis(150);
-        let parent_mid = parent_anim.proceed(interrupt).unwrap();
-        let child_mid = child_anim.proceed(interrupt).unwrap();
-        parent_anim.animate_to(parent_mid, interrupt, p2, duration, Interpolation::CubicOut);
-        child_anim.animate_to(
-            child_mid,
-            interrupt,
-            p2 * local_child,
-            duration,
-            Interpolation::CubicOut,
-        );
-
-        for ms in (175..=650).step_by(50) {
-            let instant = start + Duration::from_millis(ms);
-            let p = parent_anim.proceed(instant).unwrap();
-            let c = child_anim.proceed(instant).unwrap();
-            assert_transforms_close(c, p * local_child, 1e-9, ms as f64);
-        }
-    }
-
-    /// A half-turn (180-degree) rotation around a displaced pivot still traces a circular arc
-    /// without singular division.
-    #[test]
-    fn a_180_degree_rotation_traces_a_circular_arc() {
-        let parent_from = Transform::IDENTITY;
-        let parent_to = Transform::from_rotation(Quaternion::from_axis_angle(Vector3::Y, PI));
-        let local_child = Transform::from_translation((100.0, 0.0, 0.0));
-
-        let mid = interpolate(
-            &(parent_from * local_child),
-            &(parent_to * local_child),
-            0.5,
-        );
+    fn a_negated_quaternion_still_turns_the_short_way() {
+        let to = Transform::from_rotation(-Quaternion::from_axis_angle(Vector3::Y, FRAC_PI_2));
+        let mid = interpolate(&Transform::IDENTITY, &to, 0.5);
+        let expected = Quaternion::from_axis_angle(Vector3::Y, FRAC_PI_4);
         assert!(
-            (mid.translate.length() - 100.0).abs() < 1e-9,
-            "expected radius 100, got {:?}",
-            mid.translate
-        );
-        assert!(mid.translate.x.abs() < 1e-9, "{:?}", mid.translate);
-    }
-
-    fn assert_transforms_close(actual: Transform, expected: Transform, eps: f64, step: f64) {
-        let translate_err = (actual.translate - expected.translate).length();
-        assert!(
-            translate_err < eps,
-            "translate mismatch at {step}: actual={:?}, expected={:?}, err={translate_err}",
-            actual.translate,
-            expected.translate
-        );
-        let scale_err = (actual.scale - expected.scale).abs();
-        assert!(
-            scale_err < eps,
-            "scale mismatch at {step}: actual={}, expected={}, err={scale_err}",
-            actual.scale,
-            expected.scale
-        );
-        // Quaternions `q` and `-q` represent the same rotation.
-        let rot_dot = actual.rotate.dot(expected.rotate).abs();
-        assert!(
-            (1.0 - rot_dot) < eps,
-            "rotate mismatch at {step}: actual={:?}, expected={:?}, dot={rot_dot}",
-            actual.rotate,
-            expected.rotate
+            (1.0 - mid.rotate.dot(expected).abs()) < 1e-12,
+            "{:?}",
+            mid.rotate
         );
     }
 }

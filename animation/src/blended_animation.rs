@@ -180,3 +180,67 @@ impl<T> Animation<T> {
         Interpolatable::interpolate(&self.from, &self.to, t)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::f64::consts::{FRAC_PI_3, FRAC_PI_4};
+
+    use massive_geometry::{Quaternion, Transform, Vector3};
+
+    use super::*;
+    use crate::interpolatable::assert_transforms_close;
+
+    /// Interrupted 3D animations that blend several curves still keep a rigid child locked to its
+    /// parent at every step, because each blend step is itself a `Transform::interpolate`.
+    #[test]
+    fn blended_animations_keep_a_child_rigidly_attached_in_3d() {
+        let start = Instant::now();
+        let duration = Duration::from_millis(500);
+        let p0 = Transform::IDENTITY;
+        let p1 = Transform::new(
+            (200.0, 50.0, -40.0),
+            Quaternion::from_axis_angle(Vector3::Y, FRAC_PI_3),
+            0.6,
+        );
+        let p2 = Transform::new(
+            (-100.0, 120.0, 30.0),
+            Quaternion::from_axis_angle(Vector3::X, -FRAC_PI_4),
+            1.1,
+        );
+        let local_child = Transform::new(
+            (300.0, 40.0, -20.0),
+            Quaternion::from_axis_angle(Vector3::Z, FRAC_PI_4),
+            0.8,
+        );
+
+        let mut parent_anim = BlendedAnimation::default();
+        let mut child_anim = BlendedAnimation::default();
+        parent_anim.animate_to(p0, start, p1, duration, Interpolation::CubicOut);
+        child_anim.animate_to(
+            p0 * local_child,
+            start,
+            p1 * local_child,
+            duration,
+            Interpolation::CubicOut,
+        );
+
+        let interrupt = start + Duration::from_millis(150);
+        let parent_mid = parent_anim.proceed(interrupt).unwrap();
+        let child_mid = child_anim.proceed(interrupt).unwrap();
+        parent_anim.animate_to(parent_mid, interrupt, p2, duration, Interpolation::CubicOut);
+        child_anim.animate_to(
+            child_mid,
+            interrupt,
+            p2 * local_child,
+            duration,
+            Interpolation::CubicOut,
+        );
+
+        for ms in (175..=650).step_by(50) {
+            let instant = start + Duration::from_millis(ms);
+            let p = parent_anim.proceed(instant).unwrap();
+            let c = child_anim.proceed(instant).unwrap();
+            assert_transforms_close(c, p * local_child, 1e-9, ms as f64);
+        }
+    }
+}
