@@ -225,11 +225,15 @@ The shared layout transition animation used for placement changes, including tra
 _Avoid_: ad-hoc tween, per-feature animation
 
 **Structural animator**:
-The one movement in the desktop that runs the structural animations of scene locations in absolute space. Presenters get their locations from it and set local targets on them, and it writes the local transforms that show the animated absolute ones (ADR 0048).
+The one movement in the desktop that animates the camera alongside managed scene locations. Presenters set local targets and placement visibility on their locations, which stay attached in world space at rest and lift temporarily into camera space while moving (ADR 0048, ADR 0049). It is the only writer of its locations' transform and alpha.
 _Avoid_: animation controller, placement animator
 
+**Presence**:
+A managed location's transform and visibility alpha, which the structural animator animates together. A parent's presence composes with a child's local one by multiplying both (ADR 0049).
+_Avoid_: pose, placement (layout's term)
+
 **Visibility alpha**:
-An animation channel that drives fade-in and fade-out based on placement visibility and composes with view alpha.
+The alpha that placement visibility gives a managed location, 1 when visible and 0 when hidden, as part of its presence. It multiplies with the alphas of its ancestors and, for an instance, with its view alpha.
 _Avoid_: opacity hack, visual-only alpha
 
 **Hidden depth baseline**:
