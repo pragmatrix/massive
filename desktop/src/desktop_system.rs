@@ -340,7 +340,7 @@ impl DesktopSystem {
         // root location actually come from, shouldn't it be provided by the caller.
         let location = StructuralLocation::new_root();
         // The desktop's location never moves. Its target lets the locations below it get theirs.
-        location.set_target(Transform::IDENTITY, false);
+        location.set_target(Transform::IDENTITY, true, false);
         let desktop_presenter = DesktopPresenter::new(location);
         let zoom_level_indicator = ZoomLevelIndicatorPresenter::new();
 
@@ -519,8 +519,8 @@ impl DesktopSystem {
             .expect("a running instance has a presenter")
     }
 
-    pub fn camera(&mut self) -> &PixelCamera {
-        self.camera.proceed()
+    pub fn camera(&self) -> PixelCamera {
+        self.camera.presented()
     }
 
     /// Records the window's live fullscreen state. Otherwise only a resize carries it, and a resize

@@ -208,7 +208,7 @@ impl TargetLayout for ProjectPresenter {
         &mut self,
         part: ProjectPart,
         placement: TransformedRect,
-        _visible: bool,
+        visible: bool,
         animate: bool,
     ) -> Result<AppliedPlacement> {
         match part {
@@ -218,13 +218,14 @@ impl TargetLayout for ProjectPresenter {
                         .show_at(group_start(origin, placement).pivoted_at_origin());
                 }
                 self.location
-                    .set_target(placement.pivoted_at_origin(), animate);
+                    .set_target(placement.pivoted_at_origin(), visible, animate);
             }
             ProjectPart::Header => self.header.set_placement(placement, animate),
-            ProjectPart::Matrix => self
-                .matrix
-                .location
-                .set_target(placement.pivoted_at_origin(), animate),
+            ProjectPart::Matrix => {
+                self.matrix
+                    .location
+                    .set_target(placement.pivoted_at_origin(), visible, animate)
+            }
         }
         Ok(AppliedPlacement::Applied)
     }

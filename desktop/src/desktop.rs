@@ -522,9 +522,10 @@ fn finalize_desktop_frame(
 ) -> Result<()> {
     let window_context = WindowContext::new(window, presentation_state, renderer);
 
-    let camera = *system.camera();
-
-    let mut submission = frame.render_submission().with_camera(camera);
+    // Submitting the frame commits the structural animator before reading the presented camera it
+    // produced (ADR 0049).
+    let submission = frame.render_submission();
+    let mut submission = submission.with_camera(system.camera());
     // If any instance runs on smooth pacing, we need to, too.
     if system.effective_pacing() == RenderPacing::Smooth {
         submission = submission.with_pacing(RenderPacing::Smooth);

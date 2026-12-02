@@ -1,8 +1,6 @@
-use massive_animation::Animated;
-use massive_applications::prelude::AmbientAnimation;
 use massive_geometry::PixelCamera;
 
-use crate::policy::constants::structural_animation;
+use crate::structural_animator;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraPresentationMode {
@@ -20,17 +18,20 @@ impl CameraPresentationMode {
     }
 }
 
+/// Coordinates the camera's desired view and presentation mode with the structural animator
+/// (ADR 0049).
 #[derive(Debug)]
 pub struct CameraPresentation {
     desired: Option<PixelCamera>,
-    presented: Animated<PixelCamera>,
+    /// The camera the presentation ends at once its animation settles, or the frozen view.
+    target: PixelCamera,
 }
 
 impl CameraPresentation {
-    pub fn new(presented: PixelCamera) -> Self {
+    pub fn new(initial: PixelCamera) -> Self {
         Self {
             desired: None,
-            presented: presented.into(),
+            target: initial,
         }
     }
 
@@ -42,22 +43,20 @@ impl CameraPresentation {
         match mode {
             CameraPresentationMode::Animate => {
                 if let Some(desired) = self.desired {
-                    self.presented.animate_if_changed(
-                        desired,
-                        structural_animation::DURATION,
-                        structural_animation::INTERPOLATION,
-                    );
+                    self.target = desired;
+                    structural_animator::animate_camera(desired);
                 }
             }
             CameraPresentationMode::Snap => {
                 if let Some(desired) = self.desired {
-                    self.presented.snap(desired);
+                    self.target = desired;
+                    structural_animator::snap_camera(desired);
                 }
             }
             CameraPresentationMode::Freeze => {
-                if self.presented.is_animating() {
-                    let presented = *self.presented.proceed();
-                    self.presented.snap(presented);
+                if structural_animator::camera_is_animating() {
+                    self.target = structural_animator::presented_camera();
+                    structural_animator::freeze_camera();
                 }
             }
         }
@@ -67,22 +66,22 @@ impl CameraPresentation {
     /// the camera behind its desired view, so the transaction after it has to synchronize even when
     /// the desired view stays the same.
     pub fn is_synchronized(&self, mode: CameraPresentationMode) -> bool {
-        let at_desired = self
-            .desired
-            .is_none_or(|desired| desired == *self.presented.target());
+        let at_desired = self.desired.is_none_or(|desired| desired == self.target);
+        let animating = structural_animator::camera_is_animating();
         match mode {
             CameraPresentationMode::Animate => at_desired,
-            CameraPresentationMode::Snap => at_desired && !self.presented.is_animating(),
-            CameraPresentationMode::Freeze => !self.presented.is_animating(),
+            CameraPresentationMode::Snap => at_desired && !animating,
+            CameraPresentationMode::Freeze => !animating,
         }
     }
 
-    pub fn proceed(&mut self) -> &PixelCamera {
-        self.presented.proceed()
+    /// The camera the structural animator last applied.
+    pub fn presented(&self) -> PixelCamera {
+        structural_animator::presented_camera()
     }
 
     /// The camera the presentation ends at once its animation finished.
     pub fn target(&self) -> &PixelCamera {
-        self.presented.target()
+        &self.target
     }
 }

@@ -27,13 +27,13 @@ async fn startup_setup_snaps_camera_to_the_focused_instance() -> Result<()> {
             .camera_framing()
             .desired_camera()
             .expect("a focused target must have a camera");
+        // Submitting the frame commits the structural animator so the snapped camera takes effect.
+        drop(frame.submission::<SceneChange>());
         assert_eq!(
-            *system.camera(),
+            system.camera(),
             expected,
             "setup should snap to the focused instance camera without an initial transition"
         );
-
-        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -65,7 +65,7 @@ async fn nested_project_launcher_scene_transform_matches_its_placement() -> Resu
         // Submitting the frame runs the queued movements that move the launcher's scene transform.
         let (changes, _) = frame.submission::<SceneChange>().into_parts();
         let changes = changes.release();
-        let location = system.aggregates.launchers[&launcher].location();
+        let location = system.aggregates.launchers[&launcher].location().id();
         let resolved = super::transform_resolver::TransformResolver::new(&changes)
             .resolve(location)
             .transform;
@@ -174,6 +174,167 @@ async fn the_camera_catches_up_with_the_focus_after_a_gesture() -> Result<()> {
         assert_eq!(*system.camera.target(), desired);
 
         drop(frame.submission::<SceneChange>());
+        Ok(())
+    })
+    .await
+}
+
+/// Grouping `a1` and `a2` inside a nested project while `x`'s instance stays focused rescales the
+/// project and moves the camera at the same time. `x` stays pinned on screen, `a1` lifts into
+/// `LocationSpace::Camera` along one `Sim(3)` screw without swinging, and both land back in
+/// `LocationSpace::World` once settled (ADR 0049).
+#[tokio::test]
+async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still_and_lands_in_world()
+-> Result<()> {
+    use massive_animation::{Ease, interpolate};
+    use massive_scene::LocationSpace;
+
+    use crate::policy::constants::structural_animation;
+
+    const GROUPING_CONFIG: &str = r#"
+        startup "/labs/x"
+        project labs at="0,0" {
+            launcher x at="0,0"
+            launcher a1 at="1,0"
+            launcher a2 at="2,0"
+        }
+    "#;
+
+    with_desktop_context(async {
+        let mut all_changes = Vec::new();
+        let (mut system, receiver) = system_from(GROUPING_CONFIG);
+        let mut instance_manager = instance_manager(&receiver);
+        let frame = massive_applications::begin_frame();
+        for command in projects::to_commands(&system.aggregates.configuration) {
+            let changes = system.plan(command.into())?;
+            system.transact(
+                changes,
+                &mut instance_manager,
+                TransactionEffectsMode::Setup,
+            )?;
+        }
+        let labs = system
+            .aggregates
+            .configuration
+            .slots_ordered(ProjectId::ROOT)
+            .find_map(|(_, content)| match content {
+                SlotContent::Project(id) => Some(id),
+                SlotContent::Launcher(_) => None,
+            })
+            .expect("the test configuration has a nested project");
+        let launcher_at = |system: &DesktopSystem, col: u32| match system
+            .aggregates
+            .configuration
+            .content_at(labs, SlotPosition { column: col, row: 0 })
+        {
+            Some(SlotContent::Launcher(id)) => id,
+            other => panic!("expected launcher at ({col}, 0), got {other:?}"),
+        };
+        let x = launcher_at(&system, 0);
+        let a1 = launcher_at(&system, 1);
+
+        let instance = start_instance(&mut system, &mut instance_manager, x, 0)?;
+        deliver_view(&mut system, &mut instance_manager, instance)?;
+        all_changes.extend(frame.submission::<SceneChange>().into_parts().0.release());
+
+        let screen_of = |changes: &[SceneChange], camera: PixelCamera, id| {
+            let resolved = super::transform_resolver::TransformResolver::new(changes).resolve(id);
+            let screen = match resolved.space {
+                LocationSpace::World => camera.view_transform() * resolved.transform,
+                LocationSpace::Camera => resolved.transform,
+            };
+            (resolved.space, screen)
+        };
+
+        let x_loc = system.aggregates.launchers[&x].location().id();
+        let a1_loc = system.aggregates.launchers[&a1].location().id();
+        let (x_space_0, x_screen_0) = screen_of(&all_changes, system.camera(), x_loc);
+        let (a1_space_0, a1_screen_0) = screen_of(&all_changes, system.camera(), a1_loc);
+        assert_eq!(x_space_0, LocationSpace::World);
+        assert_eq!(a1_space_0, LocationSpace::World);
+
+        // Group `a1` and `a2` while keeping focus on `x`'s instance, as `desktop_group` does.
+        let frame = massive_applications::begin_frame();
+        let group = system.plan(
+            ConfigurationCommand::Group {
+                parent: labs,
+                slots: vec![
+                    SlotPosition { column: 1, row: 0 },
+                    SlotPosition { column: 2, row: 0 },
+                ],
+                project: ProjectId::new(),
+                name: "g".into(),
+                focus: FocusIntent::Keep,
+            }
+            .into(),
+        )?;
+        system.transact(group, &mut instance_manager, TransactionEffectsMode::Normal)?;
+        let start_time = task_context::animation_time();
+        all_changes.extend(frame.submission::<SceneChange>().into_parts().0.release());
+
+        let desired_camera = system
+            .camera_framing()
+            .desired_camera()
+            .expect("focused instance has a camera");
+        let a1_end_world = {
+            let placement = system.placement(&DesktopTarget::Launcher(a1));
+            DesktopLayoutState::origin_transform(&placement)
+        };
+        let a1_screen_end = desired_camera.view_transform() * a1_end_world;
+
+        // Halfway through the transition: `a1` flies in `LocationSpace::Camera` along one screw,
+        // and `x` stays pinned at its pre-group screen transform.
+        let mid_time = start_time + structural_animation::DURATION / 2;
+        task_context::with_animation_and_movement(|animation, movement| {
+            animation.upgrade_to_apply_animations_cycle(mid_time);
+            movement.apply_animations(animation.animation_time());
+        });
+        let frame = massive_applications::begin_frame();
+        all_changes.extend(frame.submission::<SceneChange>().into_parts().0.release());
+
+        let (_, x_screen_mid) = screen_of(&all_changes, system.camera(), x_loc);
+        let (a1_space_mid, a1_screen_mid) = screen_of(&all_changes, system.camera(), a1_loc);
+        assert_eq!(a1_space_mid, LocationSpace::Camera);
+        assert!(
+            x_screen_mid
+                .to_matrix4()
+                .abs_diff_eq(x_screen_0.to_matrix4(), 1e-6),
+            "framed launcher x drifted on screen: before={x_screen_0:?}, mid={x_screen_mid:?}"
+        );
+        let eased = Ease::interpolate(0.5, structural_animation::INTERPOLATION);
+        let expected_a1_mid = interpolate(&a1_screen_0, &a1_screen_end, eased);
+        assert!(
+            a1_screen_mid
+                .to_matrix4()
+                .abs_diff_eq(expected_a1_mid.to_matrix4(), 1e-6),
+            "grouped launcher a1 swung off its screw: actual={a1_screen_mid:?}, expected={expected_a1_mid:?}"
+        );
+
+        // Once the transition finishes, both launchers land back in `LocationSpace::World`.
+        let end_time = start_time + structural_animation::DURATION;
+        task_context::with_animation_and_movement(|animation, movement| {
+            animation.upgrade_to_apply_animations_cycle(end_time);
+            movement.apply_animations(animation.animation_time());
+        });
+        let frame = massive_applications::begin_frame();
+        all_changes.extend(frame.submission::<SceneChange>().into_parts().0.release());
+
+        let (x_space_end, x_screen_end) = screen_of(&all_changes, system.camera(), x_loc);
+        let (a1_space_end, a1_screen_actual_end) = screen_of(&all_changes, system.camera(), a1_loc);
+        assert_eq!(system.camera(), desired_camera);
+        assert_eq!(x_space_end, LocationSpace::World);
+        assert_eq!(a1_space_end, LocationSpace::World);
+        assert!(
+            x_screen_end
+                .to_matrix4()
+                .abs_diff_eq(x_screen_0.to_matrix4(), 1e-6)
+        );
+        assert!(
+            a1_screen_actual_end
+                .to_matrix4()
+                .abs_diff_eq(a1_screen_end.to_matrix4(), 1e-6)
+        );
+
         Ok(())
     })
     .await

@@ -13,7 +13,6 @@ use massive_layout::{
     ChildPlacement, LayoutAxis, MeasuredLayout, Offset, Placement, Rect as LayoutRect,
     Size as LayoutSize,
 };
-use massive_scene::Id;
 use massive_scene::prelude::*;
 use massive_shapes::{self as shapes, IntoShape, Shape, Size as SizeExt};
 
@@ -205,8 +204,8 @@ impl LauncherPresenter {
         .into()
     }
 
-    pub fn location(&self) -> Id<Location> {
-        self.location.id()
+    pub fn location(&self) -> &StructuralLocation {
+        &self.location
     }
 
     /// Moves the launcher under `matrix`. It stays where it is shown and animates from there.
@@ -335,11 +334,11 @@ impl TargetLayout for LauncherPresenter {
         &mut self,
         (): (),
         placement: TransformedRect,
-        _visible: bool,
+        visible: bool,
         animate: bool,
     ) -> Result<AppliedPlacement> {
         self.location
-            .set_target(placement.pivoted_at_origin(), animate);
+            .set_target(placement.pivoted_at_origin(), visible, animate);
         let rect = placement.rect();
         self.movement
             .modify(move |movement, _context| movement.rect = rect);

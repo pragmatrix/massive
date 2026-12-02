@@ -254,17 +254,20 @@ async fn native_fullscreen_resize_keeps_the_presented_camera_on_the_focused_inst
         let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
         let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
         deliver_view(&mut system, &mut instance_manager, instance)?;
+        drop(frame.submission::<SceneChange>());
         let focused = system.keyboard_focus.focused();
 
         for window_state in [
             WindowState::new(SizePx::new(1000, 864), false),
             WindowState::new(SizePx::new(2560, 1440), true),
         ] {
+            let frame = massive_applications::begin_frame();
             system.transact(
                 DesktopChange::WindowResized(window_state),
                 &mut instance_manager,
                 Option::<TransactionEffectsMode>::None,
             )?;
+            drop(frame.submission::<SceneChange>());
             assert_eq!(system.keyboard_focus.focused(), focused);
             assert_eq!(system.zoom_level, ZoomLevel::Focus);
             let desired = system
@@ -272,13 +275,12 @@ async fn native_fullscreen_resize_keeps_the_presented_camera_on_the_focused_inst
                 .desired_camera()
                 .expect("the instance is focused");
             assert_eq!(
-                *system.camera(),
+                system.camera(),
                 desired,
                 "native resize must present the focused camera without an intermediate zoom"
             );
         }
 
-        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await

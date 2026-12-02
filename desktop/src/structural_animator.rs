@@ -1,10 +1,12 @@
-//! The structural animator runs the structural animations of scene locations in absolute space
-//! (ADR 0048).
+//! The structural animator runs structural animations alongside the camera's own animation
+//! (ADR 0048, ADR 0049).
 //!
-//! Presenters get their locations from it and set local targets and parents on them. The scene keeps
-//! its nested location tree, and the animator writes the local transforms that present each
-//! location's animated absolute transform under its parent. The rules live in [`Structure`], and
-//! this module connects them to the scene and the movement runtime.
+//! Presenters get their locations from it and set local targets, visibility, and parents on them.
+//! Settled locations stay attached to their real parents in `LocationSpace::World`, while moving
+//! locations lift temporarily into `LocationSpace::Camera` and land back once settled. The animator
+//! is the only writer of its locations' transform and alpha, so a presenter fades its own content
+//! on a child location. The rules live in [`Structure`], and this module connects them to the scene
+//! and the movement runtime.
 
 mod structure;
 
@@ -14,70 +16,83 @@ use std::mem;
 
 use massive_animation::{AnimationAllocator, AnimationProgress, Movement};
 use massive_applications::prelude::*;
-use massive_geometry::Transform;
-use massive_scene::Id;
+use massive_geometry::{PixelCamera, Transform};
 use massive_scene::prelude::*;
+use massive_scene::{Id, LocationParent, LocationSpace};
 use tokio::task_local;
 
-use self::structure::{Op, Structure};
+use self::structure::{CameraOp, Op, Presence, ScenePlacement, Structure};
 
 task_local! {
     /// The desktop task's animator, installed by [`scope`] like the movement runtime is installed
-    /// by the task context (ADR 0008). A `RefCell`, because every access borrows it for one push
-    /// or one drain only.
+    /// by the task context (ADR 0008). A `RefCell`, because every access borrows it for one push,
+    /// one read, or one drain only.
     static ANIMATOR: RefCell<StructuralAnimator>;
 }
 
 /// Runs `future` with the desktop task's structural animator installed. Every structural location
-/// of the task is created, changed, and dropped inside it.
+/// and camera update of the task runs inside it.
 pub async fn scope<F: Future>(future: F) -> F::Output {
     ANIMATOR
-        .scope(RefCell::new(StructuralAnimator::new()), future)
+        .scope(
+            RefCell::new(StructuralAnimator::new(PixelCamera::default())),
+            future,
+        )
         .await
 }
 
-/// A scene location whose transform the animator owns. Dropping it removes the location.
+/// Animates the camera toward `camera` in the current transaction's commit (ADR 0049).
+pub fn animate_camera(camera: PixelCamera) {
+    ANIMATOR.with(|animator| {
+        let mut animator = animator.borrow_mut();
+        if animator.camera.presented != camera {
+            animator.camera.is_animating = true;
+        }
+        animator.enqueue(PendingOp::AnimateCamera(camera));
+    });
+}
+
+/// Snaps the camera to `camera` and lands any lifted locations in the current transaction's
+/// commit (ADR 0049).
+pub fn snap_camera(camera: PixelCamera) {
+    ANIMATOR.with(|animator| {
+        let mut animator = animator.borrow_mut();
+        animator.camera.is_animating = false;
+        animator.enqueue(PendingOp::SnapCamera(camera));
+    });
+}
+
+/// Stops any running camera animation at the transform currently shown without snapping lifted
+/// locations (ADR 0049).
+pub fn freeze_camera() {
+    ANIMATOR.with(|animator| {
+        let mut animator = animator.borrow_mut();
+        animator.camera.is_animating = false;
+        animator.enqueue(PendingOp::FreezeCamera);
+    });
+}
+
+/// The camera the animator last applied. Read after `frame.render_submission()` so a committed
+/// transaction's camera travels in the same `RenderSubmission` (ADR 0049).
+pub fn presented_camera() -> PixelCamera {
+    ANIMATOR.with(|animator| animator.borrow().camera.presented)
+}
+
+/// Whether the camera currently has an animation running or queued.
+pub fn camera_is_animating() -> bool {
+    ANIMATOR.with(|animator| animator.borrow().camera.is_animating)
+}
+
+/// A scene location whose transform and parent the animator owns. Dropping it removes the
+/// location.
 #[derive(Debug)]
 pub struct StructuralLocation {
     id: Id<Location>,
 }
 
-/// The task-local animator: its movement, and the operations of the current transaction.
-#[derive(Debug)]
-struct StructuralAnimator {
-    movement: Movement<SceneStructure>,
-    /// The first operation schedules the flush that applies them all.
-    pending: Vec<PendingOp>,
-}
-
-/// The movement's value: the model, and the scene handles of every managed location that the
-/// model's local transforms are written to.
-#[derive(Debug, Default)]
-struct SceneStructure {
-    structure: Structure<Id<Location>>,
-    handles: HashMap<Id<Location>, SceneHandles>,
-}
-
-#[derive(Debug)]
-struct SceneHandles {
-    location: Handle<Location>,
-    transform: Handle<Transform>,
-}
-
-/// An operation in the queue. Only an insert carries scene handles, which the scene structure keeps.
-#[derive(Debug)]
-enum PendingOp {
-    Insert {
-        id: Id<Location>,
-        parent: Option<Id<Location>>,
-        handles: SceneHandles,
-    },
-    Change(Op<Id<Location>>),
-}
-
 impl StructuralLocation {
     /// Creates a root location in world space. The desktop creates its own location this way, and
-    /// every other location hangs below it.
+    /// every other managed location hangs below it.
     pub fn new_root() -> Self {
         insert(None)
     }
@@ -91,12 +106,25 @@ impl StructuralLocation {
         insert(Some(self.id))
     }
 
-    /// Sets the transform relative to the current parent that the location moves to. A target that
-    /// does not animate snaps the location and every location below it.
-    pub fn set_target(&self, target: Transform, animate: bool) {
+    /// Inserts an already-submitted scene location and its transform under this location.
+    ///
+    /// Used by `InstancePresenter`, whose `InstanceRoot` submits its placement location before the
+    /// presenter is attached to its launcher (ADR 0049).
+    pub fn insert_child_from(
+        &self,
+        location: Handle<Location>,
+        transform: Handle<Transform>,
+    ) -> StructuralLocation {
+        insert_from(Some(self.id), location, transform)
+    }
+
+    /// Sets the transform relative to the current parent that the location moves to, and whether it
+    /// is visible. A hidden location fades out with everything below it. A target that does not
+    /// animate snaps the location and every location below it.
+    pub fn set_target(&self, target: Transform, visible: bool, animate: bool) {
         enqueue_change(Op::SetTarget {
             id: self.id,
-            target,
+            target: Presence::new(target, visible),
             animate,
         });
     }
@@ -107,8 +135,8 @@ impl StructuralLocation {
         enqueue_change(Op::ShowAt { id: self.id, local });
     }
 
-    /// Moves the location under `parent`. It stays where it is shown, and its next target animates
-    /// from there.
+    /// Moves the location under `parent`. It lifts from where it is shown and animates from there
+    /// toward its target under `parent`.
     pub fn set_parent(&self, parent: &StructuralLocation) {
         enqueue_change(Op::SetParent {
             id: self.id,
@@ -138,11 +166,25 @@ fn insert(parent: Option<Id<Location>>) -> StructuralLocation {
         None => identity_location(),
     };
     let (transform, location) = unsubmitted.submit();
+    insert_from(parent, location, transform)
+}
+
+/// Registers an already-submitted scene location and transform under `parent`.
+fn insert_from(
+    parent: Option<Id<Location>>,
+    mut location: Handle<Location>,
+    transform: Handle<Transform>,
+) -> StructuralLocation {
+    let scene_parent = match parent {
+        Some(parent) => LocationParent::Location(parent),
+        None => LocationParent::Root(LocationSpace::World),
+    };
+    location.set_parent(scene_parent);
     let id = location.id();
     enqueue(PendingOp::Insert {
         id,
         parent,
-        handles: SceneHandles {
+        handles: LocationHandles {
             location,
             transform,
         },
@@ -158,34 +200,73 @@ fn enqueue(op: PendingOp) {
     ANIMATOR.with(|animator| animator.borrow_mut().enqueue(op));
 }
 
+/// The task-local animator holding its movement, the cycle's pending operations, and the camera
+/// state last applied.
+#[derive(Debug)]
+struct StructuralAnimator {
+    movement: Movement<SceneStructure>,
+    /// Operations queued during the current cycle. Enqueuing into an empty queue registers one
+    /// `modify` action on `movement` to drain and commit the whole batch at cycle end.
+    pending: Vec<PendingOp>,
+    /// Updated on every apply so frame submission and `CameraPresentation` read the camera the
+    /// movement actually drew.
+    camera: CameraState,
+}
+
 impl StructuralAnimator {
-    fn new() -> Self {
+    fn new(initial_camera: PixelCamera) -> Self {
         Self {
-            movement: movement(SceneStructure::default(), SceneStructure::apply).mount(),
+            movement: movement(SceneStructure::new(initial_camera), SceneStructure::apply).mount(),
             pending: Vec::new(),
+            camera: CameraState {
+                presented: initial_camera,
+                is_animating: false,
+            },
         }
     }
 
-    /// Queues `op`. The first operation of a transaction schedules one modify, which flushes every
-    /// operation queued until the movement runtime runs it at the end of the cycle.
+    /// Appends `op` to `pending`. When `pending` was empty, registers one `modify` action on
+    /// `movement` so the movement runtime drains and commits every queued operation at cycle end.
     fn enqueue(&mut self, op: PendingOp) {
         self.pending.push(op);
         if self.pending.len() == 1 {
             self.movement.modify(|scene_structure, context| {
                 let ops = ANIMATOR.with(|animator| mem::take(&mut animator.borrow_mut().pending));
-                scene_structure.flush(ops, context);
+                scene_structure.commit(ops, context);
             });
         }
     }
 }
 
+/// The movement's value: the model and the scene handles of every managed location.
+#[derive(Debug)]
+struct SceneStructure {
+    structure: Structure<Id<Location>>,
+    locations: HashMap<Id<Location>, LocationHandles>,
+    /// The exact target camera, preserved when settled so round-tripping through `view_transform`
+    /// never introduces floating-point drift. `None` while frozen at an intermediate frame until
+    /// `apply` records the frozen camera.
+    target_camera: Option<PixelCamera>,
+}
+
 impl SceneStructure {
-    fn flush(&mut self, ops: Vec<PendingOp>, context: &mut dyn AnimationAllocator) {
-        let ops: Vec<_> = ops.into_iter().map(|op| self.apply_to_scene(op)).collect();
-        self.structure.flush(ops, context);
+    fn new(initial_camera: PixelCamera) -> Self {
+        Self {
+            structure: Structure::new(initial_camera.view_transform()),
+            locations: HashMap::new(),
+            target_camera: Some(initial_camera),
+        }
     }
 
-    /// Applies the scene's part of `op` and returns the model's part.
+    fn commit(&mut self, ops: Vec<PendingOp>, context: &mut dyn AnimationAllocator) {
+        let ops: Vec<_> = ops.into_iter().map(|op| self.apply_to_scene(op)).collect();
+        self.structure.commit(ops, context);
+    }
+
+    /// Applies handle ownership changes for `op` and returns the model's operation.
+    ///
+    /// Scene parents are written in `apply` rather than here, so a re-parented location switches
+    /// straight to `LocationSpace::Camera` without an intermediate parent update.
     fn apply_to_scene(&mut self, op: PendingOp) -> Op<Id<Location>> {
         match op {
             PendingOp::Insert {
@@ -193,19 +274,30 @@ impl SceneStructure {
                 parent,
                 handles,
             } => {
-                self.handles.insert(id, handles);
+                self.locations.insert(id, handles);
                 Op::Insert { id, parent }
+            }
+            PendingOp::AnimateCamera(camera) => {
+                self.target_camera = Some(camera);
+                Op::Camera(CameraOp::Animate(camera.view_transform()))
+            }
+            PendingOp::SnapCamera(camera) => {
+                self.target_camera = Some(camera);
+                Op::Camera(CameraOp::Snap(camera.view_transform()))
+            }
+            PendingOp::FreezeCamera => {
+                self.target_camera = None;
+                Op::Camera(CameraOp::Freeze)
             }
             PendingOp::Change(op) => {
                 match &op {
                     Op::Remove(id) => {
-                        self.handles.remove(id);
+                        self.locations.remove(id);
                     }
-                    Op::SetParent { id, parent } => {
-                        self.scene_handles(*id).location.set_parent(*parent);
+                    Op::Insert { .. } | Op::Camera(_) => {
+                        panic!("inserts and camera updates use dedicated pending ops")
                     }
-                    Op::Insert { .. } => panic!("an insert carries scene handles"),
-                    Op::ShowAt { .. } | Op::SetTarget { .. } => {}
+                    Op::SetParent { .. } | Op::ShowAt { .. } | Op::SetTarget { .. } => {}
                 }
                 op
             }
@@ -213,19 +305,60 @@ impl SceneStructure {
     }
 
     fn apply(&mut self, progress: AnimationProgress) {
-        let handles = &mut self.handles;
-        self.structure.apply(progress, |id, local| {
-            handles
+        let locations = &mut self.locations;
+        let camera_view = self.structure.apply(progress, |id, placement, presence| {
+            let handles = locations
                 .get_mut(&id)
-                .expect("a managed location has scene handles")
-                .transform
-                .update_if_changed(local);
+                .expect("a managed location has location handles");
+            let parent = match placement {
+                ScenePlacement::Attached(Some(parent)) => LocationParent::Location(parent),
+                ScenePlacement::Attached(None) => LocationParent::Root(LocationSpace::World),
+                ScenePlacement::Lifted => LocationParent::Root(LocationSpace::Camera),
+            };
+            handles.location.set_parent(parent);
+            handles.location.set_alpha(presence.alpha);
+            handles.transform.update_if_changed(presence.transform);
+        });
+        let is_animating = self.structure.camera_is_animating();
+        let presented = if is_animating {
+            PixelCamera::from_view_transform(camera_view, PixelCamera::DEFAULT_FOVY)
+        } else {
+            *self.target_camera.get_or_insert_with(|| {
+                PixelCamera::from_view_transform(camera_view, PixelCamera::DEFAULT_FOVY)
+            })
+        };
+        let _animator_ended = ANIMATOR.try_with(|animator| {
+            animator.borrow_mut().camera = CameraState {
+                presented,
+                is_animating,
+            };
         });
     }
+}
 
-    fn scene_handles(&mut self, id: Id<Location>) -> &mut SceneHandles {
-        self.handles
-            .get_mut(&id)
-            .expect("a managed location has scene handles")
-    }
+#[derive(Debug, Clone, Copy)]
+struct CameraState {
+    presented: PixelCamera,
+    is_animating: bool,
+}
+
+#[derive(Debug)]
+struct LocationHandles {
+    location: Handle<Location>,
+    transform: Handle<Transform>,
+}
+
+/// An operation in the queue. Inserts carry location handles, and camera ops carry the exact
+/// `PixelCamera` so settled frames keep it without round-trip drift.
+#[derive(Debug)]
+enum PendingOp {
+    Insert {
+        id: Id<Location>,
+        parent: Option<Id<Location>>,
+        handles: LocationHandles,
+    },
+    AnimateCamera(PixelCamera),
+    SnapCamera(PixelCamera),
+    FreezeCamera,
+    Change(Op<Id<Location>>),
 }
