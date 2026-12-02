@@ -309,4 +309,62 @@ mod tests {
 
         assert!((projected - screen_pos).length() < 1e-6);
     }
+
+    /// A world point placed in `LocationSpace::Camera` through `PixelCamera::view_transform`
+    /// projects to the same clip-space depth and surface coordinates as the world projection
+    /// (ADR 0049).
+    #[test]
+    fn camera_space_view_transform_matches_world_projection_in_3d() {
+        use std::f64::consts::FRAC_PI_6;
+
+        use massive_geometry::{Quaternion, Vector3};
+
+        let fovy = PixelCamera::DEFAULT_FOVY;
+        let camera = PixelCamera::look_at(
+            Transform::new(
+                (240.0, -130.0, 45.0),
+                Quaternion::from_rotation_y(FRAC_PI_6),
+                1.0,
+            ),
+            PixelCamera::pixel_perfect_distance(fovy) * 2.3,
+            fovy,
+        );
+        let geometry = RenderGeometry::new(SizePx::new(1440, 900), camera);
+        let projections = geometry.view_projections();
+        let world_model = Transform::new(
+            (-180.0, 95.0, -60.0),
+            Quaternion::from_rotation_y(-FRAC_PI_6 * 0.5),
+            0.5,
+        );
+        let lifted_model = camera.view_transform() * world_model;
+
+        for local in [
+            Vector3::new(0.0, 0.0, 0.0),
+            Vector3::new(320.0, -140.0, 80.0),
+            Vector3::new(-210.0, 260.0, -90.0),
+        ] {
+            let world_ndc = (projections.world * world_model.to_matrix4() * local.extend(1.0))
+                .perspective_divide()
+                .unwrap();
+            let camera_ndc = (projections.camera * lifted_model.to_matrix4() * local.extend(1.0))
+                .perspective_divide()
+                .unwrap();
+            assert!(
+                (world_ndc - camera_ndc).length() < 1e-9,
+                "NDC mismatch for {local:?}: world={world_ndc:?}, camera={camera_ndc:?}"
+            );
+        }
+
+        let round_tripped = PixelCamera::from_view_transform(camera.view_transform(), fovy);
+        assert!((round_tripped.distance - camera.distance).abs() < 1e-12);
+        assert!((round_tripped.look_at.translate - camera.look_at.translate).length() < 1e-12);
+        assert!(
+            (1.0 - round_tripped
+                .look_at
+                .rotate
+                .dot(camera.look_at.rotate)
+                .abs())
+                < 1e-12
+        );
+    }
 }
