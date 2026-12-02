@@ -232,6 +232,14 @@ _Avoid_: animation controller, placement animator
 A managed location's transform and visibility alpha, which the structural animator animates together. A parent's presence composes with a child's local one by multiplying both (ADR 0049).
 _Avoid_: pose, placement (layout's term)
 
+**Flight**:
+A location's move from the presence it is shown at toward its target presence, which the renderer runs in camera space. A location transition starts it. The location's children ride along without flights of their own. A flight lands, and the location is shown under its parent again, once the flight, the camera, and the flights of all its ancestors have settled.
+_Avoid_: lift, lifted node, location animation
+
+**Location transition**:
+The request that comes with a change to a location and says how the renderer shows that change. It animates the change as a flight from where the location is shown, animates it from a given start, or snaps the location and everything below it. A change without a location transition shows at once.
+_Avoid_: mark, transition flag
+
 **Visibility alpha**:
 The alpha that placement visibility gives a managed location, 1 when visible and 0 when hidden, as part of its presence. It multiplies with the alphas of its ancestors and, for an instance, with its view alpha.
 _Avoid_: opacity hack, visual-only alpha
@@ -440,6 +448,30 @@ A change to a scene object as the renderer receives it: a create, an update, or 
 lifetime stage produces render changes, so a delete reaches the renderer only once nothing refers to
 the object any more (ADR 0040).
 _Avoid_: resolved change, renderer change
+
+**Motion**:
+How one animated value moves from where it is shown toward its target. It follows an interpolation path, shaped by an easing curve, and blends into a new path when the target changes before the value arrives. A motion depends on no animation cycle, so whoever holds the value can advance it to any time.
+_Avoid_: animation (the cycle runtime's term), tween
+
+**Animation cycle**:
+One pass of a task from an event to its frame submission, in which every animated value reads the same animation time. A cycle that a display tick starts is an apply-animations cycle, which advances every running movement.
+_Avoid_: tick, frame
+
+**Animation time**:
+The one timestamp that all animated values of a task use during an animation cycle. In an apply-animations cycle, it is the time of the display tick that started the cycle. It never runs backwards.
+_Avoid_: now, current time
+
+**Animation coordinator**:
+A task's record of its animation time and of when its last running animation ends. At the end of each animation cycle, it decides whether the task is still animating.
+_Avoid_: animation controller, animation scheduler
+
+**Movement**:
+A presenter's long-lived value together with the function that applies motion to it. The movement runtime advances it across animation cycles until its motions end. Presenters change it only through queued modifications.
+_Avoid_: animation, animator, tween
+
+**Movement runtime**:
+A task's owner of all its mounted movements. It runs their queued modifications and advances every running movement once per apply-animations cycle.
+_Avoid_: animation loop, scheduler
 
 **Mounting**:
 Wiring a movement's value and apply-animations callback into a task's movement runtime, done once at presenter construction, before any frame exists. Mounting only enqueues the movement's actions; it does not animate or read the animation clock.
