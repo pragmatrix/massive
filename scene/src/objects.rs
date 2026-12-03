@@ -134,8 +134,9 @@ impl Handle<Visual> {
 pub struct Location {
     pub parent: LocationParent,
     pub transform: Id<Transform>,
-    /// Alpha as set; consumers sanitize it into `[0, 1]` because it is a plain writable field.
-    pub alpha: f32,
+    /// The alpha as given to `with_alpha` or `set_alpha`. Read it through [`Self::alpha`], which
+    /// sanitizes it.
+    alpha: f32,
 }
 
 impl Location {
@@ -162,11 +163,6 @@ impl Location {
         self
     }
 
-    /// Scene changes can be constructed directly, so the renderer must not trust their alpha.
-    pub fn sanitized_alpha(&self) -> f32 {
-        sanitize_alpha(self.alpha)
-    }
-
     /// Resolve the location from the value of its transform and, unless it is a root, from its
     /// resolved parent, which `resolve_parent` provides.
     ///
@@ -180,7 +176,7 @@ impl Location {
     ) -> ResolvedLocation {
         // Each factor is sanitized before composition, because clamping only the product would
         // change its meaning.
-        let alpha = self.sanitized_alpha();
+        let alpha = self.alpha();
         match self.parent {
             LocationParent::Root(space) => ResolvedLocation {
                 transform,
@@ -197,6 +193,14 @@ impl Location {
             }
         }
     }
+
+    /// The location's alpha clamped into `[0, 1]`, with a non-finite value treated as opaque.
+    ///
+    /// `with_alpha` and `set_alpha` store the alpha as given, so this method sanitizes it on every
+    /// read.
+    pub fn alpha(&self) -> f32 {
+        sanitize_alpha(self.alpha)
+    }
 }
 
 /// The setters of a submitted location. Each one sends the update only when the field changes and
@@ -212,8 +216,6 @@ impl Handle<Location> {
 }
 
 /// Clamp an alpha into `[0, 1]`, treating a non-finite value as opaque.
-///
-/// A location's alpha is stored as set, so every consumer of it must sanitize.
 fn sanitize_alpha(alpha: f32) -> f32 {
     if alpha.is_finite() {
         alpha.clamp(0.0, 1.0)
@@ -234,17 +236,17 @@ mod tests {
             let transform = Transform::IDENTITY.submit();
             let location = Location::root(LocationSpace::World, &transform);
 
-            assert_eq!(location.alpha, 1.0);
+            assert_eq!(location.alpha(), 1.0);
         });
     }
 
     #[test]
-    fn location_alpha_is_stored_as_set() {
+    fn location_alpha_reads_clamped() {
         with_test_queue(|| {
             let transform = Transform::IDENTITY.submit();
             let location = Location::root(LocationSpace::World, &transform).with_alpha(2.0);
 
-            assert_eq!(location.alpha, 2.0);
+            assert_eq!(location.alpha(), 1.0);
         });
     }
 }

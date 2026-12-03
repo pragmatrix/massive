@@ -74,7 +74,7 @@ impl Scene {
     pub fn local_presence(&self, location: &Location) -> Presence {
         Presence {
             transform: self.transform(location.transform),
-            alpha: location.sanitized_alpha(),
+            alpha: location.alpha(),
         }
     }
 

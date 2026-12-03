@@ -227,22 +227,18 @@ mod tests {
         scene.apply(
             RenderSceneChange::Location(RenderChange::Create(
                 parent_location_id,
-                Location {
-                    parent: LocationSpace::World.into(),
-                    transform: parent_transform_id,
-                    alpha: 0.5,
-                },
+                Location::new(LocationSpace::World, parent_transform_id).with_alpha(0.5),
             )),
             &transaction,
         );
         scene.apply(
             RenderSceneChange::Location(RenderChange::Create(
                 child_location_id,
-                Location {
-                    parent: LocationParent::Location(parent_location_id),
-                    transform: child_transform_id,
-                    alpha: 0.25,
-                },
+                Location::new(
+                    LocationParent::Location(parent_location_id),
+                    child_transform_id,
+                )
+                .with_alpha(0.25),
             )),
             &transaction,
         );
@@ -284,22 +280,18 @@ mod tests {
         scene.apply(
             RenderSceneChange::Location(RenderChange::Create(
                 parent_location_id,
-                Location {
-                    parent: LocationSpace::World.into(),
-                    transform: parent_transform_id,
-                    alpha: 0.5,
-                },
+                Location::new(LocationSpace::World, parent_transform_id).with_alpha(0.5),
             )),
             &transaction,
         );
         scene.apply(
             RenderSceneChange::Location(RenderChange::Create(
                 child_location_id,
-                Location {
-                    parent: LocationParent::Location(parent_location_id),
-                    transform: child_transform_id,
-                    alpha: 2.0,
-                },
+                Location::new(
+                    LocationParent::Location(parent_location_id),
+                    child_transform_id,
+                )
+                .with_alpha(2.0),
             )),
             &transaction,
         );
@@ -331,11 +323,7 @@ mod tests {
         scene.apply(
             RenderSceneChange::Location(RenderChange::Create(
                 location_id,
-                Location {
-                    parent: LocationSpace::World.into(),
-                    transform: transform_id,
-                    alpha: 0.25,
-                },
+                Location::new(LocationSpace::World, transform_id).with_alpha(0.25),
             )),
             &transaction,
         );
@@ -358,11 +346,7 @@ mod tests {
         scene.apply(
             RenderSceneChange::Location(RenderChange::Update(
                 location_id,
-                Location {
-                    parent: LocationSpace::World.into(),
-                    transform: transform_id,
-                    alpha: 0.75,
-                },
+                Location::new(LocationSpace::World, transform_id).with_alpha(0.75),
             )),
             &transaction,
         );
@@ -391,11 +375,7 @@ mod tests {
         scene.apply(
             RenderSceneChange::Location(RenderChange::Create(
                 location_id,
-                Location {
-                    parent: LocationSpace::World.into(),
-                    transform: transform_id,
-                    alpha,
-                },
+                Location::new(LocationSpace::World, transform_id).with_alpha(alpha),
             )),
             &transaction,
         );

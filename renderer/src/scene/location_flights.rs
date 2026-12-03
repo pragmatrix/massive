@@ -178,7 +178,7 @@ impl LocationFlights {
             }
             let local = Presence {
                 transform: request.from_local,
-                alpha: location.sanitized_alpha(),
+                alpha: location.alpha(),
             };
             let start =
                 project_from_parent(scene, local, location.parent, camera_view, &self.flights);
