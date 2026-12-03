@@ -9,6 +9,7 @@ members = [
     "input",
     "layout",
     "mcp",
+    "motion",
     "protocol",
     "renderer",
     "scene",
@@ -56,6 +57,7 @@ massive-geometry = { path = "geometry" }
 massive-input = { path = "input" }
 massive-layout = { path = "layout" }
 massive-mcp = { path = "mcp" }
+massive-motion = { path = "motion" }
 massive-modules = { path = "modules" }
 massive-protocol = { path = "protocol" }
 massive-renderer = { path = "renderer" }

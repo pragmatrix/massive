@@ -316,9 +316,8 @@ impl InstanceContext {
 mod tests {
     use std::time::{Duration, Instant};
 
-    use massive_animation::{
-        Animated, AnimationCoordinator, Interpolation, Movement, MovementRuntime,
-    };
+    use massive_animation::{AnimationCoordinator, Movement, MovementRuntime};
+    use massive_motion::{Animated, Interpolation};
     use massive_renderer::{FontManager, ShapingEngineKind};
     use massive_scene::AnyCollector;
     use massive_scene::prelude::*;

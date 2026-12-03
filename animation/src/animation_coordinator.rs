@@ -34,7 +34,7 @@
 use std::cmp::max;
 use std::time::{Duration, Instant};
 
-use crate::AnimationAllocator;
+use massive_motion::AnimationAllocator;
 
 /// How an animation cycle ended, and so whether the next frame still has work to animate.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]

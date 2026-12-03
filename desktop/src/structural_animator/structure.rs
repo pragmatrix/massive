@@ -12,8 +12,8 @@ use std::hash::Hash;
 use std::mem;
 use std::ops::Mul;
 
-use massive_animation::{Animated, AnimationAllocator, AnimationProgress, Interpolatable};
 use massive_geometry::Transform;
+use massive_motion::{Animated, AnimationAllocator, AnimationProgress, Interpolatable};
 
 use crate::policy::constants::structural_animation;
 
@@ -621,8 +621,8 @@ mod tests {
     use std::sync::OnceLock;
     use std::time::{Duration, Instant};
 
-    use massive_animation::interpolate;
     use massive_geometry::Quaternion;
+    use massive_motion::interpolate;
 
     use super::*;
 
@@ -756,8 +756,7 @@ mod tests {
         assert_eq!(mid[&CHILD].0, ScenePlacement::Lifted);
         assert_close(mid[&CHILD].1, x_start);
 
-        let eased_t =
-            massive_animation::Ease::interpolate(0.5, structural_animation::INTERPOLATION);
+        let eased_t = massive_motion::Ease::interpolate(0.5, structural_animation::INTERPOLATION);
         let expected_a1 = interpolate(&a1_start, &(camera_end * a1_end), eased_t);
         assert_eq!(mid[&OTHER_PARENT].0, ScenePlacement::Lifted);
         assert_close(mid[&OTHER_PARENT].1, expected_a1);

@@ -44,9 +44,10 @@ use std::mem;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use massive_motion::{AnimationAllocator, AnimationProgress};
 use parking_lot::Mutex;
 
-use crate::{AnimationAllocator, AnimationCoordinator, AnimationProgress};
+use crate::AnimationCoordinator;
 
 pub struct MovementRuntime {
     movements: HashMap<MovementReference, MountedMovement>,
@@ -421,7 +422,7 @@ impl fmt::Debug for MovementAction {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Animated, Interpolation};
+    use massive_motion::{Animated, Interpolation};
 
     /// A modify reaches the scene in the same flush that runs it. A value change without an
     /// animation is shown, although no animation would ever apply it. A newly started animation

@@ -4,7 +4,7 @@ use anyhow::Result;
 use uuid::Uuid;
 use winit::event::MouseButton;
 
-use massive_animation::{Animated, AnimationProgress, Movement};
+use massive_animation::Movement;
 use massive_applications::prelude::*;
 use massive_applications::{InstanceId, InstanceParameters, ViewEvent};
 use massive_geometry::{Color, Quaternion, Rect, RectPx, Size, SizePx, TransformedRect, Vector3};
@@ -13,6 +13,7 @@ use massive_layout::{
     ChildPlacement, LayoutAxis, MeasuredLayout, Offset, Placement, Rect as LayoutRect,
     Size as LayoutSize,
 };
+use massive_motion::{Animated, AnimationProgress};
 use massive_scene::prelude::*;
 use massive_shapes::{self as shapes, IntoShape, Shape, Size as SizeExt};
 

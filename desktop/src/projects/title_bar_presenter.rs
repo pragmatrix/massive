@@ -1,9 +1,10 @@
 use std::any::Any;
 use std::iter;
 
-use massive_animation::{Animated, Movement, RatioSizedRect};
+use massive_animation::Movement;
 use massive_applications::prelude::*;
 use massive_geometry::{Color, Rect, SizePx, Transform, TransformedRect, Vector3};
+use massive_motion::{Animated, RatioSizedRect};
 use massive_scene::Id;
 use massive_scene::prelude::*;
 use massive_shapes::{self as shapes, IntoShape, Shape, Size as SizeExt};

@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use massive_animation::{Animated, AnimationAllocator, AnimationProgress, Movement};
+use massive_animation::Movement;
 use massive_applications::prelude::*;
 use massive_geometry::{Rect, SizePx, Transform, TransformedRect};
 use massive_layout::{ChildPlacement, LayoutAxis, MeasuredLayout, Offset, Placement};
+use massive_motion::{Animated, AnimationAllocator, AnimationProgress};
 use massive_scene::prelude::*;
 use massive_shapes::{IntoShape, Shape, StrokeRect};
 

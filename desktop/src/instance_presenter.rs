@@ -6,13 +6,14 @@ use uuid::Uuid;
 use winit::keyboard::ModifiersState;
 use winit::window::CursorIcon;
 
-use massive_animation::{Animated, AnimationProgress, Movement};
+use massive_animation::Movement;
 use massive_applications::prelude::*;
 use massive_applications::{InstanceId, InstanceParameters, ViewCreationInfo, ViewId, ViewRole};
 use massive_geometry::{Quaternion, Rect, SizePx, Transform, TransformedRect, Vector3};
 use massive_layout::{
     ChildPlacement, LayoutAxis, MeasuredLayout, Offset, Placement, Size as LayoutSize,
 };
+use massive_motion::{Animated, AnimationProgress};
 use massive_renderer::RenderPacing;
 use massive_scene::Id;
 use massive_scene::prelude::*;

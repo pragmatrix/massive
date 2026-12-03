@@ -14,9 +14,10 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::mem;
 
-use massive_animation::{AnimationAllocator, AnimationProgress, Movement};
+use massive_animation::Movement;
 use massive_applications::prelude::*;
 use massive_geometry::{PixelCamera, Transform};
+use massive_motion::{AnimationAllocator, AnimationProgress};
 use massive_scene::prelude::*;
 use massive_scene::{Id, LocationParent, LocationSpace};
 use tokio::task_local;

@@ -186,7 +186,7 @@ async fn the_camera_catches_up_with_the_focus_after_a_gesture() -> Result<()> {
 #[tokio::test]
 async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still_and_lands_in_world()
 -> Result<()> {
-    use massive_animation::{Ease, interpolate};
+    use massive_motion::{Ease, interpolate};
     use massive_scene::LocationSpace;
 
     use crate::policy::constants::structural_animation;

@@ -8,8 +8,9 @@ use std::panic::Location;
 use std::time::{Duration, Instant};
 
 use massive_animation::{
-    AnimationCoordinator, AnimationProgress, CycleEnd, Movement, MovementInstance, MovementRuntime,
+    AnimationCoordinator, CycleEnd, Movement, MovementInstance, MovementRuntime,
 };
+use massive_motion::AnimationProgress;
 
 use super::ANIMATION;
 

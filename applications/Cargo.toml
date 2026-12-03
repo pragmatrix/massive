@@ -10,6 +10,7 @@ workspace = true
 massive-scene.workspace = true
 massive-geometry.workspace = true
 massive-animation.workspace = true
+massive-motion.workspace = true
 massive-util.workspace = true
 # Only here for the FontManager?
 massive-renderer.workspace = true
