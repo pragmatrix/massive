@@ -15,6 +15,8 @@
 //!   -   In a smooth pacing situation, it is set directly to the time the vblank was observed that
 //!       triggered the cycle (`upgrade_to_apply_animations_cycle`), independent of when the event
 //!       was processed.
+//!   -   While animations run, a cycle that no vblank triggered keeps the timestamp of the
+//!       previous cycle, so that only vblanks advance animated values.
 //!   - The current timestamp is reset at the time the changes are pushed to the renderer.
 //!
 //! # ADR Log
@@ -105,9 +107,17 @@ impl AnimationCoordinator {
     }
 
     /// Start the current event processing cycle, if it has not started yet.
+    ///
+    /// While animations run, the cycle keeps the previous cycle's time, so that values read in
+    /// every cycle never run ahead of values that only ticks advance.
     pub fn begin_cycle(&mut self) {
         if self.cycle.is_none() {
-            let start_time = self.monotonic_start_time(Instant::now());
+            let requested = if self.animating {
+                self.last_start_time
+            } else {
+                Instant::now()
+            };
+            let start_time = self.monotonic_start_time(requested);
             self.cycle = Some(AnimationCycle::implicit(start_time));
         }
     }
@@ -201,6 +211,8 @@ enum CycleMode {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use super::*;
 
     #[test]
@@ -242,5 +254,33 @@ mod tests {
 
         coordinator.begin_cycle();
         assert!(coordinator.animation_time() >= later);
+    }
+
+    /// Only ticks advance animation time while animations run, so that a cycle that an input event
+    /// starts shows everything at the same time as the movements.
+    #[test]
+    fn implicit_cycle_keeps_the_previous_time_while_animating() {
+        let mut coordinator = AnimationCoordinator::new();
+        coordinator.begin_cycle();
+        let previous = coordinator.allocate_animation_time(Duration::from_secs(1));
+        coordinator.end_cycle();
+
+        thread::sleep(Duration::from_millis(1));
+        coordinator.begin_cycle();
+        assert_eq!(coordinator.animation_time(), previous);
+    }
+
+    /// Without running animations, a cycle starts at the current time, so that an animation it
+    /// starts does not begin in the past.
+    #[test]
+    fn implicit_cycle_starts_now_when_settled() {
+        let mut coordinator = AnimationCoordinator::new();
+        coordinator.begin_cycle();
+        let previous = coordinator.animation_time();
+        coordinator.end_cycle();
+
+        thread::sleep(Duration::from_millis(1));
+        coordinator.begin_cycle();
+        assert!(coordinator.animation_time() > previous);
     }
 }

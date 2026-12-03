@@ -132,6 +132,9 @@ pub struct FlightTiming {
   cycle while flights are in the air.
 - `RenderSubmission` gains `animation_time`, the time of the cycle that built it. The renderer
   evaluates flights at the animation time of the latest submission it applied.
+- While animations run, a cycle that no display tick starts keeps the previous cycle's animation
+  time. Desktop movements advance only on ticks, so flights and the camera must not run ahead of
+  them.
 - Each transition carries its own start time, because `AsyncWindowRenderer` merges several
   submissions into one scene change batch before a redraw.
 - The duration that keeps the desktop's cycles running is the duration the renderer animates with.

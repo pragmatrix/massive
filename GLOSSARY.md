@@ -458,7 +458,7 @@ One pass of a task from an event to its frame submission, in which every animate
 _Avoid_: tick, frame
 
 **Animation time**:
-The one timestamp that all animated values of a task use during an animation cycle. In an apply-animations cycle, it is the time of the display tick that started the cycle. It never runs backwards.
+The one timestamp that all animated values of a task use during an animation cycle. In an apply-animations cycle, it is the time of the display tick that started the cycle. While animations run, any other cycle keeps the time of the previous cycle, so only display ticks advance it. It never runs backwards.
 _Avoid_: now, current time
 
 **Animation coordinator**:
