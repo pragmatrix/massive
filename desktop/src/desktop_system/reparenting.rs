@@ -38,18 +38,25 @@ pub fn plan(
 ///
 /// The presenter's placement transform is relative to its matrix, so the presenter hangs under the
 /// matrix it now belongs to. Instances and nested slots hang under the presenter and follow it. The
-/// structural animator keeps the presenter where it is shown, so its next placement animates from
-/// there (ADR 0048).
+/// presenter flies from where it is shown (ADR 0050).
 pub fn apply(what: DesktopTarget, under: DesktopTarget, aggregates: &mut Aggregates) -> Result<()> {
     let DesktopTarget::Project(parent, ProjectPart::Matrix) = under else {
         panic!("slot content is re-parented under a matrix: {under:?}");
     };
     aggregates.hierarchy.reparent(&what, under.clone())?;
 
-    let matrix = aggregates.project_matrix_location(parent);
+    let matrix = aggregates.project_matrix_location(parent).id();
     match slot_content(&what) {
-        SlotContent::Launcher(launcher) => aggregates.launchers[&launcher].reparent(matrix),
-        SlotContent::Project(project) => aggregates.projects[&project].reparent(matrix),
+        SlotContent::Launcher(launcher) => aggregates
+            .launchers
+            .get_mut(&launcher)
+            .expect("re-parented slot content has a presenter")
+            .reparent(matrix),
+        SlotContent::Project(project) => aggregates
+            .projects
+            .get_mut(&project)
+            .expect("re-parented slot content has a presenter")
+            .reparent(matrix),
     }
 
     DesktopEffect::Measure(under).mark();

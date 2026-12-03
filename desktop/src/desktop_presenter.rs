@@ -19,7 +19,7 @@ use crate::desktop_system::{
 use crate::policy::colors;
 use crate::policy::constants::hover_outline;
 use crate::policy::when::{self, PressingEscape};
-use crate::structural_animator::StructuralLocation;
+use crate::structural_location::StructuralLocation;
 
 /// Presents desktop-level visuals and scene anchors.
 ///
@@ -28,7 +28,8 @@ use crate::structural_animator::StructuralLocation;
 /// - Presents the hover outline visual.
 #[derive(Debug)]
 pub struct DesktopPresenter {
-    /// The root location of the structural animator. The root project hangs below it.
+    /// The root structural location. The root project hangs below it, and a camera snap snaps
+    /// everything below it.
     pub location: StructuralLocation,
     hover_movement: Movement<HoverMovement>,
 }

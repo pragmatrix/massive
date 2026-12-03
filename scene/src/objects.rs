@@ -199,14 +199,15 @@ impl Location {
     }
 }
 
-/// The setters of a submitted location. Each one sends the update only when the field changes.
+/// The setters of a submitted location. Each one sends the update only when the field changes and
+/// reports whether it changed.
 impl Handle<Location> {
-    pub fn set_parent(&mut self, parent: impl Into<LocationParent>) {
-        self.set_if_changed(|location| &mut location.parent, parent.into());
+    pub fn set_parent(&mut self, parent: impl Into<LocationParent>) -> bool {
+        self.set_if_changed(|location| &mut location.parent, parent.into())
     }
 
-    pub fn set_alpha(&mut self, alpha: f32) {
-        self.set_if_changed(|location| &mut location.alpha, alpha);
+    pub fn set_alpha(&mut self, alpha: f32) -> bool {
+        self.set_if_changed(|location| &mut location.alpha, alpha)
     }
 }
 

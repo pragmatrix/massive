@@ -62,6 +62,11 @@ impl LocationTransforms {
     pub fn get_space(&self, location_id: Id<Location>) -> LocationSpace {
         self.location_properties[location_id].space
     }
+
+    #[cfg(test)]
+    pub fn get_resolved(&self, location_id: Id<Location>) -> ResolvedLocation {
+        *self.location_properties[location_id]
+    }
 }
 
 // Quick hack to prevent the use of Option<Versioned>
@@ -88,31 +93,36 @@ impl DependencyResolver for VisualLocation {
 
     fn resolve_dependencies(
         head_version: Version,
+        id: Id<Location>,
         source: &Versioned<Self::Source>,
         scene: &Scene,
         caches: &mut LocationTransforms,
     ) -> Version {
-        let (parent_id, transform_id) = match source.parent {
-            LocationParent::Location(parent) => (Some(parent), source.transform),
-            LocationParent::Root(_) => (None, source.transform),
-        };
-
         // Find out the max version of all the immediate and (indirect / computed) dependencies.
 
-        // Get the _three_ versions of the elements this one is computed on.
+        // Get the versions of the elements this one is computed on.
         // a) The self location's version.
         // b) The local transform's version.
-        // c) The computed transform of the parent (representing all its dependencies).
+        // c) The location's flight presence version (ADR 0050).
+        // d) The computed transform of the parent (representing all its dependencies), unless the
+        //    location is in flight, which makes it independent of its parent.
+        let flight_presence = scene.flight_presence(id);
         let max_deps_version = source
             .updated_at
-            .max(scene.transforms[transform_id].updated_at);
+            .max(scene.transforms[source.transform].updated_at)
+            .max(flight_presence.map_or(0, |presence| presence.updated_at));
+
+        if flight_presence.is_some_and(|presence| presence.is_some()) {
+            return max_deps_version;
+        }
 
         // Combine with the optional parent location.
-        if let Some(parent_id) = parent_id {
-            // Make sure the parent is up to date and combine its max_deps_version.
-            resolve::<Self>(head_version, scene, caches, parent_id).max(max_deps_version)
-        } else {
-            max_deps_version
+        match source.parent {
+            LocationParent::Location(parent_id) => {
+                // Make sure the parent is up to date and combine its max_deps_version.
+                resolve::<Self>(head_version, scene, caches, parent_id).max(max_deps_version)
+            }
+            LocationParent::Root(_) => max_deps_version,
         }
     }
 
@@ -126,8 +136,17 @@ impl DependencyResolver for VisualLocation {
     fn compute(
         scene: &Scene,
         caches: &LocationTransforms,
+        id: Id<Location>,
         source: &Self::Source,
     ) -> Self::Computed {
+        // A location in flight shows its flight's presence in camera space (ADR 0050).
+        if let Some(presence) = scene.flight_presence(id).and_then(|presence| **presence) {
+            return ResolvedLocation {
+                transform: presence.transform,
+                alpha: presence.alpha,
+                space: LocationSpace::Camera,
+            };
+        }
         source.resolve(*scene.transforms[source.transform], |parent| {
             *caches.location_properties[parent]
         })

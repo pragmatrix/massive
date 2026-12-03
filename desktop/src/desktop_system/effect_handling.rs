@@ -3,6 +3,7 @@
 
 use anyhow::Result;
 
+use super::camera_presentation::CameraSynchronization;
 use super::change::DesktopSystemEffect;
 use super::effects::DesktopEffect;
 use super::{DesktopSystem, DesktopTarget, TransactionContext, TransactionEffectsMode};
@@ -35,7 +36,12 @@ impl DesktopSystem {
                 let desired = self.camera_framing().desired_camera();
                 self.camera.set_desired(desired);
             }
-            DesktopEffect::SynchronizeCamera => self.camera.synchronize(context.camera_mode()),
+            DesktopEffect::SynchronizeCamera => {
+                if self.camera.synchronize(context.camera_mode()) == CameraSynchronization::Snapped
+                {
+                    self.desktop_presenter.location.snap_subtree();
+                }
+            }
             DesktopEffect::LayoutZoomLevelIndicator => self
                 .zoom_level_indicator
                 .sync_layout(self.window_state.inner_size),

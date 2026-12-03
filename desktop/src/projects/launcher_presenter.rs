@@ -14,6 +14,7 @@ use massive_layout::{
     Size as LayoutSize,
 };
 use massive_motion::{Animated, AnimationProgress};
+use massive_scene::Presence;
 use massive_scene::prelude::*;
 use massive_shapes::{self as shapes, IntoShape, Shape, Size as SizeExt};
 
@@ -29,7 +30,7 @@ use crate::policy::colors;
 use crate::policy::constants::{launcher, mcp_indicator};
 use crate::policy::when::{self, PressingCommandEnter};
 use crate::projects::{LaunchProfileId, slot_extent};
-use crate::structural_animator::StructuralLocation;
+use crate::structural_location::StructuralLocation;
 
 use super::runtime_configuration::Params;
 
@@ -45,7 +46,7 @@ pub struct LauncherPresenter {
     id: LaunchProfileId,
     movement: Movement<LauncherMovement>,
 
-    /// The launcher's location, which the structural animator animates. Instances hang under it.
+    /// The launcher's structural location, which flies when it moves. Instances hang under it.
     location: StructuralLocation,
     /// Held only because dropping the handle removes the name from the scene.
     _name: Handle<Visual>,
@@ -209,9 +210,9 @@ impl LauncherPresenter {
         &self.location
     }
 
-    /// Moves the launcher under `matrix`. It stays where it is shown and animates from there.
-    pub fn reparent(&self, matrix: &StructuralLocation) {
-        self.location.set_parent(matrix);
+    /// Moves the launcher under `matrix`. It flies from where it is shown.
+    pub fn reparent(&mut self, matrix: Id<Location>) {
+        self.location.reparent(matrix);
     }
 
     /// Shows a changed MCP activation (ADR 0036).
@@ -338,8 +339,10 @@ impl TargetLayout for LauncherPresenter {
         visible: bool,
         animate: bool,
     ) -> Result<AppliedPlacement> {
-        self.location
-            .set_target(placement.pivoted_at_origin(), visible, animate);
+        self.location.set_presence(
+            Presence::new(placement.pivoted_at_origin(), visible),
+            animate,
+        );
         let rect = placement.rect();
         self.movement
             .modify(move |movement, _context| movement.rect = rect);

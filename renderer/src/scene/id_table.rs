@@ -51,6 +51,11 @@ impl<K, V> IdTable<K, V> {
         &mut self.rows[index]
     }
 
+    /// The value at `id`, or `None` if the table has no row for it.
+    pub fn get(&self, id: Id<K>) -> Option<&V> {
+        self.rows.get(id.to_usize())
+    }
+
     #[allow(unused)]
     pub fn iter(&self) -> impl Iterator<Item = &V> {
         self.rows.iter()

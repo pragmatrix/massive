@@ -28,7 +28,6 @@ impl<C> Change for C where C: From<SceneChange> + fmt::Debug + Send + 'static {}
 
 #[derive(Debug)]
 pub struct Frame {
-    submitted: bool,
     created_at: &'static Location<'static>,
     // `Frame` owns its task's frame witness and releases it on drop; a witness must never be
     // released on behalf of another task, so the frame is confined to its task. The raw-pointer
@@ -40,6 +39,8 @@ pub struct Frame {
 pub struct FrameSubmission<C: Change> {
     changes: ChangeSet<C>,
     pacing: RenderPacing,
+    /// The animation time of the frame's cycle.
+    animation_time: Instant,
 }
 
 impl<C: Change> FrameSubmission<C> {
@@ -55,7 +56,11 @@ where
     /// Render submission; only the application task's scene queue produces one,
     /// because only there `C = SceneChange`.
     pub fn into_render_submission(self) -> RenderSubmission {
-        RenderSubmission::new(self.changes.map(SceneChange::from), self.pacing)
+        RenderSubmission::new(
+            self.changes.map(SceneChange::from),
+            self.pacing,
+            self.animation_time,
+        )
     }
 }
 
@@ -84,7 +89,6 @@ pub fn begin_frame() -> Frame {
     }
 
     Frame {
-        submitted: false,
         created_at,
         _not_send_sync: PhantomData,
     }
@@ -110,19 +114,14 @@ impl Frame {
 
     /// End the animation cycle and drain the task's change queue into a submission of the
     /// change kind `C`.
-    pub fn submission<C: Change>(mut self) -> FrameSubmission<C> {
-        let pacing = pacing_for(self.end_cycle());
+    pub fn submission<C: Change>(self) -> FrameSubmission<C> {
+        let (animation_time, cycle_end) = task_context::end_frame_cycle();
 
         FrameSubmission {
             changes: task_context::take_changes::<C>(),
-            pacing,
+            pacing: pacing_for(cycle_end),
+            animation_time,
         }
-    }
-
-    /// Close this frame's animation cycle and report how it ended.
-    fn end_cycle(&mut self) -> CycleEnd {
-        self.submitted = true;
-        task_context::end_frame_cycle()
     }
 }
 
@@ -145,10 +144,10 @@ impl Drop for Frame {
     // during shutdown), so a missing submit must never poison the witness for the next frame —
     // nor leak this frame's open cycle into the next frame's start time.
     fn drop(&mut self) {
-        // One borrow releases the witness and closes the cycle whether the frame was submitted
-        // or not.
+        // Only a submission closes the frame's cycle, so a cycle that is still open marks the
+        // frame as dropped unsubmitted. One borrow closes it and releases the witness.
         task_context::with_animation_state(|state| {
-            if !self.submitted {
+            if state.is_cycle_open() {
                 state.flush_and_end_cycle();
                 error!(
                     "Frame was dropped without being submitted: {}:{}:{}",

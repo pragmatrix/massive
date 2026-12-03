@@ -35,7 +35,8 @@ impl TransformResolver {
                 }
                 SceneChange::Transform(Change::Release(_))
                 | SceneChange::Location(Change::Release(_))
-                | SceneChange::Visual(_) => {}
+                | SceneChange::Visual(_)
+                | SceneChange::LocationTransition(..) => {}
             }
         }
 

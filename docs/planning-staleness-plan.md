@@ -65,8 +65,8 @@ resolve the camera after the effects, and in one function during applying.
 
 That function is `grouping::slot_bounds` in `grouping.rs`. It bounds the grouped slots' contents
 with their placements from layout, so that a new group animates in from there. Re-parenting reads
-no placements, because the structural animator keeps re-parented content where it is shown
-(ADR 0048).
+no placements, because a re-parented location flies from where it is shown
+(ADR 0050).
 
 The convention is unprotected, though. `ZoomGeometry` offers topology queries and placement queries
 side by side, so a plan can start reading stale placements without anyone noticing.

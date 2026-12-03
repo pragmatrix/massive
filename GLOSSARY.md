@@ -224,12 +224,12 @@ _Avoid_: background card, side panel
 The shared layout transition animation used for placement changes, including transform and visibility alpha transitions.
 _Avoid_: ad-hoc tween, per-feature animation
 
-**Structural animator**:
-The one movement in the desktop that animates the camera alongside managed scene locations. Presenters set local targets and placement visibility on their locations, which stay attached in world space at rest and lift temporarily into camera space while moving (ADR 0048, ADR 0049). It is the only writer of its locations' transform and alpha.
-_Avoid_: animation controller, placement animator
+**Structural location**:
+A scene location that layout places, owned by its presenter together with its transform. It writes its presence to its handles and sends a location transition with each change, so the renderer shows the change as a flight or at once (ADR 0050). The desktop keeps no other model of the location tree.
+_Avoid_: structural animator, managed location
 
 **Presence**:
-A managed location's transform and visibility alpha, which the structural animator animates together. A parent's presence composes with a child's local one by multiplying both (ADR 0049).
+A location's transform and visibility alpha, which a flight moves together. A parent's presence composes with a child's local one by multiplying both (ADR 0049, ADR 0050).
 _Avoid_: pose, placement (layout's term)
 
 **Flight**:
@@ -241,7 +241,7 @@ The request that comes with a change to a location and says how the renderer sho
 _Avoid_: mark, transition flag
 
 **Visibility alpha**:
-The alpha that placement visibility gives a managed location, 1 when visible and 0 when hidden, as part of its presence. It multiplies with the alphas of its ancestors and, for an instance, with its view alpha.
+The alpha that placement visibility gives a structural location, 1 when visible and 0 when hidden, as part of its presence. It multiplies with the alphas of its ancestors and, for an instance, with its view alpha.
 _Avoid_: opacity hack, visual-only alpha
 
 **Hidden depth baseline**:

@@ -1,7 +1,7 @@
 use derive_more::From;
 use massive_geometry::Transform;
 
-use crate::{Id, Location, Visual};
+use crate::{Id, Location, LocationTransition, Visual};
 
 /// One structural change to a scene object, retyped into the receiving queue's change kind.
 ///
@@ -12,6 +12,10 @@ pub enum SceneChange {
     Transform(Change<Transform>),
     Location(Change<Location>),
     Visual(Change<Visual>),
+    /// How the renderer shows the location's change in this scene change batch (ADR 0050). It is
+    /// not an object, so the lifetime stage counts no reference for it.
+    #[from(skip)]
+    LocationTransition(Id<Location>, LocationTransition),
 }
 
 /// A create, update, or release of one object, keyed by its id.

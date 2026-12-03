@@ -111,6 +111,8 @@ async fn add_launcher_inserts_right_of_the_focused_slot_and_focuses_it() -> Resu
 #[tokio::test]
 async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
     with_desktop_context(async {
+        // Re-parenting flies the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -164,6 +166,7 @@ async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
             Some(FocusableTarget::Instance(instance_a))
         );
 
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -173,6 +176,8 @@ async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
 #[tokio::test]
 async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
     with_desktop_context(async {
+        // Re-parenting flies the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -220,6 +225,7 @@ async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
             Some(FocusableTarget::Instance(instance_a))
         );
 
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -231,6 +237,8 @@ async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
 #[tokio::test]
 async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<()> {
     with_desktop_context(async {
+        // Re-parenting flies the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -275,6 +283,7 @@ async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<(
             Some(FocusableTarget::Project(group))
         );
 
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -285,6 +294,8 @@ async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<(
 #[tokio::test]
 async fn ungroup_reverses_group() -> Result<()> {
     with_desktop_context(async {
+        // Re-parenting flies the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -330,6 +341,7 @@ async fn ungroup_reverses_group() -> Result<()> {
             Some(FocusableTarget::Launcher(launcher_a))
         );
 
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -341,6 +353,8 @@ async fn ungroup_reverses_group() -> Result<()> {
 #[tokio::test]
 async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> {
     with_desktop_context(async {
+        // Re-parenting flies the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -426,6 +440,7 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
             launcher_a
         );
 
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await

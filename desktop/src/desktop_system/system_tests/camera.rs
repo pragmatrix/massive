@@ -27,7 +27,6 @@ async fn startup_setup_snaps_camera_to_the_focused_instance() -> Result<()> {
             .camera_framing()
             .desired_camera()
             .expect("a focused target must have a camera");
-        // Submitting the frame commits the structural animator so the snapped camera takes effect.
         drop(frame.submission::<SceneChange>());
         assert_eq!(
             system.camera(),
@@ -180,15 +179,16 @@ async fn the_camera_catches_up_with_the_focus_after_a_gesture() -> Result<()> {
 }
 
 /// Grouping `a1` and `a2` inside a nested project while `x`'s instance stays focused rescales the
-/// project and moves the camera at the same time. `x` stays pinned on screen, `a1` lifts into
+/// project and moves the camera at the same time. `x` stays pinned on screen, `a1` flies in
 /// `LocationSpace::Camera` along one `Sim(3)` screw without swinging, and both land back in
-/// `LocationSpace::World` once settled (ADR 0049).
+/// `LocationSpace::World` once settled (ADR 0049, ADR 0050).
 #[tokio::test]
 async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still_and_lands_in_world()
 -> Result<()> {
     use massive_motion::{Ease, interpolate};
     use massive_scene::LocationSpace;
 
+    use super::rendered_scene::RenderedScene;
     use crate::policy::constants::structural_animation;
 
     const GROUPING_CONFIG: &str = r#"
@@ -201,7 +201,7 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
     "#;
 
     with_desktop_context(async {
-        let mut all_changes = Vec::new();
+        let mut scene = RenderedScene::default();
         let (mut system, receiver) = system_from(GROUPING_CONFIG);
         let mut instance_manager = instance_manager(&receiver);
         let frame = massive_applications::begin_frame();
@@ -235,23 +235,19 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
 
         let instance = start_instance(&mut system, &mut instance_manager, x, 0)?;
         deliver_view(&mut system, &mut instance_manager, instance)?;
-        all_changes.extend(frame.submission::<SceneChange>().into_parts().0.release());
-
-        let screen_of = |changes: &[SceneChange], camera: PixelCamera, id| {
-            let resolved = super::transform_resolver::TransformResolver::new(changes).resolve(id);
-            let screen = match resolved.space {
-                LocationSpace::World => camera.view_transform() * resolved.transform,
-                LocationSpace::Camera => resolved.transform,
-            };
-            (resolved.space, screen)
+        let camera_0 = scene.submit(&mut system, frame);
+        let a1_start_world = {
+            let placement = system.placement(&DesktopTarget::Launcher(a1));
+            DesktopLayoutState::origin_transform(&placement)
         };
 
         let x_loc = system.aggregates.launchers[&x].location().id();
         let a1_loc = system.aggregates.launchers[&a1].location().id();
-        let (x_space_0, x_screen_0) = screen_of(&all_changes, system.camera(), x_loc);
-        let (a1_space_0, a1_screen_0) = screen_of(&all_changes, system.camera(), a1_loc);
+        let [(x_space_0, x_screen_0), (a1_space_0, a1_screen_0)] = scene.screens([x_loc, a1_loc]);
         assert_eq!(x_space_0, LocationSpace::World);
         assert_eq!(a1_space_0, LocationSpace::World);
+        let a1_start_screen = camera_0.view_transform() * a1_start_world;
+        assert!(a1_screen_0.abs_diff_eq(a1_start_screen.to_matrix4(), 1e-6));
 
         // Group `a1` and `a2` while keeping focus on `x`'s instance, as `desktop_group` does.
         let frame = massive_applications::begin_frame();
@@ -270,7 +266,7 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
         )?;
         system.transact(group, &mut instance_manager, TransactionEffectsMode::Normal)?;
         let start_time = task_context::animation_time();
-        all_changes.extend(frame.submission::<SceneChange>().into_parts().0.release());
+        scene.submit(&mut system, frame);
 
         let desired_camera = system
             .camera_framing()
@@ -280,60 +276,44 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
             let placement = system.placement(&DesktopTarget::Launcher(a1));
             DesktopLayoutState::origin_transform(&placement)
         };
-        let a1_screen_end = desired_camera.view_transform() * a1_end_world;
+        let a1_screen_end = (desired_camera.view_transform() * a1_end_world).to_matrix4();
 
         // Halfway through the transition: `a1` flies in `LocationSpace::Camera` along one screw,
         // and `x` stays pinned at its pre-group screen transform.
-        let mid_time = start_time + structural_animation::DURATION / 2;
-        task_context::with_animation_and_movement(|animation, movement| {
-            animation.upgrade_to_apply_animations_cycle(mid_time);
-            movement.apply_animations(animation.animation_time());
-        });
-        let frame = massive_applications::begin_frame();
-        all_changes.extend(frame.submission::<SceneChange>().into_parts().0.release());
+        let mut frame = massive_applications::begin_frame();
+        frame.upgrade_to_apply_animations_cycle(start_time + structural_animation::DURATION / 2);
+        scene.submit(&mut system, frame);
 
-        let (_, x_screen_mid) = screen_of(&all_changes, system.camera(), x_loc);
-        let (a1_space_mid, a1_screen_mid) = screen_of(&all_changes, system.camera(), a1_loc);
+        let [(_, x_screen_mid), (a1_space_mid, a1_screen_mid)] = scene.screens([x_loc, a1_loc]);
         assert_eq!(a1_space_mid, LocationSpace::Camera);
         assert!(
-            x_screen_mid
-                .to_matrix4()
-                .abs_diff_eq(x_screen_0.to_matrix4(), 1e-6),
+            x_screen_mid.abs_diff_eq(x_screen_0, 1e-6),
             "framed launcher x drifted on screen: before={x_screen_0:?}, mid={x_screen_mid:?}"
         );
         let eased = Ease::interpolate(0.5, structural_animation::INTERPOLATION);
-        let expected_a1_mid = interpolate(&a1_screen_0, &a1_screen_end, eased);
+        let expected_a1_mid = interpolate(
+            &a1_start_screen,
+            &(desired_camera.view_transform() * a1_end_world),
+            eased,
+        )
+        .to_matrix4();
         assert!(
-            a1_screen_mid
-                .to_matrix4()
-                .abs_diff_eq(expected_a1_mid.to_matrix4(), 1e-6),
+            a1_screen_mid.abs_diff_eq(expected_a1_mid, 1e-6),
             "grouped launcher a1 swung off its screw: actual={a1_screen_mid:?}, expected={expected_a1_mid:?}"
         );
 
         // Once the transition finishes, both launchers land back in `LocationSpace::World`.
-        let end_time = start_time + structural_animation::DURATION;
-        task_context::with_animation_and_movement(|animation, movement| {
-            animation.upgrade_to_apply_animations_cycle(end_time);
-            movement.apply_animations(animation.animation_time());
-        });
-        let frame = massive_applications::begin_frame();
-        all_changes.extend(frame.submission::<SceneChange>().into_parts().0.release());
+        let mut frame = massive_applications::begin_frame();
+        frame.upgrade_to_apply_animations_cycle(start_time + structural_animation::DURATION);
+        let camera_end = scene.submit(&mut system, frame);
 
-        let (x_space_end, x_screen_end) = screen_of(&all_changes, system.camera(), x_loc);
-        let (a1_space_end, a1_screen_actual_end) = screen_of(&all_changes, system.camera(), a1_loc);
-        assert_eq!(system.camera(), desired_camera);
+        let [(x_space_end, x_screen_end), (a1_space_end, a1_screen_actual_end)] =
+            scene.screens([x_loc, a1_loc]);
+        assert_eq!(camera_end, desired_camera);
         assert_eq!(x_space_end, LocationSpace::World);
         assert_eq!(a1_space_end, LocationSpace::World);
-        assert!(
-            x_screen_end
-                .to_matrix4()
-                .abs_diff_eq(x_screen_0.to_matrix4(), 1e-6)
-        );
-        assert!(
-            a1_screen_actual_end
-                .to_matrix4()
-                .abs_diff_eq(a1_screen_end.to_matrix4(), 1e-6)
-        );
+        assert!(x_screen_end.abs_diff_eq(x_screen_0, 1e-6));
+        assert!(a1_screen_actual_end.abs_diff_eq(a1_screen_end, 1e-6));
 
         Ok(())
     })

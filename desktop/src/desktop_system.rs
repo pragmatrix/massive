@@ -51,7 +51,7 @@ use log::warn;
 use massive_applications::{InstanceId, ViewId};
 use massive_geometry::{PixelCamera, SizePx, Transform};
 use massive_layout::{LayoutTopology, Placement};
-use massive_renderer::RenderPacing;
+use massive_renderer::{CameraUpdate, RenderPacing};
 use massive_util::CollectingVec;
 
 use camera_presentation::{CameraPresentation, CameraPresentationMode};
@@ -93,7 +93,7 @@ use crate::projects::{
     LaunchProfileId, LauncherPresenter, ProjectId, ProjectPresenter, RuntimeConfiguration,
     SharedColumnCounts,
 };
-use crate::structural_animator::StructuralLocation;
+use crate::structural_location::StructuralLocation;
 use crate::window_state::WindowState;
 use crate::{DesktopEnvironment, EventRouter, Map, OrderedHierarchy};
 
@@ -339,8 +339,6 @@ impl DesktopSystem {
         // Architecture: This is a direct requirement from the desktop presenter. But where does our
         // root location actually come from, shouldn't it be provided by the caller.
         let location = StructuralLocation::new_root();
-        // The desktop's location never moves. Its target lets the locations below it get theirs.
-        location.set_target(Transform::IDENTITY, true, false);
         let desktop_presenter = DesktopPresenter::new(location);
         let zoom_level_indicator = ZoomLevelIndicatorPresenter::new();
 
@@ -519,8 +517,16 @@ impl DesktopSystem {
             .expect("a running instance has a presenter")
     }
 
+    /// The camera presented at the latest [`Self::present_camera`].
+    #[cfg(test)]
     pub fn camera(&self) -> PixelCamera {
         self.camera.presented()
+    }
+
+    /// Advance the camera's animation to the current cycle and return the presented camera with
+    /// its target. Requires a live frame.
+    pub fn present_camera(&mut self) -> CameraUpdate {
+        self.camera.present()
     }
 
     /// Records the window's live fullscreen state. Otherwise only a resize carries it, and a resize

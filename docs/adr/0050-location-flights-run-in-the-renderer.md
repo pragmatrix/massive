@@ -1,6 +1,6 @@
 # Location flights run in the renderer
 
-## Status: proposed
+## Status: accepted, implemented
 
 Supersedes [ADR 0049](0049-structural-animations-lift-into-camera-space-while-moving.md). Revises
 the considered option "Run the animator in the renderer's location resolution" of
@@ -95,12 +95,12 @@ of the batch, the renderer drops its flight.
 ```rust
 pub enum LocationTransition {
     /// The location flies from where it is shown to its new presence.
-    Animate(TransitionTiming),
+    Animate(FlightTiming),
     /// The location flies to its new presence from `from_local`, relative to its parent, at the
     /// alpha of its new presence.
     AnimateFrom {
         from_local: Transform,
-        timing: TransitionTiming,
+        timing: FlightTiming,
     },
     /// The location and every location below it show their presences at once, and their flights
     /// end.
@@ -119,7 +119,7 @@ location, but a change of its transform arrives on a separate `Transform` object
 ### Timing travels with each transition
 
 ```rust
-pub struct TransitionTiming {
+pub struct FlightTiming {
     pub start_time: Instant,
     pub duration: Duration,
     pub interpolation: Interpolation,
@@ -157,17 +157,18 @@ stays on the desktop side.
   desktop's animation cycles keep running while the camera moves.
 - The camera has settled when the presented view equals the target view.
 
-`RenderSubmission` gains two fields.
+`RenderSubmission` changes in two fields.
 
-- `camera_target: Option<PixelCamera>` is the view the camera animation heads for, the
-  `CameraPresentation`'s target. The renderer needs it for three things. A flight aims at
-  `V_target * W_target`, the place the location will be shown once the camera and the layout have
-  settled. Aiming at the presented view instead would chase a target that moves every frame, and
+- `camera_update: Option<CameraUpdate>` carries the presented camera together with its target, the
+  view the camera animation heads for, which is the `CameraPresentation`'s target. One value holds
+  both, because the desktop reads them from the same cycle and the renderer reads them together.
+  The renderer needs the target for three things. A flight aims at `V_target * W_target`, the
+  place the location will be shown once the camera and the layout have settled. Aiming at the presented view instead would chase a target that moves every frame, and
   the flight would leave its single `Sim(3)` path, which is what ADR 0049 measured as an 80 px
   swing. A flight lands only once the camera has settled, which the renderer reads from the
   presented view equaling the target view. A `Freeze` sets the target to the presented view, and
-  the changed target retargets every flight toward the frozen view. The field is optional like
-  `camera_update`, and the renderer keeps the last one it received.
+  the changed target retargets every flight toward the frozen view. Without a camera update, the
+  renderer keeps the last one it received.
 - `animation_time: Instant` is the animation time of the cycle that built the submission. Every
   animated value of the desktop used it in that cycle, including the presented camera in
   `camera_update`. The renderer evaluates flights at this time, so a submission's camera and its
@@ -215,7 +216,8 @@ impl StructuralLocation {
     pub fn insert_child_from(&self, location: Handle<Location>, transform: Handle<Transform>) -> Self;
     pub fn set_presence(&mut self, presence: Presence, animate: bool);
     pub fn fly_in_from(&mut self, start: Transform, presence: Presence);
-    pub fn reparent(&mut self, new_parent: &StructuralLocation);
+    pub fn reparent(&mut self, new_parent: Id<Location>);
+    pub fn snap_subtree(&self);
 }
 ```
 
@@ -224,10 +226,12 @@ Each call writes the location's handles and sends the location transition below.
 | Call | Location transition |
 |---|---|
 | `set_presence`, the first placement | none, so the location appears at its presence |
-| `set_presence` with `animate` | `Animate` |
+| `set_presence` with `animate` | `Animate`, if the presence changed |
 | `set_presence` without `animate` | `SnapSubtree` |
 | `fly_in_from` | `AnimateFrom` with `start`, as the first placement |
-| `reparent` | `Animate`, so the location flies from where it was shown under its old parent |
+| `reparent` of a placed location | `Animate`, so the location flies from where it was shown under its old parent |
+| `reparent` of an unplaced location | none, because it was never shown at a placement |
+| `snap_subtree` | `SnapSubtree`, which the desktop sends on its root when the camera snaps |
 
 - Presenters build a `Presence` with `Presence::new(transform, visible)`, so `StructuralLocation`
   knows nothing about placement visibility.
@@ -245,8 +249,16 @@ Each call writes the location's handles and sends the location transition below.
   continue into the group.
 - A new location is shown at its creation transform from the start. Nothing holds it back until its
   ancestors are placed, and the desktop's root needs no placement of its own.
+- An animated `set_presence` that changes nothing sends no transition. The renderer would otherwise
+  start a flight from `V * W` toward `V_target * W` while the camera moves, and the location would
+  leave the camera's motion although it did not move.
 - The methods that write take `&mut self`, because handles write through `&mut`. So the presenters'
   `reparent(&self)` becomes `reparent(&mut self)`.
+- `reparent` names the new parent by id. Re-parenting moves a project's slot into another
+  project's matrix, and both presenters live in the same map, which cannot lend one mutably while
+  it lends the other.
+- Every call that sends a transition allocates animation time, so it needs a live frame. The
+  desktop transacts inside a frame. `task_context::allocate_animation_time` becomes public for it.
 
 Both handles exist before the first placement, although the transform's value means nothing yet.
 The location must exist, because other objects attach to its id at construction. A project attaches
@@ -272,13 +284,16 @@ split along its module dependencies.
 - `massive-animation` keeps `animation_coordinator`, `movement_runtime` and `TimeScale`. It depends
   on `massive-motion` and does not re-export its types.
 - `massive-renderer` depends on `massive-motion` for flights. `massive-scene` depends on it for the
-  `Interpolation` in `TransitionTiming` and for `Presence`'s `Interpolatable` implementation. Both edges point down a layer.
+  `Interpolation` in `FlightTiming` and for `Presence`'s `Interpolatable` implementation. Both edges point down a layer.
 
 ## Consequences
 
 - `Structure`, `ScenePlacement`, `StructuralAnimator` and its task-local go away. `Structure`'s
-  rules and tests move into the renderer's flight module, next to `location_matrices.rs`. The tests
-  build a renderer `Scene`, as the tests of `location_matrices.rs` already do.
+  rules and tests move into the renderer's flight module
+  ([location_flights.rs](../../renderer/src/scene/location_flights.rs)). The tests drive a
+  `SceneState` with scene changes and frames.
+- `massive-renderer` exports `SceneState`, its CPU-side scene, so the desktop's system tests can
+  check where the renderer shows a location while flights run.
 - The scene protocol gains a change kind, and both submission types gain fields.
 - A location's handles always hold its final values. The scene no longer shows a moving location
   under `LocationSpace::Camera`.

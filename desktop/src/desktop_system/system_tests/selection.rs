@@ -198,6 +198,8 @@ async fn the_camera_encloses_a_selection_beyond_the_view() -> Result<()> {
 #[tokio::test]
 async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Result<()> {
     with_desktop_context(async {
+        // Re-parenting flies the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -253,6 +255,7 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
         );
         assert_eq!(system.selection, Selection::from_diagonal(vec2(1, 0)));
 
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -300,6 +303,8 @@ async fn the_outline_reads_a_slot_added_in_the_same_transaction() -> Result<()> 
 #[tokio::test]
 async fn selecting_all_slots_of_a_project_ungroups_it() -> Result<()> {
     with_desktop_context(async {
+        // Re-parenting flies the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -341,6 +346,7 @@ async fn selecting_all_slots_of_a_project_ungroups_it() -> Result<()> {
             Some((ProjectId::ROOT, at(1)))
         );
 
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -351,6 +357,8 @@ async fn selecting_all_slots_of_a_project_ungroups_it() -> Result<()> {
 #[tokio::test]
 async fn selecting_all_root_slots_ungroups_the_focused_project() -> Result<()> {
     with_desktop_context(async {
+        // Re-parenting flies the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -388,6 +396,7 @@ async fn selecting_all_root_slots_ungroups_the_focused_project() -> Result<()> {
             Some((ProjectId::ROOT, SlotPosition { column: 0, row: 0 }))
         );
 
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await

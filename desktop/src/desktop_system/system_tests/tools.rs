@@ -541,6 +541,8 @@ async fn a_slot_tool_leaves_a_selection_in_another_project_alone() -> Result<()>
 #[tokio::test]
 async fn ungrouping_the_project_that_holds_the_selection_collapses_it() -> Result<()> {
     with_desktop_context(async {
+        // Re-parenting flies the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -611,6 +613,7 @@ async fn ungrouping_the_project_that_holds_the_selection_collapses_it() -> Resul
         run(&mut system, &mut instance_manager, command)?;
 
         assert_eq!(system.selection, Selection::default());
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -798,6 +801,8 @@ async fn a_slot_tool_refuses_to_nest_projects_beyond_the_limit() -> Result<()> {
 #[tokio::test]
 async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
     with_desktop_context(async {
+        // Re-parenting flies the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -876,6 +881,7 @@ async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
             Some(SlotContent::Project(created_project(&grouped)))
         );
         assert_eq!(system.keyboard_focus.focused(), focused);
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await

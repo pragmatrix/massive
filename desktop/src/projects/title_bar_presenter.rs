@@ -197,7 +197,7 @@ impl TitleBarPresenter {
 #[derive(Debug)]
 struct TitleBarMovement {
     /// The bar's size interpolates by ratio, because a project's header is as wide as its project,
-    /// whose scale interpolates by ratio in the structural animator (ADR 0048). A bar's first
+    /// whose scale interpolates by ratio in its flight (ADR 0048). A bar's first
     /// placement is set without an animation, so it never animates from the empty default size.
     placement: Animated<RatioSizedRect>,
     /// Lives in the movement, because the movement redraws the background on every step.

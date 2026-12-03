@@ -9,7 +9,6 @@ use massive_applications::{Application, DrawTarget, InstanceContext};
 use massive_shapes::FontPolicy;
 use massive_shell::{Result, shell};
 
-use crate::structural_animator;
 use crate::tools::ToolCatalog;
 use crate::{application_registry::ApplicationRegistry, desktop::Desktop};
 
@@ -79,17 +78,12 @@ impl DesktopEnvironment {
     }
 
     async fn run_desktop(self, context: InstanceContext) -> Result<()> {
-        // The desktop's structural locations are created and dropped with the desktop, so it runs
-        // and drops inside the animator's scope.
-        structural_animator::scope(async {
-            let mut desktop = Desktop::new(self, context).await?;
-            let r = desktop.run().await;
-            // We log the error here, so that when we crash in Desktop drop, the original error does not get lost.
-            if let Err(e) = &r {
-                error!("Desktop crashed: {e:?}");
-            }
-            r
-        })
-        .await
+        let mut desktop = Desktop::new(self, context).await?;
+        let r = desktop.run().await;
+        // We log the error here, so that when we crash in Desktop drop, the original error does not get lost.
+        if let Err(e) = &r {
+            error!("Desktop crashed: {e:?}");
+        }
+        r
     }
 }

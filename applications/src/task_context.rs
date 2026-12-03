@@ -19,15 +19,18 @@ pub(crate) mod animation;
 mod shaper;
 
 /// The animation accessors an application may call.
-pub use animation::{TaskMovementBuilder, animation_time, movement, with_animation_and_movement};
+pub use animation::{
+    TaskMovementBuilder, allocate_animation_time, animation_time, movement,
+    with_animation_and_movement,
+};
 
 /// The owning shaping handle an application holds while it shapes.
 pub use shaper::{Shaper, shaper};
 
 /// The frame-cycle protocol: driven by [`Frame`](crate::Frame), not by applications.
 pub(crate) use animation::{
-    AnimationState, allocate_animation_time, begin_frame_cycle, end_frame_cycle,
-    end_frame_cycle_detached, with_animation_state, with_frame_animation,
+    AnimationState, begin_frame_cycle, end_frame_cycle, end_frame_cycle_detached,
+    with_animation_state, with_frame_animation,
 };
 
 task_local! {
@@ -317,7 +320,6 @@ mod tests {
 
             // A live frame still ends through the gated path.
             let frame = crate::begin_frame();
-            assert_eq!(end_frame_cycle_detached(), CycleEnd::Settled);
             frame.submission::<SceneChange>();
         })
         .await;

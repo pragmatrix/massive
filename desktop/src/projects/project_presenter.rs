@@ -4,6 +4,7 @@ use anyhow::Result;
 
 use massive_geometry::{Point, SizePx, Transform, TransformedRect};
 use massive_layout::{ChildPlacement, LayoutAxis, MeasuredLayout, Offset};
+use massive_scene::{Id, Location, Presence};
 
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
@@ -14,7 +15,7 @@ use crate::desktop_system::{
 };
 use crate::policy::constants::project;
 use crate::projects::{ProjectId, SlotPosition};
-use crate::structural_animator::StructuralLocation;
+use crate::structural_location::StructuralLocation;
 
 use super::matrix_layout::{measure_matrix, place_matrix_children};
 use super::title_bar_presenter::{TitleBarPresenter, TitleBarStyle};
@@ -22,7 +23,7 @@ use super::title_bar_presenter::{TitleBarPresenter, TitleBarStyle};
 #[derive(Debug)]
 pub struct ProjectPresenter {
     id: ProjectId,
-    /// The project's own location. The structural animator animates it, and it moves under
+    /// The project's own structural location. It flies when it moves, and it moves under
     /// another matrix when the project's slot moves there.
     location: StructuralLocation,
     pub header: TitleBarPresenter,
@@ -70,9 +71,9 @@ impl ProjectPresenter {
             .set_background_color(mcp_activation.project_header_background());
     }
 
-    /// Moves the project under `matrix`. It stays where it is shown and animates from there.
-    pub fn reparent(&self, matrix: &StructuralLocation) {
-        self.location.set_parent(matrix);
+    /// Moves the project under `matrix`. It flies from where it is shown.
+    pub fn reparent(&mut self, matrix: Id<Location>) {
+        self.location.reparent(matrix);
     }
 
     /// Fades the project out where it is shown, and drops it once the fade has ended. Only its
@@ -213,19 +214,19 @@ impl TargetLayout for ProjectPresenter {
     ) -> Result<AppliedPlacement> {
         match part {
             ProjectPart::Project => {
-                if let Some(origin) = self.entering_from.take() {
-                    self.location
-                        .show_at(group_start(origin, placement).pivoted_at_origin());
+                let presence = Presence::new(placement.pivoted_at_origin(), visible);
+                match self.entering_from.take() {
+                    Some(origin) if animate => self
+                        .location
+                        .fly_in_from(group_start(origin, placement).pivoted_at_origin(), presence),
+                    _ => self.location.set_presence(presence, animate),
                 }
-                self.location
-                    .set_target(placement.pivoted_at_origin(), visible, animate);
             }
             ProjectPart::Header => self.header.set_placement(placement, animate),
-            ProjectPart::Matrix => {
-                self.matrix
-                    .location
-                    .set_target(placement.pivoted_at_origin(), visible, animate)
-            }
+            ProjectPart::Matrix => self.matrix.location.set_presence(
+                Presence::new(placement.pivoted_at_origin(), visible),
+                animate,
+            ),
         }
         Ok(AppliedPlacement::Applied)
     }

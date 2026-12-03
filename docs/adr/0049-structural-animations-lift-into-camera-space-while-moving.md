@@ -1,6 +1,6 @@
 # Structural animations lift into camera space while moving
 
-## Status: proposed
+## Status: superseded by [ADR 0050](0050-location-flights-run-in-the-renderer.md)
 
 Refines [ADR 0048](0048-structural-animations-run-in-absolute-space.md). Keeps ADR 0048's local
 `StructuralLocation` interface, `Sim(3)` screw interpolation, `RatioSizedRect`, blended

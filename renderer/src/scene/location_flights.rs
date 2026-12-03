@@ -1,0 +1,981 @@
+//! Location flights (ADR 0050).
+//!
+//! A flight moves one location's presence, its transform and its alpha, along one path in camera
+//! space. It starts where the location is shown and heads for `V_target * W_target`. `V_target` is
+//! the camera's target view, and `W_target` is the location's world presence from the scene's
+//! values. While a location is in flight, it resolves to its flight's presence in
+//! `LocationSpace::Camera`, and its children compose with that presence. A flight lands once its
+//! motion and the camera have settled and no location above it is in flight.
+
+use std::collections::{HashMap, HashSet};
+use std::time::Duration;
+
+use massive_geometry::{PixelCamera, Transform};
+use massive_motion::{Animated, Instant, Interpolation};
+use massive_scene::{
+    FlightTiming, Id, Location, LocationParent, LocationSpace, LocationTransition, Presence,
+};
+
+use crate::Version;
+use crate::scene::Scene;
+
+/// The flights of all locations in flight.
+///
+/// An entry exists only while its location is in flight.
+#[derive(Debug, Default)]
+pub struct LocationFlights {
+    flights: HashMap<Id<Location>, Flight>,
+    /// The camera view of the previous [`Self::advance`]. A location that is not in flight takes
+    /// off from where that view showed it. Before the first advance the scene is empty, so the
+    /// identity default is never used for a takeoff.
+    previous_camera_view: Transform,
+    /// The camera target view of the previous [`Self::advance`]. When unchanged and the scene had
+    /// no writes, existing flights keep their targets without re-walking the scene tree.
+    previous_camera_target_view: Transform,
+    /// Reusable buffer of locations whose flights ended during the latest [`Self::advance`],
+    /// keeping the per-frame hot path allocation-free.
+    ended: Vec<Id<Location>>,
+}
+
+impl LocationFlights {
+    /// Parse a batch's location transitions once and capture pre-batch takeoffs inline.
+    ///
+    /// Must be called before the scene applies the batch, because a takeoff is where the location
+    /// was shown before it.
+    pub fn parse_batch(
+        &self,
+        scene: &Scene,
+        transitions: impl Iterator<Item = (Id<Location>, LocationTransition)>,
+    ) -> FlightBatch {
+        let mut batch = FlightBatch::default();
+        for (id, transition) in transitions {
+            match transition {
+                LocationTransition::Animate(timing) => {
+                    if self.flights.contains_key(&id) {
+                        batch.animates.push(AnimateRequest::Retime { id, timing });
+                    } else if scene.location(id).is_some() {
+                        let takeoff =
+                            shown_presence(scene, id, self.previous_camera_view, &self.flights);
+                        batch.animates.push(AnimateRequest::Launch {
+                            id,
+                            takeoff,
+                            timing,
+                        });
+                    }
+                    // A location created in this batch was not shown before, so it appears at once.
+                }
+                LocationTransition::AnimateFrom { from_local, timing } => {
+                    batch.animate_froms.push(AnimateFromRequest {
+                        id,
+                        from_local,
+                        timing,
+                    });
+                }
+                LocationTransition::SnapSubtree => {
+                    batch.snapped.insert(id);
+                }
+            }
+        }
+        batch
+    }
+
+    /// Start, retarget, advance and land flights after the scene applied a batch.
+    ///
+    /// `batch` is what [`Self::parse_batch`] parsed before the scene applied its changes.
+    /// `applied_at` is the version the scene applied those changes at, `None` when it had none.
+    /// Yields the flight presence of every location whose flight runs or just ended, `None` for an
+    /// ended one.
+    pub fn advance(
+        &mut self,
+        scene: &Scene,
+        batch: FlightBatch,
+        applied_at: Option<Version>,
+        frame: FlightFrame,
+    ) -> impl Iterator<Item = (Id<Location>, Option<Presence>)> + '_ {
+        self.ended.clear();
+
+        self.prune_flights(scene, &batch, applied_at);
+        self.start_flights(scene, &batch, frame.camera_view);
+        self.step_flights(scene, applied_at, &frame);
+        if frame.camera_settled() {
+            self.land(scene);
+        }
+
+        self.previous_camera_view = frame.camera_view;
+        self.previous_camera_target_view = frame.camera_target_view;
+
+        self.ended.iter().map(|&id| (id, None)).chain(
+            self.flights
+                .iter()
+                .map(|(&id, flight)| (id, Some(*flight.presence.latest()))),
+        )
+    }
+
+    /// End flights whose location was deleted, written without a transition, or inside a snapped
+    /// subtree.
+    fn prune_flights(&mut self, scene: &Scene, batch: &FlightBatch, applied_at: Option<Version>) {
+        if self.flights.is_empty() {
+            return;
+        }
+        let transitioned = if applied_at.is_some() && batch.has_starts() {
+            Some(batch.started_ids())
+        } else {
+            None
+        };
+        let ended = &mut self.ended;
+        self.flights.retain(|&id, _| {
+            let ends = match scene.location_written_at(id) {
+                // The flight ends with its deleted location.
+                None => true,
+                Some(written_at) => {
+                    let written_without_transition = applied_at == Some(written_at)
+                        && !transitioned.as_ref().is_some_and(|ids| ids.contains(&id));
+                    written_without_transition || is_in_snapped_subtree(scene, id, &batch.snapped)
+                }
+            };
+            if ends {
+                ended.push(id);
+            }
+            !ends
+        });
+    }
+
+    /// Start or retime the flights requested by `batch`, skipping any location inside a snapped
+    /// subtree.
+    ///
+    /// All `Animate` requests run before any `AnimateFrom`, so an `AnimateFrom` starts relative to
+    /// where its parent is shown regardless of transition order.
+    fn start_flights(&mut self, scene: &Scene, batch: &FlightBatch, camera_view: Transform) {
+        for &request in &batch.animates {
+            let id = request.id();
+            if scene.location(id).is_none() || is_in_snapped_subtree(scene, id, &batch.snapped) {
+                continue;
+            }
+            match request {
+                AnimateRequest::Retime { timing, .. } => {
+                    if let Some(flight) = self.flights.get_mut(&id) {
+                        flight.retime(timing);
+                    }
+                }
+                AnimateRequest::Launch {
+                    takeoff, timing, ..
+                } => {
+                    if let Some(flight) = self.flights.get_mut(&id) {
+                        flight.retime(timing);
+                    } else {
+                        self.flights.insert(id, Flight::new(takeoff, timing));
+                    }
+                }
+            }
+        }
+
+        for &request in &batch.animate_froms {
+            let Some(location) = scene.location(request.id) else {
+                continue;
+            };
+            if is_in_snapped_subtree(scene, request.id, &batch.snapped) {
+                continue;
+            }
+            let local = Presence {
+                transform: request.from_local,
+                alpha: location.sanitized_alpha(),
+            };
+            let start =
+                project_from_parent(scene, local, location.parent, camera_view, &self.flights);
+            self.flights
+                .insert(request.id, Flight::new(start, request.timing));
+        }
+    }
+
+    /// Retarget flights whose target inputs changed, then advance every flight to
+    /// `frame.animation_time`.
+    fn step_flights(&mut self, scene: &Scene, applied_at: Option<Version>, frame: &FlightFrame) {
+        let targets_dirty =
+            applied_at.is_some() || frame.camera_target_view != self.previous_camera_target_view;
+        for (&id, flight) in &mut self.flights {
+            if targets_dirty || flight.has_pending_start() {
+                let target = settled_target_presence(scene, id, frame.camera_target_view);
+                flight.aim_at(frame.animation_time, target);
+            }
+            flight.presence.proceed_with(frame.animation_time);
+        }
+    }
+
+    /// Land every settled flight that has no animating ancestor.
+    ///
+    /// A child whose ancestor still animates stays in flight so it does not jump from its
+    /// camera-space target to the moving ancestor. Checking whether any ancestor still animates is
+    /// independent of removal order, so no depth sort is needed.
+    fn land(&mut self, scene: &Scene) {
+        let landed_start = self.ended.len();
+        for (&id, flight) in &self.flights {
+            if flight.presence.is_animating() {
+                continue;
+            }
+            let has_animating_ancestor = scene.self_and_ancestors(id).skip(1).any(|ancestor| {
+                self.flights
+                    .get(&ancestor)
+                    .is_some_and(|ancestor_flight| ancestor_flight.presence.is_animating())
+            });
+            if !has_animating_ancestor {
+                self.ended.push(id);
+            }
+        }
+        for &id in &self.ended[landed_start..] {
+            self.flights.remove(&id);
+        }
+    }
+}
+
+/// Parsed location transitions for one scene change batch, created by
+/// [`LocationFlights::parse_batch`] before the scene applies the batch.
+#[derive(Debug, Default)]
+pub struct FlightBatch {
+    animates: Vec<AnimateRequest>,
+    animate_froms: Vec<AnimateFromRequest>,
+    snapped: HashSet<Id<Location>>,
+}
+
+impl FlightBatch {
+    fn has_starts(&self) -> bool {
+        !self.animates.is_empty() || !self.animate_froms.is_empty()
+    }
+
+    fn started_ids(&self) -> HashSet<Id<Location>> {
+        self.animates
+            .iter()
+            .map(|request| request.id())
+            .chain(self.animate_froms.iter().map(|request| request.id))
+            .collect()
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum AnimateRequest {
+    Retime {
+        id: Id<Location>,
+        timing: FlightTiming,
+    },
+    Launch {
+        id: Id<Location>,
+        takeoff: Presence,
+        timing: FlightTiming,
+    },
+}
+
+impl AnimateRequest {
+    fn id(self) -> Id<Location> {
+        match self {
+            Self::Retime { id, .. } | Self::Launch { id, .. } => id,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct AnimateFromRequest {
+    id: Id<Location>,
+    from_local: Transform,
+    timing: FlightTiming,
+}
+
+/// The animation time and the camera views of the latest submission the renderer applied.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FlightFrame {
+    /// The animation time of the cycle that built the submission. Flights are evaluated at it.
+    pub animation_time: Instant,
+    /// The view transform of the presented camera.
+    pub camera_view: Transform,
+    /// The view transform the camera's animation heads for.
+    pub camera_target_view: Transform,
+}
+
+impl FlightFrame {
+    /// The frame at `animation_time` with the presented `camera` heading for `camera_target`.
+    pub fn new(animation_time: Instant, camera: &PixelCamera, camera_target: &PixelCamera) -> Self {
+        Self {
+            animation_time,
+            camera_view: camera.view_transform(),
+            camera_target_view: camera_target.view_transform(),
+        }
+    }
+
+    fn camera_settled(&self) -> bool {
+        self.camera_view == self.camera_target_view
+    }
+}
+
+/// One location's flight.
+#[derive(Debug)]
+struct Flight {
+    /// The location's presence in camera space.
+    presence: Animated<Presence>,
+    /// The duration of the latest location transition. A retarget that comes without a transition
+    /// of its own, such as from a moving ancestor or a new camera target, animates with it.
+    duration: Duration,
+    /// The interpolation of the latest location transition, used like `duration`.
+    interpolation: Interpolation,
+    /// The start time of a transition received in the current batch, consumed by the next
+    /// [`Self::aim_at`]. `None` once consumed.
+    pending_start: Option<Instant>,
+}
+
+impl Flight {
+    fn new(takeoff: Presence, timing: FlightTiming) -> Self {
+        Self {
+            presence: Animated::new(takeoff),
+            duration: timing.duration,
+            interpolation: timing.interpolation,
+            pending_start: Some(timing.start_time),
+        }
+    }
+
+    /// Take the timing of a new transition for the flight's next retarget.
+    ///
+    /// The running animation keeps its path if the target stays unchanged; `start_time` is
+    /// consumed on the next [`Self::aim_at`].
+    fn retime(&mut self, timing: FlightTiming) {
+        self.duration = timing.duration;
+        self.interpolation = timing.interpolation;
+        self.pending_start = Some(timing.start_time);
+    }
+
+    fn has_pending_start(&self) -> bool {
+        self.pending_start.is_some()
+    }
+
+    /// Head for `target` from where the flight is at the pending transition's start time (or
+    /// `fallback_time` on an implicit retarget), unless it already does.
+    fn aim_at(&mut self, fallback_time: Instant, target: Presence) {
+        let start_time = self.pending_start.take().unwrap_or(fallback_time);
+        if *self.presence.target() != target {
+            self.presence
+                .animate_at(start_time, target, self.duration, self.interpolation);
+        }
+    }
+}
+
+fn is_in_snapped_subtree(scene: &Scene, id: Id<Location>, snapped: &HashSet<Id<Location>>) -> bool {
+    !snapped.is_empty()
+        && scene
+            .self_and_ancestors(id)
+            .any(|ancestor| snapped.contains(&ancestor))
+}
+
+/// Where `id` is shown in camera space with the camera at `view`.
+///
+/// A location in flight contributes its flight's current presence in place of its own and its
+/// ancestors' scene values.
+fn shown_presence(
+    scene: &Scene,
+    id: Id<Location>,
+    view: Transform,
+    flights: &HashMap<Id<Location>, Flight>,
+) -> Presence {
+    if let Some(flight) = flights.get(&id) {
+        return *flight.presence.latest();
+    }
+    let location = scene.location_unwrapped(id);
+    project_from_parent(
+        scene,
+        scene.local_presence(location),
+        location.parent,
+        view,
+        flights,
+    )
+}
+
+/// Project `below` under `parent` into camera space with the camera at `view`, stopping at the
+/// first ancestor in flight.
+fn project_from_parent(
+    scene: &Scene,
+    mut below: Presence,
+    mut parent: LocationParent,
+    view: Transform,
+    flights: &HashMap<Id<Location>, Flight>,
+) -> Presence {
+    loop {
+        match parent {
+            LocationParent::Root(LocationSpace::World) => return Presence::from(view) * below,
+            LocationParent::Root(LocationSpace::Camera) => return below,
+            LocationParent::Location(ancestor) => {
+                if let Some(flight) = flights.get(&ancestor) {
+                    return *flight.presence.latest() * below;
+                }
+                let location = scene.location_unwrapped(ancestor);
+                below = scene.local_presence(location) * below;
+                parent = location.parent;
+            }
+        }
+    }
+}
+
+/// Where `id` will be shown in camera space once every flight has landed and the camera has
+/// reached `target_view`, composed strictly from the scene's values.
+fn settled_target_presence(scene: &Scene, id: Id<Location>, target_view: Transform) -> Presence {
+    let first = scene.location_unwrapped(id);
+    let mut below = scene.local_presence(first);
+    let mut parent = first.parent;
+    loop {
+        match parent {
+            LocationParent::Root(LocationSpace::World) => {
+                return Presence::from(target_view) * below;
+            }
+            LocationParent::Root(LocationSpace::Camera) => return below,
+            LocationParent::Location(ancestor) => {
+                let location = scene.location_unwrapped(ancestor);
+                below = scene.local_presence(location) * below;
+                parent = location.parent;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::mem;
+    use std::sync::OnceLock;
+
+    use massive_geometry::Quaternion;
+    use massive_motion::{Ease, interpolate};
+    use massive_scene::{RenderChange, RenderSceneChange, id_generator};
+
+    use super::*;
+    use crate::scene::SceneState;
+
+    const DURATION: Duration = Duration::from_millis(500);
+    const INTERPOLATION: Interpolation = Interpolation::CubicOut;
+
+    const PARENT: u32 = 1;
+    const CHILD: u32 = 2;
+    const OTHER_PARENT: u32 = 3;
+    const GRANDCHILD: u32 = 4;
+    const SIBLING: u32 = 5;
+
+    /// A pure camera move starts no flight. Every location stays in world space at its own values
+    /// (ADR 0049).
+    #[test]
+    fn a_pure_camera_move_starts_no_flight() {
+        let local = Transform::new((40.0, 30.0, 0.0), Quaternion::IDENTITY, 0.5);
+        let mut flights = settled_pair(Transform::from_xy(100.0, 0.0), local);
+        let camera_target = Transform::new((-200.0, 50.0, 0.0), Quaternion::IDENTITY, 0.8);
+
+        flights.camera_target = camera_target;
+        flights.camera_view = Transform::from_xy(-100.0, 25.0);
+        flights.commit(DURATION / 2);
+
+        assert_eq!(
+            flights.world(PARENT).transform,
+            Transform::from_xy(100.0, 0.0)
+        );
+        assert_eq!(
+            flights.world(CHILD).transform,
+            Transform::from_xy(100.0, 0.0) * local
+        );
+    }
+
+    /// Freezing the camera mid-move stops locations that are not in flight at once, while a flight
+    /// retargets smoothly toward the frozen view without snapping (ADR 0049).
+    #[test]
+    fn freezing_the_camera_retargets_flights_without_snapping() {
+        let mut flights = settled_pair(Transform::IDENTITY, Transform::from_xy(10.0, 0.0));
+        flights.insert(OTHER_PARENT, None, Transform::from_xy(500.0, 0.0));
+        flights.commit(Duration::ZERO);
+        let camera_target = Transform::new((-300.0, 0.0, 0.0), Quaternion::IDENTITY, 0.5);
+        let child_target = Transform::from_xy(200.0, 0.0);
+
+        flights.camera_target = camera_target;
+        flights.animate(CHILD, child_target, Duration::ZERO);
+        flights.commit(Duration::ZERO);
+        let frozen_camera = Transform::new((-150.0, 0.0, 0.0), Quaternion::IDENTITY, 0.75);
+        flights.camera_view = frozen_camera;
+        flights.commit(DURATION / 2);
+        let child_at_freeze = flights.shown(CHILD);
+
+        flights.camera_target = frozen_camera;
+        flights.commit(DURATION / 2);
+        flights.commit(DURATION * 3 / 4);
+
+        assert_eq!(
+            flights.world(OTHER_PARENT).transform,
+            Transform::from_xy(500.0, 0.0),
+            "locations not in flight stop dead with the frozen camera"
+        );
+        let child = flights.in_flight(CHILD);
+        assert_ne!(
+            child.transform,
+            frozen_camera * child_target,
+            "a flight keeps blending toward the frozen view instead of snapping"
+        );
+        assert_ne!(child, child_at_freeze);
+
+        // Once the retargeted flight finishes, the child lands back under its parent.
+        flights.commit(DURATION + DURATION / 2);
+        assert_eq!(flights.world(CHILD).transform, child_target);
+    }
+
+    /// Grouping moves a framed location `x` and a grouped location `a1` while the camera moves to
+    /// keep `x` framed. `x` stays still on screen, and `a1` follows one camera-space `Sim(3)` screw
+    /// before both land back in world space (ADR 0049).
+    #[test]
+    fn simultaneous_camera_and_layout_motion_keeps_framed_content_still_and_moving_content_on_one_screw()
+     {
+        let x_start = Transform::from_xy(100.0, 0.0);
+        let a1_start = Transform::from_xy(400.0, 0.0);
+        let mut flights = Flights::default();
+        flights.insert(PARENT, None, Transform::IDENTITY);
+        flights.insert(CHILD, Some(PARENT), x_start);
+        flights.insert(SIBLING, Some(PARENT), a1_start);
+        flights.commit(Duration::ZERO);
+
+        let x_end = Transform::new((200.0, 40.0, 0.0), Quaternion::IDENTITY, 0.5);
+        let a1_end = Transform::new((350.0, 90.0, 0.0), Quaternion::IDENTITY, 0.25);
+        // The camera moves so that `x` stays at the same transform on screen
+        // (`V_end * x_end == x_start`).
+        let camera_end = x_start * x_end.inverse();
+
+        flights.camera_target = camera_end;
+        flights.animate(CHILD, x_end, Duration::ZERO);
+        flights.animate(SIBLING, a1_end, Duration::ZERO);
+        flights.commit(Duration::ZERO);
+
+        flights.camera_view = interpolate(&Transform::IDENTITY, &camera_end, 0.5);
+        flights.commit(DURATION / 2);
+        assert_close(flights.in_flight(CHILD).transform, x_start);
+        let eased_t = Ease::interpolate(0.5, INTERPOLATION);
+        let expected_a1 = interpolate(&a1_start, &(camera_end * a1_end), eased_t);
+        assert_close(flights.in_flight(SIBLING).transform, expected_a1);
+
+        flights.camera_view = camera_end;
+        flights.commit(DURATION);
+        assert_eq!(flights.world(CHILD).transform, x_end);
+        assert_eq!(flights.world(SIBLING).transform, a1_end);
+    }
+
+    /// A child whose values stay the same does not fly with a flying parent. It composes with the
+    /// parent's flight presence and follows it rigidly.
+    #[test]
+    fn a_child_rides_a_flying_parent() {
+        let local = Transform::new((40.0, 30.0, 0.0), Quaternion::IDENTITY, 0.5);
+        let mut flights = settled_pair(Transform::IDENTITY, local);
+        let moved = Transform::new((500.0, -200.0, 80.0), Quaternion::from_rotation_y(1.2), 2.0);
+
+        flights.animate(PARENT, moved, Duration::ZERO);
+        flights.commit(Duration::ZERO);
+        flights.commit(DURATION / 3);
+
+        let parent = flights.in_flight(PARENT);
+        assert!(!flights.is_in_flight(CHILD));
+        assert_eq!(flights.shown(CHILD), parent * Presence::from(local));
+
+        flights.commit(DURATION);
+        assert_eq!(flights.world(PARENT).transform, moved);
+        assert_eq!(flights.world(CHILD).transform, moved * local);
+    }
+
+    /// Changing a parent before re-parenting its child in the same batch still launches the child
+    /// from where it was shown before the batch (ADR 0049).
+    #[test]
+    fn changing_the_parent_before_reparenting_keeps_the_childs_takeoff() {
+        let old_parent = Transform::from_xy(100.0, 0.0);
+        let old_local = Transform::from_xy(10.0, 20.0);
+        let mut flights = settled_pair(old_parent, old_local);
+        let other_parent = Transform::new((300.0, 50.0, 0.0), Quaternion::IDENTITY, 0.5);
+        flights.insert(OTHER_PARENT, None, other_parent);
+        flights.commit(Duration::ZERO);
+
+        flights.animate(PARENT, Transform::from_xy(999.0, 0.0), Duration::ZERO);
+        flights.reparent(CHILD, OTHER_PARENT, Duration::ZERO);
+        flights.commit(Duration::ZERO);
+
+        assert_close(flights.in_flight(CHILD).transform, old_parent * old_local);
+    }
+
+    /// A grandchild whose flight finishes early stays in flight until its flying grandparent above
+    /// its resting parent lands, so it does not jump into the moving parent (ADR 0049).
+    #[test]
+    fn a_flight_waits_for_a_flying_grandparent_before_landing() {
+        let child_local = Transform::from_xy(10.0, 0.0);
+        let mut flights = settled_pair(Transform::IDENTITY, child_local);
+        flights.insert(GRANDCHILD, Some(CHILD), Transform::from_xy(5.0, 0.0));
+        flights.commit(Duration::ZERO);
+
+        let gp_target = Transform::from_xy(100.0, 0.0);
+        let gc_target = Transform::from_xy(50.0, 0.0);
+        flights.animate(PARENT, gp_target, Duration::ZERO);
+        flights.animate(GRANDCHILD, gc_target, Duration::ZERO);
+        flights.commit(Duration::ZERO);
+        flights.commit(DURATION / 2);
+
+        // The grandparent moves on while the grandchild's target in camera space stays the same,
+        // so the grandchild's flight keeps its end time and the grandparent's ends later.
+        let gp_target_2 = Transform::from_xy(200.0, 0.0);
+        let gc_target_2 = Transform::from_xy(-50.0, 0.0);
+        assert_eq!(
+            gp_target * child_local * gc_target,
+            gp_target_2 * child_local * gc_target_2
+        );
+        flights.animate(PARENT, gp_target_2, DURATION / 2);
+        flights.animate(GRANDCHILD, gc_target_2, DURATION / 2);
+        flights.commit(DURATION / 2);
+
+        flights.commit(DURATION);
+        assert!(flights.is_in_flight(PARENT));
+        assert!(!flights.is_in_flight(CHILD));
+        assert!(
+            flights.is_in_flight(GRANDCHILD),
+            "the grandchild must not land under a parent whose own parent still flies"
+        );
+
+        flights.commit(DURATION + DURATION / 2);
+        assert_eq!(flights.world(PARENT).transform, gp_target_2);
+        assert_eq!(
+            flights.world(GRANDCHILD).transform,
+            gp_target_2 * child_local * gc_target_2
+        );
+    }
+
+    /// `SnapSubtree`, such as on a window resize, shows the location and every location below it at
+    /// once, even when a child asks to animate.
+    #[test]
+    fn snap_subtree_ends_the_flights_below() {
+        let mut flights = settled_pair(Transform::IDENTITY, Transform::IDENTITY);
+        let parent_target = Transform::from_scale(2.0);
+        let child_target = Transform::from_xy(50.0, 0.0);
+
+        flights.set(PARENT, parent_target.into());
+        flights.transition(PARENT, LocationTransition::SnapSubtree);
+        flights.animate(CHILD, child_target, Duration::ZERO);
+        flights.commit(Duration::ZERO);
+
+        assert_eq!(flights.world(PARENT).transform, parent_target);
+        assert_eq!(flights.world(CHILD).transform, parent_target * child_target);
+    }
+
+    /// A write without a location transition, such as a first placement, shows its location at
+    /// once. Content re-parented into it in the same batch keeps flying from where it was shown.
+    #[test]
+    fn a_write_without_a_transition_keeps_the_flights_below() {
+        let mut flights = settled_pair(Transform::IDENTITY, Transform::from_xy(10.0, 10.0));
+        flights.insert(OTHER_PARENT, None, Transform::IDENTITY);
+        flights.commit(Duration::ZERO);
+
+        flights.set(OTHER_PARENT, Transform::from_xy(300.0, 0.0).into());
+        flights.reparent(CHILD, OTHER_PARENT, Duration::ZERO);
+        flights.commit(Duration::ZERO);
+
+        assert_eq!(
+            flights.world(OTHER_PARENT).transform,
+            Transform::from_xy(300.0, 0.0)
+        );
+        assert_close(
+            flights.in_flight(CHILD).transform,
+            Transform::from_xy(10.0, 10.0),
+        );
+    }
+
+    /// A write without a location transition ends only its own location's flight. The flight
+    /// below it retargets and keeps flying.
+    #[test]
+    fn a_write_without_a_transition_ends_only_its_own_flight() {
+        let mut flights = settled_pair(Transform::IDENTITY, Transform::from_xy(10.0, 0.0));
+        flights.animate(PARENT, Transform::from_xy(100.0, 0.0), Duration::ZERO);
+        flights.animate(CHILD, Transform::from_xy(20.0, 0.0), Duration::ZERO);
+        flights.commit(Duration::ZERO);
+        flights.commit(DURATION / 4);
+
+        flights.set(PARENT, Transform::from_xy(200.0, 0.0).into());
+        flights.commit(DURATION / 4);
+
+        assert_eq!(
+            flights.world(PARENT).transform,
+            Transform::from_xy(200.0, 0.0)
+        );
+        assert!(flights.is_in_flight(CHILD));
+        flights.commit(DURATION + DURATION / 4);
+        assert_eq!(
+            flights.world(CHILD).transform,
+            Transform::from_xy(220.0, 0.0)
+        );
+    }
+
+    /// A parent that fades in while its child fades out starts and ends with the child invisible,
+    /// and the child stays invisible in between. Composing the two fades instead would show the
+    /// child at a quarter halfway.
+    #[test]
+    fn opposite_fades_of_parent_and_child_show_no_ghost() {
+        let child_local = Transform::from_xy(10.0, 0.0);
+        let mut flights = Flights::default();
+        flights.insert(PARENT, None, Presence::new(Transform::IDENTITY, false));
+        flights.insert(CHILD, Some(PARENT), child_local);
+        flights.commit(Duration::ZERO);
+
+        flights.animate(
+            PARENT,
+            Presence::new(Transform::IDENTITY, true),
+            Duration::ZERO,
+        );
+        flights.animate(CHILD, Presence::new(child_local, false), Duration::ZERO);
+        flights.commit(Duration::ZERO);
+
+        flights.commit(DURATION / 2);
+        let parent_alpha = flights.in_flight(PARENT).alpha;
+        assert!(0.0 < parent_alpha && parent_alpha < 1.0);
+        assert_eq!(flights.shown(CHILD).alpha, 0.0);
+
+        flights.commit(DURATION);
+        assert_eq!(flights.world(PARENT).alpha, 1.0);
+        assert_eq!(flights.world(CHILD).alpha, 0.0);
+    }
+
+    /// A child moved under a hidden parent fades out from the alpha it was shown with, instead of
+    /// taking its new ancestors' alpha at once.
+    #[test]
+    fn a_reparented_child_fades_from_its_shown_alpha() {
+        let mut flights = settled_pair(Transform::IDENTITY, Transform::from_xy(10.0, 0.0));
+        flights.insert(
+            OTHER_PARENT,
+            None,
+            Presence::new(Transform::from_xy(300.0, 0.0), false),
+        );
+        flights.commit(Duration::ZERO);
+
+        flights.reparent(CHILD, OTHER_PARENT, Duration::ZERO);
+        flights.commit(Duration::ZERO);
+        assert_eq!(flights.in_flight(CHILD).alpha, 1.0);
+
+        flights.commit(DURATION / 2);
+        let mid = flights.in_flight(CHILD).alpha;
+        assert!(0.0 < mid && mid < 1.0);
+
+        flights.commit(DURATION);
+        assert_eq!(
+            flights.world(CHILD).alpha,
+            0.0,
+            "a landed child composes with its hidden parent"
+        );
+    }
+
+    /// `AnimateFrom` starts at the alpha of the location's new presence, so an instance opened into
+    /// a collapsed visor does not fade out from opaque.
+    #[test]
+    fn animate_from_starts_at_the_alpha_of_the_new_presence() {
+        let child_local = Transform::from_xy(10.0, 0.0);
+        let mut flights = settled_pair(Transform::IDENTITY, child_local);
+        let from_local = Transform::from_xy(-100.0, 0.0);
+
+        flights.insert(
+            GRANDCHILD,
+            Some(CHILD),
+            Presence::new(Transform::from_xy(5.0, 0.0), false),
+        );
+        flights.transition(
+            GRANDCHILD,
+            LocationTransition::AnimateFrom {
+                from_local,
+                timing: timing(Duration::ZERO),
+            },
+        );
+        flights.commit(Duration::ZERO);
+
+        let grandchild = flights.in_flight(GRANDCHILD);
+        assert_eq!(grandchild.alpha, 0.0);
+        assert_close(grandchild.transform, child_local * from_local);
+    }
+
+    /// A location that ends in flight takes its flight along, so the id's next location does not
+    /// show the old flight's presence.
+    #[test]
+    fn a_flight_ends_with_its_location() {
+        let mut flights = settled_pair(Transform::IDENTITY, Transform::IDENTITY);
+        flights.animate(CHILD, Transform::from_xy(50.0, 0.0), Duration::ZERO);
+        flights.commit(Duration::ZERO);
+        let child = flights.ids[&CHILD].0;
+
+        flights.remove(CHILD);
+        flights.commit(DURATION / 2);
+
+        assert!(
+            !flights
+                .state
+                .scene()
+                .flight_presence(child)
+                .is_some_and(|presence| presence.is_some())
+        );
+    }
+
+    /// A [`SceneState`] driven with location transitions and frames, its locations named by
+    /// numbers.
+    struct Flights {
+        state: SceneState,
+        ids: HashMap<u32, (Id<Location>, Id<Transform>)>,
+        pending: Vec<RenderSceneChange>,
+        camera_view: Transform,
+        camera_target: Transform,
+    }
+
+    impl Default for Flights {
+        fn default() -> Self {
+            Self {
+                state: SceneState::default(),
+                ids: HashMap::new(),
+                pending: Vec::new(),
+                camera_view: Transform::IDENTITY,
+                camera_target: Transform::IDENTITY,
+            }
+        }
+    }
+
+    impl Flights {
+        fn insert(&mut self, key: u32, parent: Option<u32>, presence: impl Into<Presence>) {
+            let presence = presence.into();
+            let location_id = id_generator::acquire::<Location>();
+            let transform_id = id_generator::acquire::<Transform>();
+            let parent = match parent {
+                Some(parent) => LocationParent::Location(self.ids[&parent].0),
+                None => LocationSpace::World.into(),
+            };
+            self.pending
+                .push(RenderSceneChange::Transform(RenderChange::Create(
+                    transform_id,
+                    presence.transform,
+                )));
+            self.pending
+                .push(RenderSceneChange::Location(RenderChange::Create(
+                    location_id,
+                    Location::new(parent, transform_id).with_alpha(presence.alpha),
+                )));
+            self.ids.insert(key, (location_id, transform_id));
+        }
+
+        /// Write a location's presence without a location transition.
+        fn set(&mut self, key: u32, presence: Presence) {
+            let (location_id, transform_id) = self.ids[&key];
+            let location = *self.state.scene().location(location_id).unwrap();
+            self.pending
+                .push(RenderSceneChange::Transform(RenderChange::Update(
+                    transform_id,
+                    presence.transform,
+                )));
+            self.pending
+                .push(RenderSceneChange::Location(RenderChange::Update(
+                    location_id,
+                    location.with_alpha(presence.alpha),
+                )));
+        }
+
+        fn animate(&mut self, key: u32, presence: impl Into<Presence>, start: Duration) {
+            self.set(key, presence.into());
+            self.transition(key, LocationTransition::Animate(timing(start)));
+        }
+
+        fn reparent(&mut self, key: u32, parent: u32, start: Duration) {
+            let location_id = self.ids[&key].0;
+            let location = *self.state.scene().location(location_id).unwrap();
+            self.pending
+                .push(RenderSceneChange::Location(RenderChange::Update(
+                    location_id,
+                    location.relative_to(self.ids[&parent].0),
+                )));
+            self.transition(key, LocationTransition::Animate(timing(start)));
+        }
+
+        fn remove(&mut self, key: u32) {
+            let (location_id, transform_id) = self.ids.remove(&key).unwrap();
+            self.pending
+                .push(RenderSceneChange::Location(RenderChange::Delete(
+                    location_id,
+                )));
+            self.pending
+                .push(RenderSceneChange::Transform(RenderChange::Delete(
+                    transform_id,
+                )));
+        }
+
+        fn transition(&mut self, key: u32, transition: LocationTransition) {
+            self.pending.push(RenderSceneChange::LocationTransition(
+                self.ids[&key].0,
+                transition,
+            ));
+        }
+
+        /// Apply the pending changes in a frame at `offset` from the start.
+        fn commit(&mut self, offset: Duration) {
+            let frame = FlightFrame {
+                animation_time: start() + offset,
+                camera_view: self.camera_view,
+                camera_target_view: self.camera_target,
+            };
+            self.state
+                .apply_changes(mem::take(&mut self.pending), frame);
+            let location_ids: Vec<_> = self.ids.values().map(|(location, _)| *location).collect();
+            self.state.resolve_locations(location_ids.into_iter());
+        }
+
+        fn is_in_flight(&self, key: u32) -> bool {
+            self.state
+                .scene()
+                .flight_presence(self.ids[&key].0)
+                .is_some_and(|presence| presence.is_some())
+        }
+
+        /// Where the location is shown, in camera space.
+        fn shown(&self, key: u32) -> Presence {
+            let resolved = self.state.locations().get_resolved(self.ids[&key].0);
+            let presence = Presence {
+                transform: resolved.transform,
+                alpha: resolved.alpha,
+            };
+            match resolved.space {
+                LocationSpace::World => Presence::from(self.camera_view) * presence,
+                LocationSpace::Camera => presence,
+            }
+        }
+
+        /// The flight presence of a location in flight.
+        fn in_flight(&self, key: u32) -> Presence {
+            assert!(self.is_in_flight(key), "location {key} is not in flight");
+            self.shown(key)
+        }
+
+        /// The resolved world presence of a location that is not in flight.
+        fn world(&self, key: u32) -> Presence {
+            assert!(!self.is_in_flight(key), "location {key} is in flight");
+            let resolved = self.state.locations().get_resolved(self.ids[&key].0);
+            assert_eq!(resolved.space, LocationSpace::World);
+            Presence {
+                transform: resolved.transform,
+                alpha: resolved.alpha,
+            }
+        }
+    }
+
+    /// A parent and its child, both shown at their values and not in flight.
+    fn settled_pair(parent: Transform, child: Transform) -> Flights {
+        let mut flights = Flights::default();
+        flights.insert(PARENT, None, parent);
+        flights.insert(CHILD, Some(PARENT), child);
+        flights.commit(Duration::ZERO);
+        flights
+    }
+
+    fn timing(start: Duration) -> FlightTiming {
+        FlightTiming {
+            start_time: self::start() + start,
+            duration: DURATION,
+            interpolation: INTERPOLATION,
+        }
+    }
+
+    fn assert_close(actual: Transform, expected: Transform) {
+        assert!(
+            actual.to_matrix4().abs_diff_eq(expected.to_matrix4(), 1e-9),
+            "{actual:?} is not close to {expected:?}"
+        );
+    }
+
+    /// One start instant shared by all tests, so that offsets from it compare.
+    fn start() -> Instant {
+        static START: OnceLock<Instant> = OnceLock::new();
+        *START.get_or_init(Instant::now)
+    }
+}

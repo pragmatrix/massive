@@ -15,8 +15,8 @@ use massive_layout::{
 };
 use massive_motion::{Animated, AnimationProgress};
 use massive_renderer::RenderPacing;
-use massive_scene::Id;
 use massive_scene::prelude::*;
+use massive_scene::{Id, Presence};
 use massive_shapes::{self as shapes, Shape};
 
 use crate::desktop_system::McpActivation;
@@ -30,7 +30,7 @@ use crate::policy::colors;
 use crate::policy::constants::{instance_title_bar, structural_animation};
 use crate::policy::when::{self, PressingCommandEnter};
 use crate::projects::{FullScreenMode, TitleBarPresenter, TitleBarStyle};
-use crate::structural_animator::StructuralLocation;
+use crate::structural_location::StructuralLocation;
 use crate::view_presenter::ViewPresenter;
 
 /// What an instance was started as (ADR 0014). A `Primary` instance presents in
@@ -77,13 +77,13 @@ pub enum InstanceFullScreen {
 
 #[derive(Debug)]
 pub struct InstanceRoot {
-    // The placement location positions the instance in its launcher. The presenter hands both
-    // handles to the structural animator at construction (ADR 0049).
+    // The placement location positions the instance in its launcher. The presenter takes both
+    // handles over as its structural location at construction (ADR 0050).
     placement_transform: Handle<Transform>,
     placement_location: Handle<Location>,
     // Holds the title bar, view, and background, and carries the view's fade-in alpha inside
-    // `InstanceMovement`. The structural animator fades the placement location above it
-    // (ADR 0049).
+    // `InstanceMovement`. Placement visibility fades the placement location above it
+    // (ADR 0050).
     content_location: Handle<Location>,
 
     locations: InstanceLocations,
@@ -150,17 +150,17 @@ pub struct InstancePresenter {
     parameters: InstanceParameters,
     /// The instance's Full Screen presentation (ADR 0014).
     full_screen: InstanceFullScreen,
-    /// The instance's placement location, which the structural animator animates (ADR 0049).
+    /// The instance's placement location, which flies in the renderer when it moves (ADR 0050).
     location: StructuralLocation,
     movement: Movement<InstanceMovement>,
-    /// These hang under the placement location that the structural animator animates. Background
-    /// and view move with that one location, so they cannot drift apart during an animation.
+    /// These hang under the placement location. Background and view move with that one location,
+    /// so they cannot drift apart during a flight.
     locations: InstanceLocations,
     /// Cached because origination details need the synchronous target while movement updates are
     /// queued.
     target_transform: Transform,
     /// The originating instance's center translation for a newly opened sibling instance. Its
-    /// first placement takes it via `show_at` and animates from there.
+    /// first placement flies in from there.
     entering_from: Option<Vector3>,
     pub pacing: RenderPacing,
     background: InstanceBackground,
@@ -459,11 +459,13 @@ impl InstancePresenter {
         };
         self.target_transform = placement_transform;
 
-        if let Some(origin) = self.entering_from.take() {
-            self.location.show_at(Transform::from_translation(origin));
+        let presence = Presence::new(placement_transform, visible);
+        match self.entering_from.take() {
+            Some(origin) if animate => self
+                .location
+                .fly_in_from(Transform::from_translation(origin), presence),
+            _ => self.location.set_presence(presence, animate),
         }
-        self.location
-            .set_target(placement_transform, visible, animate);
     }
 
     fn presented_view(&self, view_id: ViewId) -> Option<&ViewPresenter> {
