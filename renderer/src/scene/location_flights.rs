@@ -25,6 +25,10 @@ use crate::scene::Scene;
 #[derive(Debug, Default)]
 pub struct LocationFlights {
     flights: HashMap<Id<Location>, Flight>,
+    /// The locations that follow the flight of a location below them, such as a new group that
+    /// follows the content of one of its slots. An entry exists only while its leader is in flight,
+    /// so every leader has an entry in `flights`.
+    followers: HashMap<Id<Location>, Follower>,
     /// The camera view of the previous [`Self::advance`]. A location that is not in flight takes
     /// off from where that view showed it. Before the first advance the scene is empty, so the
     /// identity default is never used for a takeoff.
@@ -51,11 +55,12 @@ impl LocationFlights {
         for (id, transition) in transitions {
             match transition {
                 LocationTransition::Animate(timing) => {
-                    if self.flights.contains_key(&id) {
+                    // A follower has no flight to retime. Its new target reaches its leader's
+                    // flight through the scene's values.
+                    if self.flights.contains_key(&id) || self.followers.contains_key(&id) {
                         batch.animates.push(AnimateRequest::Retime { id, timing });
                     } else if scene.location(id).is_some() {
-                        let takeoff =
-                            shown_presence(scene, id, self.previous_camera_view, &self.flights);
+                        let takeoff = shown_presence(scene, id, self.previous_camera_view, self);
                         batch.animates.push(AnimateRequest::Launch {
                             id,
                             takeoff,
@@ -71,12 +76,22 @@ impl LocationFlights {
                         timing,
                     });
                 }
+                LocationTransition::Follow { leader } => batch.follows.push((id, leader)),
                 LocationTransition::SnapSubtree => {
                     batch.snapped.insert(id);
                 }
             }
         }
         batch
+    }
+
+    /// The presence that `id` is shown at in camera space while it is in flight or follows one.
+    /// `None` when it composes its own values with its parent's.
+    fn flight_presence(&self, id: Id<Location>) -> Option<Presence> {
+        match self.flights.get(&id) {
+            Some(flight) => Some(*flight.presence.latest()),
+            None => self.followers.get(&id).map(|follower| follower.presence),
+        }
     }
 
     /// Start, retarget, advance and land flights after the scene applied a batch.
@@ -96,23 +111,35 @@ impl LocationFlights {
 
         self.prune_flights(scene, &batch, applied_at);
         self.start_flights(scene, &batch, frame.camera_view);
+        self.start_following(scene, &batch);
         self.step_flights(scene, applied_at, &frame);
         if frame.camera_settled() {
             self.land(scene);
         }
+        self.step_followers(scene);
 
         self.previous_camera_view = frame.camera_view;
         self.previous_camera_target_view = frame.camera_target_view;
 
-        self.ended.iter().map(|&id| (id, None)).chain(
-            self.flights
-                .iter()
-                .map(|(&id, flight)| (id, Some(*flight.presence.latest()))),
-        )
+        // An ended entry comes first, so a location that stopped one motion and started another
+        // in the same batch keeps the presence of the new one.
+        self.ended
+            .iter()
+            .map(|&id| (id, None))
+            .chain(
+                self.flights
+                    .iter()
+                    .map(|(&id, flight)| (id, Some(*flight.presence.latest()))),
+            )
+            .chain(
+                self.followers
+                    .iter()
+                    .map(|(&id, follower)| (id, Some(follower.presence))),
+            )
     }
 
     /// End flights whose location was deleted, written without a transition, or inside a snapped
-    /// subtree.
+    /// subtree. A follower stops following by the same rule.
     fn prune_flights(&mut self, scene: &Scene, batch: &FlightBatch, applied_at: Option<Version>) {
         if self.flights.is_empty() {
             return;
@@ -123,7 +150,7 @@ impl LocationFlights {
             None
         };
         let ended = &mut self.ended;
-        self.flights.retain(|&id, _| {
+        let mut ends = |id: Id<Location>| {
             let ends = match scene.location_written_at(id) {
                 // The flight ends with its deleted location.
                 None => true,
@@ -136,8 +163,10 @@ impl LocationFlights {
             if ends {
                 ended.push(id);
             }
-            !ends
-        });
+            ends
+        };
+        self.flights.retain(|&id, _| !ends(id));
+        self.followers.retain(|&id, _| !ends(id));
     }
 
     /// Start or retime the flights requested by `batch`, skipping any location inside a snapped
@@ -180,10 +209,29 @@ impl LocationFlights {
                 transform: request.from_local,
                 alpha: location.alpha(),
             };
-            let start =
-                project_from_parent(scene, local, location.parent, camera_view, &self.flights);
+            let start = project_from_parent(scene, local, location.parent, camera_view, self);
+            self.followers.remove(&request.id);
             self.flights
                 .insert(request.id, Flight::new(start, request.timing));
+        }
+    }
+
+    /// Lets the locations that `batch` asks to follow a leader do so, as long as the leader is
+    /// in flight. Without a flight to follow, a location shows its own presence at once.
+    ///
+    /// Runs after [`Self::start_flights`], so a leader that takes off in the same batch counts.
+    fn start_following(&mut self, scene: &Scene, batch: &FlightBatch) {
+        for &(id, leader) in &batch.follows {
+            if scene.location(id).is_none() || is_in_snapped_subtree(scene, id, &batch.snapped) {
+                continue;
+            }
+            let Some(presence) = self.flights.get(&leader).and_then(|flight| {
+                presence_from_leader(scene, id, leader, *flight.presence.latest())
+            }) else {
+                continue;
+            };
+            self.flights.remove(&id);
+            self.followers.insert(id, Follower { leader, presence });
         }
     }
 
@@ -212,10 +260,17 @@ impl LocationFlights {
             if flight.presence.is_animating() {
                 continue;
             }
+            // A follower moves with its leader's flight, so it counts as in flight while that
+            // flight does. The leader itself has settled here, so it never waits for its
+            // follower.
             let has_animating_ancestor = scene.self_and_ancestors(id).skip(1).any(|ancestor| {
-                self.flights
+                let moved_by = self
+                    .followers
                     .get(&ancestor)
-                    .is_some_and(|ancestor_flight| ancestor_flight.presence.is_animating())
+                    .map_or(ancestor, |follower| follower.leader);
+                self.flights
+                    .get(&moved_by)
+                    .is_some_and(|flight| flight.presence.is_animating())
             });
             if !has_animating_ancestor {
                 self.ended.push(id);
@@ -225,6 +280,26 @@ impl LocationFlights {
             self.flights.remove(&id);
         }
     }
+
+    /// Moves every follower along with its leader's flight, and ends following for those
+    /// whose leader landed or left them.
+    ///
+    /// Runs after the flights advanced and landed, so a follower shows the same instant as its
+    /// leader and lands in the same frame.
+    fn step_followers(&mut self, scene: &Scene) {
+        let flights = &self.flights;
+        let ended = &mut self.ended;
+        self.followers.retain(|&id, follower| {
+            let presence = flights.get(&follower.leader).and_then(|flight| {
+                presence_from_leader(scene, id, follower.leader, *flight.presence.latest())
+            });
+            match presence {
+                Some(presence) => follower.presence = presence,
+                None => ended.push(id),
+            }
+            presence.is_some()
+        });
+    }
 }
 
 /// Parsed location transitions for one scene change batch, created by
@@ -233,12 +308,14 @@ impl LocationFlights {
 pub struct FlightBatch {
     animates: Vec<AnimateRequest>,
     animate_froms: Vec<AnimateFromRequest>,
+    /// Each location that asks to follow a leader, with that leader.
+    follows: Vec<(Id<Location>, Id<Location>)>,
     snapped: HashSet<Id<Location>>,
 }
 
 impl FlightBatch {
     fn has_starts(&self) -> bool {
-        !self.animates.is_empty() || !self.animate_froms.is_empty()
+        !self.animates.is_empty() || !self.animate_froms.is_empty() || !self.follows.is_empty()
     }
 
     fn started_ids(&self) -> HashSet<Id<Location>> {
@@ -246,6 +323,7 @@ impl FlightBatch {
             .iter()
             .map(|request| request.id())
             .chain(self.animate_froms.iter().map(|request| request.id))
+            .chain(self.follows.iter().map(|&(id, _)| id))
             .collect()
     }
 }
@@ -354,6 +432,18 @@ impl Flight {
     }
 }
 
+/// A location that follows the flight of a location below it.
+///
+/// It has no motion of its own, so it cannot leave its leader through a different start, timing or
+/// interruption history.
+#[derive(Debug)]
+struct Follower {
+    leader: Id<Location>,
+    /// Where the follower is shown in camera space, derived from the leader's flight in the
+    /// latest [`LocationFlights::advance`].
+    presence: Presence,
+}
+
 fn is_in_snapped_subtree(scene: &Scene, id: Id<Location>, snapped: &HashSet<Id<Location>>) -> bool {
     !snapped.is_empty()
         && scene
@@ -363,16 +453,16 @@ fn is_in_snapped_subtree(scene: &Scene, id: Id<Location>, snapped: &HashSet<Id<L
 
 /// Where `id` is shown in camera space with the camera at `view`.
 ///
-/// A location in flight contributes its flight's current presence in place of its own and its
-/// ancestors' scene values.
+/// A location in flight, or one that follows a flight, contributes that presence in place of its
+/// own and its ancestors' scene values.
 fn shown_presence(
     scene: &Scene,
     id: Id<Location>,
     view: Transform,
-    flights: &HashMap<Id<Location>, Flight>,
+    flights: &LocationFlights,
 ) -> Presence {
-    if let Some(flight) = flights.get(&id) {
-        return *flight.presence.latest();
+    if let Some(presence) = flights.flight_presence(id) {
+        return presence;
     }
     let location = scene.location_unwrapped(id);
     project_from_parent(
@@ -385,21 +475,21 @@ fn shown_presence(
 }
 
 /// Project `below` under `parent` into camera space with the camera at `view`, stopping at the
-/// first ancestor in flight.
+/// first ancestor that is in flight or follows one.
 fn project_from_parent(
     scene: &Scene,
     mut below: Presence,
     mut parent: LocationParent,
     view: Transform,
-    flights: &HashMap<Id<Location>, Flight>,
+    flights: &LocationFlights,
 ) -> Presence {
     loop {
         match parent {
             LocationParent::Root(LocationSpace::World) => return Presence::from(view) * below,
             LocationParent::Root(LocationSpace::Camera) => return below,
             LocationParent::Location(ancestor) => {
-                if let Some(flight) = flights.get(&ancestor) {
-                    return *flight.presence.latest() * below;
+                if let Some(presence) = flights.flight_presence(ancestor) {
+                    return presence * below;
                 }
                 let location = scene.location_unwrapped(ancestor);
                 below = scene.local_presence(location) * below;
@@ -407,6 +497,40 @@ fn project_from_parent(
             }
         }
     }
+}
+
+/// Where `id` is shown so that `leader`, a location below it, appears at
+/// `leader_presence` when the scene composes the local transforms between the two.
+///
+/// Those transforms are the scene's values, which are the final ones, so the follower shows its
+/// own presence exactly when the leader reaches its target. The alpha is the follower's settled
+/// one, its own times those of its ancestors, because the leader's flight carries the leader's
+/// alpha. `None` when `leader` is not below `id`.
+fn presence_from_leader(
+    scene: &Scene,
+    id: Id<Location>,
+    leader: Id<Location>,
+    leader_presence: Presence,
+) -> Option<Presence> {
+    let mut location = scene.location_unwrapped(leader);
+    let mut leader_in_follower = scene.transform(location.transform);
+    loop {
+        match location.parent {
+            LocationParent::Location(parent) if parent == id => break,
+            LocationParent::Location(parent) => {
+                location = scene.location_unwrapped(parent);
+                leader_in_follower = scene.transform(location.transform) * leader_in_follower;
+            }
+            LocationParent::Root(_) => return None,
+        }
+    }
+    Some(Presence {
+        transform: leader_presence.transform * leader_in_follower.inverse(),
+        alpha: scene
+            .self_and_ancestors(id)
+            .map(|id| scene.location_unwrapped(id).alpha())
+            .product(),
+    })
 }
 
 /// Where `id` will be shown in camera space once every flight has landed and the camera has
@@ -752,6 +876,54 @@ mod tests {
             flights.world(CHILD).alpha,
             0.0,
             "a landed child composes with its hidden parent"
+        );
+    }
+
+    /// A location that follows a leader below it keeps its place relative to the leader
+    /// at every step, also when the leader's flight is interrupted and blends, and it lands with
+    /// the leader. A new group and the slot it wraps then cannot drift apart, whatever the slot did
+    /// before.
+    #[test]
+    fn a_follower_moves_with_its_leader_through_interruptions() {
+        const GROUP: u32 = 6;
+        let group_local = Transform::new((40.0, 20.0, 0.0), Quaternion::IDENTITY, 0.5);
+        let child_in_group = Transform::from_xy(10.0, 30.0);
+        let moved_child_in_group = Transform::from_xy(60.0, 30.0);
+
+        // The child is already in flight when the group that holds it forms.
+        let mut flights = settled_pair(Transform::IDENTITY, Transform::from_xy(100.0, 0.0));
+        flights.animate(CHILD, Transform::from_xy(300.0, 0.0), Duration::ZERO);
+        flights.commit(Duration::ZERO);
+
+        flights.insert(GROUP, Some(PARENT), group_local);
+        flights.transition(
+            GROUP,
+            LocationTransition::Follow {
+                leader: flights.ids[&CHILD].0,
+            },
+        );
+        flights.set(CHILD, child_in_group.into());
+        flights.reparent(CHILD, GROUP, DURATION / 4);
+        flights.commit(DURATION / 4);
+        assert_close(
+            flights.in_flight(GROUP).transform * child_in_group,
+            flights.in_flight(CHILD).transform,
+        );
+
+        // A second interruption gives the child's flight three blended paths.
+        flights.animate(CHILD, moved_child_in_group, DURATION / 2);
+        flights.commit(DURATION / 2);
+        flights.commit(DURATION * 3 / 4);
+        assert_close(
+            flights.in_flight(GROUP).transform * moved_child_in_group,
+            flights.in_flight(CHILD).transform,
+        );
+
+        flights.commit(DURATION * 2);
+        assert_eq!(flights.world(GROUP).transform, group_local);
+        assert_eq!(
+            flights.world(CHILD).transform,
+            group_local * moved_child_in_group
         );
     }
 

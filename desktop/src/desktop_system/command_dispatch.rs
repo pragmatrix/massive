@@ -14,7 +14,7 @@ use super::selection::Selection;
 use super::{
     ConfigurationCommand, DesktopCommand, DesktopSystem, DesktopTarget, FocusIntent,
     FocusableTarget, KeyboardFocusReason, Planned, RunningInstances, SelectionOperation,
-    StartInstance, ZoomLevel, grouping, reparenting, view_size,
+    StartInstance, ZoomLevel, reparenting, view_size,
 };
 use crate::instance_manager::{InstanceManager, ViewPath};
 use crate::instance_presenter::{InstanceKind, InstanceRoot};
@@ -663,13 +663,22 @@ impl DesktopSystem {
                 slots,
                 into_project,
             } => {
-                // The grouped slots leave the parent's configuration below, so their bounds are
+                // The content of one of the grouped slots, which the group follows while it
+                // animates in. The grouped slots leave the parent's configuration below, so it is
                 // read first.
-                let bounds = grouping::slot_bounds(
-                    &slots,
-                    &self.aggregates.configuration,
-                    &self.layout_state,
-                );
+                let first_content = self
+                    .aggregates
+                    .configuration
+                    .content_at((slots.project, slots.positions[0]))
+                    .expect("a grouped slot has content");
+                let content_location = match first_content {
+                    SlotContent::Launcher(launcher) => {
+                        self.aggregates.launchers[&launcher].location().id()
+                    }
+                    SlotContent::Project(nested_project) => {
+                        self.aggregates.projects[&nested_project].location().id()
+                    }
+                };
                 self.aggregates
                     .configuration
                     .group_slots(&slots, &into_project);
@@ -678,11 +687,31 @@ impl DesktopSystem {
                     .projects
                     .get_mut(&into_project.id)
                     .expect("the grouped project has a presenter")
-                    .animate_in_from(bounds.origin());
+                    .animate_in_with(content_location);
             }
             ConfigurationChange::Ungroup { slot } => {
+                // The content of one of the project's slots, which the project is attached to
+                // while it fades out. The slots leave the project's configuration below, so it is
+                // read first.
+                let held = match self.aggregates.configuration.content_at(slot) {
+                    Some(SlotContent::Project(grouped)) => self.aggregates.configuration[grouped]
+                        .slot_contents()
+                        .next()
+                        .map(|(_, content)| content),
+                    _ => None,
+                };
                 let project = self.aggregates.configuration.ungroup_slot(slot);
-                self.aggregates.projects.remove(&project)?.fade_out();
+                let presenter = self.aggregates.projects.remove(&project)?;
+                match held {
+                    Some(SlotContent::Launcher(launcher)) => {
+                        presenter
+                            .fade_out_attached_to(self.aggregates.launchers[&launcher].location());
+                    }
+                    Some(SlotContent::Project(held)) => {
+                        presenter.fade_out_attached_to(self.aggregates.projects[&held].location());
+                    }
+                    None => presenter.fade_out(),
+                }
                 DesktopEffect::Measure(DesktopTarget::matrix(slot.project)).mark();
                 DesktopEffect::RefreshColumnCount(project).mark();
             }

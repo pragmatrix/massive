@@ -5,11 +5,9 @@
 //! starting at the project's own slot, removes the project, and selects the ungrouped slots.
 
 use euclid::{point2, vec2};
-use massive_geometry::{Rect, TransformedRect, Vector3};
 
 use super::change::{Changes, ConfigurationChange, DesktopChange, TopologyChange, set_focus};
 use super::configuration_planning::plan_add_project_topology;
-use super::layout_state::DesktopLayoutState;
 use super::reparenting;
 use super::selection::Selection;
 use super::{DesktopTarget, FocusIntent, FocusableTarget, KeyboardFocusReason, ProjectPart};
@@ -51,27 +49,6 @@ pub fn plan(
         );
     }
     changes
-}
-
-/// The bounds of the contents of `slots`, in the coordinates of their project's matrix, as layout
-/// placed them.
-pub fn slot_bounds(
-    slots: &ProjectSlots,
-    configuration: &RuntimeConfiguration,
-    layout_state: &DesktopLayoutState,
-) -> Rect {
-    slots
-        .positions
-        .iter()
-        .map(|&position| {
-            let content = configuration
-                .content_at((slots.project, position))
-                .expect("a grouped slot has content");
-            let placement = layout_state.local_placement(&content.target());
-            placement_rect(DesktopLayoutState::transformed_rect(&placement))
-        })
-        .reduce(|bounds, rect| bounds.joined(rect))
-        .expect("grouping takes at least one slot")
 }
 
 /// Plans ungrouping the non-empty `project`, and selecting its ungrouped slots when the focus moves
@@ -187,23 +164,6 @@ fn ungrouped_selection(destinations: &[SlotPosition]) -> Option<(SlotPosition, S
         let offset = opposite.to_i32() - corner.to_i32();
         (corner.into(), Selection::from_diagonal(offset))
     })
-}
-
-/// The rectangle that `placement` covers in its parent's coordinates.
-fn placement_rect(placement: TransformedRect) -> Rect {
-    let origin = placement.pivoted_at_origin();
-    let start = origin.transform_point(Vector3::new(0.0, 0.0, 0.0));
-    let end = origin.transform_point(Vector3::new(
-        placement.size.width,
-        placement.size.height,
-        0.0,
-    ));
-    Rect {
-        left: start.x,
-        top: start.y,
-        right: end.x,
-        bottom: end.y,
-    }
 }
 
 #[cfg(test)]

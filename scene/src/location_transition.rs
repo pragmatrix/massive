@@ -3,7 +3,7 @@ use std::time::Duration;
 use massive_geometry::Transform;
 use massive_motion::{Instant, Interpolation};
 
-use crate::{Handle, Location, SceneChange, current_queue};
+use crate::{Handle, Id, Location, SceneChange, current_queue};
 
 /// How the renderer shows the change a location gets in the same scene change batch (ADR 0050).
 ///
@@ -19,6 +19,12 @@ pub enum LocationTransition {
         from_local: Transform,
         timing: FlightTiming,
     },
+    /// The location follows the flight of `leader`, a location below it.
+    ///
+    /// While the leader is in flight, the location has no flight of its own. It is shown where the
+    /// leader's flight and the local transforms between the two put it, so both stay attached
+    /// through every interruption. It shows its own presence once the leader has landed.
+    Follow { leader: Id<Location> },
     /// The location and every location below it show their presences at once, and their flights
     /// end.
     SnapSubtree,

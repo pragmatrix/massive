@@ -2,7 +2,7 @@ use std::cmp::max;
 
 use anyhow::Result;
 
-use massive_geometry::{Point, SizePx, Transform, TransformedRect};
+use massive_geometry::{SizePx, Transform, TransformedRect};
 use massive_layout::{ChildPlacement, LayoutAxis, MeasuredLayout, Offset};
 use massive_scene::{Id, Location, Presence};
 
@@ -29,9 +29,10 @@ pub struct ProjectPresenter {
     pub header: TitleBarPresenter,
     pub matrix: ProjectMatrixPresenter,
     pub last_focused_slot: Option<SlotPosition>,
-    /// The corner a new group animates in from, in its parent matrix's coordinates. The group's
-    /// first placement takes it. It is `None` from then on, and for every other project.
-    entering_from: Option<Point>,
+    /// The location of the content of one of a new group's slots, which the group follows while
+    /// it animates in. The group's first placement takes it. It is `None` from then on, and for
+    /// every other project.
+    entering_with: Option<Id<Location>>,
 }
 
 impl ProjectPresenter {
@@ -60,7 +61,7 @@ impl ProjectPresenter {
             header,
             matrix,
             last_focused_slot: None,
-            entering_from: None,
+            entering_with: None,
         }
     }
 
@@ -69,6 +70,11 @@ impl ProjectPresenter {
         self.header.set_text(text);
         self.header
             .set_background_color(mcp_activation.project_header_background());
+    }
+
+    /// The project's own structural location.
+    pub fn location(&self) -> &StructuralLocation {
+        &self.location
     }
 
     /// Moves the project under `matrix`. It flies from where it is shown.
@@ -83,14 +89,29 @@ impl ProjectPresenter {
         self.header.fade_out(self.location);
     }
 
-    /// Lets a new group animate into its own slot from `origin`, the corner of its slots' bounds
-    /// in the parent matrix's coordinates (ADR 0026).
+    /// Fades the project out while it is attached to `ungrouped_content`, the location of the
+    /// launcher or project that one of its slots held until now.
     ///
-    /// The group starts there at the scale of its first placement, so its header only moves. Its
-    /// matrix starts in the group's frame, and the slots re-parented into it stay where they are
-    /// shown (ADR 0048).
-    pub fn animate_in_from(&mut self, origin: Point) {
-        self.entering_from = Some(origin);
+    /// The project moves with that content from the place layout last gave both, so its header
+    /// stays over the ungrouped slots while it fades.
+    pub fn fade_out_attached_to(mut self, ungrouped_content: &StructuralLocation) {
+        let ungrouped_content_in_project =
+            self.matrix.location.local_transform() * ungrouped_content.local_transform();
+        self.location.reparent_at_once(
+            ungrouped_content.id(),
+            ungrouped_content_in_project.inverse(),
+        );
+        self.fade_out();
+    }
+
+    /// Lets a new group animate into its own slot by following `content`, the location of the
+    /// content of one of its slots (ADR 0026).
+    ///
+    /// While that content flies into the group's matrix, the group's presence is derived from
+    /// it, so the group needs no start of its own and stays over its slots. The slots re-parented
+    /// into the group's matrix stay where they are shown (ADR 0048).
+    pub fn animate_in_with(&mut self, content: Id<Location>) {
+        self.entering_with = Some(content);
         self.header.fade_in();
     }
 }
@@ -215,10 +236,8 @@ impl TargetLayout for ProjectPresenter {
         match part {
             ProjectPart::Project => {
                 let presence = Presence::new(placement.pivoted_at_origin(), visible);
-                match self.entering_from.take() {
-                    Some(origin) if animate => self
-                        .location
-                        .fly_in_from(group_start(origin, placement).pivoted_at_origin(), presence),
+                match self.entering_with.take() {
+                    Some(content) if animate => self.location.follow(content, presence),
                     _ => self.location.set_presence(presence, animate),
                 }
             }
@@ -241,37 +260,5 @@ pub struct ProjectMatrixPresenter {
 impl ProjectMatrixPresenter {
     pub fn location(&self) -> &StructuralLocation {
         &self.location
-    }
-}
-
-/// The start of a new group at `origin` for its first placement `first`. It keeps the placement's
-/// scale and size, so the group only moves into its slot.
-fn group_start(origin: Point, first: TransformedRect) -> TransformedRect {
-    let transform = first.transform;
-    let at_origin = Transform::new(origin.with_z(0.0), transform.rotate, transform.scale);
-    TransformedRect::new(at_origin.pivoted_at(first.rect().center()), first.size)
-}
-
-#[cfg(test)]
-mod tests {
-    use massive_geometry::{Quaternion, Size, Vector3};
-
-    use super::*;
-
-    /// A new group starts at its corner but already at its final scale. Starting at scale 1 makes
-    /// its header shrink while the group moves in.
-    #[test]
-    fn a_new_group_starts_at_the_scale_of_its_first_placement() {
-        let first = TransformedRect::new(
-            Transform::new((900.0, 600.0, 0.0), Quaternion::IDENTITY, 0.8),
-            Size::new(400.0, 300.0),
-        );
-
-        let start = group_start(Point::new(100.0, 50.0), first);
-
-        let corner = start.pivoted_at_origin();
-        assert_eq!(corner.translate, Vector3::new(100.0, 50.0, 0.0));
-        assert_eq!(corner.scale, 0.8);
-        assert_eq!(start.size, first.size);
     }
 }
