@@ -247,7 +247,7 @@ mod tests {
     }
 
     /// A child animated independently in absolute space follows a rotating, translating, and
-    /// scaling 3D parent along the exact same trajectory as if it rode on the parent (ADR 0048).
+    /// scaling 3D parent along the exact same trajectory as if it moved with the parent (ADR 0048).
     #[test]
     fn a_child_follows_a_rotating_and_scaling_3d_parent_rigidly() {
         let parent_from = Transform::new(

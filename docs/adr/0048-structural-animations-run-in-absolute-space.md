@@ -57,7 +57,7 @@ relative to their parents.
   animator. It sets the location's local target and parent through that handle and says whether a
   change animates. It no longer owns a movement for its placement transform.
 - **Every managed location always holds its own absolute `Animated<Transform>`.** There is no
-  separate riding-versus-moving mode and no pinning step. Once a location has been shown, its
+  separate following-versus-moving mode and no pinning step. Once a location has been shown, its
   current absolute transform lives directly in its `Animated<Transform>`.
 - **Re-parenting needs no coordinate conversion.** Moving a location under another parent only
   updates the parent link in the animator and on the scene location. The location's animated
@@ -86,9 +86,9 @@ relative to their parents.
   the group of 3D similarity transforms, so rotation, translation, and ratio scaling change together
   along one screw path. Because `interpolate(A * L, B * L, t) == interpolate(A, B, t) * L`, and
   `BlendedAnimation` blends through the same interpolation, a child whose local target is unchanged
-  follows a moving, scaling, or 3D rotating parent rigidly without a separate riding mode. An exact
-  half-turn is the exception. Its turn direction is undefined, so parent and child may turn opposite
-  ways.
+  follows a moving, scaling, or 3D rotating parent rigidly without a separate following mode. An
+  exact half-turn is the exception. Its turn direction is undefined, so parent and child may turn
+  opposite ways.
 - **Ends that differ in rotation move along arcs.** Before `Sim(3)`, such transforms moved their
   translation along a straight line. Now visor panels, the focus outline, title bars, and the
   camera follow the arc of the rotation. A camera move between a turned and a flat view bows
@@ -284,7 +284,7 @@ two passes.
    - A `Targeted` node becomes `Shown`. It starts at its recorded start, or else at
      `parent_presented * local_target` (or `abs_target` for a root node). When the parent is
      settled, both transforms are equal, so no animation starts. When the parent is already moving,
-     the new child starts in the parent's current frame and rides smoothly with it.
+     the new child starts in the parent's current frame and moves smoothly with it.
    - If the node snaps, or an ancestor's snap reaches its subtree, its presented transform snaps to
      `abs_target`.
    - Otherwise, call `animate_if_changed_with` toward `abs_target`, blending smoothly with any
@@ -340,7 +340,7 @@ When a parent moves, scales, or rotates in 3D and a child's local target does no
 `BlendedAnimation` commute with right-multiplication by any constant 3D local transform. The
 child's independent absolute animation therefore equals `parent_abs * local_target` at every step,
 keeping rigid children locked to their parent along exact 3D screw paths (circular arcs when the
-scale stays constant) and fixed-point zooms without re-introducing a riding mode. A relative
+scale stays constant) and fixed-point zooms without re-introducing a following mode. A relative
 half-turn of exactly 180 degrees is the exception, because its turn direction is undefined. Rounding
 can then make parent and child turn opposite ways. No desktop animation turns that far today,
 because visor yaws stay within 90 degrees.
@@ -401,7 +401,7 @@ camera in the same movement and lifts moving locations into camera space.
 
 ## Considered options
 
-- **Keep a riding-versus-moving state machine inside `StructuralAnimator`.** An earlier draft of
+- **Keep a following-versus-moving state machine inside `StructuralAnimator`.** An earlier draft of
   this ADR split nodes into `Rides` (skip on frame) and `Moves` (animate in absolute space), with
   separate `moving` and `snapped` sets, explicit pinning on `set_parent`, `retarget` on every
   `modify`, and a `releasing` flag. That optimization introduced several interacting invariants. A

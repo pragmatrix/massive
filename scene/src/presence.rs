@@ -3,11 +3,12 @@ use std::ops::Mul;
 use massive_geometry::Transform;
 use massive_motion::Interpolatable;
 
-/// A location's transform and visibility alpha, which flights move together (ADR 0049, ADR 0050).
+/// A location's transform and visibility alpha, which animations move together (ADR 0049,
+/// ADR 0050).
 ///
-/// The scene composes both along the location tree, a parent's presence times a child's. A
-/// location in flight leaves that composition, so it moves the product itself, and the alpha of its
-/// ancestors stays in what it shows.
+/// The scene composes both along the location tree, a parent's presence times a child's. An
+/// animating location leaves that composition, so it moves the product itself, and the alpha of
+/// its ancestors stays in what it shows.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Presence {
     pub transform: Transform,
@@ -46,7 +47,7 @@ impl Mul for Presence {
 
 /// The alpha interpolates linearly, which commutes with multiplying by a constant local alpha like
 /// the transform's screw does with a constant local transform. A child whose local presence stays
-/// the same therefore follows its parent's flight rigidly in both (ADR 0048).
+/// the same therefore follows its parent's animation rigidly in both (ADR 0048).
 impl Interpolatable for Presence {
     fn interpolate(from: &Self, to: &Self, t: f64) -> Self {
         Self {

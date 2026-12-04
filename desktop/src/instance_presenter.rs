@@ -150,17 +150,17 @@ pub struct InstancePresenter {
     parameters: InstanceParameters,
     /// The instance's Full Screen presentation (ADR 0014).
     full_screen: InstanceFullScreen,
-    /// The instance's placement location, which flies in the renderer when it moves (ADR 0050).
+    /// The instance's placement location, which animates in the renderer when it moves (ADR 0050).
     location: StructuralLocation,
     movement: Movement<InstanceMovement>,
     /// These hang under the placement location. Background and view move with that one location,
-    /// so they cannot drift apart during a flight.
+    /// so they cannot drift apart during an animation.
     locations: InstanceLocations,
     /// Cached because origination details need the synchronous target while movement updates are
     /// queued.
     target_transform: Transform,
     /// The originating instance's center translation for a newly opened sibling instance. Its
-    /// first placement flies in from there.
+    /// first placement animates in from there.
     entering_from: Option<Vector3>,
     pub pacing: RenderPacing,
     background: InstanceBackground,
@@ -463,7 +463,7 @@ impl InstancePresenter {
         match self.entering_from.take() {
             Some(origin) if animate => self
                 .location
-                .fly_in_from(Transform::from_translation(origin), presence),
+                .animate_in_from(Transform::from_translation(origin), presence),
             _ => self.location.set_presence(presence, animate),
         }
     }

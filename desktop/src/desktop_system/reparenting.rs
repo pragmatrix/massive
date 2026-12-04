@@ -38,7 +38,7 @@ pub fn plan(
 ///
 /// The presenter's placement transform is relative to its matrix, so the presenter hangs under the
 /// matrix it now belongs to. Instances and nested slots hang under the presenter and follow it. The
-/// presenter flies from where it is shown (ADR 0050).
+/// presenter animates from where it is shown (ADR 0050).
 pub fn apply(what: DesktopTarget, under: DesktopTarget, aggregates: &mut Aggregates) -> Result<()> {
     let DesktopTarget::Project(parent, ProjectPart::Matrix) = under else {
         panic!("slot content is re-parented under a matrix: {under:?}");

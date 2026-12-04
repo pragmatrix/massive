@@ -1,7 +1,7 @@
 //! How one animated value moves toward its target: interpolation along a path, easing, and
 //! blending when the target changes before the value arrives (see "Motion" in the glossary).
 //!
-//! Motion depends on no animation cycle, so the renderer advances flights with it as well as the
+//! Motion depends on no animation cycle, so the renderer advances animations with it as well as the
 //! tasks do. The animation cycle and the movement runtime live in `massive-animation`.
 
 mod animated;

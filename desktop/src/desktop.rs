@@ -523,7 +523,7 @@ fn finalize_desktop_frame(
     let window_context = WindowContext::new(window, presentation_state, renderer);
 
     // The camera is presented at the cycle's animation time, so it is read before the submission
-    // ends the cycle. The renderer evaluates the location flights at the same time (ADR 0050).
+    // ends the cycle. The renderer evaluates the structural animations at the same time (ADR 0050).
     let camera_update = system.present_camera();
     let mut submission = frame.render_submission().with_camera_update(camera_update);
     // If any instance runs on smooth pacing, we need to, too.

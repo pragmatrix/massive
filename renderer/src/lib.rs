@@ -28,7 +28,7 @@ pub use render_device::*;
 pub use render_geometry::{RenderGeometry, ViewProjections};
 pub use render_submission::*;
 pub use renderer::{PresentationMode, Renderer};
-pub use scene::{FlightFrame, LocationTransforms, SceneState};
+pub use scene::{AnimationFrame, LocationTransforms, SceneState};
 pub use transactions::*;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Default)]

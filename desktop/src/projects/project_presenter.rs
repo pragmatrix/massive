@@ -23,7 +23,7 @@ use super::title_bar_presenter::{TitleBarPresenter, TitleBarStyle};
 #[derive(Debug)]
 pub struct ProjectPresenter {
     id: ProjectId,
-    /// The project's own structural location. It flies when it moves, and it moves under
+    /// The project's own structural location. It animates when it moves, and it moves under
     /// another matrix when the project's slot moves there.
     location: StructuralLocation,
     pub header: TitleBarPresenter,
@@ -77,7 +77,7 @@ impl ProjectPresenter {
         &self.location
     }
 
-    /// Moves the project under `matrix`. It flies from where it is shown.
+    /// Moves the project under `matrix`. It animates from where it is shown.
     pub fn reparent(&mut self, matrix: Id<Location>) {
         self.location.reparent(matrix);
     }
@@ -107,7 +107,7 @@ impl ProjectPresenter {
     /// Lets a new group animate into its own slot by following `content`, the location of the
     /// content of one of its slots (ADR 0026).
     ///
-    /// While that content flies into the group's matrix, the group's presence is derived from
+    /// While that content animates into the group's matrix, the group's presence is derived from
     /// it, so the group needs no start of its own and stays over its slots. The slots re-parented
     /// into the group's matrix stay where they are shown (ADR 0048).
     pub fn animate_in_with(&mut self, content: Id<Location>) {

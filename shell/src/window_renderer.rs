@@ -12,7 +12,7 @@ use winit::window::WindowId;
 
 use massive_applications::{InstanceMessage, PresentationTick};
 use massive_geometry::{Color, SizePx};
-use massive_renderer::{FlightFrame, PresentationMode, RenderPacing, Renderer, ViewProjections};
+use massive_renderer::{AnimationFrame, PresentationMode, RenderPacing, Renderer, ViewProjections};
 use massive_scene::{LifetimeStage, SceneChangeSet};
 use massive_util::message_filter;
 
@@ -207,7 +207,7 @@ impl WindowRenderer {
         // take time, we want to wait until the last moment before pulling changes), even though the
         // time between retrieving the texture and final rendering takes longer. This reduces lag
         // noticeably (for example in the logs example while smooth rendering).
-        self.apply_scene_changes(submission.changes, submission.flight_frame)?;
+        self.apply_scene_changes(submission.changes, submission.animation_frame)?;
 
         self.render_and_present(&submission.view_projections, texture)?;
 
@@ -267,7 +267,7 @@ impl WindowRenderer {
         if submission.changes.is_empty() {
             return Ok(());
         }
-        self.apply_scene_changes(submission.changes, submission.flight_frame)?;
+        self.apply_scene_changes(submission.changes, submission.animation_frame)?;
         // Detail: Keep the pacing state current even though no frame is rendered; otherwise the
         // first frame after un-occlusion would still run with the stale pacing and send the
         // `ApplyAnimations` handshake one frame late.
@@ -275,13 +275,13 @@ impl WindowRenderer {
         Ok(())
     }
 
-    /// Apply the scene changes and advance the location flights to `flight_frame`.
+    /// Apply the scene changes and advance the structural animations to `animation_frame`.
     ///
-    /// Runs even without changes, so that flights keep moving on every frame (ADR 0050).
+    /// Runs even without changes, so that animations keep moving on every frame (ADR 0050).
     fn apply_scene_changes(
         &mut self,
         changes: SceneChangeSet,
-        flight_frame: FlightFrame,
+        animation_frame: AnimationFrame,
     ) -> Result<()> {
         #[cfg(feature = "metrics")]
         let time_of_oldest_change = changes.time_of_oldest_change();
@@ -295,7 +295,7 @@ impl WindowRenderer {
             }
             self.lifetimes.resolve(changes.release())
         };
-        self.renderer.apply_changes(changes, flight_frame)
+        self.renderer.apply_changes(changes, animation_frame)
     }
 
     fn render_and_present(
@@ -371,19 +371,19 @@ pub struct RenderThreadSubmission {
     pub changes: SceneChangeSet,
     pub pacing: RenderPacing,
     pub view_projections: ViewProjections,
-    /// The animation time and camera views the location flights are evaluated at. The perspective
-    /// in `view_projections` hides the camera's view transform, so it travels separately
-    /// (ADR 0050).
-    pub flight_frame: FlightFrame,
+    /// The animation time and camera views the structural animations are evaluated at. The
+    /// perspective in `view_projections` hides the camera's view transform, so it travels
+    /// separately (ADR 0050).
+    pub animation_frame: AnimationFrame,
 }
 
 impl RenderThreadSubmission {
-    pub fn new(view_projections: ViewProjections, flight_frame: FlightFrame) -> Self {
+    pub fn new(view_projections: ViewProjections, animation_frame: AnimationFrame) -> Self {
         Self {
             changes: SceneChangeSet::default(),
             view_projections,
             pacing: RenderPacing::Fast,
-            flight_frame,
+            animation_frame,
         }
     }
 
@@ -392,7 +392,7 @@ impl RenderThreadSubmission {
             changes: mem::take(&mut self.changes),
             pacing: self.pacing,
             view_projections: self.view_projections,
-            flight_frame: self.flight_frame,
+            animation_frame: self.animation_frame,
         }
     }
 
@@ -402,7 +402,7 @@ impl RenderThreadSubmission {
         self.changes.accumulate(next_submission.changes);
         self.pacing = next_submission.pacing;
         self.view_projections = next_submission.view_projections;
-        self.flight_frame = next_submission.flight_frame;
+        self.animation_frame = next_submission.animation_frame;
     }
 }
 

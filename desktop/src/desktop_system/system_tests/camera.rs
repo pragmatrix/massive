@@ -179,11 +179,11 @@ async fn the_camera_catches_up_with_the_focus_after_a_gesture() -> Result<()> {
 }
 
 /// Grouping `a1` and `a2` inside a nested project while `x`'s instance stays focused rescales the
-/// project and moves the camera at the same time. `x` stays pinned on screen, `a1` flies in
-/// `LocationSpace::Camera` along one `Sim(3)` screw without swinging, and both land back in
+/// project and moves the camera at the same time. `x` stays pinned on screen, `a1` animates in
+/// `LocationSpace::Camera` along one `Sim(3)` screw without swinging, and both return to
 /// `LocationSpace::World` once settled (ADR 0049, ADR 0050).
 #[tokio::test]
-async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still_and_lands_in_world()
+async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still_and_ends_in_world()
 -> Result<()> {
     use massive_motion::{Ease, interpolate};
     use massive_scene::LocationSpace;
@@ -279,7 +279,7 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
         };
         let a1_screen_end = (desired_camera.view_transform() * a1_end_world).to_matrix4();
 
-        // Halfway through the transition: `a1` flies in `LocationSpace::Camera` along one screw,
+        // Halfway through the transition: `a1` animates in `LocationSpace::Camera` along one screw,
         // and `x` stays pinned at its pre-group screen transform.
         let mut frame = massive_applications::begin_frame();
         frame.upgrade_to_apply_animations_cycle(start_time + structural_animation::DURATION / 2);
@@ -303,7 +303,7 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
             "grouped launcher a1 swung off its screw: actual={a1_screen_mid:?}, expected={expected_a1_mid:?}"
         );
 
-        // Once the transition finishes, both launchers land back in `LocationSpace::World`.
+        // Once the transition finishes, both launchers return to `LocationSpace::World`.
         let mut frame = massive_applications::begin_frame();
         frame.upgrade_to_apply_animations_cycle(start_time + structural_animation::DURATION);
         let camera_end = scene.submit(&mut system, frame);

@@ -46,7 +46,7 @@ pub struct LauncherPresenter {
     id: LaunchProfileId,
     movement: Movement<LauncherMovement>,
 
-    /// The launcher's structural location, which flies when it moves. Instances hang under it.
+    /// The launcher's structural location, which animates when it moves. Instances hang under it.
     location: StructuralLocation,
     /// Held only because dropping the handle removes the name from the scene.
     _name: Handle<Visual>,
@@ -210,7 +210,7 @@ impl LauncherPresenter {
         &self.location
     }
 
-    /// Moves the launcher under `matrix`. It flies from where it is shown.
+    /// Moves the launcher under `matrix`. It animates from where it is shown.
     pub fn reparent(&mut self, matrix: Id<Location>) {
         self.location.reparent(matrix);
     }

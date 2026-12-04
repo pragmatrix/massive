@@ -2,14 +2,14 @@
 //!
 //! A structural location owns its scene handles and writes its final values to them. With each
 //! change, it tells the renderer through a location transition how to show the change. The renderer
-//! runs the flights. The desktop keeps no model of the location tree.
+//! runs the animations. The desktop keeps no model of the location tree.
 
 use std::mem;
 
 use massive_applications::task_context;
 use massive_geometry::Transform;
 use massive_scene::prelude::*;
-use massive_scene::{FlightTiming, Id, LocationTransition, Presence};
+use massive_scene::{AnimationTiming, Id, LocationTransition, Presence};
 
 use crate::policy::constants::structural_animation;
 
@@ -60,9 +60,9 @@ impl StructuralLocation {
 
     /// Sets the location's presence relative to its parent.
     ///
-    /// The first placement shows the location there at once and leaves the flights below it alone.
-    /// After that, an animated change flies the location from where it is shown. A change that
-    /// does not animate shows the location and every location below it at once.
+    /// The first placement shows the location there at once and leaves the animations below it
+    /// alone. After that, an animated change moves the location from where it is shown. A change
+    /// that does not animate shows the location and every location below it at once.
     pub fn set_presence(&mut self, presence: Presence, animate: bool) {
         let changed = self.write(presence);
         if !mem::replace(&mut self.placed_by_layout, true) {
@@ -76,9 +76,9 @@ impl StructuralLocation {
         }
     }
 
-    /// Places the location for the first time and flies it in from `start`, relative to its
+    /// Places the location for the first time and animates it in from `start`, relative to its
     /// parent. It appears at the alpha of `presence`.
-    pub fn fly_in_from(&mut self, start: Transform, presence: Presence) {
+    pub fn animate_in_from(&mut self, start: Transform, presence: Presence) {
         self.write(presence);
         self.placed_by_layout = true;
         self.location.transition(LocationTransition::AnimateFrom {
@@ -90,8 +90,8 @@ impl StructuralLocation {
     /// Places the location for the first time and lets it follow `leader`, a location
     /// below it.
     ///
-    /// While the leader is in flight, the renderer derives this location's presence from the
-    /// leader's, so a new group has no start or flight of its own that could leave its slots.
+    /// While the leader is animating, the renderer derives this location's presence from the
+    /// leader's, so a new group has no start or animation of its own that could leave its slots.
     pub fn follow(&mut self, leader: Id<Location>, presence: Presence) {
         self.write(presence);
         self.placed_by_layout = true;
@@ -101,9 +101,9 @@ impl StructuralLocation {
 
     /// Moves the location under `new_parent` at `local` and shows it there at once.
     ///
-    /// Unlike [`Self::reparent`], it sends no location transition. The location's own flight ends,
-    /// and from then on it moves with its new parent. The ungrouped project moves with the content
-    /// of one of its former slots this way.
+    /// Unlike [`Self::reparent`], it sends no location transition. The location's own animation
+    /// ends, and from then on it moves with its new parent. The ungrouped project moves with the
+    /// content of one of its former slots this way.
     pub fn reparent_at_once(&mut self, new_parent: Id<Location>, local: Transform) {
         self.location.set_parent(new_parent);
         self.transform.update_if_changed(local);
@@ -114,8 +114,8 @@ impl StructuralLocation {
         *self.transform.value()
     }
 
-    /// Moves the location under the structural location `new_parent`. A placed location flies from
-    /// where it was shown under its old parent.
+    /// Moves the location under the structural location `new_parent`. A placed location animates
+    /// from where it was shown under its old parent.
     ///
     /// The parent is named by id, because the presenters of a location and of its new parent can
     /// live in the same map, which cannot lend one mutably and the other at once.
@@ -150,9 +150,9 @@ impl StructuralLocation {
 }
 
 /// The timing of a structural animation that starts in the current animation cycle. Allocating it
-/// keeps the desktop's animation cycles running until the flight ends.
-fn allocate_timing() -> FlightTiming {
-    FlightTiming {
+/// keeps the desktop's animation cycles running until the animation ends.
+fn allocate_timing() -> AnimationTiming {
+    AnimationTiming {
         start_time: task_context::allocate_animation_time(structural_animation::DURATION),
         duration: structural_animation::DURATION,
         interpolation: structural_animation::INTERPOLATION,

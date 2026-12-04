@@ -1,6 +1,6 @@
 # Structural animations lift into camera space while moving
 
-## Status: superseded by [ADR 0050](0050-location-flights-run-in-the-renderer.md)
+## Status: superseded by [ADR 0050](0050-structural-animations-run-in-the-renderer.md)
 
 Refines [ADR 0048](0048-structural-animations-run-in-absolute-space.md). Keeps ADR 0048's local
 `StructuralLocation` interface, `Sim(3)` screw interpolation, `RatioSizedRect`, blended
@@ -77,7 +77,7 @@ world-space tree while eliminating every swing and every per-frame inversion.
    [`Location::resolve`](../../scene/src/objects.rs), a child location inherits `space` from its
    parent (`space: parent.space`). When a parent temporarily switches its scene parent to
    `LocationSpace::Camera`, every unchanged child below it automatically enters
-   `LocationSpace::Camera` and rides its parent rigidly without detaching, animating, or losing
+   `LocationSpace::Camera` and follows its parent rigidly without detaching, animating, or losing
    inherited `Location::alpha`.
 
 ## Decision
@@ -85,7 +85,7 @@ world-space tree while eliminating every swing and every per-frame inversion.
 The scene remains a real nested `LocationSpace::World` tree viewed through the renderer's
 `PixelCamera`. Components keep their local `StructuralLocation` API. Inside `StructuralAnimator`,
 the camera animates as a `Sim(3)` view transform `V`, and only nodes whose own local target or
-parent changes temporarily **lift** into `LocationSpace::Camera` while moving, landing back under
+parent changes temporarily **lift** into `LocationSpace::Camera` while moving, returning under
 their real parent in `LocationSpace::World` once settled.
 
 ### Local component model stays intact
@@ -106,8 +106,8 @@ their real parent in `LocationSpace::World` once settled.
   so it stays attached to the project, inherits `LocationSpace::Camera` when the project lifts, and
   scales its `RatioSizedRect` width evenly against the project's screen-space `Sim(3)` scale.
 - [`DesktopPresenter`](../../desktop/src/desktop_presenter.rs) keeps its `hover_location` in
-  `LocationSpace::World`, preserving its 250 ms target hop so the outline lands on the next target
-  and rides it into view during a 500 ms camera pan.
+  `LocationSpace::World`, preserving its 250 ms target hop so the outline ends on the next target
+  and follows it into view during a 500 ms camera pan.
 
 ### The camera animates inside `StructuralAnimator`
 
@@ -170,8 +170,8 @@ struct Presence {
 ### Visibility alpha is part of the presence
 
 The scene multiplies alpha along the location tree, as it composes transforms. A lifted location
-leaves that tree, so it would lose its ancestors' alpha during flight and regain it at once when it
-lands. Composing the current ancestors' alpha into a lifted location instead is wrong in two cases.
+leaves that tree, so it would lose its ancestors' alpha during animation and regain it at once when
+it ends. Composing the current ancestors' alpha into a lifted location instead is wrong in two cases.
 A location moved under a parent with another alpha takes that alpha at once. A parent that fades in
 while its child fades out shows the child at a quarter alpha halfway, although both ends hide it.
 
@@ -190,7 +190,7 @@ flowchart LR
         W["LocationSpace::World (via PixelCamera)"] --> D["Desktop"] --> P["Project"] --> M["Matrix"] --> L["Launcher"] --> I["Instance"]
     end
 
-    subgraph Flight["During transition (only moving nodes lift)"]
+    subgraph Animation["During transition (only moving nodes lift)"]
         W2["LocationSpace::World (via PixelCamera)"] --> D2["Desktop"] --> U["Unchanged Projects and Slots (0 updates)"]
         C["LocationSpace::Camera"] --> G["Project G (Lifted: S_G(t))"]
         G --> GH["Header (Attached, inherits Camera)"]
@@ -200,11 +200,11 @@ flowchart LR
     end
 ```
 
-### Transition and landing rules
+### Transition and return rules
 
 1. **Pre-commit snapshot prevents op-order bugs.** Before `commit` mutates any node's `parent` or
    `local_target`, it evaluates camera-space presences from the untouched state (walking up to the
-   nearest `Lifted` ancestor, or multiplying by `V_cur` from `LocationSpace::World`). Takeoff
+   nearest `Lifted` ancestor, or multiplying by `V_cur` from `LocationSpace::World`). Start
    positions for `SetParent`, `ShowAt`, and changed local targets therefore reflect what is
    actually on screen regardless of the order operations were queued in the transaction.
 2. **Pure camera moves (`Animate`).** Only `camera` animates toward `V_target`. Every `Attached`
@@ -226,27 +226,27 @@ flowchart LR
      `V_target * W_target`. Its scene `Location` switches to
      `LocationParent::Root(LocationSpace::Camera)` and writes `*screen.latest()` directly.
    - An unchanged child of a `Lifted` parent stays `Motion::Attached` to that parent. It inherits
-     `LocationSpace::Camera` automatically and rides `S_parent(t) * local_target` rigidly along an
+     `LocationSpace::Camera` automatically and follows `S_parent(t) * local_target` rigidly along an
      exact `Sim(3)` screw by right-invariance, with zero animation work and zero inversions.
    - A new node with `ShowAt(local_start)` lifts into `Motion::Lifted` starting at
      `S_parent_old * local_start`, at its first target's alpha, and animates toward
      `V_target * W_target`. A new node with no
      `ShowAt` starts in `Motion::Attached` under its parent, so it appears in the parent's current
-     frame (whether `World` or `Camera`) and rides it automatically.
+     frame (whether `World` or `Camera`) and follows it automatically.
    - A node that ends at the same screen position it started from
      (`V_target * W_target == S_old`, such as `x` during `desktop_group`) stays bit-for-bit still
      on screen, whether it lifts itself or stays attached to a lifting ancestor.
-6. **Landing back to `Attached` (top-down in `apply`).** On every `apply(progress)` call, `camera`
+6. **Returning to `Attached` (top-down in `apply`).** On every `apply(progress)` call, `camera`
    advances first, then nodes are visited top-down (parents before children). A `Lifted` node
    advances its `screen` animation. Once `!camera.is_animating()`, `!screen.is_animating()`, and
    its logical parent is `Attached` (or `None`), the node switches back to `Motion::Attached`,
    setting its scene `Location` parent back to its real parent (`LocationSpace::World` for the top
    node) and its transform to `local_target`. Because `V_target * W_target == *screen.latest()` and
-   the scene updates and `PixelCamera` arrive in the same `RenderSubmission`, landing produces no
+   the scene updates and `PixelCamera` arrive in the same `RenderSubmission`, returning produces no
    visual jump.
 7. **Fading out.** Dropping a `StructuralLocation` removes its node from `Structure` and drops its
    scene handles. A fading project passes its `StructuralLocation` to `TitleBarPresenter::fade_out`
-   as in ADR 0048. If the project was `Attached`, it rides `PixelCamera` in `LocationSpace::World`
+   as in ADR 0048. If the project was `Attached`, it follows `PixelCamera` in `LocationSpace::World`
    during the fade. If it was `Lifted`, it continues blending with any camera move until the fade
    drops it.
 
@@ -255,14 +255,14 @@ flowchart LR
 | Problem | How this design solves it |
 | --- | --- |
 | **Opposite scales swell, re-parenting conversions, and diverging interruptions (ADR 0048)** | Moving and re-parented nodes lift to `LocationSpace::Camera`, where each runs one `BlendedAnimation` in `Sim(3)` with no coordinate conversion on re-parenting. |
-| **Camera and layout swing (`desktop_group`, `Cmd+G`, `MoveSlot`)** | Framed content (`x`) stays bit-for-bit still on screen, whether it lifts itself or rides a lifting ancestor by right-invariance. Moving content (`a1`, `a2`) follows one camera-space `Sim(3)` screw with zero swing. |
-| **Visor arc and camera swing (`InstancePresenter`)** | `InstancePresenter` hands `placement_location` to `StructuralAnimator`, which animates its transform and visibility alpha, so visor transitions fly in the same camera-space mechanism. |
-| **Alpha detached during flight** | A lifted location animates its absolute alpha, so it keeps its ancestors' alpha in flight, and re-parenting or opposite fades of parent and child neither jump nor flash. |
+| **Camera and layout swing (`desktop_group`, `Cmd+G`, `MoveSlot`)** | Framed content (`x`) stays bit-for-bit still on screen, whether it lifts itself or moves with a lifting ancestor by right-invariance. Moving content (`a1`, `a2`) follows one camera-space `Sim(3)` screw with zero swing. |
+| **Visor arc and camera swing (`InstancePresenter`)** | `InstancePresenter` hands `placement_location` to `StructuralAnimator`, which animates its transform and visibility alpha, so visor transitions animate in the same camera-space mechanism. |
+| **Alpha detached during animation** | A lifted location animates its absolute alpha, so it keeps its ancestors' alpha animating, and re-parenting or opposite fades of parent and child neither jump nor flash. |
 | **`Freeze` drift during pointer presses** | Stationary nodes stay `Attached` in `LocationSpace::World` and stop immediately with zero drift when `PixelCamera` snaps. Only `Lifted` nodes retarget smoothly without snapping. |
 | **Pure camera moves running `O(N)` `powf`, inversions, and noisy uploads** | Navigating or zooming without layout changes animates only `PixelCamera`, producing zero node animations, zero inversions, and zero scene transform updates. |
 | **Per-frame `parent_abs.inverse() * own_abs` inversions** | `Attached` nodes write their exact `local_target`, and `Lifted` nodes write `*screen.latest()` directly in `LocationSpace::Camera`, eliminating all per-frame inversions. |
 | **Camera stutter on non-vblank event cycles** | Camera interpolation runs inside `StructuralAnimator` on `MovementRuntime`'s vblank-gated clock (`drawn_at`) and attaches atomically after `frame.render_submission()`. |
-| **Long-term 3D UI framework constraints** | At rest, and for rigid subtrees in flight via `Location::resolve`'s space inheritance, the scene remains a nested `LocationSpace::World` tree with an independent `PixelCamera`, preserving local widgets, container visuals, clipping, group opacity, out-of-process subtrees, multi-camera viewports, and continuous camera gestures. |
+| **Long-term 3D UI framework constraints** | At rest, and for rigid subtrees animating via `Location::resolve`'s space inheritance, the scene remains a nested `LocationSpace::World` tree with an independent `PixelCamera`, preserving local widgets, container visuals, clipping, group opacity, out-of-process subtrees, multi-camera viewports, and continuous camera gestures. |
 
 ## Consequences
 
@@ -270,13 +270,13 @@ flowchart LR
   `Location::resolve`'s space inheritance already exist, and the renderer keeps its independent
   `PixelCamera` and world-space scene graph.
 - **Future continuous camera gestures.** If trackpad pan, pinch, or 3D orbit is added later, the
-  world-space tree moves rigidly under `PixelCamera`, and in-flight transitions can opt to lift
+  world-space tree moves rigidly under `PixelCamera`, and running transitions can opt to lift
   into `LocationSpace::World` instead of `LocationSpace::Camera` while a gesture is active.
-- **Detached clipping for independently moving children during flight.** Rigid children stay
+- **Detached clipping for independently moving children during animation.** Rigid children stay
   `Attached` to a lifted parent and keep future clipping. Only a child moving relative to its
   parent or re-parenting across containers temporarily detaches into `LocationSpace::Camera` for
-  the 500 ms flight, which matches how overlay transitions such as Flutter `Hero` work and avoids
-  clipping content flying between containers. Alpha does not detach, because the animator carries
+  the 500 ms animation, which matches how overlay transitions such as Flutter `Hero` work and avoids
+  clipping content animating between containers. Alpha does not detach, because the animator carries
   it.
 - **Hover outline edge case.** Keeping `hover_location` in `LocationSpace::World` preserves its
   250 ms target hop on navigation. If the hover outline is visible on a framed target whose world
@@ -285,7 +285,7 @@ flowchart LR
   When an instance holds input focus, the hover outline is hidden anyway.
 - **Project header width under interrupted camera zoom.** A project header's `RatioSizedRect` size
   animates in `TitleBarPresenter`, which matches its project's `Sim(3)` scale ratio on any single
-  animation. Interrupting a width change mid-flight with a camera zoom can briefly mismatch blend
+  animation. Interrupting a width change mid-animation with a camera zoom can briefly mismatch blend
   depths, as in ADR 0048.
 - **Fixed field of view.** Converting `PixelCamera` to and from a `Sim(3)` transform assumes `fovy`
   stays fixed at `PixelCamera::DEFAULT_FOVY`, which matches all current camera framing.

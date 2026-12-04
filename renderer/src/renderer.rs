@@ -15,7 +15,7 @@ use crate::config::RendererConfig;
 use crate::pods::{AsBytes, ClipRect, Immediates, ToPod};
 use crate::render_batches::RenderBatches;
 use crate::render_geometry::ViewProjections;
-use crate::scene::{FlightFrame, SceneState};
+use crate::scene::{AnimationFrame, SceneState};
 use crate::stats::MeasureSeries;
 use crate::tools::{DEPTH_FORMAT, PipelineVariant, QuadIndexBuffer};
 
@@ -201,7 +201,7 @@ impl Renderer {
         renderer
     }
 
-    /// Apply changes to the renderer's [`SceneState`] and advance its location flights to
+    /// Apply changes to the renderer's [`SceneState`] and advance its structural animations to
     /// `frame`.
     ///
     /// This touches CPU state only and is safe to call without rendering. The next
@@ -210,7 +210,7 @@ impl Renderer {
     pub fn apply_changes(
         &mut self,
         changes: Vec<RenderSceneChange>,
-        frame: FlightFrame,
+        frame: AnimationFrame,
     ) -> Result<()> {
         self.scene_state.apply_changes(changes, frame);
         Ok(())

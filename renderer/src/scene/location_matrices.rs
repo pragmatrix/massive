@@ -103,16 +103,16 @@ impl DependencyResolver for VisualLocation {
         // Get the versions of the elements this one is computed on.
         // a) The self location's version.
         // b) The local transform's version.
-        // c) The location's flight presence version (ADR 0050).
+        // c) The location's animation presence version (ADR 0050).
         // d) The computed transform of the parent (representing all its dependencies), unless the
-        //    location is in flight, which makes it independent of its parent.
-        let flight_presence = scene.flight_presence(id);
+        //    location is animating, which makes it independent of its parent.
+        let animated_presence = scene.animated_presence(id);
         let max_deps_version = source
             .updated_at
             .max(scene.transforms[source.transform].updated_at)
-            .max(flight_presence.map_or(0, |presence| presence.updated_at));
+            .max(animated_presence.map_or(0, |presence| presence.updated_at));
 
-        if flight_presence.is_some_and(|presence| presence.is_some()) {
+        if animated_presence.is_some_and(|presence| presence.is_some()) {
             return max_deps_version;
         }
 
@@ -139,8 +139,8 @@ impl DependencyResolver for VisualLocation {
         id: Id<Location>,
         source: &Self::Source,
     ) -> Self::Computed {
-        // A location in flight shows its flight's presence in camera space (ADR 0050).
-        if let Some(presence) = scene.flight_presence(id).and_then(|presence| **presence) {
+        // An animating location shows its animation's presence in camera space (ADR 0050).
+        if let Some(presence) = scene.animated_presence(id).and_then(|presence| **presence) {
             return ResolvedLocation {
                 transform: presence.transform,
                 alpha: presence.alpha,

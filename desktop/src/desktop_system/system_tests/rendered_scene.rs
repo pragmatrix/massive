@@ -1,12 +1,12 @@
 use massive_applications::{Frame, task_context};
 use massive_geometry::{Matrix4, PixelCamera};
-use massive_renderer::{FlightFrame, SceneState};
+use massive_renderer::{AnimationFrame, SceneState};
 use massive_scene::{Id, LifetimeStage, Location, LocationSpace, SceneChange};
 
 use crate::desktop_system::DesktopSystem;
 
 /// The renderer's CPU-side scene, fed with the desktop's submissions, for tests that check where
-/// the renderer shows a location while flights run (ADR 0050).
+/// the renderer shows a location while animations run (ADR 0050).
 #[derive(Debug, Default)]
 pub struct RenderedScene {
     lifetimes: LifetimeStage,
@@ -21,14 +21,14 @@ impl RenderedScene {
     pub fn submit(&mut self, system: &mut DesktopSystem, frame: Frame) -> PixelCamera {
         let animation_time = task_context::animation_time();
         let camera_update = system.present_camera();
-        let flight_frame = FlightFrame::new(
+        let animation_frame = AnimationFrame::new(
             animation_time,
             &camera_update.presented,
             &camera_update.target,
         );
         let (changes, _) = frame.submission::<SceneChange>().into_parts();
         let changes = self.lifetimes.resolve(changes.release());
-        self.state.apply_changes(changes, flight_frame);
+        self.state.apply_changes(changes, animation_frame);
         self.camera = camera_update.presented;
         camera_update.presented
     }

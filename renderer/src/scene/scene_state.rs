@@ -1,7 +1,7 @@
 use massive_scene::{ChangedIds, Id, Location, RenderSceneChange, Visual};
 
-use crate::scene::location_flights::LocationFlights;
-use crate::scene::{FlightFrame, LocationTransforms, Scene};
+use crate::scene::structural_animations::StructuralAnimations;
+use crate::scene::{AnimationFrame, LocationTransforms, Scene};
 use crate::{TransactionManager, Version};
 
 /// The renderer's CPU-side copy of the scene: its contents, versions, pending changes, and the
@@ -16,7 +16,7 @@ pub struct SceneState {
     /// The changed visuals since the previous draw call.
     changed_visuals: ChangedIds<Visual>,
     locations: LocationTransforms,
-    flights: LocationFlights,
+    animations: StructuralAnimations,
     /// The version the locations were last resolved at. Every applied change opens a new
     /// version, so while it is current, no location, transform, or visual changed and resolving
     /// again would recompute nothing.
@@ -24,15 +24,15 @@ pub struct SceneState {
 }
 
 impl SceneState {
-    /// Apply one scene change batch and advance the location flights to `frame` (ADR 0050).
+    /// Apply one scene change batch and advance the structural animations to `frame` (ADR 0050).
     ///
-    /// Call it for every rendered frame, even without changes, so that flights keep moving. No
+    /// Call it for every rendered frame, even without changes, so that animations keep moving. No
     /// expensive value computation is done here. Nothing opens a new version unless the batch
-    /// changes something or a flight moved.
-    pub fn apply_changes(&mut self, changes: Vec<RenderSceneChange>, frame: FlightFrame) {
-        // Parse transitions before mutating the scene so every takeoff reflects where its location
+    /// changes something or an animation moved.
+    pub fn apply_changes(&mut self, changes: Vec<RenderSceneChange>, frame: AnimationFrame) {
+        // Parse transitions before mutating the scene so every start reflects where its location
         // was shown prior to this batch (ADR 0050).
-        let batch = self.flights.parse_batch(
+        let batch = self.animations.parse_batch(
             &self.scene,
             changes.iter().filter_map(|change| match change {
                 RenderSceneChange::LocationTransition(id, transition) => Some((*id, *transition)),
@@ -57,8 +57,8 @@ impl SceneState {
         }
         let mut version = transaction.map(|transaction| transaction.current_version());
 
-        for (id, presence) in self.flights.advance(&self.scene, batch, version, frame) {
-            self.scene.update_flight_presence(id, presence, || {
+        for (id, presence) in self.animations.advance(&self.scene, batch, version, frame) {
+            self.scene.update_animated_presence(id, presence, || {
                 *version.get_or_insert_with(|| {
                     self.transaction_manager.new_transaction().current_version()
                 })

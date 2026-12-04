@@ -8,14 +8,14 @@ use crate::{Transaction, Version, tools::Versioned};
 
 mod dependency_resolver;
 mod id_table;
-mod location_flights;
 mod location_matrices;
 mod scene_state;
+mod structural_animations;
 
 pub use id_table::IdTable;
-pub use location_flights::FlightFrame;
 pub use location_matrices::LocationTransforms;
 pub use scene_state::SceneState;
+pub use structural_animations::AnimationFrame;
 
 #[derive(Debug, Default)]
 pub struct Scene {
@@ -25,10 +25,10 @@ pub struct Scene {
     transforms: IdTable<Transform, Versioned<Transform>>,
     locations: IdTable<Location, Option<Versioned<Location>>>,
     visuals: IdTable<Visual, Option<Visual>>,
-    /// The presence of each location in flight, which it resolves to in `LocationSpace::Camera`
+    /// The presence of each animating location, which it resolves to in `LocationSpace::Camera`
     /// instead of composing its own values with its parent's (ADR 0050). `None` for a location
-    /// that is not in flight.
-    flight_presences: IdTable<Location, Versioned<Option<Presence>>>,
+    /// that is not animating.
+    animated_presences: IdTable<Location, Versioned<Option<Presence>>>,
 }
 
 impl Scene {
@@ -47,7 +47,7 @@ impl Scene {
             }
             RenderSceneChange::Visual(change) => self.visuals.apply(change),
             RenderSceneChange::LocationTransition(id, _) => {
-                panic!("the transition of location {id:?} belongs to the location flights")
+                panic!("the transition of location {id:?} belongs to the structural animations")
             }
         }
     }
@@ -98,23 +98,23 @@ impl Scene {
         )
     }
 
-    /// The flight presence of the location at `id`, versioned by when it last changed.
-    pub fn flight_presence(&self, id: Id<Location>) -> Option<&Versioned<Option<Presence>>> {
-        self.flight_presences.get(id)
+    /// The animation presence of the location at `id`, versioned by when it last changed.
+    pub fn animated_presence(&self, id: Id<Location>) -> Option<&Versioned<Option<Presence>>> {
+        self.animated_presences.get(id)
     }
 
-    /// Update the flight presence of `id` when it changed, calling `version` only on an actual
+    /// Update the animation presence of `id` when it changed, calling `version` only on an actual
     /// change so callers allocate a version lazily and unchanged entries keep their version.
-    pub fn update_flight_presence(
+    pub fn update_animated_presence(
         &mut self,
         id: Id<Location>,
         presence: Option<Presence>,
         version: impl FnOnce() -> Version,
     ) {
-        if presence.is_none() && self.flight_presences.get(id).is_none() {
+        if presence.is_none() && self.animated_presences.get(id).is_none() {
             return;
         }
-        let current = self.flight_presences.mut_or_default(id);
+        let current = self.animated_presences.mut_or_default(id);
         if **current != presence {
             *current = Versioned::new(presence, version());
         }

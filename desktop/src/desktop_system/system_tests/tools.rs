@@ -540,7 +540,7 @@ async fn a_slot_tool_leaves_a_selection_in_another_project_alone() -> Result<()>
 #[tokio::test]
 async fn ungrouping_the_project_that_holds_the_selection_collapses_it() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting flies the slot content, which allocates animation time from a frame.
+        // Re-parenting animates the slot content, which allocates animation time from a frame.
         let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
@@ -791,7 +791,7 @@ async fn a_slot_tool_refuses_to_nest_projects_beyond_the_limit() -> Result<()> {
 #[tokio::test]
 async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting flies the slot content, which allocates animation time from a frame.
+        // Re-parenting animates the slot content, which allocates animation time from a frame.
         let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,

@@ -24,8 +24,8 @@ impl CameraPresentationMode {
 /// The camera's desired view, its animation, and its presentation mode (ADR 0050).
 ///
 /// The camera stays in the desktop, because the desktop needs the live camera to freeze it, to
-/// submit it, and to hit test. Location flights run in the renderer and read the presented and the
-/// target camera from each submission.
+/// submit it, and to hit test. Structural animations run in the renderer and read the presented and
+/// the target camera from each submission.
 ///
 /// The presentation is settled at `target`, animating toward it, or held behind `desired` after a
 /// gesture froze it, until the next synchronization that animates or snaps. Without a desired
@@ -43,7 +43,7 @@ pub struct CameraPresentation {
 }
 
 /// Whether synchronizing the camera snapped it. The desktop then snaps every location below its
-/// root, because the flights aimed at where the camera was heading.
+/// root, because the animations aimed at where the camera was heading.
 #[must_use]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CameraSynchronization {
@@ -87,7 +87,7 @@ impl CameraPresentation {
                 // The view snaps to the target's own transform rather than to `frozen`, so the
                 // two stay exactly equal despite the round trip.
                 self.view.snap(self.target.view_transform());
-                // The renderer's flights retarget toward the frozen view, so the desktop has to
+                // The renderer's animations retarget toward the frozen view, so the desktop has to
                 // keep submitting until they arrive.
                 task_context::allocate_animation_time(structural_animation::DURATION);
                 CameraSynchronization::Unchanged

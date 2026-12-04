@@ -8,32 +8,33 @@ use crate::{Handle, Id, Location, SceneChange, current_queue};
 /// How the renderer shows the change a location gets in the same scene change batch (ADR 0050).
 ///
 /// A change without a location transition shows at once and affects only its own location, so
-/// writers that know nothing about flights never disturb them.
+/// writers that know nothing about animations never disturb them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LocationTransition {
-    /// The location flies from where it is shown to its new presence.
-    Animate(FlightTiming),
-    /// The location flies to its new presence from `from_local`, which is relative to its parent.
-    /// The flight starts at the alpha of the new presence.
+    /// The location animates from where it is shown to its new presence.
+    Animate(AnimationTiming),
+    /// The location animates to its new presence from `from_local`, which is relative to its
+    /// parent. The animation starts at the alpha of the new presence.
     AnimateFrom {
         from_local: Transform,
-        timing: FlightTiming,
+        timing: AnimationTiming,
     },
-    /// The location follows the flight of `leader`, a location below it.
+    /// The location follows the animation of `leader`, a location below it.
     ///
-    /// While the leader is in flight, the location has no flight of its own. It is shown where the
-    /// leader's flight and the local transforms between the two put it, so both stay attached
-    /// through every interruption. It shows its own presence once the leader has landed.
+    /// While the leader is animating, the location has no animation of its own. It is shown where
+    /// the leader's animation and the local transforms between the two put it, so both stay
+    /// attached through every interruption. It shows its own presence once the leader's animation
+    /// has ended.
     Follow { leader: Id<Location> },
-    /// The location and every location below it show their presences at once, and their flights
+    /// The location and every location below it show their presences at once, and their animations
     /// end.
     SnapSubtree,
 }
 
-/// When a flight starts and how it moves. Each transition carries it, so the duration the sending
-/// task allocated is the duration the renderer animates with (ADR 0050).
+/// When an animation starts and how it moves. Each transition carries it, so the duration the
+/// sending task allocated is the duration the renderer animates with (ADR 0050).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FlightTiming {
+pub struct AnimationTiming {
     /// The animation time of the cycle that sent the transition.
     pub start_time: Instant,
     pub duration: Duration,

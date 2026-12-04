@@ -11,7 +11,7 @@ use tokio::sync::mpsc::WeakUnboundedSender;
 use massive_applications::{InstanceMessage, ViewEvent};
 use massive_geometry::{Color, PixelCamera, SizePx};
 use massive_motion::Instant;
-use massive_renderer::{FlightFrame, RenderGeometry, RenderSubmission, RenderTarget};
+use massive_renderer::{AnimationFrame, RenderGeometry, RenderSubmission, RenderTarget};
 
 use crate::platform;
 use crate::window_renderer::{RenderThreadSubmission, RendererMessage, WindowRenderer};
@@ -41,7 +41,8 @@ impl AsyncWindowRenderer {
     ) -> Self {
         let view_projections = geometry.view_projections();
         let camera_target = *geometry.camera();
-        let flight_frame = FlightFrame::new(Instant::now(), geometry.camera(), &camera_target);
+        let animation_frame =
+            AnimationFrame::new(Instant::now(), geometry.camera(), &camera_target);
 
         let (msg_sender, msg_receiver) = mpsc::channel();
 
@@ -50,7 +51,7 @@ impl AsyncWindowRenderer {
         // submission locally if the renderer is not fast enough to pick them up.
         let submission = Arc::new(Mutex::new(RenderThreadSubmission::new(
             view_projections,
-            flight_frame,
+            animation_frame,
         )));
         let renderer_submission = submission.clone();
 
@@ -169,7 +170,7 @@ impl RenderTarget for AsyncWindowRenderer {
             changes: render_submission.changes,
             pacing: render_submission.pacing,
             view_projections: self.geometry.view_projections(),
-            flight_frame: FlightFrame::new(
+            animation_frame: AnimationFrame::new(
                 render_submission.animation_time,
                 self.geometry.camera(),
                 &self.camera_target,

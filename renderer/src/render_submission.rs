@@ -19,7 +19,7 @@ pub struct RenderSubmission {
     /// `None` when the camera did not change, and the renderer then keeps the last one it received.
     pub camera_update: Option<CameraUpdate>,
     /// The animation time of the cycle that built this submission. The renderer evaluates the
-    /// location flights at it, so they show the same instant as the submission's camera.
+    /// structural animations at it, so they show the same instant as the submission's camera.
     pub animation_time: Instant,
 }
 
@@ -49,13 +49,13 @@ impl RenderSubmission {
 }
 
 /// The camera a submission presents, together with the camera its animation heads for. The two
-/// travel together because location flights read both at the submission's animation time
+/// travel together because structural animations read both at the submission's animation time
 /// (ADR 0050).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CameraUpdate {
     /// The camera shown at the submission's animation time.
     pub presented: PixelCamera,
-    /// The camera the camera's animation ends at. Flights aim at where a location is shown once
-    /// the camera has settled there, and land only once `presented` equals it.
+    /// The camera the camera's animation ends at. Animations aim at where a location is shown once
+    /// the camera has settled there, and end only once `presented` equals it.
     pub target: PixelCamera,
 }

@@ -50,7 +50,7 @@ _Avoid_: slot key, slot id, slot address
 
 **Slot move**:
 The move of a slot's content from one slot position to another, with the position it moves from and its destination (`SlotMove`). Grouping, ungrouping, and moving a block compute their slot moves before they apply them.
-_Avoid_: landing, which a flight does when it ends
+_Avoid_: landing
 
 **Matrix interval**:
 The stretch a column or a row of a project's matrix covers along its axis. Every column interval is one slot extent wide, and a row interval is as tall as the tallest slot in it. Intervals are separated by a fixed spacing.
@@ -233,23 +233,19 @@ Any visor instance that is not the center instance and is transitioned to invisi
 _Avoid_: background card, side panel
 
 **Structural animation**:
-The shared layout transition animation used for placement changes, including transform and visibility alpha transitions.
-_Avoid_: ad-hoc tween, per-feature animation
+A location's animated move from the presence it is shown at toward its target presence, which the renderer runs in camera space for every placement change (ADR 0050). A location transition starts it. The location's children move with it without structural animations of their own. A structural animation ends, and the location is shown under its parent again, once it, the camera, and the structural animations of all its ancestors have settled.
+_Avoid_: flight, fly, takeoff, land, ride, ride along, lift, lifted node, location animation, ad-hoc tween, per-feature animation
 
 **Structural location**:
-A scene location that layout places, owned by its presenter together with its transform. It writes its presence to its handles and sends a location transition with each change, so the renderer shows the change as a flight or at once (ADR 0050). The desktop keeps no other model of the location tree.
+A scene location that layout places, owned by its presenter together with its transform. It writes its presence to its handles and sends a location transition with each change, so the renderer shows the change as a structural animation or at once (ADR 0050). The desktop keeps no other model of the location tree.
 _Avoid_: structural animator, managed location
 
 **Presence**:
-A location's transform and visibility alpha, which a flight moves together. A parent's presence composes with a child's local one by multiplying both (ADR 0049, ADR 0050).
+A location's transform and visibility alpha, which a structural animation moves together. A parent's presence composes with a child's local one by multiplying both (ADR 0049, ADR 0050).
 _Avoid_: pose, placement (layout's term)
 
-**Flight**:
-A location's move from the presence it is shown at toward its target presence, which the renderer runs in camera space. A location transition starts it. The location's children ride along without flights of their own. A flight lands, and the location is shown under its parent again, once the flight, the camera, and the flights of all its ancestors have settled.
-_Avoid_: lift, lifted node, location animation
-
 **Location transition**:
-The request that comes with a change to a location and says how the renderer shows that change. It animates the change as a flight from where the location is shown, animates it from a given start, or snaps the location and everything below it. A change without a location transition shows at once.
+The request that comes with a change to a location and says how the renderer shows that change. It animates the change from where the location is shown, animates it from a given start, or snaps the location and everything below it. A change without a location transition shows at once.
 _Avoid_: mark, transition flag
 
 **Visibility alpha**:
@@ -261,7 +257,7 @@ The z position used when an instance becomes invisible so hidden visor panels re
 _Avoid_: parked z, offscreen depth
 
 **Visibility-gated hit testing**:
-The rule that invisible placements are excluded from hit-testing immediately, independent of in-flight fade animation.
+The rule that invisible placements are excluded from hit-testing immediately, independent of a running fade animation.
 _Avoid_: alpha-threshold hit test, delayed interaction disable
 
 **Exceptional behavior**:
