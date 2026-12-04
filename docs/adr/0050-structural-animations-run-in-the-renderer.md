@@ -117,7 +117,12 @@ was animating, its animation ends. Animations below it keep animating and retarg
 know nothing about animations, such as instances, therefore never disturb them.
 
 The desktop sends a transition as a scene change of its own,
-`SceneChange::LocationTransition(id, transition)`.
+`SceneChange::LocationTransition(id, transition)`, keyed by the location, for two reasons:
+
+- A move often changes only the location's transform, which is a separate `Transform` object. The
+  transition still belongs to the location.
+- A transition applies to one change. Stored in the `Location` value, it would stay there and apply
+  to every later change until a second write removed it.
 
 ### Timing travels with each transition
 
