@@ -140,7 +140,7 @@ mirror both receive deterministic changes.
 
 The configuration document does not name the root. Its top-level `launcher` and
 `project` entries are the root project's slots, and nesting is expressed by
-nested `project` nodes; the terminal creates the root ([`ProjectId::ROOT`], named
+nested `project` nodes; the desktop creates the root ([`ProjectId::ROOT`], named
 `Projects`) when the document is loaded — the boot flow's first command
 re-applies it, and the parse pre-builds it in the aggregate because the slot
 assignments derive from it. (The document format is now JSON, derived from the

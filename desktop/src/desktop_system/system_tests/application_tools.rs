@@ -216,7 +216,7 @@ impl EchoDesktop {
             system
                 .environment()
                 .applications
-                .get_named("terminal")
+                .get_named("primary")
                 .unwrap(),
             CreationMode::Restore,
             InstanceRoot::new().1,
@@ -271,7 +271,7 @@ impl EchoDesktop {
 /// answers a call with [`WAIT`] only when it is cancelled, never answers one with [`HOLD`], and
 /// answers one with [`CANCELS`] with the number of cancels it received.
 fn echo_application() -> Application {
-    Application::new("terminal", |mut ctx| async move {
+    Application::new("primary", |mut ctx| async move {
         let mut waiting = None;
         let mut cancels = 0;
         loop {

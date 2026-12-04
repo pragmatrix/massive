@@ -20,7 +20,7 @@ The JSON file is hard to read and cannot hold comments. `serde_json`'s pretty
 printer puts every value on its own line, so a configuration of three projects
 and thirteen launchers takes 198 lines. Each `[column, row]` pair alone takes
 four of them. The file is meant to be edited by hand, and a hand-edited file
-needs comments that survive the terminal's own writes.
+needs comments that survive the desktop's own writes.
 
 ADR 0013 left KDL because of the machinery around the surgical edits of
 [ADR 0006](./0006-desktop-configuration-is-name-keyed-kdl.md), not because of
@@ -50,7 +50,7 @@ The desktop configuration is stored as KDL in `~/.massive/desktop.kdl`.
   permissions. The reconcile
   is one pure function from the existing and the fresh document to the document
   that is written. Nothing is kept between persists: the file is read and parsed
-  again each time, so hand edits made while the terminal runs are not lost.
+  again each time, so hand edits made while the desktop runs are not lost.
 - **The reconcile keeps what still matches.** A slot node matches a sibling in
   the existing document in three passes: by kind, slot position, and name, then
   by kind and name, then by kind and slot position. A moved slot, even one
@@ -160,9 +160,9 @@ The desktop configuration is stored as KDL in `~/.massive/desktop.kdl`.
 - Params need no nesting limit of their own, so `MAX_PARAMS_DEPTH` and its
   policy rule go. The tool protocol's decoder already bounds a param's nesting
   below the 128 levels `serde_json` reads back.
-- Hand edits to values made while the terminal runs are replaced at the next
+- Hand edits to values made while the desktop runs are replaced at the next
   persist, because the aggregate in memory wins. Only comments and formatting
-  survive. Reloading the file while the terminal runs is left to
+  survive. Reloading the file while the desktop runs is left to
   `docs/desktop-configuration-file-observer-plan.md`.
 - A comment or other text after a block's closing `}` on the same line, as in
   `} // labs`, is lost at every persist. `kdl` 6.7.1 drops it while parsing,
@@ -183,7 +183,7 @@ The desktop configuration is stored as KDL in `~/.massive/desktop.kdl`.
 
 - **Keep JSON and use JSONC with `jsonc-parser`'s comment-preserving syntax tree.**
   Rejected: it keeps comments, but the syntax stays noisy, and the crate writes
-  every inserted object across several lines. One launcher added by the terminal
+  every inserted object across several lines. One launcher added by the desktop
   becomes a six-line block.
 - **TOML with `toml_edit`.** Rejected: nested projects need repeated
   `[[slots.project.slots]]` headers or deeply nested inline tables. Duplicate names

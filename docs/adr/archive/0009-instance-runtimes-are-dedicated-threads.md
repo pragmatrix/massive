@@ -97,7 +97,7 @@ process regardless.
   spawned threads (the thread is a new kind of task boundary for ADR 0008's
   firewall rule).
 - The deciding experiment: a debug-build output burst (warm-cache rerun of
-  `find .` in a terminal) must leave the desktop/launcher responsive — now without
+  `find .` in an instance) must leave the desktop/launcher responsive — now without
   the `yield_now` mitigation. Acceptance is observational: fixed recipe (same
   burst, warm cache, debug build) plus the launcher window opening/zooming while
   the burst runs. If the desktop still stutters, something besides instance

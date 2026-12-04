@@ -1,6 +1,6 @@
 //! Per-face swash metrics, published alongside the font registry (ADR 0006).
 //!
-//! Consumers that place shaped glyphs on a grid (the terminal's `cluster_to_run`) read font
+//! Consumers that place shaped glyphs on a grid (such as a client's cell grid) read font
 //! metrics for every cluster of every frame: a swash `FontRef` construction plus the
 //! `glyph_metrics`/`metrics` table parses. swash parses those tables unconditionally, so
 //! without pre-extraction the same work repeats per cluster per frame (measured ~7 µs per

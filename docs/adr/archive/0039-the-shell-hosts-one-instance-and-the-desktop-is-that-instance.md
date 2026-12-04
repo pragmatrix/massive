@@ -63,8 +63,8 @@ Every program is an `Application`, and every running program is an instance with
   not resize its windows.
 - Under the shell, an instance has no desktop socket, so `process_environment` is empty and the
   shell drops `ConfigurationRequest`s. No tool calls arrive. The processes the instance starts still
-  inherit the shell's own environment, so a shell started from a desktop terminal passes that
-  terminal's `MASSIVE_SOCKET` and `MASSIVE_INSTANCE` on.
+  inherit the shell's own environment, so a shell started from a desktop instance passes that
+  instance's `MASSIVE_SOCKET` and `MASSIVE_INSTANCE` on.
 - A close request of the shell's window reaches an instance that draws into views as the shutdown
   request, as the desktop sends it.
 - For an instance that draws into views, the shell's host task is the only party that reports the

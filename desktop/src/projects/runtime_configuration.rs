@@ -27,7 +27,7 @@ use crate::policy::when::{self, Booting};
 /// the configuration file stores an array or an object as `(json)` text (ADR 0037).
 pub type Params = Map<String, Value>;
 
-/// The name the terminal gives the root project it synthesizes.
+/// The name the desktop gives the root project it synthesizes.
 pub const ROOT_PROJECT_NAME: &str = "Projects";
 
 /// The default name a project created by an assignment takes when the assignment

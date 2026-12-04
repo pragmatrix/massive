@@ -379,7 +379,7 @@ the arc, and only the desktop knows the arc.
   would see every key first (ADR 0020) and would take Cmd+W and Cmd+T for itself.
 - **The parent instance forwards the nested instance's scene content.** Every nesting level would
   add a hop to every frame. The [out-of-process plan](../out-of-process-applications-plan.md) sets a
-  performance bar that this would endanger for a terminal under heavy output.
+  performance bar that this would endanger for an application under heavy output.
 - **The parent instance places the nested instance's views in its own panels.** The parent could
   stack its own views and the nested ones in one panel. Each nested view would need a round trip
   through the parent before it could appear, and the nested instance would be the one instance that
@@ -421,7 +421,7 @@ the arc, and only the desktop knows the arc.
 - **The scale depends on the panel count.** An instance with one panel would be scaled to fit, and
   an instance with several panels would be shown 1:1 while expanded. An instance would change its
   scale the moment it opens a second panel.
-- **Every expanded panel at 1:1.** A full-screen terminal would cover its neighboring slots at the
+- **Every expanded panel at 1:1.** A full-screen instance would cover its neighboring slots at the
   Slot, Row and Project zoom levels, which ADR 0045 rejected.
 - **The shell refuses an application that starts nested instances.** It would fail fast, but such an
   application could never run on its own.

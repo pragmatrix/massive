@@ -8,7 +8,7 @@ Terminology follows the glossary in [`GLOSSARY.md`](../../GLOSSARY.md): faces ar
 
 ## Problem
 
-The ADR 0005 published-registry amendment made the *render* path lock-free, but instances still serialize all shaping on the manager mutex: `FontManager` owns one engine instance (`FontManagerInner { engine: Box<dyn ShapingEngine>, face_metrics }`), and every `shaper()` takes that one lock (the pre-0006 design) — even though shaping is per-task work whose inputs (the font database) are shareable and whose scratch contexts (parley's `FontContext`/`LayoutContext`, cosmic's `FontSystem` caches) are inherently per-thread state that the libraries themselves document as such. With several terminal instances shaping per frame, the mutex is the remaining shared resource in the shaping hot path.
+The ADR 0005 published-registry amendment made the *render* path lock-free, but instances still serialize all shaping on the manager mutex: `FontManager` owns one engine instance (`FontManagerInner { engine: Box<dyn ShapingEngine>, face_metrics }`), and every `shaper()` takes that one lock (the pre-0006 design) — even though shaping is per-task work whose inputs (the font database) are shareable and whose scratch contexts (parley's `FontContext`/`LayoutContext`, cosmic's `FontSystem` caches) are inherently per-thread state that the libraries themselves document as such. With several instances shaping per frame, the mutex is the remaining shared resource in the shaping hot path.
 
 ## Design
 
@@ -80,7 +80,7 @@ Fallback faces the shaper picks (unknown scripts, emoji, symbols) are not loadab
 
 ### Published metrics
 
-`FaceMetricsCache` is deleted from `FontManagerInner`. Metrics are computed **eagerly at registration time** (under the already-held manager lock, at `load_font`/resolution) and **published with the registry**: the snapshot carries `FaceId → (FontData, FaceMetrics)`. Per-shape consumers (the terminal's cluster-grid anchoring, ink checks) read metrics lock-free through `published()` exactly like the rasterizer reads font data. Values are instance-independent because faces are content-identical. Hot-path access drops from a manager-mutex acquisition to a snapshot `Arc` read.
+`FaceMetricsCache` is deleted from `FontManagerInner`. Metrics are computed **eagerly at registration time** (under the already-held manager lock, at `load_font`/resolution) and **published with the registry**: the snapshot carries `FaceId → (FontData, FaceMetrics)`. Per-shape consumers (a client's cluster-grid anchoring, ink checks) read metrics lock-free through `published()` exactly like the rasterizer reads font data. Values are instance-independent because faces are content-identical. Hot-path access drops from a manager-mutex acquisition to a snapshot `Arc` read.
 
 ### Renderer contract unchanged
 

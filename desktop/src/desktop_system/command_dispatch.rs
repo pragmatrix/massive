@@ -505,7 +505,7 @@ impl DesktopSystem {
                     if let Err(error) = instance_manager
                         .send_view_event((*instance, view), ViewEvent::Resized(size_px))
                     {
-                        warn!("Failed to resize terminal instance {instance:?}: {error}");
+                        warn!("Failed to resize instance {instance:?}: {error}");
                     }
                 }
                 // Root measurement otherwise reuses descendant measurements made for the previous

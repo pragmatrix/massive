@@ -744,7 +744,7 @@ pub fn instance_extent(panel_size: SizePx, title_bar_height: u32) -> SizePx {
 }
 
 /// The bar's sizes in pixels at regular presentation scale (ADR 0019). They follow the monitor's
-/// scale factor, like the terminal's font.
+/// scale factor, like an application's fonts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InstanceTitleBarMetrics {
     pub height: u32,

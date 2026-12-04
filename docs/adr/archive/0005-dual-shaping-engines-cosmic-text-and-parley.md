@@ -14,11 +14,11 @@ Warm-cache shaping of the bundled JetBrains Mono at 13 px, M-series Mac:
 - Fallback stress: parley ~2.7× faster.
 - Cold start (fresh font database per shape): parley 61 µs vs cosmic-text 36 ms — cosmic-text's `FontSystem` population dominates by ~600×.
 
-Interpretation: cosmic-text's shaping-only path is lean for tiny inputs, but its per-shape font matching and lack of cross-shape caches lose badly on any multi-cluster line; the cold gap comes from `FontSystem` construction cost. The engine stays selectable at runtime so the terminal default can flip on evidence without recompiling; these numbers argue for parley as the terminal's default until the cosmic adapter gains line-batch shaping or a shared `FontSystem` reuse strategy.
+Interpretation: cosmic-text's shaping-only path is lean for tiny inputs, but its per-shape font matching and lack of cross-shape caches lose badly on any multi-cluster line; the cold gap comes from `FontSystem` construction cost. The engine stays selectable at runtime so a client's default can flip on evidence without recompiling; these numbers argue for parley as the terminal's default until the cosmic adapter gains line-batch shaping or a shared `FontSystem` reuse strategy.
 
 ## Considered options
 
-- **Replace parley with cosmic-text outright.** Rejected for now: no measurement shows cosmic-text wins on typical terminal workloads. Parley remains the fallback engine; removing it is gated on the terminal-shaping benchmark results (criterion, both engines compared in one run across single-cluster, full-line, full-screen-throughput, and fallback-stress workloads).
+- **Replace parley with cosmic-text outright.** Rejected for now: no measurement shows cosmic-text wins on a client's typical workloads. Parley remains the fallback engine; removing it is gated on the terminal-shaping benchmark results (criterion, both engines compared in one run across single-cluster, full-line, full-screen-throughput, and fallback-stress workloads).
 - **Build-time-only engine selection (one engine per binary).** Rejected: honestly comparable benchmarks require both engines compiled into the same binary, and a runtime selection knob costs little once both compile.
 - **Side-table mapping `fontdb::ID` → `FaceId` for the cosmic engine.** Rejected: font identity becomes an opaque `u64` newtype (`FaceId`) that each engine packs and unpacks engine-specifically — parley from blob id and face index, cosmic from `fontdb::ID`.
 - **Tagging each `FaceId` with its engine kind.** Rejected: the tag was write-only in all live code — nothing ever branched on it; the one-engine-per-process selection (below) makes cross-engine id mixing impossible by construction, and a run-level debug stamp (see consequences) catches a stale run reaching the wrong renderer more directly.
@@ -99,9 +99,9 @@ the engine means a restart.
 
 **Bare is a policy, not a default.** System fonts are a selection source the application never named,
 and leaving that implicit has two costs that surface later. Cosmic scans the platform catalog when
-its engine is built — the cold-start gap measured in the results above — so a terminal that loads
+its engine is built — the cold-start gap measured in the results above — so a client that loads
 its own mono font still pays for a catalog it will not use. And an unnamed selectable face can win
-selection: the shaper preferring the system copy of the terminal font over the loaded one is the
+selection: the shaper preferring the system copy of the client's font over the loaded one is the
 white-screen failure the fallback ordering in the cosmic engine guards against. The choice is stated
 at the policy: `FontPolicy::bare` and `FontPolicy::system` are the two named policies, and the
 manager-construction shorthands `FontManager::bare` and `FontManager::system` exist only to spell
@@ -130,7 +130,7 @@ no selectable face and is invisible to the engine.
 **The engines must not differ here, and the earlier parley check did.** Parley validated each catalog
 source with the Swash file check used for application-loaded fonts and failed the whole catalog on
 the first bad one. Because Swash walks *every* face in a file, a single unreadable face in a system
-`.ttc` — a face fontique had already skipped, and that nothing can select — aborted the terminal at
+`.ttc` — a face fontique had already skipped, and that nothing can select — aborted the client at
 startup, while cosmic filtered it and kept running. Parity for the same catalog is the contract: the
 manager's `load_fonts` still rejects a file the application loaded, but the system catalog only
 tolerates what its own database builder already skipped. Parley's check therefore drops the per-face

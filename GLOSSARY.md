@@ -5,7 +5,7 @@ This context defines the interaction and presentation language for desktop insta
 ## Language
 
 **Desktop configuration**:
-The set of projects, their assigned slots (each hosting a launcher or a nested project), and the startup launcher. It persists across sessions and names no root project — the terminal synthesizes one.
+The set of projects, their assigned slots (each hosting a launcher or a nested project), and the startup launcher. It persists across sessions and names no root project — the desktop synthesizes one.
 _Avoid_: settings, workspace, layout
 
 **Configuration change**:
@@ -21,7 +21,7 @@ The hierarchy's virtual root target. It is never inserted explicitly and only pa
 _Avoid_: desktop depth, root project (the root project hangs *below* it)
 
 **Project**:
-A named group that owns a matrix of slots. A project without assigned slots is empty and still valid; assigning a project name into a slot creates one. Project names may repeat. Exactly one project is the root — synthesized by the terminal with the fixed id `ProjectId::ROOT` and named `Projects`, created by the boot flow's first command (`AddProject { under: None }`) — and every other project is nested in a slot of another project.
+A named group that owns a matrix of slots. A project without assigned slots is empty and still valid; assigning a project name into a slot creates one. Project names may repeat. Exactly one project is the root — synthesized by the desktop with the fixed id `ProjectId::ROOT` and named `Projects`, created by the boot flow's first command (`AddProject { under: None }`) — and every other project is nested in a slot of another project.
 _Avoid_: workspace, section, top-level group
 
 **Named project**:
@@ -105,7 +105,7 @@ The non-persisted desktop state reconstructed every session: running instances, 
 _Avoid_: session state, ephemeral state
 
 **Instance title bar**:
-The bar the desktop draws above an instance's panel, outside the instance's content grid, so the content's size is unaffected. It is one left-aligned string: the primary view's title (for the terminal, its working directory), a separator, then the launcher's name (marked as an assistant for an assistant instance); the name alone while the title is empty. It exists for every instance with a primary view, has a fixed height at regular presentation scale even in Full Screen Mode, and is part of the instance's extent for layout. It follows the instance's placement visibility and structural animation, and a click on it selects the instance. It is the instance-level counterpart of a project header.
+The bar the desktop draws above an instance's panel, outside the instance's content grid, so the content's size is unaffected. It is one left-aligned string: the primary view's title, a separator, then the launcher's name (marked as an assistant for an assistant instance); the name alone while the title is empty. It exists for every instance with a primary view, has a fixed height at regular presentation scale even in Full Screen Mode, and is part of the instance's extent for layout. It follows the instance's placement visibility and structural animation, and a click on it selects the instance. It is the instance-level counterpart of a project header.
 _Avoid_: status panel, status bar, instance header
 
 **Part**:
@@ -175,6 +175,10 @@ _Avoid_: aux instance, sidecar, secondary instance
 **Application**:
 The program an instance runs, such as the Markdown viewer, in its own task, drawing into the instance's views. The desktop and the shell both run applications, and only the shell runs one that renders into windows of its own, such as the desktop itself. The desktop reaches it through its instance with view events, which include the keys no desktop level consumed. The desktop also sends it an `ApplyAnimations` message for each display refresh while it animates, calls of its application tools and their cancellations, and the shutdown request that a close request or stopping the instance sends. It answers only the tool calls.
 _Avoid_: app
+
+**Client**:
+A program built on massive, in a repository of its own. It provides applications and runs the desktop or the shell with them. massive describes a client only by what massive offers it, never by which client it is or what kind.
+_Avoid_: embedder, host application, remote client (the out-of-process plan's `client` is the half of `massive-remote` in an application's process)
 
 **Instance**:
 A single running application session, owned by a launcher in the desktop or run alone by the shell. Multiple instances of the same launcher can coexist, are presented by the visor, and appear or disappear dynamically as the user opens or closes them.

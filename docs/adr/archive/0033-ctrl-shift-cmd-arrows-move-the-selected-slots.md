@@ -57,7 +57,7 @@ collapses it, because the CLI's `move` may swap the focused launcher away, and t
 around it could then reach past the matrix's edge. The block move keeps the selection, because the
 focused slot moves with the block. A change that leaves every matrix as it was, such as setting the
 startup launcher, keeps it too. The decision is made per kind of change and not per project,
-because the CLI runs in a terminal that need not have the focus, and the rule should stay as
+because the CLI runs in an instance that need not have the focus, and the rule should stay as
 simple as the list of changes.
 
 **A focused instance moves its launcher.** The instance keeps the focus. An instance never has an

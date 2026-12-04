@@ -180,7 +180,7 @@ fn system_from(
 }
 
 /// A system booted from `config` whose environment registers `applications`, while every instance
-/// runs the primary application `terminal`.
+/// runs the primary application `primary`.
 fn system_with_applications(
     config: &str,
     applications: Vec<Application>,
@@ -191,7 +191,7 @@ fn system_with_applications(
     let (_sender, receiver) = unbounded_channel();
     let applications = ApplicationRegistry::new(applications).unwrap();
     let environment = DesktopEnvironment {
-        primary_application: "terminal".into(),
+        primary_application: "primary".into(),
         tool_catalog: ToolCatalog::new(&applications).unwrap(),
         applications,
         projects_dir: None,

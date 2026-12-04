@@ -38,7 +38,7 @@ impl ConfigurationPersistence {
     /// Writes the document derived from the aggregate, reconciled into the file on disk, so the
     /// file keeps its comments and formatting (ADR 0037).
     ///
-    /// The file is read again each time, so comments added while the terminal runs survive. A file
+    /// The file is read again each time, so comments added while the desktop runs survive. A file
     /// that does not load is left alone, so a half-finished hand edit survives too. Each failure
     /// is logged as an error, and the next change writes the whole aggregate again.
     pub fn persist(&self, configuration: &RuntimeConfiguration) {
@@ -116,7 +116,7 @@ pub fn write_default_config(path: &Path) -> Result<()> {
 /// The built-in default configuration. It is written as text, so its comments introduce the format
 /// to a user who opens the file.
 const DEFAULT_CONFIG: &str = r#"// The desktop configuration: projects, launchers, and the launcher the session boots into.
-// The terminal writes its changes to this file and keeps comments and formatting.
+// The desktop writes its changes to this file and keeps comments and formatting.
 //
 // `at` is a slot's position as "column,row". The child nodes of a launcher are its spawn
 // parameters, for example `command "just test"`.
@@ -209,7 +209,7 @@ mod tests {
         Ok(())
     }
 
-    /// A persist reads the file again, so a comment added by hand while the terminal runs survives
+    /// A persist reads the file again, so a comment added by hand while the desktop runs survives
     /// the next change.
     #[test]
     fn a_persist_keeps_the_comments_of_the_file() -> Result<()> {

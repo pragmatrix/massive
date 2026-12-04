@@ -10,9 +10,9 @@ check that the parts fit together. It is not a product.
 
 ## Decisions
 
-- **It lives in a client application as `panels-demo`.** It presents several views, and the shell
-  shows only one view per instance, so it runs only in the desktop ([03](03-panels-on-the-visor.md)).
-  massive's examples run in the shell.
+- **It lives in a client as `panels-demo`.** It presents several views, and the shell
+  shows only one view per instance, so it runs only in the desktop
+  ([03](03-panels-on-the-visor.md)). massive's examples run in the shell.
 - **A launcher starts it by name.** The launcher's `application` field names `panels-demo`
   ([03](03-panels-on-the-visor.md)).
 - **A script fills it.** The script creates views over time, gives them panel and stack indices,

@@ -88,7 +88,7 @@ flo_curves = "0.8.0"
 futures = "0.3.30"
 glam = "0.30.9"
 itertools = "0.14.0"
-# Version kept aligned with the root workspace, which uses kdl for the terminal settings.
+# Version kept aligned with the workspace that builds massive as a submodule, which uses kdl too.
 kdl = "6.7.1"
 tempfile = "3"
 libc = "0.2"

@@ -130,7 +130,7 @@ into the instance.
 the evidence for the decision in [02](02-connector-shapes.md).
 
 `massive` is its own repository, and its changes land through massive pull requests. The demo
-([09](09-panels-demo.md)) is the only part that lives outside massive, in a client application.
+([09](09-panels-demo.md)) is the only part that lives outside massive, in a client.
 
 ## Open questions
 

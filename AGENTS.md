@@ -4,9 +4,9 @@ A UI framework with a 3D desktop: shell, desktop, views, key delivery and the IM
 
 ## Clients
 
-massive stands on its own. Its code, comments and documents call an application built on it a
-client or a client application, and say nothing about which client it is or what kind. They take
-their examples from massive itself, such as the desktop or the examples.
+massive stands on its own. Its code, comments and documents call a program built on it a client,
+as `GLOSSARY.md` defines it, and describe a client only by what massive offers it. They take their
+examples from massive itself, such as the desktop or the examples.
 
 ## Terms
 

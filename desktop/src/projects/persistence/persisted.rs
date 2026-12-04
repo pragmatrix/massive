@@ -1,7 +1,7 @@
 //! The typed tree of the desktop configuration file, and its conversion to and from the aggregate.
 //!
 //! The tree is the fractal view of the configuration (ADR 0011). A project node is a name plus
-//! slots, and the document root is the one node whose name is implied, because the terminal
+//! slots, and the document root is the one node whose name is implied, because the desktop
 //! synthesizes the root project `Projects`. A slot hosts either a launcher or a nested project
 //! node. Ids are not stored: projects and launchers get fresh ids at load, and the file
 //! identifies content by nesting and position alone. [`super::kdl_format`] maps the tree to KDL
@@ -34,7 +34,7 @@ pub type PersistedSlots = BTreeMap<SlotPosition, PersistedSlot>;
 
 /// What one assigned slot of a project node hosts. The project variant is the fractal unit of the
 /// document. The document root is the
-/// one project without a slot, so it carries no name and the terminal synthesizes
+/// one project without a slot, so it carries no name and the desktop synthesizes
 /// [`ROOT_PROJECT_NAME`] for it.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PersistedSlot {

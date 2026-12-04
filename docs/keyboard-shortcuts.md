@@ -4,7 +4,7 @@ Which keys the massive desktop, the shell and the client use, which ones are fre
 and what comparable applications use them for. This list is for picking a key for a new
 command without colliding with a habit users already have.
 
-Status: 2026-10-15. WezTerm's defaults were checked against `wezterm/wezterm-gui/src/commands.rs`
+Status: 2026-10-15. WezTerm's defaults were checked against `wezterm-gui/src/commands.rs`
 and winit's menu against winit 0.30. The other applications are listed from their documented
 defaults on macOS.
 
@@ -51,9 +51,8 @@ delivered top down; the level that consumes one decides its meaning (ADR 0020).
 | Cmd+click | client | Open a hyperlink; links are highlighted while Cmd is held | open link (iT, Gh, VS; Wz and Kt use a plain click) · open in new tab (Br, Ob) |
 
 Inside an instance, Cmd+Shift+W is not a desktop shortcut; it passes to the application. Only a
-focused launcher or project consumes it. The client drops
-every Cmd chord it doesn't bind, except for applications that enabled the Kitty keyboard protocol,
-which receive it.
+focused launcher or project consumes it. The client drops every Cmd chord it doesn't bind, except
+for applications that enabled the Kitty keyboard protocol, which receive it.
 
 ## Planned
 

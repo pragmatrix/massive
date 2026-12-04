@@ -193,9 +193,9 @@ enforced.
 - The clones that only keep a parent alive become ids. A function that only reads a parent
   location, such as the constructors of the project, launcher, title bar and instance presenters,
   `project_matrix_location`, and `View::location`, takes or returns an `Id<Location>`, because the
-  parent's owner keeps it alive. A client keeps the handle of its padded content location
-  next to its view, and its scroll buckets and lines refer to locations by id. The handles of the
-  scroll buckets keep them alive, because the buckets in use always cover every line.
+  parent's owner keeps it alive. A client keeps the handle of its padded content location next to
+  its view, and its scroll buckets and lines refer to locations by id. The handles of the scroll
+  buckets keep them alive, because the buckets in use always cover every line.
 - The launcher presenter moves its transform handle into its movement closure instead of cloning it.
 - The instance owns its view parent. `InstanceRoot::new` returns the root together with the handle
   of its view location, whose parent is the content location. `DesktopChange::SpawnInstance`
