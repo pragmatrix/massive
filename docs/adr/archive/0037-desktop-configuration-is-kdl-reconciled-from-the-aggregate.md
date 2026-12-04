@@ -174,7 +174,7 @@ The desktop configuration is stored as KDL in `~/.massive/desktop.kdl`.
 - Node identity tags (ADR 0010) do not return. Duplicate names stay legal, because
   a node is identified by its slot position first. The pass that matches by name
   sees only the nodes that position could not pair.
-- The `kdl` dependency returns to the desktop crate. mt's terminal settings
+- The `kdl` dependency returns to the desktop crate. The client's settings
   already use it, so the build gains no new dependency.
 - An existing `desktop.json` is not migrated automatically, for ADR 0013's
   reason: there are no other users.

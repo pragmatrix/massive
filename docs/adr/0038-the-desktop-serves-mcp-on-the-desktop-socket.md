@@ -38,7 +38,7 @@ holds as strongly as it seemed:
   needs. rmcp therefore adds a dependency, but no runtime.
 - The bridge already speaks MCP through rmcp, so the MCP versions that agents see already follow
   rmcp's updates. The tool protocol adds a second version that has to stay in step with the first.
-- rmcp 3.7.0, the version mt locks, serves any async byte stream with its `transport-async-rw`
+- rmcp 3.7.0 serves any async byte stream with its `transport-async-rw`
   feature, and `tokio::net::UnixStream` is one. Its `AsyncRwTransport::with_max_line_length`
   bounds every incoming message, as the frame limit does today.
 

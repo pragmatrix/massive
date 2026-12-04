@@ -157,7 +157,7 @@ reads it through `renderer.geometry()`.
   directly, not inside a movement. A movement's runtime owns its value, so `CameraPresentation`
   would have to read the presented camera back through a shared slot. Held directly, the presented
   camera is the animated value at the cycle's animation time. `Freeze` reads it there, and the
-  submission takes it from there. mt's terminal scroller already holds an `Animated` this way.
+  submission takes it from there.
 - The camera starts its animation with an allocator from the task's animation coordinator, so the
   desktop's animation cycles keep running while the camera moves.
 - The camera has settled when the presented view equals the target view.
@@ -304,8 +304,6 @@ split along its module dependencies.
 - The scene protocol gains a change kind, and both submission types gain fields.
 - A location's handles always hold its final values. The scene no longer shows a moving location
   under `LocationSpace::Camera`.
-- mt imports `Animated` and `Interpolation` from `massive-motion`.
-- The change lands as one change in massive, followed by mt's submodule pointer and its imports.
 
 ## Known limitation
 

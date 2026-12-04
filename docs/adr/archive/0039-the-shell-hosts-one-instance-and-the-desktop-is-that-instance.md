@@ -7,9 +7,10 @@
 There were two kinds of program. A shell application took an `ApplicationContext`, opened its own
 windows and rendered into them. The examples and the desktop were of this kind. A desktop
 application was an `Application` whose instances took an `InstanceContext`, created views and
-submitted instance changes, which the desktop drew. mt's terminal was of this kind. An example could
-not run in the desktop, and an application could not run on its own. The out-of-process plan also
-expects that an application which ships in-process runs standalone in the shell, with its own window.
+submitted instance changes, which the desktop drew. The client was of this kind. An
+example could not run in the desktop, and an application could not run on its own. The
+out-of-process plan also expects that an application which ships in-process runs standalone in
+the shell, with its own window.
 
 ## Decision
 
@@ -26,7 +27,7 @@ Every program is an `Application`, and every running program is an instance with
   `InstanceContext::new_window` (the `InstanceWindows` trait of `massive-shell`) and renders into
   them. Only the shell runs such an instance, and the desktop's registry rejects one.
 - The desktop is the shell's instance with `DrawTarget::Windows`. `DesktopEnvironment::run` wraps it
-  into an `Application` and calls `shell::run`, so mt never sees the shell.
+  into an `Application` and calls `shell::run`, so the client never sees the shell.
 - The shell runs its instance as a task on its own tokio runtime, or on the caller's, which must be
   a multi-thread runtime. ADR 0009 gives every desktop instance a dedicated thread, so that a long
   instance poll cannot starve the desktop task on a shared pool. Under the shell, the only work
@@ -78,6 +79,6 @@ Every program is an `Application`, and every running program is an instance with
   ends with its own error, without waiting for the instance.
 - An instance that draws into views and the shell's host task share the shell's runtime, whose
   worker pool keeps the host responsive while the instance works.
-- The shell does not catch an instance's panic. mt and massive build with `panic = "abort"`, so a
-  panicking instance ends the process. The desktop catches panics only so that its tests, where
-  cargo forces unwinding, see them as the instance's result (ADR 0009).
+- The shell does not catch an instance's panic. massive and its clients build with
+  `panic = "abort"`, so a panicking instance ends the process. The desktop catches panics only so
+  that its tests, where cargo forces unwinding, see them as the instance's result (ADR 0009).

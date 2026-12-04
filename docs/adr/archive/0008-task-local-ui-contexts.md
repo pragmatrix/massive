@@ -4,7 +4,7 @@
 
 ## Problem
 
-The UI layer threads several contexts through presenters and call sites even though their ownership is already per task: the scene, animation coordinator, movement runtime, and shaping scratch contexts. This creates mechanical parameters across roughly 15 presenter constructors and 30 call sites in the examples, `mt`, and the desktop without adding useful ownership information.
+The UI layer threads several contexts through presenters and call sites even though their ownership is already per task: the scene, animation coordinator, movement runtime, and shaping scratch contexts. This creates mechanical parameters across roughly 15 presenter constructors and 30 call sites in the examples, the clients, and the desktop without adding useful ownership information.
 
 The renderer's font registry, the pty `Arc<Mutex<Terminal>>`, and the movement action inbox remain shared because their ownership is cross-thread by design. Domain state (`ViewState`, presenter state, and window or renderer handles) also remains explicit.
 
@@ -71,9 +71,9 @@ The migration is additive at first and proceeds in these phases:
 3. Add ambient scene entry alongside the explicit scene APIs.
 4. Add the runtime-free `task_context::movement` builder and migrate movement consumers and desktop presenters.
 5. Split shaping scratch from the shared `FontManager` registry and migrate the four raw `contexts()` call sites.
-6. Migrate examples, `mt`, and desktop, then remove obsolete threaded parameters.
+6. Migrate examples, clients, and desktop, then remove obsolete threaded parameters.
 
-Each migration phase runs the `massive` workspace and `mt` checks, the examples suite, and a smoke test of scroll animation and hyperlink hover.
+Each migration phase runs the `massive` workspace and client checks, the examples suite, and a smoke test of scroll animation and hyperlink hover.
 
 ## Evidence
 

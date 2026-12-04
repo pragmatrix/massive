@@ -14,8 +14,8 @@ primary view, and only for visor launchers (`renders_instance_background` in
 it.
 
 An application can already ask for a background color. `ViewBuilder::with_background_color`
-stores the color, but `build` never passes it on, and `ViewCreationInfo` has no field for it. mt
-asks for black (`src/main.rs`), and the request goes nowhere.
+stores the color, but `build` never passes it on, and `ViewCreationInfo` has no field for it. A
+client asks for black, and the request goes nowhere.
 
 ADR 0040 hands the view location over to the instance. A desktop visual that refers to that
 location by id could take the id of a location that an already ended instance had released. So the
@@ -39,9 +39,9 @@ desktop and which shares the view transform. The background itself is still the 
 - **Launcher modes.** Today only visors draw a background. Should a band draw a view's
   requested background, too, or does the launcher mode still decide whether any background is
   drawn?
-- **The default color.** Visor instances show `colors::instance::BACKGROUND` today, although mt
-  asks for black. Should views that request nothing get that color, so applications other than mt
-  look as before, or no background at all?
+- **The default color.** Visor instances show `colors::instance::BACKGROUND` today, although a
+  client asks for black. Should views that request nothing get that color, so other
+  applications look as before, or no background at all?
 
 ## Considered Options
 

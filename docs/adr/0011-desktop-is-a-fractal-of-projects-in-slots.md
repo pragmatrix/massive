@@ -242,7 +242,7 @@ to it.
   `MoveLauncher` and `PushLauncher` within the current matrix, `SetStartup`,
   plus `Resize`, `Undo` and `Redo`. The dispatcher translates them into slot
   changes.
-- `mt` exposes `add project|launcher NAME COL ROW [--under PATH]`,
+- The CLI exposes `add project|launcher NAME COL ROW [--under PATH]`,
   `remove launcher|project [--name]`, directional `move`/`push`, and
   `startup [PATH]`. Moves across matrices
   are deferred.

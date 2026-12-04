@@ -497,5 +497,5 @@ the arc, and only the desktop knows the arc.
   no stage works per frame.
 - Whether a nested instance may itself start nested instances.
 - How a connector to a view that has closed is handled. It is likely dropped silently.
-- Whether mt can register a layouter.
+- Whether an application outside massive can register a layouter.
 - Whether `desktop_describe` lists an instance's panels and views.

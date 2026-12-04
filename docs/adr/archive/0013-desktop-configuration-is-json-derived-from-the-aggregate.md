@@ -49,8 +49,7 @@ it.
   Comments and formatting are not preserved, because the file carries none:
   every write is a fresh serialization.
 - The `kdl` dependency leaves the desktop crate. The terminal's own settings
-  (the `mt` crate) keep their KDL configuration; this ADR covers only the
-  desktop configuration document.
+  keep their KDL configuration; this ADR covers only the desktop configuration document.
 
 ## Consequences
 

@@ -2,6 +2,12 @@
 
 A UI framework with a 3D desktop: shell, desktop, views, key delivery and the IME.
 
+## Clients
+
+massive stands on its own. Its code, comments and documents call an application built on it a
+client or a client application, and say nothing about which client it is or what kind. They take
+their examples from massive itself, such as the desktop or the examples.
+
 ## Terms
 
 `GLOSSARY.md` defines the desktop's terms. Check it, including its `_Avoid_` lists, before naming a
@@ -31,6 +37,6 @@ A size, duration, threshold, or easing curve that was picked by taste rather tha
 
 ## Key bindings
 
-`docs/keyboard-shortcuts.md` lists every key binding of the desktop, the shell and the terminal
-client, plus planned and free keys. Consult it before choosing a key; update it in the same change
-that adds, removes, or plans a binding, here or in a client.
+`docs/keyboard-shortcuts.md` lists every key binding of the desktop, the shell and the client, plus
+planned and free keys. Consult it before choosing a key; update it in the same change that adds,
+removes, or plans a binding, here or in a client.

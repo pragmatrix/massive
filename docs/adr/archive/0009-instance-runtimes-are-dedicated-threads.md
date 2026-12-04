@@ -9,7 +9,7 @@ All instance futures run on the shell's shared multi-thread runtime:
 task. Every instance iteration is one long synchronous poll body — select, shape
 lines, update the view, submit. Tokio cannot preempt synchronous work, so in debug
 builds an instance under an output burst starves the desktop completely;
-`mt` carried an unconditional `task::yield_now()` per iteration as a mitigation,
+the client carried an unconditional `task::yield_now()` per iteration as a mitigation,
 which is overhead when the desktop is idle and not a real fix for a long synchronous
 body. Spawning with `JoinSet` additionally forces the instance future to be `Send`.
 
@@ -42,7 +42,7 @@ plus the bounded shutdown deadline); once the deadline expires, the desktop bail
 the process ends, and the OS reaps un-cooperative instance threads. The manager
 never joins or aborts instance threads.
 
-`mt` no longer has its own `#[tokio::main]`: `shell::run` builds and enters a
+The client no longer has its own `#[tokio::main]`: `shell::run` builds and enters a
 multi-thread runtime when none is running, and that runtime now hosts only the
 application task.
 
@@ -85,15 +85,15 @@ process regardless.
 - A deadline-expired instance thread leaks until process exit; accepted because the
   bail is immediately followed by desktop end, and `request_shutdown_all` covers the
   cooperative path.
-- The `yield_now` hack and its starvation comment in `mt` are deleted.
-- `mt` can start without its own runtime: `shell::run`'s built runtime hosts only
+- The `yield_now` hack and its starvation comment in the client are deleted.
+- The client can start without its own runtime: `shell::run`'s built runtime hosts only
   the application task, removing one runtime layer and the `Handle::try_current`
   branch from the launch path.
 
 ## Validation
 
 - `cargo check`/`cargo test` for `massive-desktop`, `massive-applications`, and
-  `mt`; the instance task-local tests must pass with instances running on their
+  the client; the instance task-local tests must pass with instances running on their
   spawned threads (the thread is a new kind of task boundary for ADR 0008's
   firewall rule).
 - The deciding experiment: a debug-build output burst (warm-cache rerun of

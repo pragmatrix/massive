@@ -1,6 +1,6 @@
 # Keyboard shortcuts
 
-Which keys the massive desktop, the shell and the terminal client use, which ones are free,
+Which keys the massive desktop, the shell and the client use, which ones are free,
 and what comparable applications use them for. This list is for picking a key for a new
 command without colliding with a habit users already have.
 
@@ -46,18 +46,18 @@ delivered top down; the level that consumes one decides its meaning (ADR 0020).
 | Cmd+Q | shell (winit app menu) | Quit | quit (mac) |
 | Cmd+H | shell (winit app menu) | Hide the app | hide (mac) |
 | Cmd+Opt+H | shell (winit app menu) | Hide others | hide others (mac) |
-| Cmd+C | terminal client | Copy the selection | copy (mac) |
-| Cmd+V | terminal client | Paste | paste (mac) |
-| Cmd+click | terminal client | Open a hyperlink; links are highlighted while Cmd is held | open link (iT, Gh, VS; Wz and Kt use a plain click) · open in new tab (Br, Ob) |
+| Cmd+C | client | Copy the selection | copy (mac) |
+| Cmd+V | client | Paste | paste (mac) |
+| Cmd+click | client | Open a hyperlink; links are highlighted while Cmd is held | open link (iT, Gh, VS; Wz and Kt use a plain click) · open in new tab (Br, Ob) |
 
 Inside an instance, Cmd+Shift+W is not a desktop shortcut; it passes to the application. Only a
-focused launcher or project consumes it. The terminal client drops
+focused launcher or project consumes it. The client drops
 every Cmd chord it doesn't bind, except for applications that enabled the Kitty keyboard protocol,
 which receive it.
 
 ## Planned
 
-From the terminal client's find proposal, not implemented:
+From the client's find proposal, not implemented:
 
 | Key | Action | Elsewhere |
 |---|---|---|
@@ -202,7 +202,7 @@ Cmd+Shift+8. Gh used Cmd+Opt+drag, like iT, before it moved to Opt+drag to match
 - **Shift+click** selects a range in lists and text but toggles a single object in icon grids and
   canvases (Fi icon view, Kn, Fg). Which meaning applies depends on whether the items have an
   order the user reads as a line.
-- **Cmd+click** toggles an item in lists, but opens a link in the terminal client, terminals and
+- **Cmd+click** toggles an item in lists, but opens a link in the client, terminals and
   browsers, adds a cursor in Sb, and selects inside a group in Fg. Inside an instance it already
   opens hyperlinks; toggling a target would have to happen on the desktop level, where no link
   competes.
@@ -254,7 +254,7 @@ them.
 | Opt+H/J/K/L, Opt+1 … 9, Opt+Shift+… | focus, workspaces, moves (Aero, when installed) |
 
 Stage Manager has no default shortcuts. AeroSpace's Opt bindings take keys that otherwise
-compose characters (Opt+C types `ç`), so its users won't type those in the terminal client either.
+compose characters (Opt+C types `ç`), so its users won't type those in the client either.
 
 ## Collisions with habits
 

@@ -105,4 +105,4 @@ needs ([06](06-visor-layouter.md)).
 - Whether the metadata calls live on the view or on `InstanceContext`.
 - How a connector to a view that has closed is handled. It is likely dropped silently.
 - Whether a stage will need a say about key presses.
-- Whether mt can register a layouter.
+- Whether an application outside massive can register a layouter.

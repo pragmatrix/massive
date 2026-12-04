@@ -124,13 +124,13 @@ into the instance.
 | [06 Visor layouter](06-visor-layouter.md) | Panel sizes, stacks, sliding, remembered views | 05 |
 | [07 Connector routing](07-connector-routing.md) | The connector stage: routes around views, stack gaps, panel margins, connector lanes | 02, 06 |
 | [08 Animation and drawing](08-animation-and-drawing.md) | How views and connectors move and are drawn | 02, 05, 07 |
-| [09 Panels demo](09-panels-demo.md) | A scripted demo application with several views in mt | all |
+| [09 Panels demo](09-panels-demo.md) | A scripted demo application with several views in the desktop | all |
 
 [biarc-vs-cubic.svg](biarc-vs-cubic.svg) compares the connector curves that were considered. It is
 the evidence for the decision in [02](02-connector-shapes.md).
 
-`massive` is its own repository. Its changes land through massive pull requests, and mt then moves
-the submodule pointer. The demo ([09](09-panels-demo.md)) is the only part that lives in mt.
+`massive` is its own repository, and its changes land through massive pull requests. The demo
+([09](09-panels-demo.md)) is the only part that lives outside massive, in a client application.
 
 ## Open questions
 

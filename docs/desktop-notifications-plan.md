@@ -44,5 +44,5 @@ More cases will come as the desktop gains commands that act on the configuration
 - Where notifications appear in the window, and how several are arranged.
 - Whether a notification can carry an action, such as "Close instances".
 - Whether notifications are also kept somewhere the user can look them up later.
-- Whether refusals of configuration requests from the CLI (`mt`) are shown as notifications too,
+- Whether refusals of configuration requests from the CLI are shown as notifications too,
   or only reported to the CLI.

@@ -55,7 +55,8 @@ the instance root had two writers. The instance presenter and its movement closu
   these references itself, for as long as the referring object lives. A counted reference inside a
   value would not do. The value lives in the handle, so dropping the handle would release the
   value's references while other referrers still kept the object alive. The object would then
-  outlive its own transform or parent, which mt showed as content without its padding transform.
+  outlive its own transform or parent, which a client showed as content without its padding
+  transform.
 - The values are the render objects. `Visual`, `Location` and `Transform` travel to the renderer as
   they are, and `VisualRenderObj`, `LocationRenderObj` and `LocationParentId` go away. The `Object`
   trait loses its associated change type. It is sealed, and it names the kind's index, the
@@ -192,9 +193,9 @@ enforced.
 - The clones that only keep a parent alive become ids. A function that only reads a parent
   location, such as the constructors of the project, launcher, title bar and instance presenters,
   `project_matrix_location`, and `View::location`, takes or returns an `Id<Location>`, because the
-  parent's owner keeps it alive. mt keeps the handle of its padded content location next to its
-  view, and its scroll buckets and lines refer to locations by id. The handles of the scroll
-  buckets keep them alive, because the buckets in use always cover every line.
+  parent's owner keeps it alive. A client keeps the handle of its padded content location
+  next to its view, and its scroll buckets and lines refer to locations by id. The handles of the
+  scroll buckets keep them alive, because the buckets in use always cover every line.
 - The launcher presenter moves its transform handle into its movement closure instead of cloning it.
 - The instance owns its view parent. `InstanceRoot::new` returns the root together with the handle
   of its view location, whose parent is the content location. `DesktopChange::SpawnInstance`

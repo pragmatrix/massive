@@ -4,7 +4,7 @@ Supersedes the "Planned next — per-instance sessions" sketch in [ADR 0005](arc
 
 Terminology follows the glossary in [`GLOSSARY.md`](../../GLOSSARY.md): faces are **loaded** (client-directed) or **resolved** (picked up by the shaper at fallback time), the canonical engine behind the manager lock is the **face authority**, and per-session scratch alignment is **registry sync**.
 
-## Status: accepted; implementation phased (mt and desktop migrate together)
+## Status: accepted; implementation phased (clients and the desktop migrate together)
 
 ## Problem
 
@@ -99,7 +99,7 @@ The renderer's "registry miss is a real bug" stance stays absolute, and the debu
   `FontManager`). Rejected: shaping never holds the manager mutex, so the gate's only
   protection — two shapers aliasing one manager handle — is not a real sharing hazard,
   while the `&mut` plumbing forced `&mut self.fonts` through every presenter and a
-  clone-then-shaper dance in mt's `update_lines`. The same exclusivity is expressed where
+  clone-then-shaper dance in clients. The same exclusivity is expressed where
   it belongs, on the per-owner `ShapingContext` (`shaper(&mut self)`), leaving
   `FontManager` a shared `&self` handle.
 - **A non-reentrant scratch mutex with a `try_lock` guard** (`shaper()` panicking on a second session). Rejected: the scratch is exclusive to its context and never shared, so the lock only existed to hand out `&mut` from a `&self`, and `&mut self` on `shaper()` rejects the same misuse at compile time while dropping `Mutex`/`MutexGuard` and the panic path from `ShapingContext`.

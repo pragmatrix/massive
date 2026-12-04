@@ -10,14 +10,14 @@ check that the parts fit together. It is not a product.
 
 ## Decisions
 
-- **It lives in mt as `panels-demo`.** It presents several views, and the shell shows only one view
-  per instance, so it runs only in the desktop ([03](03-panels-on-the-visor.md)). massive's examples
-  run in the shell.
+- **It lives in a client application as `panels-demo`.** It presents several views, and the shell
+  shows only one view per instance, so it runs only in the desktop ([03](03-panels-on-the-visor.md)).
+  massive's examples run in the shell.
 - **A launcher starts it by name.** The launcher's `application` field names `panels-demo`
   ([03](03-panels-on-the-visor.md)).
 - **A script fills it.** The script creates views over time, gives them panel and stack indices,
   connects them, and closes some of them. No outside input drives it.
-- **It is verified with `run-mt`.**
+- **It is verified by running it in the desktop.**
 
 ## What the script covers
 
