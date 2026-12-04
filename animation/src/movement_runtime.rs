@@ -117,7 +117,7 @@ impl MovementRuntime {
     /// cycles, which follow the display refresh, write a movement's value to the scene. Without
     /// the extra apply, a modify would show up one frame late. A modify that changes the value
     /// without starting an animation would never show up, because nothing would schedule the
-    /// movement for an apply-animations cycle.
+    /// movement for a refresh cycle.
     ///
     /// Showing a modify one frame late becomes visible when the same transaction also changes the
     /// scene directly. Re-parenting is such a case. It switches the parent of a scene location at
@@ -129,7 +129,7 @@ impl MovementRuntime {
     /// times makes motion stutter. At the time of the last apply, an animation that the modify
     /// started has not begun yet. The movement is therefore shown at the animation's start value,
     /// and the animation keeps running. A snap, in contrast, finishes all animations. The
-    /// movement's ending time and its completion event stay with the apply-animations cycles.
+    /// movement's ending time and its completion event stay with the refresh cycles.
     ///
     /// As a consequence, a movement's apply closure runs after every modify, also when no
     /// animation is running, and it has to handle that case. The extra apply repeats the time of
@@ -463,12 +463,12 @@ mod tests {
 
         let start = coordinator.animation_time();
         coordinator.end_cycle();
-        coordinator.upgrade_to_apply_animations_cycle(start + Duration::from_millis(500));
+        coordinator.upgrade_to_refresh_cycle(start + Duration::from_millis(500));
         runtime.apply_animations(coordinator.animation_time());
         assert_eq!(*drawn.lock(), Some(1.5));
         coordinator.end_cycle();
 
-        coordinator.upgrade_to_apply_animations_cycle(start + Duration::from_millis(700));
+        coordinator.upgrade_to_refresh_cycle(start + Duration::from_millis(700));
         movement.modify(|value, context| {
             value.animate_with(context, 3.0, Duration::from_secs(1), Interpolation::Linear)
         });
@@ -501,12 +501,12 @@ mod tests {
 
         let start = coordinator.animation_time();
         coordinator.end_cycle();
-        coordinator.upgrade_to_apply_animations_cycle(start + Duration::from_millis(500));
+        coordinator.upgrade_to_refresh_cycle(start + Duration::from_millis(500));
         runtime.apply_animations(coordinator.animation_time());
         assert_eq!(Arc::strong_count(&held), 2, "the fade is still running");
         coordinator.end_cycle();
 
-        coordinator.upgrade_to_apply_animations_cycle(start + Duration::from_secs(1));
+        coordinator.upgrade_to_refresh_cycle(start + Duration::from_secs(1));
         runtime.apply_animations(coordinator.animation_time());
         assert_eq!(
             Arc::strong_count(&held),

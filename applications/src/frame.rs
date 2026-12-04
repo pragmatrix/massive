@@ -95,9 +95,9 @@ pub fn begin_frame() -> Frame {
 }
 
 impl Frame {
-    pub fn upgrade_to_apply_animations_cycle(&mut self, vblank_time: Instant) {
+    pub fn upgrade_to_refresh_cycle(&mut self, vblank_time: Instant) {
         task_context::with_frame_animation(|animation| {
-            animation.upgrade_to_apply_animations_cycle(vblank_time)
+            animation.upgrade_to_refresh_cycle(vblank_time)
         });
     }
 

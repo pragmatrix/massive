@@ -135,9 +135,10 @@ pub struct TransitionTiming {
   cycle while animations run.
 - `RenderSubmission` gains `animation_time`, the time of the cycle that built it. The renderer
   evaluates animations at the animation time of the latest submission it applied.
-- While animations run, a cycle that no display tick starts keeps the previous cycle's animation
-  time. Desktop movements advance only on ticks, so animations and the camera must not run ahead of
-  them.
+- While animations run, only refresh cycles advance the animation time. The desktop also
+  processes events between them, such as input. Such an event processing cycle keeps the animation
+  time of the cycle before it. Desktop movements advance only in refresh cycles, and
+  animations and the camera must not run ahead of them.
 - Each transition carries its own start time, because `AsyncWindowRenderer` merges several
   submissions into one scene change batch before a redraw.
 - The duration that keeps the desktop's cycles running is the duration the renderer animates with.
@@ -320,9 +321,9 @@ this state belongs to the layouter, which would have to place locations as they 
 
 `animation_time` often makes a round trip through the renderer. While animations run, the render
 thread takes the vblank time right after it acquires the surface texture and sends it to the desktop
-in an `ApplyAnimations` tick ([window_renderer.rs](../../shell/src/window_renderer.rs)). The desktop
-starts its apply-animations cycle at that time ([desktop.rs](../../desktop/src/desktop.rs)), and
-this ADR sends the same time back to the renderer in the submission. Animation time therefore
+in an `ApplyAnimations` message ([window_renderer.rs](../../shell/src/window_renderer.rs)). The
+desktop starts its refresh cycle at that time ([desktop.rs](../../desktop/src/desktop.rs)), and this
+ADR sends the same time back to the renderer in the submission. Animation time therefore
 originates in the renderer, passes through the desktop, and returns. This may be an opportunity to
 keep the animation clock in the renderer, or to unify how the renderer and the tasks get animation
 time. This ADR does not change the clock. It only carries the time the cycle already uses.

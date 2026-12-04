@@ -50,7 +50,7 @@ impl AnimationState {
 
     /// Flush queued movement actions, then close the cycle and report how it ended.
     ///
-    /// Actions are flushed first: completion events arrive during apply-animations cycles and may
+    /// Actions are flushed first: completion events arrive during refresh cycles and may
     /// queue successor actions, which must not wait for an unrelated event.
     pub fn flush_and_end_cycle(&mut self) -> CycleEnd {
         self.movement.run_actions(&mut self.coordinator);

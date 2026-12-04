@@ -13,7 +13,7 @@
 //!   - The current timestamp is not set initially.
 //!   - The current timestamp is lazily set on first used.
 //!   -   In a smooth pacing situation, it is set directly to the time the vblank was observed that
-//!       triggered the cycle (`upgrade_to_apply_animations_cycle`), independent of when the event
+//!       triggered the cycle (`upgrade_to_refresh_cycle`), independent of when the event
 //!       was processed.
 //!   -   While animations run, a cycle that no vblank triggered keeps the timestamp of the
 //!       previous cycle, so that only vblanks advance animated values.
@@ -78,7 +78,7 @@ impl AnimationCoordinator {
         }
     }
 
-    /// Upgrade the current cycle to an apply animations cycle.
+    /// Upgrade the current cycle to a refresh cycle.
     ///
     /// If the cycle has not been started yet, it's started now.
     ///
@@ -91,19 +91,19 @@ impl AnimationCoordinator {
     /// was already started (and so may have allocated animations), its start is moved to
     /// `vblank_time`. The time never runs backwards: it is clamped to the start of the previous
     /// cycle.
-    pub fn upgrade_to_apply_animations_cycle(&mut self, vblank_time: Instant) {
+    pub fn upgrade_to_refresh_cycle(&mut self, vblank_time: Instant) {
         self.begin_cycle();
         let start_time = self.monotonic_start_time(vblank_time);
         let cycle = self.cycle_mut();
         cycle.start_time = start_time;
-        cycle.mode = CycleMode::ApplyAnimations;
+        cycle.mode = CycleMode::Refresh;
     }
 
-    /// `true` if the current cycle is an apply-animations cycle.
-    pub fn is_apply_animations_cycle(&self) -> bool {
+    /// `true` if the current cycle is a refresh cycle.
+    pub fn is_refresh_cycle(&self) -> bool {
         self.cycle
             .as_ref()
-            .is_some_and(|cycle| cycle.mode == CycleMode::ApplyAnimations)
+            .is_some_and(|cycle| cycle.mode == CycleMode::Refresh)
     }
 
     /// Start the current event processing cycle, if it has not started yet.
@@ -125,7 +125,7 @@ impl AnimationCoordinator {
     /// Ends an update cycle and reports how it ended. This resets the current time.
     pub fn end_cycle(&mut self) -> CycleEnd {
         if let Some(cycle) = self.cycle.take() {
-            if cycle.mode == CycleMode::ApplyAnimations && cycle.start_time >= self.ending_time {
+            if cycle.mode == CycleMode::Refresh && cycle.start_time >= self.ending_time {
                 self.animating = false;
             }
         }
@@ -206,7 +206,7 @@ impl AnimationCycle {
 enum CycleMode {
     #[default]
     Implicit,
-    ApplyAnimations,
+    Refresh,
 }
 
 #[cfg(test)]
@@ -216,12 +216,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn apply_animations_cycle_starts_at_the_vblank_time() {
+    fn refresh_cycle_starts_at_the_vblank_time() {
         let mut coordinator = AnimationCoordinator::new();
         let vblank_time = Instant::now() + Duration::from_millis(5);
-        coordinator.upgrade_to_apply_animations_cycle(vblank_time);
+        coordinator.upgrade_to_refresh_cycle(vblank_time);
         assert_eq!(coordinator.animation_time(), vblank_time);
-        assert!(coordinator.is_apply_animations_cycle());
+        assert!(coordinator.is_refresh_cycle());
     }
 
     #[test]
@@ -229,7 +229,7 @@ mod tests {
         let mut coordinator = AnimationCoordinator::new();
         coordinator.begin_cycle();
         let vblank_time = Instant::now() + Duration::from_millis(5);
-        coordinator.upgrade_to_apply_animations_cycle(vblank_time);
+        coordinator.upgrade_to_refresh_cycle(vblank_time);
         assert_eq!(coordinator.animation_time(), vblank_time);
     }
 
@@ -237,11 +237,11 @@ mod tests {
     fn animation_time_never_runs_backwards() {
         let mut coordinator = AnimationCoordinator::new();
         let later = Instant::now() + Duration::from_millis(20);
-        coordinator.upgrade_to_apply_animations_cycle(later);
+        coordinator.upgrade_to_refresh_cycle(later);
         coordinator.end_cycle();
 
         // A vblank time older than the previous cycle's start is clamped.
-        coordinator.upgrade_to_apply_animations_cycle(later - Duration::from_millis(10));
+        coordinator.upgrade_to_refresh_cycle(later - Duration::from_millis(10));
         assert_eq!(coordinator.animation_time(), later);
     }
 
@@ -249,7 +249,7 @@ mod tests {
     fn implicit_cycle_does_not_start_before_the_previous_cycle() {
         let mut coordinator = AnimationCoordinator::new();
         let later = Instant::now() + Duration::from_millis(50);
-        coordinator.upgrade_to_apply_animations_cycle(later);
+        coordinator.upgrade_to_refresh_cycle(later);
         coordinator.end_cycle();
 
         coordinator.begin_cycle();

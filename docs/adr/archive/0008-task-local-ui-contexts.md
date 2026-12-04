@@ -317,7 +317,7 @@ begins the cycle under one borrow.
   design removed. With no closure to fill, the step reads its two fields directly and the shell
   calls one operation instead of restating the coordinator/movement pairing.
 - Frame ends share one body, `AnimationState::flush_and_end_cycle`: queued movement actions are
-  flushed before the cycle closes, because completion events arrive during apply-animations cycles
+  flushed before the cycle closes, because completion events arrive during refresh cycles
   and may queue successor actions that must not wait for an unrelated event. It is reached through
   `end_frame_cycle` (gated, for `Frame::submission` and `Frame::drop` — the cycle that closes is
   the one that decides the next frame's pacing) or `end_frame_cycle_detached` (teardown).

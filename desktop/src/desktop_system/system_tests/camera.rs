@@ -282,7 +282,7 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
         // Halfway through the transition: `a1` animates in `LocationSpace::Camera` along one screw,
         // and `x` stays pinned at its pre-group screen transform.
         let mut frame = massive_applications::begin_frame();
-        frame.upgrade_to_apply_animations_cycle(start_time + structural_animation::DURATION / 2);
+        frame.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION / 2);
         scene.submit(&mut system, frame);
 
         let [(_, x_screen_mid), (a1_space_mid, a1_screen_mid)] = scene.screens([x_loc, a1_loc]);
@@ -305,7 +305,7 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
 
         // Once the transition finishes, both launchers return to `LocationSpace::World`.
         let mut frame = massive_applications::begin_frame();
-        frame.upgrade_to_apply_animations_cycle(start_time + structural_animation::DURATION);
+        frame.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION);
         let camera_end = scene.submit(&mut system, frame);
 
         let [(x_space_end, x_screen_end), (a1_space_end, a1_screen_actual_end)] =

@@ -286,7 +286,7 @@ impl Desktop {
                                 self.renderer.resize_redraw(&view_event)?;
                             }
                             InstanceEvent::ApplyAnimations(tick) => {
-                                frame.upgrade_to_apply_animations_cycle(tick.vblank_time);
+                                frame.upgrade_to_refresh_cycle(tick.vblank_time);
                                 let animating_instances =
                                     self.system.animating_instances().collect::<Vec<_>>();
                                 for instance in animating_instances {

@@ -204,7 +204,7 @@ impl InstanceContext {
                 InstanceMessage::ApplyAnimations(tick) => {
                     let completion_events =
                         task_context::with_animation_and_movement(|animation, movement| {
-                            animation.upgrade_to_apply_animations_cycle(tick.vblank_time);
+                            animation.upgrade_to_refresh_cycle(tick.vblank_time);
                             movement.apply_animations(animation.animation_time())
                         });
                     events.push(InstanceEvent::ApplyAnimations(tick));

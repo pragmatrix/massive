@@ -462,11 +462,15 @@ How one animated value moves from where it is shown toward its target. It follow
 _Avoid_: animation (the cycle runtime's term), tween
 
 **Animation cycle**:
-One pass of a task from an event to its frame submission, in which every animated value reads the same animation time. A cycle that a display tick starts is an apply-animations cycle, which advances every running movement.
+One pass of a task from an event to its frame submission, in which every animated value reads the same animation time. A cycle that starts with a display refresh is a refresh cycle.
 _Avoid_: tick, frame
 
+**Refresh cycle**:
+An animation cycle that starts with a display refresh. While a task animates, it receives an `ApplyAnimations` message for each refresh of the display and runs this cycle for it. The shell sends the message to the desktop, and the desktop forwards it to every instance that animates. Its animation time is the time of that refresh. Only this cycle advances the running movements, and only this cycle ends the task's animating, once its animation time has reached the end of every animation.
+_Avoid_: apply-animations cycle, tick, display tick, animation tick
+
 **Animation time**:
-The one timestamp that all animated values of a task use during an animation cycle. In an apply-animations cycle, it is the time of the display tick that started the cycle. While animations run, any other cycle keeps the time of the previous cycle, so only display ticks advance it. It never runs backwards.
+The one timestamp that all animated values of a task use during an animation cycle. In a refresh cycle, it is the time of the display refresh that started the cycle. While animations run, any other cycle keeps the time of the previous cycle, so only refresh cycles advance it. It never runs backwards.
 _Avoid_: now, current time
 
 **Animation coordinator**:
@@ -478,7 +482,7 @@ A presenter's long-lived value together with the function that applies motion to
 _Avoid_: animation, animator, tween
 
 **Movement runtime**:
-A task's owner of all its mounted movements. It runs their queued modifications and advances every running movement once per apply-animations cycle.
+A task's owner of all its mounted movements. It runs their queued modifications and advances every running movement once per refresh cycle.
 _Avoid_: animation loop, scheduler
 
 **Mounting**:

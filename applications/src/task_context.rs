@@ -268,14 +268,14 @@ mod tests {
 
             let frame = crate::begin_frame();
             with_frame_animation(|animation| {
-                animation.upgrade_to_apply_animations_cycle(Instant::now());
-                assert!(animation.is_apply_animations_cycle());
+                animation.upgrade_to_refresh_cycle(Instant::now());
+                assert!(animation.is_refresh_cycle());
             });
 
             drop(frame);
             let frame = crate::begin_frame();
             with_frame_animation(|animation| {
-                assert!(!animation.is_apply_animations_cycle());
+                assert!(!animation.is_refresh_cycle());
             });
             drop(frame);
         })
@@ -330,18 +330,18 @@ mod tests {
         with_context(contexts(), async {
             let outer_frame = crate::begin_frame();
             with_frame_animation(|animation| {
-                animation.upgrade_to_apply_animations_cycle(Instant::now());
+                animation.upgrade_to_refresh_cycle(Instant::now());
             });
             with_context(contexts(), async {
                 let inner_frame = crate::begin_frame();
                 assert!(!with_frame_animation(|animation| {
-                    animation.is_apply_animations_cycle()
+                    animation.is_refresh_cycle()
                 }));
                 inner_frame.submission::<SceneChange>();
             })
             .await;
             assert!(with_frame_animation(
-                |animation| animation.is_apply_animations_cycle()
+                |animation| animation.is_refresh_cycle()
             ));
             outer_frame.submission::<SceneChange>();
         })
@@ -354,15 +354,15 @@ mod tests {
             let first = tokio::spawn(with_context(contexts(), async {
                 let frame = crate::begin_frame();
                 let upgraded = with_frame_animation(|animation| {
-                    animation.upgrade_to_apply_animations_cycle(Instant::now());
-                    animation.is_apply_animations_cycle()
+                    animation.upgrade_to_refresh_cycle(Instant::now());
+                    animation.is_refresh_cycle()
                 });
                 frame.submission::<SceneChange>();
                 upgraded
             }));
             let second = tokio::spawn(with_context(contexts(), async {
                 let frame = crate::begin_frame();
-                let fresh = with_frame_animation(|animation| animation.is_apply_animations_cycle());
+                let fresh = with_frame_animation(|animation| animation.is_refresh_cycle());
                 frame.submission::<SceneChange>();
                 fresh
             }));
