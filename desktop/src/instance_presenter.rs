@@ -6,16 +6,17 @@ use uuid::Uuid;
 use winit::keyboard::ModifiersState;
 use winit::window::CursorIcon;
 
-use massive_animation::{Animated, AnimationAllocator, AnimationProgress, Movement};
+use massive_animation::Movement;
 use massive_applications::prelude::*;
 use massive_applications::{InstanceId, InstanceParameters, ViewCreationInfo, ViewId, ViewRole};
 use massive_geometry::{Quaternion, Rect, SizePx, Transform, TransformedRect, Vector3};
 use massive_layout::{
     ChildPlacement, LayoutAxis, MeasuredLayout, Offset, Placement, Size as LayoutSize,
 };
+use massive_motion::{Animated, AnimationProgress};
 use massive_renderer::RenderPacing;
-use massive_scene::Id;
 use massive_scene::prelude::*;
+use massive_scene::{Id, Presence};
 use massive_shapes::{self as shapes, Shape};
 
 use crate::desktop_system::McpActivation;
@@ -29,6 +30,7 @@ use crate::policy::colors;
 use crate::policy::constants::{instance_title_bar, structural_animation};
 use crate::policy::when::{self, PressingCommandEnter};
 use crate::projects::{FullScreenMode, TitleBarPresenter, TitleBarStyle};
+use crate::structural_location::StructuralLocation;
 use crate::view_presenter::ViewPresenter;
 
 /// What an instance was started as (ADR 0014). A `Primary` instance presents in
@@ -75,23 +77,25 @@ pub enum InstanceFullScreen {
 
 #[derive(Debug)]
 pub struct InstanceRoot {
-    // The placement location positions the instance in its parent. The presenter writes both
-    // handles once at construction, then hands them to its movement, which stays their only writer
-    // (ADR 0040).
+    // The placement location positions the instance in its launcher. The presenter takes both
+    // handles over as its structural location at construction (ADR 0050).
     placement_transform: Handle<Transform>,
     placement_location: Handle<Location>,
+    // Holds the title bar, view, and background, and carries the view's fade-in alpha inside
+    // `InstanceMovement`. Placement visibility fades the placement location above it
+    // (ADR 0050).
+    content_location: Handle<Location>,
 
     locations: InstanceLocations,
 }
 
-/// The content location, the view transform and the background location of an instance. The
+/// The content transform, the view transform, and the background location of an instance. The
 /// instance presenter keeps and updates them itself.
 #[derive(Debug)]
 struct InstanceLocations {
     // The content origin: The top-left corner of the instance's extent (ADR 0019). The title bar
     // and the view are placed relative to it, with the same coordinates layout uses.
     content_transform: Handle<Transform>,
-    content_location: Handle<Location>,
 
     // The view's own placement inside the content: centered, scaled smaller in full-screen mode.
     // The view location itself belongs to the instance, which places its views relative to it.
@@ -124,9 +128,9 @@ impl InstanceRoot {
         let root = Self {
             placement_transform,
             placement_location,
+            content_location,
             locations: InstanceLocations {
                 content_transform,
-                content_location,
                 view_transform,
                 background_location,
             },
@@ -146,13 +150,18 @@ pub struct InstancePresenter {
     parameters: InstanceParameters,
     /// The instance's Full Screen presentation (ADR 0014).
     full_screen: InstanceFullScreen,
+    /// The instance's placement location, which animates in the renderer when it moves (ADR 0050).
+    location: StructuralLocation,
     movement: Movement<InstanceMovement>,
-    /// These hang under the placement location that the movement animates. Background and view move
-    /// with that one location, so they cannot drift apart during an animation.
+    /// These hang under the placement location. Background and view move with that one location,
+    /// so they cannot drift apart during an animation.
     locations: InstanceLocations,
-    /// Cached because hover placement needs the synchronous target while movement updates are queued.
+    /// Cached because origination details need the synchronous target while movement updates are
+    /// queued.
     target_transform: Transform,
-    has_applied_placement: bool,
+    /// The originating instance's center translation for a newly opened sibling instance. Its
+    /// first placement animates in from there.
+    entering_from: Option<Vector3>,
     pub pacing: RenderPacing,
     background: InstanceBackground,
     /// ADR 0019: Exists from construction on, so the instance's extent includes it from its first
@@ -180,9 +189,6 @@ enum InstancePresenterState {
 
 #[derive(Debug)]
 struct InstanceMovement {
-    /// The instance placement transform stores the panel center translation and yaw rotation.
-    placement_transform: Animated<Transform>,
-    visibility_alpha: Animated<f32>,
     view_alpha: Animated<f32>,
 }
 
@@ -201,25 +207,21 @@ impl InstancePresenter {
         initial_center_translation: Option<Vector3>,
         root: InstanceRoot,
         parameters: InstanceParameters,
-        parent: Id<Location>,
+        parent: &StructuralLocation,
         kind: InstanceKind,
         launcher_name: &str,
         mcp_activation: McpActivation,
         title_bar_metrics: InstanceTitleBarMetrics,
     ) -> Self {
         let InstanceRoot {
-            mut placement_transform,
-            mut placement_location,
+            placement_transform,
+            placement_location,
+            mut content_location,
             locations,
         } = root;
 
-        placement_location.set_parent(parent);
-
-        let has_initial_center_translation = initial_center_translation.is_some();
-        let initial_center_translation = initial_center_translation.unwrap_or_default();
-        placement_transform
-            .update_if_changed(Transform::from_translation(initial_center_translation));
-        placement_location.set_alpha(0.0);
+        let location = parent.insert_child_from(placement_location, placement_transform);
+        content_location.set_alpha(0.0);
 
         let background = InstanceBackground {
             visual: InstanceBackground::shapes(Rect::ZERO)
@@ -228,16 +230,18 @@ impl InstancePresenter {
             local_rect: Rect::ZERO,
         };
 
-        let movement = movement(
-            InstanceMovement::new(initial_center_translation),
-            move |movement, context| {
-                movement.apply_animations(
-                    context,
-                    &mut placement_transform,
-                    &mut placement_location,
-                );
-            },
-        )
+        let launcher_title = launcher_title(launcher_name, kind);
+        let title_bar = new_title_bar(
+            kind,
+            mcp_activation,
+            title_bar_metrics,
+            &launcher_title,
+            content_location.id(),
+        );
+
+        let movement = movement(InstanceMovement::new(), move |movement, context| {
+            movement.apply_animations(context, &mut content_location);
+        })
         .mount();
 
         let full_screen = match kind {
@@ -245,23 +249,18 @@ impl InstancePresenter {
             InstanceKind::Assistant => InstanceFullScreen::Assistant(FullScreenMode::Regular),
         };
 
-        let launcher_title = launcher_title(launcher_name, kind);
-        let title_bar = new_title_bar(
-            kind,
-            mcp_activation,
-            title_bar_metrics,
-            &launcher_title,
-            locations.content_location.id(),
-        );
+        let target_transform =
+            Transform::from_translation(initial_center_translation.unwrap_or_default());
 
         Self {
             id,
             state: InstancePresenterState::WaitingForPrimaryView,
             parameters,
+            location,
             movement,
             locations,
-            target_transform: Transform::from_translation(initial_center_translation),
-            has_applied_placement: has_initial_center_translation,
+            target_transform,
+            entering_from: initial_center_translation,
             pacing: RenderPacing::default(),
             background,
             title_bar,
@@ -442,16 +441,6 @@ impl InstancePresenter {
         visible: bool,
         animate: bool,
     ) {
-        let snap_placement = !self.has_applied_placement || !animate;
-
-        self.retarget_placement(placement, visible);
-        if snap_placement {
-            self.movement.snap();
-        }
-        self.has_applied_placement = true;
-    }
-
-    fn retarget_placement(&mut self, placement: TransformedRect, visible: bool) {
         // The content origin is the top-left corner of the extent, while the placement transform is
         // centered on it.
         self.locations
@@ -462,17 +451,21 @@ impl InstancePresenter {
                 0.0,
             )));
 
-        let (target_visibility_alpha, placement_transform) = if visible {
-            (1.0, placement.transform)
+        let placement_transform = if visible {
+            placement.transform
         } else {
             // Keep panel x/y pose but pull hidden instances back to baseline depth.
-            (0.0, placement.transform.with_z(0.0))
+            placement.transform.with_z(0.0)
         };
         self.target_transform = placement_transform;
 
-        self.movement.modify(move |movement, context| {
-            movement.set_placement(context, placement_transform, target_visibility_alpha);
-        });
+        let presence = Presence::new(placement_transform, visible);
+        match self.entering_from.take() {
+            Some(origin) if animate => self
+                .location
+                .animate_in_from(Transform::from_translation(origin), presence),
+            _ => self.location.set_presence(presence, animate),
+        }
     }
 
     fn presented_view(&self, view_id: ViewId) -> Option<&ViewPresenter> {
@@ -666,45 +659,14 @@ impl InstancePresenter {
 }
 
 impl InstanceMovement {
-    fn new(initial_center_translation: Vector3) -> Self {
+    fn new() -> Self {
         Self {
-            placement_transform: Transform::from_translation(initial_center_translation).into(),
-            visibility_alpha: 1.0.into(),
             view_alpha: 0.0.into(),
         }
     }
 
-    fn set_placement(
-        &mut self,
-        context: &mut dyn AnimationAllocator,
-        placement_transform: Transform,
-        visibility_alpha: f32,
-    ) {
-        self.visibility_alpha.animate_if_changed_with(
-            context,
-            visibility_alpha,
-            structural_animation::DURATION,
-            structural_animation::INTERPOLATION,
-        );
-        self.placement_transform.animate_if_changed_with(
-            context,
-            placement_transform,
-            structural_animation::DURATION,
-            structural_animation::INTERPOLATION,
-        );
-    }
-
-    fn apply_animations(
-        &mut self,
-        progress: AnimationProgress,
-        transform: &mut Handle<Transform>,
-        location: &mut Handle<Location>,
-    ) {
-        // Apply transform and alpha animation updates for this frame.
-        transform.update_if_changed(*self.placement_transform.proceed_with(progress));
-        location.set_alpha(
-            *self.view_alpha.proceed_with(progress) * *self.visibility_alpha.proceed_with(progress),
-        );
+    fn apply_animations(&mut self, progress: AnimationProgress, location: &mut Handle<Location>) {
+        location.set_alpha(*self.view_alpha.proceed_with(progress));
     }
 }
 
@@ -782,7 +744,7 @@ pub fn instance_extent(panel_size: SizePx, title_bar_height: u32) -> SizePx {
 }
 
 /// The bar's sizes in pixels at regular presentation scale (ADR 0019). They follow the monitor's
-/// scale factor, like the terminal's font.
+/// scale factor, like an application's fonts.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InstanceTitleBarMetrics {
     pub height: u32,

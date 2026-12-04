@@ -7,7 +7,7 @@ use super::{
     DesktopSystem, Direction, FocusableTarget, KeyboardFocusReason, LauncherMap, ProjectMap,
 };
 use crate::projects::{
-    LaunchProfileId, ProjectId, RuntimeConfiguration, SlotContent, SlotPosition,
+    LaunchProfileId, ProjectId, ProjectSlot, RuntimeConfiguration, SlotContent, SlotPosition,
 };
 
 mod focus_targets;
@@ -73,10 +73,7 @@ pub struct NavigationPlan {
 
 #[derive(Debug, Clone, Copy)]
 enum NavigationOrigin {
-    MatrixSlot {
-        project: ProjectId,
-        slot: SlotPosition,
-    },
+    MatrixSlot(ProjectSlot),
     Child {
         launcher: LaunchProfileId,
         index: usize,
@@ -191,7 +188,7 @@ fn remembered_project_target(
     let remembered = projects
         .get(&project)
         .and_then(|presenter| presenter.last_focused_slot)
-        .and_then(|slot| configuration.content_at(project, slot));
+        .and_then(|slot| configuration.content_at((project, slot)));
 
     match remembered {
         Some(SlotContent::Project(nested)) => {
@@ -208,17 +205,12 @@ fn resolve_navigation_origin(
     from: FocusableTarget,
 ) -> Option<NavigationOrigin> {
     match from {
-        FocusableTarget::Launcher(launcher_id) => {
-            let (project, slot) = configuration.slot_of_content(launcher_id)?;
-            Some(NavigationOrigin::MatrixSlot { project, slot })
-        }
-        FocusableTarget::Project(project) => {
-            let (parent, slot) = configuration.slot_of_content(project)?;
-            Some(NavigationOrigin::MatrixSlot {
-                project: parent,
-                slot,
-            })
-        }
+        FocusableTarget::Launcher(launcher_id) => configuration
+            .slot_of_content(launcher_id)
+            .map(NavigationOrigin::MatrixSlot),
+        FocusableTarget::Project(project) => configuration
+            .slot_of_content(project)
+            .map(NavigationOrigin::MatrixSlot),
         FocusableTarget::Instance(instance_id) => {
             let launcher = hierarchy.launcher_of_instance(instance_id);
             let index = hierarchy
@@ -240,10 +232,10 @@ fn navigation_origin_position(
     origin: NavigationOrigin,
 ) -> Option<SlotPosition> {
     match origin {
-        NavigationOrigin::MatrixSlot { slot, .. } => Some(slot),
+        NavigationOrigin::MatrixSlot(slot) => Some(slot.position),
         NavigationOrigin::Child { launcher, .. } => configuration
             .slot_of_content(launcher)
-            .map(|(_, slot)| slot),
+            .map(|launcher_slot| launcher_slot.position),
     }
 }
 
@@ -254,8 +246,8 @@ fn navigate_from_origin(
     preferred_column: Option<u32>,
 ) -> Option<NavigationStep> {
     match origin {
-        NavigationOrigin::MatrixSlot { project, slot } => {
-            matrix_navigation.navigate_from_matrix_slot(project, slot, direction, preferred_column)
+        NavigationOrigin::MatrixSlot(slot) => {
+            matrix_navigation.navigate_from_matrix_slot(slot, direction, preferred_column)
         }
         NavigationOrigin::Child { launcher, index } => {
             matrix_navigation.navigate_from_child(launcher, index, direction, preferred_column)

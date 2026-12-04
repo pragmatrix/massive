@@ -48,13 +48,10 @@ use anyhow::Result;
 use derive_more::Debug;
 use log::warn;
 
-use massive_applications::prelude::*;
 use massive_applications::{InstanceId, ViewId};
 use massive_geometry::{PixelCamera, SizePx, Transform};
 use massive_layout::{LayoutTopology, Placement};
-use massive_renderer::RenderPacing;
-use massive_scene::prelude::identity_location;
-use massive_scene::{Id, Location};
+use massive_renderer::{CameraUpdate, RenderPacing};
 use massive_util::CollectingVec;
 
 use camera_presentation::{CameraPresentation, CameraPresentationMode};
@@ -96,6 +93,7 @@ use crate::projects::{
     LaunchProfileId, LauncherPresenter, ProjectId, ProjectPresenter, RuntimeConfiguration,
     SharedColumnCounts,
 };
+use crate::structural_location::StructuralLocation;
 use crate::window_state::WindowState;
 use crate::{DesktopEnvironment, EventRouter, Map, OrderedHierarchy};
 
@@ -340,8 +338,7 @@ impl DesktopSystem {
     ) -> Result<Self> {
         // Architecture: This is a direct requirement from the desktop presenter. But where does our
         // root location actually come from, shouldn't it be provided by the caller.
-        let (_, location) = identity_location().submit();
-
+        let location = StructuralLocation::new_root();
         let desktop_presenter = DesktopPresenter::new(location);
         let zoom_level_indicator = ZoomLevelIndicatorPresenter::new();
 
@@ -520,8 +517,16 @@ impl DesktopSystem {
             .expect("a running instance has a presenter")
     }
 
-    pub fn camera(&mut self) -> &PixelCamera {
-        self.camera.proceed()
+    /// The camera presented at the latest [`Self::present_camera`].
+    #[cfg(test)]
+    pub fn camera(&self) -> PixelCamera {
+        self.camera.presented()
+    }
+
+    /// Advance the camera's animation to the current cycle and return the presented camera with
+    /// its target. Requires a live frame.
+    pub fn present_camera(&mut self) -> CameraUpdate {
+        self.camera.present()
     }
 
     /// Records the window's live fullscreen state. Otherwise only a resize carries it, and a resize
@@ -654,7 +659,7 @@ impl Aggregates {
 
     // The parent project always has a presenter before it can host a slot, so
     // a missing one is an invariant violation.
-    pub fn project_matrix_location(&self, project: ProjectId) -> Id<Location> {
+    pub fn project_matrix_location(&self, project: ProjectId) -> &StructuralLocation {
         self.projects
             .get(&project)
             .unwrap_or_else(|| panic!("project {project:?} has no presenter"))

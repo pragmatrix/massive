@@ -8,8 +8,9 @@ use std::panic::Location;
 use std::time::{Duration, Instant};
 
 use massive_animation::{
-    AnimationCoordinator, AnimationProgress, CycleEnd, Movement, MovementInstance, MovementRuntime,
+    AnimationCoordinator, CycleEnd, Movement, MovementInstance, MovementRuntime,
 };
+use massive_motion::AnimationProgress;
 
 use super::ANIMATION;
 
@@ -41,10 +42,16 @@ impl AnimationState {
         }
     }
 
+    /// Whether an animation cycle is open. A frame's cycle stays open from `begin_frame()` until
+    /// its submission, so the frame's drop reads an open cycle as a missing submission.
+    pub fn is_cycle_open(&self) -> bool {
+        self.coordinator.cycle_time().is_some()
+    }
+
     /// Flush queued movement actions, then close the cycle and report how it ended.
     ///
-    /// Actions are flushed first: completion events arrive during apply-animations cycles and may
-    /// queue successor actions, which must not wait for an unrelated event.
+    /// Actions are flushed first: completion events arrive during refresh cycles and may queue
+    /// successor actions, which must not wait for an unrelated event.
     pub fn flush_and_end_cycle(&mut self) -> CycleEnd {
         self.movement.run_actions(&mut self.coordinator);
         self.coordinator.end_cycle()
@@ -88,11 +95,14 @@ pub fn with_animation_and_movement<R>(
     with_animation_state(|state| f(&mut state.coordinator, &mut state.movement))
 }
 
-/// End the current frame's animation cycle and report how it ended.
-pub fn end_frame_cycle() -> CycleEnd {
+/// End the current frame's animation cycle and return its animation time and how it ended.
+///
+/// The time is read before the cycle closes, under the same borrow.
+pub fn end_frame_cycle() -> (Instant, CycleEnd) {
     with_animation_state(|state| {
         state.assert_frame_live();
-        state.flush_and_end_cycle()
+        let animation_time = state.coordinator.animation_time();
+        (animation_time, state.flush_and_end_cycle())
     })
 }
 

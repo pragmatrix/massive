@@ -13,11 +13,11 @@ that no longer exist.
 The desktop configuration is stored in `~/.massive/desktop.kdl`. Every persist derives a fresh
 document from the aggregate and reconciles it into the file on disk, so the file keeps its comments
 and formatting ([ADR 0037](archive/0037-desktop-configuration-is-kdl-reconciled-from-the-aggregate.md)).
-The persist reads the file again each time, so comments added while the terminal runs survive.
+The persist reads the file again each time, so comments added while the desktop runs survive.
 
 The aggregate in memory wins at every persist, because the written file reads as exactly the
-aggregate. A structural edit made by hand while the terminal runs is therefore undone by the next
-change made in the terminal:
+aggregate. A structural edit made by hand while the desktop runs is therefore undone by the next
+change made in the desktop:
 
 | Hand edit on disk since the last persist | At the next persist |
 |---|---|
@@ -33,7 +33,7 @@ The first row loses work without notice.
 - **A watcher applies every edit of the file at once.** When the file changes on disk and loads, the
   desktop turns the difference between the aggregate and the loaded configuration into
   configuration changes and applies them as one transaction. The aggregate then follows the file,
-  so at the next persist the file differs from the aggregate only by the terminal's own change, and
+  so at the next persist the file differs from the aggregate only by the desktop's own change, and
   the reconcile pairs nearly every node by its position.
 - **The persistence keeps the document in memory.** `ConfigurationPersistence` holds the
   `KdlDocument` it last loaded, reloaded, or wrote, with its comments. A persist reconciles the
@@ -47,7 +47,7 @@ The first row loses work without notice.
 - **A file that does not load leaves the session as it is.** The watcher logs an error with the
   location, as the load does, and tries again at the next change of the file. A half-finished edit
   therefore neither breaks the session nor gets overwritten.
-- **The reconcile and the format of ADR 0037 do not change.** The terminal's own changes still have
+- **The reconcile and the format of ADR 0037 do not change.** The desktop's own changes still have
   to be merged into a file that holds comments.
 
 ## Open questions
@@ -68,7 +68,7 @@ The first row loses work without notice.
 
 ## Consequences
 
-- Hand edits take effect while the terminal runs, and no structural edit is undone by the next
+- Hand edits take effect while the desktop runs, and no structural edit is undone by the next
   persist.
 - The persist no longer reads the file, so it no longer needs its branch for a file that does not
   load. The watcher's error replaces it.

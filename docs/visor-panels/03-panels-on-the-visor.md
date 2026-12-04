@@ -54,9 +54,8 @@ views.
 - **A launcher names its application.** An optional `application` field in the desktop
   configuration names the application the launcher starts. Without it, the launcher starts the
   primary application. The field changes the persisted configuration, the
-  [KDL format](../adr/archive/0037-desktop-configuration-is-kdl-reconciled-from-the-aggregate.md), and `desktop_describe`, and both security
-  documents ([massive](../security.md), [mt](../../../docs/security.md)) are updated in the same
-  change.
+  [KDL format](../adr/archive/0037-desktop-configuration-is-kdl-reconciled-from-the-aggregate.md), and `desktop_describe`, and the
+  [security document](../security.md) is updated in the same change.
 
 ### Panels on the arc
 

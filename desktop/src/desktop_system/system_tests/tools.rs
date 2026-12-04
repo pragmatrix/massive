@@ -41,7 +41,7 @@ pub fn configure_mcp(
 /// (ADR 0036).
 #[tokio::test]
 async fn a_tool_connection_reaches_only_the_mcp_root_that_covers_its_target() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -141,7 +141,7 @@ async fn a_tool_connection_calls_through_the_desktop_socket_and_closes_when_its_
         }
     }
 
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -212,7 +212,7 @@ async fn a_tool_connection_calls_through_the_desktop_socket_and_closes_when_its_
 /// reports the root as changed (ADR 0036).
 #[tokio::test]
 async fn clearing_a_slot_that_holds_an_mcp_root_reports_the_root_as_changed() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -230,13 +230,12 @@ async fn clearing_a_slot_that_holds_an_mcp_root_reports_the_root_as_changed() ->
         let labs_a = configuration
             .resolve_project_path(ProjectId::ROOT, "/labs-a")
             .expect("labs-a resolves");
-        let (parent, slot) = configuration
+        let slot = configuration
             .slot_of_content(labs_a)
             .expect("labs-a sits in a slot");
 
         let changes = system.plan(
             ConfigurationCommand::ClearSlot {
-                parent,
                 slot,
                 shift: SlotShift::Keep,
                 instances: RunningInstances::Refuse,
@@ -265,7 +264,7 @@ async fn clearing_a_slot_that_holds_an_mcp_root_reports_the_root_as_changed() ->
 /// configuration without moving the user's focus (ADR 0036).
 #[tokio::test]
 async fn a_slot_tool_acts_only_inside_its_mcp_root() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -312,7 +311,7 @@ async fn a_slot_tool_acts_only_inside_its_mcp_root() -> Result<()> {
             system
                 .aggregates
                 .configuration
-                .content_at(labs_a, SlotPosition { column: 1, row: 0 })
+                .content_at((labs_a, SlotPosition::new(1, 0)))
                 .is_some()
         );
         assert_eq!(
@@ -328,7 +327,7 @@ async fn a_slot_tool_acts_only_inside_its_mcp_root() -> Result<()> {
 /// below the content first, and then the removal goes through (ADR 0036).
 #[tokio::test]
 async fn clearing_a_slot_waits_until_its_instances_are_stopped() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -368,7 +367,7 @@ async fn clearing_a_slot_waits_until_its_instances_are_stopped() -> Result<()> {
 /// only names where content goes. Contents of two projects are never exchanged (ADR 0036).
 #[tokio::test]
 async fn moving_onto_an_assigned_slot_swaps_only_within_one_project() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -398,7 +397,7 @@ async fn moving_onto_an_assigned_slot_swaps_only_within_one_project() -> Result<
         let Some(SlotContent::Project(inner)) = system
             .aggregates
             .configuration
-            .content_at(labs_a, SlotPosition { column: 1, row: 0 })
+            .content_at((labs_a, SlotPosition::new(1, 0)))
         else {
             panic!("the assigned project sits in the slot");
         };
@@ -417,7 +416,7 @@ async fn moving_onto_an_assigned_slot_swaps_only_within_one_project() -> Result<
             system
                 .aggregates
                 .configuration
-                .content_at(labs_a, SlotPosition { column: 0, row: 0 }),
+                .content_at((labs_a, SlotPosition::new(0, 0))),
             Some(SlotContent::Project(inner)),
             "the two contents are exchanged"
         );
@@ -445,7 +444,7 @@ async fn moving_onto_an_assigned_slot_swaps_only_within_one_project() -> Result<
 /// source.
 #[tokio::test]
 async fn moving_from_an_unassigned_slot_into_another_project_is_refused() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -475,7 +474,7 @@ async fn moving_from_an_unassigned_slot_into_another_project_is_refused() -> Res
         let Some(SlotContent::Project(inner)) = system
             .aggregates
             .configuration
-            .content_at(labs_a, SlotPosition { column: 1, row: 0 })
+            .content_at((labs_a, SlotPosition::new(1, 0)))
         else {
             panic!("the assigned project sits in the slot");
         };
@@ -496,7 +495,7 @@ async fn moving_from_an_unassigned_slot_into_another_project_is_refused() -> Res
 /// project survives, because the change leaves its slots where they are (ADR 0036).
 #[tokio::test]
 async fn a_slot_tool_leaves_a_selection_in_another_project_alone() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -540,7 +539,9 @@ async fn a_slot_tool_leaves_a_selection_in_another_project_alone() -> Result<()>
 /// the selection collapses, even though the agent keeps the focus where it is.
 #[tokio::test]
 async fn ungrouping_the_project_that_holds_the_selection_collapses_it() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
+        // Re-parenting animates the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -579,7 +580,7 @@ async fn ungrouping_the_project_that_holds_the_selection_collapses_it() -> Resul
         let Some(SlotContent::Launcher(first)) = system
             .aggregates
             .configuration
-            .content_at(inner, SlotPosition { column: 0, row: 0 })
+            .content_at((inner, SlotPosition::new(0, 0)))
         else {
             panic!("the first launcher sits in the inner project");
         };
@@ -611,6 +612,7 @@ async fn ungrouping_the_project_that_holds_the_selection_collapses_it() -> Resul
         run(&mut system, &mut instance_manager, command)?;
 
         assert_eq!(system.selection, Selection::default());
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -620,7 +622,7 @@ async fn ungrouping_the_project_that_holds_the_selection_collapses_it() -> Resul
 /// success: clearing an unassigned slot, and pushing past the matrix's edge.
 #[tokio::test]
 async fn a_slot_tool_refuses_a_call_that_would_change_nothing() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -659,7 +661,7 @@ async fn a_slot_tool_refuses_a_call_that_would_change_nothing() -> Result<()> {
 /// `act`. A launcher without params needs only `organize` (ADR 0036).
 #[tokio::test]
 async fn creating_a_launcher_with_params_needs_act() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -707,7 +709,7 @@ async fn creating_a_launcher_with_params_needs_act() -> Result<()> {
 async fn a_slot_tool_refuses_to_nest_projects_beyond_the_limit() -> Result<()> {
     use crate::policy::constants::configuration::MAX_PROJECT_DEPTH;
 
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -720,7 +722,7 @@ async fn a_slot_tool_refuses_to_nest_projects_beyond_the_limit() -> Result<()> {
             &[AccessScope::Organize],
         )?;
         let labs_a = project_at(&system, "/labs-a");
-        let first = SlotPosition { column: 0, row: 0 };
+        let first = SlotPosition::new(0, 0);
         let configuration = &mut system.aggregates.configuration;
         // A chain of nested projects below labs-a, down to the deepest allowed level.
         let mut chain = vec![labs_a];
@@ -728,38 +730,29 @@ async fn a_slot_tool_refuses_to_nest_projects_beyond_the_limit() -> Result<()> {
             let nested = ProjectId::new();
             let host = *chain.last().unwrap();
             let slot = if host == labs_a {
-                SlotPosition { column: 1, row: 0 }
+                SlotPosition::new(1, 0)
             } else {
                 first
             };
             configuration.assign_slot(
                 Some(host),
                 slot,
-                SlotAssignment::Project {
-                    id: nested,
-                    name: "nested".into(),
-                },
+                SlotAssignment::Project(NamedProject::new(nested, "nested")),
             );
             chain.push(nested);
         }
         // A project of height 2 in labs-a, to move into the chain.
         let (outer, inner) = (ProjectId::new(), ProjectId::new());
-        let free = SlotPosition { column: 2, row: 0 };
+        let free = SlotPosition::new(2, 0);
         configuration.assign_slot(
             Some(labs_a),
             free,
-            SlotAssignment::Project {
-                id: outer,
-                name: "outer".into(),
-            },
+            SlotAssignment::Project(NamedProject::new(outer, "outer")),
         );
         configuration.assign_slot(
             Some(outer),
             first,
-            SlotAssignment::Project {
-                id: inner,
-                name: "inner".into(),
-            },
+            SlotAssignment::Project(NamedProject::new(inner, "inner")),
         );
         let slot = |project: ProjectId, position: SlotPosition| {
             serde_json::json!({
@@ -768,7 +761,7 @@ async fn a_slot_tool_refuses_to_nest_projects_beyond_the_limit() -> Result<()> {
             })
         };
         let move_outer_into = |project: ProjectId| {
-            let beside = SlotPosition { column: 1, row: 0 };
+            let beside = SlotPosition::new(1, 0);
             let arguments =
                 serde_json::json!({ "from": slot(labs_a, free), "to": slot(project, beside) });
             DesktopTools::new(&system).call(labs_a, "desktop_move_slot", &tool_arguments(arguments))
@@ -797,7 +790,9 @@ async fn a_slot_tool_refuses_to_nest_projects_beyond_the_limit() -> Result<()> {
 /// answers with the id of what it created (ADR 0036).
 #[tokio::test]
 async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
+        // Re-parenting animates the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -872,10 +867,11 @@ async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
             system
                 .aggregates
                 .configuration
-                .content_at(labs_a, SlotPosition { column: 0, row: 0 }),
+                .content_at((labs_a, SlotPosition::new(0, 0))),
             Some(SlotContent::Project(created_project(&grouped)))
         );
         assert_eq!(system.keyboard_focus.focused(), focused);
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -885,7 +881,7 @@ async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
 /// itself cannot be ungrouped, because its slots would leave the covered subtree (ADR 0036).
 #[tokio::test]
 async fn a_tool_that_names_an_instance_reaches_only_covered_instances() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let NestedSiblings {
             mut system,
             mut instance_manager,

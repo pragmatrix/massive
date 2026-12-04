@@ -1,7 +1,7 @@
 //! The cosmic-text shaping engine.
 //!
 //! Shapes through cosmic-text's shaping-only stage (`BufferLine::shape`, the path the
-//! pre-Parley terminal code drove — no line breaking, no metrics hinting) and translates the
+//! pre-Parley shaping code drove — no line breaking, no metrics hinting) and translates the
 //! shaped glyphs into the engine-neutral model. `ShapeGlyph` advances/offsets/ascent are
 //! em-relative (cosmic-text divides by the font scale at shape time), so the engine multiplies
 //! by the requested `font_size` to get pixels.
@@ -89,7 +89,7 @@ impl CosmicTextEngine {
     /// scripts) can leave the registry's loaded families; an empty pool stays
     /// registry-only. Registry faces are pulled after the pool's, so loaded families win
     /// selection (the white-screen bug was the shaper picking the *system* copy of the
-    /// terminal font instead). Built via [`FontSystem::new_with_locale_and_db`] — the
+    /// client's font instead). Built via [`FontSystem::new_with_locale_and_db`] — the
     /// other public constructors rescan system fonts per seed.
     pub(crate) fn seed_from_registry(
         published: &FontRegistry,
@@ -354,7 +354,7 @@ impl ShapingEngine for CosmicTextEngine {
             return None;
         }
         // Dedupe by content: session-path shaping resolves fontdb faces (system-scanned
-        // duplicates included) whose data may already be registered — e.g. the terminal
+        // duplicates included) whose data may already be registered — e.g. a client's
         // font loaded via `load_font` matched in the session db as the system-scanned
         // copy of the same family. Resolution would append a duplicate under a *fresh*
         // FaceId every time, and per-frame registry snapshots (read before the session

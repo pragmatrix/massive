@@ -38,7 +38,7 @@ impl ConfigurationPersistence {
     /// Writes the document derived from the aggregate, reconciled into the file on disk, so the
     /// file keeps its comments and formatting (ADR 0037).
     ///
-    /// The file is read again each time, so comments added while the terminal runs survive. A file
+    /// The file is read again each time, so comments added while the desktop runs survive. A file
     /// that does not load is left alone, so a half-finished hand edit survives too. Each failure
     /// is logged as an error, and the next change writes the whole aggregate again.
     pub fn persist(&self, configuration: &RuntimeConfiguration) {
@@ -116,7 +116,7 @@ pub fn write_default_config(path: &Path) -> Result<()> {
 /// The built-in default configuration. It is written as text, so its comments introduce the format
 /// to a user who opens the file.
 const DEFAULT_CONFIG: &str = r#"// The desktop configuration: projects, launchers, and the launcher the session boots into.
-// The terminal writes its changes to this file and keeps comments and formatting.
+// The desktop writes its changes to this file and keeps comments and formatting.
 //
 // `at` is a slot's position as "column,row". The child nodes of a launcher are its spawn
 // parameters, for example `command "just test"`.
@@ -134,7 +134,7 @@ project default at="0,1" {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projects::{ProjectId, SlotAssignment, SlotPosition};
+    use crate::projects::{NamedProject, ProjectId, SlotAssignment, SlotPosition};
 
     /// A configuration whose projects nest as deep as the limit allows saves and loads again, so
     /// no configuration the desktop accepts keeps it from starting. A change to the saved format
@@ -147,17 +147,14 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("desktop.kdl");
         let mut configuration = parse_configuration(path.as_path(), "")?;
-        let first = SlotPosition { column: 0, row: 0 };
+        let first = SlotPosition::new(0, 0);
         let mut deepest = ProjectId::ROOT;
         for _ in 0..MAX_PROJECT_DEPTH {
             let nested = ProjectId::new();
             configuration.assign_slot(
                 Some(deepest),
                 first,
-                SlotAssignment::Project {
-                    id: nested,
-                    name: "nested".into(),
-                },
+                SlotAssignment::Project(NamedProject::new(nested, "nested")),
             );
             deepest = nested;
         }
@@ -212,7 +209,7 @@ mod tests {
         Ok(())
     }
 
-    /// A persist reads the file again, so a comment added by hand while the terminal runs survives
+    /// A persist reads the file again, so a comment added by hand while the desktop runs survives
     /// the next change.
     #[test]
     fn a_persist_keeps_the_comments_of_the_file() -> Result<()> {
@@ -223,11 +220,8 @@ mod tests {
 
         configuration.assign_slot(
             Some(ProjectId::ROOT),
-            SlotPosition { column: 1, row: 0 },
-            SlotAssignment::Project {
-                id: ProjectId::new(),
-                name: "extra".into(),
-            },
+            SlotPosition::new(1, 0),
+            SlotAssignment::Project(NamedProject::new(ProjectId::new(), "extra")),
         );
         ConfigurationPersistence::new(&path).persist(&configuration);
 

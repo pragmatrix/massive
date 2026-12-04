@@ -1,12 +1,12 @@
-# Parley shaping optimization plan (mt terminal loads)
+# Parley shaping optimization plan
 
 Background for [ADR 0005](adr/archive/0005-dual-shaping-engines-cosmic-text-and-parley.md):
 the default parley engine trails cosmic-text on the per-cluster hot path; this
 records the measured state and an ordered optimization list.
 
 Measurement (criterion, `benches/hot_path.rs`, JetBrains Mono variable @ 13 px,
-M-series Mac, 2026-09-15) shows parley now trails cosmic-text uniformly on the
-terminal's per-cluster hot path:
+M-series Mac, 2026-09-15) shows parley now trails cosmic-text uniformly on a
+client's per-cluster hot path:
 
 | bench | cosmic-text | parley | ratio |
 |---|---|---|---|
@@ -51,11 +51,11 @@ historic per-cluster metrics cost is gone.
 3. **Instrument before deeper cuts.** Add bench variants isolating
    `build_into` / +`break_all_lines` / +`align` in `benches/hot_path.rs` so
    effort goes where the 1.9 µs actually is (builder resolve vs line breaker).
-4. **Conditionally break.** For single-line terminal clusters, skip
+4. **Conditionally break.** For single-line clusters, skip
    `break_all_lines` when a fast scan finds no breakable char class; this is
    where the Unicode break-table cost lives. Needs the instrumentation from 3.
 5. **Kill per-cluster `String` clones.** Intern family names (fontique
-   `FamilyId`) or map the terminal's default font to the allocation-free
+   `FamilyId`) or map a client's default font to the allocation-free
    `TextFamily::Monospace` → `GenericFamily::Monospace`.
 6. **Remove the counting pre-pass.** Walk `line.items()` once with modest
    `Vec` overallocation + truncate, or rely on amortized growth — negligible

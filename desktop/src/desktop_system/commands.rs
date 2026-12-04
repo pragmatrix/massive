@@ -6,7 +6,8 @@ use super::Direction;
 use super::change::Zoom;
 use crate::instance_presenter::{InstanceKind, InstanceRoot};
 use crate::projects::{
-    LaunchProfileId, MatrixRect, ProjectId, SlotAssignment, SlotContent, SlotPosition,
+    LaunchProfileId, MatrixRect, NamedProject, ProjectId, ProjectSlot, ProjectSlots,
+    SlotAssignment, SlotContent, SlotPosition,
 };
 
 /// The commands the desktop system can execute.
@@ -135,8 +136,7 @@ pub enum ConfigurationCommand {
     /// the content, it moves to the nearest assigned slot, or else to the hosting project
     /// (ADR 0029).
     ClearSlot {
-        parent: ProjectId,
-        slot: SlotPosition,
+        slot: ProjectSlot,
         shift: SlotShift,
         instances: RunningInstances,
     },
@@ -144,8 +144,8 @@ pub enum ConfigurationCommand {
     /// the same project, it exchanges the two contents, so an issuer only names where the content
     /// goes. Contents of two projects are never exchanged.
     MoveSlot {
-        source: (ProjectId, SlotPosition),
-        dest: (ProjectId, SlotPosition),
+        source: ProjectSlot,
+        dest: ProjectSlot,
     },
     /// Moves the `block`, a rectangle of `parent`'s matrix, one slot in `direction`. The contents in
     /// front of the block take the place it leaves, and at the matrix's edges nothing moves, so a
@@ -157,8 +157,7 @@ pub enum ConfigurationCommand {
     },
     /// Pushes a slot's content one slot in `direction`, together with the contents in its way.
     PushSlot {
-        parent: ProjectId,
-        slot: SlotPosition,
+        slot: ProjectSlot,
         direction: Direction,
     },
     /// Assigns `content` right of the slot that `anchor` sits in, shifting the row. With
@@ -169,18 +168,16 @@ pub enum ConfigurationCommand {
         content: SlotAssignment,
         focus: FocusIntent,
     },
-    /// Wraps `parent`'s `slots` into a new project `project` named `name`, which takes their place
-    /// (ADR 0026). The issuer creates the project's id, as for [`ConfigurationCommand::AssignSlot`],
-    /// so a tool can answer with it. With [`FocusIntent::Follow`], the project receives the focus.
+    /// Wraps `slots` into `into_project`, which takes their place in their project (ADR 0026). The
+    /// issuer creates the project's id, as for [`ConfigurationCommand::AssignSlot`], so a tool can
+    /// answer with it. With [`FocusIntent::Follow`], the project receives the focus.
     Group {
-        parent: ProjectId,
-        slots: Vec<SlotPosition>,
-        project: ProjectId,
-        name: String,
+        slots: ProjectSlots,
+        into_project: NamedProject,
         focus: FocusIntent,
     },
-    /// Moves the slots of a nested project into its parent's matrix and removes the project
-    /// (ADR 0026). With [`FocusIntent::Follow`], it selects the ungrouped slots. An empty project is
+    /// Moves the slots of a nested project into its parent's matrix and removes the project (ADR
+    /// 0026). With [`FocusIntent::Follow`], it selects the ungrouped slots. An empty project is
     /// removed instead (ADR 0029).
     Ungroup {
         project: ProjectId,

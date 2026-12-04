@@ -44,9 +44,10 @@ use std::mem;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use massive_motion::{AnimationAllocator, AnimationProgress};
 use parking_lot::Mutex;
 
-use crate::{AnimationAllocator, AnimationCoordinator, AnimationProgress};
+use crate::AnimationCoordinator;
 
 pub struct MovementRuntime {
     movements: HashMap<MovementReference, MountedMovement>,
@@ -106,28 +107,17 @@ impl MovementRuntime {
         reference
     }
 
-    /// Reads the value of `movement` as it was last applied, which is the value the scene shows.
-    /// Queued modifies are applied later, so they do not show in it yet.
-    pub fn inspect<T: Any, R>(&self, movement: &Movement<T>, inspect: impl FnOnce(&T) -> R) -> R {
-        let value = self.movements[&movement.instance]
-            .movement
-            .as_any()
-            .downcast_ref::<T>()
-            .expect("movement reference has the wrong value type");
-        inspect(value)
-    }
-
     /// Drain the action inbox and apply each queued action to its movement.
     ///
     /// Call this once per cycle, after animations have been applied, so that actions queued by
     /// completion events take effect in the same cycle.
     ///
     /// After a modify, the runtime applies the movement right away, at the time of the movement's
-    /// last apply. A modify only changes the movement's value. Otherwise only apply-animations
-    /// cycles, which follow the display refresh, write a movement's value to the scene. Without
-    /// the extra apply, a modify would show up one frame late. A modify that changes the value
-    /// without starting an animation would never show up, because nothing would schedule the
-    /// movement for an apply-animations cycle.
+    /// last apply. A modify only changes the movement's value. Otherwise only refresh cycles,
+    /// which follow the display refresh, write a movement's value to the scene. Without the extra
+    /// apply, a modify would show up one frame late. A modify that changes the value without
+    /// starting an animation would never show up, because nothing would schedule the movement for a
+    /// refresh cycle.
     ///
     /// Showing a modify one frame late becomes visible when the same transaction also changes the
     /// scene directly. Re-parenting is such a case. It switches the parent of a scene location at
@@ -139,7 +129,7 @@ impl MovementRuntime {
     /// times makes motion stutter. At the time of the last apply, an animation that the modify
     /// started has not begun yet. The movement is therefore shown at the animation's start value,
     /// and the animation keeps running. A snap, in contrast, finishes all animations. The
-    /// movement's ending time and its completion event stay with the apply-animations cycles.
+    /// movement's ending time and its completion event stay with the refresh cycles.
     ///
     /// As a consequence, a movement's apply closure runs after every modify, also when no
     /// animation is running, and it has to handle that case. The extra apply repeats the time of
@@ -312,8 +302,6 @@ impl<T> Drop for Movement<T> {
 struct MovementReference(u64);
 
 trait AnimatableMovement: Any + Send + Sync {
-    fn as_any(&self) -> &(dyn Any + Send);
-
     fn as_any_mut(&mut self) -> &mut (dyn Any + Send);
 
     fn apply_animations(&mut self, progress: AnimationProgress);
@@ -379,10 +367,6 @@ where
     T: Any + Send + Sync,
     F: FnMut(&mut T, AnimationProgress) + Send + Sync + 'static,
 {
-    fn as_any(&self) -> &(dyn Any + Send) {
-        &self.value
-    }
-
     fn as_any_mut(&mut self) -> &mut (dyn Any + Send) {
         &mut self.value
     }
@@ -438,7 +422,7 @@ impl fmt::Debug for MovementAction {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Animated, Interpolation};
+    use massive_motion::{Animated, Interpolation};
 
     /// A modify reaches the scene in the same flush that runs it. A value change without an
     /// animation is shown, although no animation would ever apply it. A newly started animation
@@ -479,12 +463,12 @@ mod tests {
 
         let start = coordinator.animation_time();
         coordinator.end_cycle();
-        coordinator.upgrade_to_apply_animations_cycle(start + Duration::from_millis(500));
+        coordinator.upgrade_to_refresh_cycle(start + Duration::from_millis(500));
         runtime.apply_animations(coordinator.animation_time());
         assert_eq!(*drawn.lock(), Some(1.5));
         coordinator.end_cycle();
 
-        coordinator.upgrade_to_apply_animations_cycle(start + Duration::from_millis(700));
+        coordinator.upgrade_to_refresh_cycle(start + Duration::from_millis(700));
         movement.modify(|value, context| {
             value.animate_with(context, 3.0, Duration::from_secs(1), Interpolation::Linear)
         });
@@ -517,12 +501,12 @@ mod tests {
 
         let start = coordinator.animation_time();
         coordinator.end_cycle();
-        coordinator.upgrade_to_apply_animations_cycle(start + Duration::from_millis(500));
+        coordinator.upgrade_to_refresh_cycle(start + Duration::from_millis(500));
         runtime.apply_animations(coordinator.animation_time());
         assert_eq!(Arc::strong_count(&held), 2, "the fade is still running");
         coordinator.end_cycle();
 
-        coordinator.upgrade_to_apply_animations_cycle(start + Duration::from_secs(1));
+        coordinator.upgrade_to_refresh_cycle(start + Duration::from_secs(1));
         runtime.apply_animations(coordinator.animation_time());
         assert_eq!(
             Arc::strong_count(&held),

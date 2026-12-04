@@ -1,10 +1,9 @@
 use std::sync::Arc;
 
-use massive_animation::{
-    Animated, AnimationAllocator, AnimationProgress, Ease, Interpolation, Movement,
-};
+use massive_animation::Movement;
 use massive_applications::prelude::*;
 use massive_geometry::{Rect, SizePx, Transform, Vector3};
+use massive_motion::{Animated, AnimationAllocator, AnimationProgress, Ease, Interpolation};
 use massive_scene::LocationSpace;
 use massive_scene::prelude::*;
 use massive_shapes::{GlyphRun, IntoShape, Shape, Size as SizeExt};

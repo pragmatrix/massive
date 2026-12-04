@@ -23,7 +23,7 @@ fn two_launchers() -> Result<TwoLaunchers> {
     let Some(SlotContent::Launcher(b)) = system
         .aggregates
         .configuration
-        .content_at(ProjectId::ROOT, SlotPosition { column: 1, row: 0 })
+        .content_at((ProjectId::ROOT, SlotPosition::new(1, 0)))
     else {
         panic!("the second launcher sits right of the first");
     };
@@ -74,7 +74,7 @@ fn extend(
 /// and the selection survives that focus change. A later focus change collapses it (ADR 0025).
 #[tokio::test]
 async fn extending_from_an_instance_starts_at_its_launcher_until_the_focus_moves() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -121,7 +121,7 @@ async fn extending_from_an_instance_starts_at_its_launcher_until_the_focus_moves
 /// slots: for two neighboring launchers, it is centered between them and wider than either.
 #[tokio::test]
 async fn the_outline_covers_the_selected_slots() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -154,7 +154,7 @@ async fn the_outline_covers_the_selected_slots() -> Result<()> {
 /// room for the margins, and reaching the last launcher puts the right margin out of view.
 #[tokio::test]
 async fn the_camera_encloses_a_selection_beyond_the_view() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let (mut system, mut instance_manager) = boot(
             r#"
                 startup "/b"
@@ -197,14 +197,16 @@ async fn the_camera_encloses_a_selection_beyond_the_view() -> Result<()> {
 /// (ADR 0026).
 #[tokio::test]
 async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
+        // Re-parenting animates the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let TwoLaunchers {
             mut system,
             mut instance_manager,
             a,
             b,
         } = two_launchers()?;
-        let at = |column| SlotPosition { column, row: 0 };
+        let at = |column| SlotPosition::new(column, 0);
         focus(
             &mut system,
             &mut instance_manager,
@@ -219,13 +221,19 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
         )?;
 
         let configuration = &system.aggregates.configuration;
-        let Some(SlotContent::Project(group)) = configuration.content_at(ProjectId::ROOT, at(0))
+        let Some(SlotContent::Project(group)) = configuration.content_at((ProjectId::ROOT, at(0)))
         else {
             panic!("a project takes the selection's top-left slot");
         };
-        assert_eq!(configuration.slots_ordered(ProjectId::ROOT).count(), 1);
-        assert_eq!(configuration.slot_of_content(a), Some((group, at(0))));
-        assert_eq!(configuration.slot_of_content(b), Some((group, at(1))));
+        assert_eq!(configuration.ordered_slots_of(ProjectId::ROOT).count(), 1);
+        assert_eq!(
+            configuration.slot_of_content(a),
+            Some(ProjectSlot::new(group, at(0)))
+        );
+        assert_eq!(
+            configuration.slot_of_content(b),
+            Some(ProjectSlot::new(group, at(1)))
+        );
         assert_eq!(
             system.keyboard_focus.focused(),
             Some(FocusableTarget::Project(group))
@@ -241,11 +249,11 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
         let configuration = &system.aggregates.configuration;
         assert_eq!(
             configuration.slot_of_content(a),
-            Some((ProjectId::ROOT, at(0)))
+            Some(ProjectSlot::new(ProjectId::ROOT, at(0)))
         );
         assert_eq!(
             configuration.slot_of_content(b),
-            Some((ProjectId::ROOT, at(1)))
+            Some(ProjectSlot::new(ProjectId::ROOT, at(1)))
         );
         assert_eq!(
             system.keyboard_focus.focused(),
@@ -253,6 +261,7 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
         );
         assert_eq!(system.selection, Selection::from_diagonal(vec2(1, 0)));
 
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -262,7 +271,7 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
 /// transaction's layout, so the outline finds the new slot measured.
 #[tokio::test]
 async fn the_outline_reads_a_slot_added_in_the_same_transaction() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -299,14 +308,16 @@ async fn the_outline_reads_a_slot_added_in_the_same_transaction() -> Result<()> 
 /// (ADR 0029).
 #[tokio::test]
 async fn selecting_all_slots_of_a_project_ungroups_it() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
+        // Re-parenting animates the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let TwoLaunchers {
             mut system,
             mut instance_manager,
             a,
             b,
         } = two_launchers()?;
-        let at = |column| SlotPosition { column, row: 0 };
+        let at = |column| SlotPosition::new(column, 0);
         focus(
             &mut system,
             &mut instance_manager,
@@ -334,13 +345,14 @@ async fn selecting_all_slots_of_a_project_ungroups_it() -> Result<()> {
         let configuration = &system.aggregates.configuration;
         assert_eq!(
             configuration.slot_of_content(a),
-            Some((ProjectId::ROOT, at(0)))
+            Some(ProjectSlot::new(ProjectId::ROOT, at(0)))
         );
         assert_eq!(
             configuration.slot_of_content(b),
-            Some((ProjectId::ROOT, at(1)))
+            Some(ProjectSlot::new(ProjectId::ROOT, at(1)))
         );
 
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -350,7 +362,9 @@ async fn selecting_all_slots_of_a_project_ungroups_it() -> Result<()> {
 /// Cmd+Shift+G to the focused project (ADR 0029).
 #[tokio::test]
 async fn selecting_all_root_slots_ungroups_the_focused_project() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
+        // Re-parenting animates the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -367,7 +381,9 @@ async fn selecting_all_root_slots_ungroups_the_focused_project() -> Result<()> {
             &mut instance_manager,
             DesktopCommand::ConfigureSelection(SelectionOperation::Group),
         )?;
-        let Some((group, _)) = system.aggregates.configuration.slot_of_content(a) else {
+        let Some(ProjectSlot { project: group, .. }) =
+            system.aggregates.configuration.slot_of_content(a)
+        else {
             panic!("grouping keeps the launcher in a slot");
         };
 
@@ -385,9 +401,10 @@ async fn selecting_all_root_slots_ungroups_the_focused_project() -> Result<()> {
 
         assert_eq!(
             system.aggregates.configuration.slot_of_content(a),
-            Some((ProjectId::ROOT, SlotPosition { column: 0, row: 0 }))
+            Some(ProjectSlot::new(ProjectId::ROOT, SlotPosition::new(0, 0)))
         );
 
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -398,7 +415,7 @@ async fn selecting_all_root_slots_ungroups_the_focused_project() -> Result<()> {
 /// selects all of its slots around it, without moving the focus to a corner (ADR 0030).
 #[tokio::test]
 async fn cmd_a_selects_all_slots_around_a_launcher_but_not_from_an_instance() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let TwoLaunchers {
             mut system,
             mut instance_manager,
@@ -463,7 +480,7 @@ fn root_content(system: &DesktopSystem, column: u32) -> Option<SlotContent> {
     system
         .aggregates
         .configuration
-        .content_at(ProjectId::ROOT, SlotPosition { column, row: 0 })
+        .content_at((ProjectId::ROOT, SlotPosition::new(column, 0)))
 }
 
 /// Moving a selection moves its slots as one block, and the launcher in front of it jumps to the
@@ -471,7 +488,7 @@ fn root_content(system: &DesktopSystem, column: u32) -> Option<SlotContent> {
 /// column, the block stops, because a move never grows the matrix (ADR 0033).
 #[tokio::test]
 async fn a_moved_selection_takes_the_focus_and_the_selection_along() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let (mut system, mut instance_manager) = boot(
             r#"
                 startup "/a"
@@ -509,7 +526,7 @@ async fn a_moved_selection_takes_the_focus_and_the_selection_along() -> Result<(
 /// them too, and the outline covers them (ADR 0035).
 #[tokio::test]
 async fn a_selection_reaches_the_columns_a_wider_sibling_shares() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let (mut system, mut instance_manager) = boot(
             r#"
                 startup "/narrow/n"
@@ -530,7 +547,7 @@ async fn a_selection_reaches_the_columns_a_wider_sibling_shares() -> Result<()> 
             system
                 .aggregates
                 .configuration
-                .content_at(narrow, SlotPosition { column, row: 0 })
+                .content_at((narrow, SlotPosition::new(column, 0)))
         };
         let n = narrow_content(&system, 0).expect("the narrow project holds a launcher");
         focus(&mut system, &mut instance_manager, n.focusable_target())?;

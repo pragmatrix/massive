@@ -1,7 +1,7 @@
 use derive_more::From;
 use massive_geometry::Transform;
 
-use crate::{Id, Location, Visual};
+use crate::{Id, Location, LocationTransition, Visual};
 
 /// One structural change to a scene object as the renderer receives it.
 ///
@@ -12,6 +12,9 @@ pub enum RenderSceneChange {
     Transform(RenderChange<Transform>),
     Location(RenderChange<Location>),
     Visual(RenderChange<Visual>),
+    /// Passed through from [`SceneChange::LocationTransition`](crate::SceneChange) (ADR 0050).
+    #[from(skip)]
+    LocationTransition(Id<Location>, LocationTransition),
 }
 
 /// A create, update, or delete of one object, keyed by its id.

@@ -142,7 +142,7 @@ pub fn naming_slot(slot: MatrixPoint, matrix: MatrixRect) -> NamingSlot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CreatingLauncher {
     Allow,
-    /// A launcher's parameters decide what its instances run, such as a terminal's command. The
+    /// A launcher's parameters decide what its instances run, such as a command line. The
     /// user runs it by starting an instance, so setting them needs `act`, like running it does.
     RefuseParamsWithoutAct,
 }

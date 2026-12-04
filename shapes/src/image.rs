@@ -6,7 +6,7 @@ use derive_more::Debug;
 use massive_geometry::{Rect, SizePx, TextureBox};
 
 /// Draws the `region` of `source` into `rect`, so a caller can show any part of an
-/// image, for example the cells of a terminal image that are still visible.
+/// image, for example the part of an image that is still visible.
 #[derive(Debug, Clone)]
 pub struct Image {
     pub rect: Rect,
@@ -34,7 +34,7 @@ impl PartialEq for Image {
 }
 
 /// The pixels an [`Image`] draws from: straight-alpha RGBA8, row-major. A trait, so callers can
-/// hand over pixels they already hold, such as a terminal engine's, without copying them.
+/// hand over pixels they already hold, such as a decoder's, without copying them.
 /// Renderers key their GPU copy by the `Arc`'s address, so a source is uploaded once however many
 /// shapes draw from it. Its pixels must not change; new pixels need a new source.
 pub trait ImageSource: fmt::Debug + Send + Sync {

@@ -8,7 +8,7 @@ optimization is gated by its numbers.
 
 Know where the renderer spends its time under realistic load, and remove the costs that
 matter, in order of measured impact. The reference loads are terminal bursts (`cat` of a
-large file) with 1 and 10 `mt` instances, and camera movement over a full desktop. The
+large file) with 1 and 10 application instances, and camera movement over a full desktop. The
 out-of-process plan (`out-of-process-applications-plan.md`) measured the process
 boundary at about 20 µs per full terminal screen; the renderer's per-frame work is
 suspected to be larger, but nobody has measured it.
@@ -28,7 +28,7 @@ Suspected costs, from reading the code:
      (`renderer/src/text_layer/atlas_renderer.rs`).
    - The quad and shape renderers do the same (`renderer/src/quads/renderer.rs`,
      `renderer/src/shape_renderer.rs`).
-   - `mt` keeps one text visual and one overlay visual per line, so a burst that
+   - The application keeps one text visual and one overlay visual per line, so a burst that
      changes every line allocates ~120 buffers per terminal per frame.
 2. **One new bind group per atlas batch,** although its inputs (atlas texture view and
    sampler) only change when the atlas grows.
@@ -64,8 +64,8 @@ Existing measurement tooling:
   from the oldest scene change to present (`shell/src/window_renderer.rs`), and is
   pushed to a Prometheus push gateway via `MASSIVE_METRICS_PUSHGATEWAY`
   (`shell/src/shell.rs`).
-- `mt` has criterion benches for shaping and counting benches with committed
-  baselines (`benches/`), but no renderer bench.
+- A client has criterion benches for shaping and counting benches with committed baselines in
+  its own repository, but there is no renderer bench.
 
 ### PR #44 "Instanced rendering"
 
@@ -140,7 +140,7 @@ and 10 terminals, plus a transform-only stream. It measures `apply_changes` +
 `prepare` + encode + submit, with a GPU wait, isolated from pacing.
 
 The out-of-process plan's `scene::v1` wire format will make it possible to record real
-`mt` change streams and replay them in this bench. Until then, the synthetic stream is
+application change streams and replay them in this bench. Until then, the synthetic stream is
 enough.
 
 ## Phase 2: cheap fixes (gated by phase 1 numbers)
@@ -219,14 +219,13 @@ enough.
 ## Open questions
 
 - Should the renderer bench live in `massive/renderer` (closest to the code) or in
-  `mt`'s `benches/` (next to the existing baselines and real terminal data)? The plan
-  assumes `massive/renderer`.
+  a client's benches (next to the existing baselines and real terminal data)? The plan assumes
+  `massive/renderer`.
 - Is `TIMESTAMP_QUERY` available on the target adapters (Metal on M-series, Vulkan on
   Linux)? Without it, GPU time comes only from the blocking-wait measurement in the
   bench, not from the live scenarios.
 
 ## Not part of this plan
 
-Rasterization quality, the SDF pipeline itself, shaping (covered by `mt`'s shaping
-benches), moving `prepare` off the render thread, and anything specific to out-of-process
-applications.
+Rasterization quality, the SDF pipeline itself, shaping (covered by a client's shaping benches),
+moving `prepare` off the render thread, and anything specific to out-of-process applications.

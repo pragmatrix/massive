@@ -5,48 +5,42 @@
 //! starting at the project's own slot, removes the project, and selects the ungrouped slots.
 
 use euclid::{point2, vec2};
-use massive_geometry::{Rect, TransformedRect, Vector3};
 
 use super::change::{Changes, ConfigurationChange, DesktopChange, TopologyChange, set_focus};
 use super::configuration_planning::plan_add_project_topology;
-use super::layout_state::DesktopLayoutState;
 use super::reparenting;
 use super::selection::Selection;
-use super::{
-    Aggregates, DesktopTarget, FocusIntent, FocusableTarget, KeyboardFocusReason, ProjectPart,
-};
+use super::{DesktopTarget, FocusIntent, FocusableTarget, KeyboardFocusReason, ProjectPart};
 use crate::policy::when::UngroupingFocus;
 use crate::projects::{
-    ProjectId, RuntimeConfiguration, SlotContent, SlotPosition, group_landings, matrix_bounding_box,
+    NamedProject, ProjectId, ProjectSlot, ProjectSlots, RuntimeConfiguration, SlotContent,
+    SlotMove, SlotPosition, matrix_bounding_box, slots_after_grouping,
 };
 
-/// Plans grouping the `selected_slots` of `parent` into a new project named `name`, and focusing it
-/// when `focus` follows.
+/// Plans grouping the `selected_slots` into `into_project`, and focusing it when `focus` follows.
 ///
 /// The changes run in this order, because each one needs what the one before it creates. The
 /// `Group` change creates the project and its presenter. The topology change adds the project's
 /// nodes under the parent's matrix. The re-parents then move each slot's node and presenter under
 /// the new project's matrix, which keeps its running instances and lets it animate into place.
 pub fn plan(
-    parent: ProjectId,
-    selected_slots: Vec<SlotPosition>,
-    project: ProjectId,
-    name: String,
+    selected_slots: ProjectSlots,
+    into_project: NamedProject,
     focus: FocusIntent,
     configuration: &RuntimeConfiguration,
 ) -> Changes {
-    let (_, landings) = group_landings(&selected_slots);
+    let parent = selected_slots.project;
+    let project = into_project.id;
+    let moves = slots_after_grouping(&selected_slots.positions).moves;
 
     let mut changes = Changes::Empty;
     changes <<= ConfigurationChange::Group {
-        parent,
         slots: selected_slots,
-        project,
-        name,
+        into_project,
     };
     changes += plan_add_project_topology(project, DesktopTarget::matrix(parent));
-    for (outer, _) in landings {
-        changes += reparenting::plan((parent, outer), project, configuration);
+    for SlotMove { from, .. } in moves {
+        changes += reparenting::plan(ProjectSlot::new(parent, from), project, configuration);
     }
     if focus == FocusIntent::Follow {
         changes += set_focus(
@@ -55,30 +49,6 @@ pub fn plan(
         );
     }
     changes
-}
-
-/// The bounds of the contents of `slots` of `parent`, in the coordinates of the parent's matrix, as
-/// they are shown now.
-pub fn slot_bounds(
-    parent: ProjectId,
-    slots: &[SlotPosition],
-    aggregates: &Aggregates,
-    layout_state: &DesktopLayoutState,
-) -> Rect {
-    slots
-        .iter()
-        .map(|&slot| {
-            let content = aggregates
-                .configuration
-                .content_at(parent, slot)
-                .expect("a grouped slot has content");
-            let placement =
-                reparenting::shown_placement(&content.target(), aggregates, layout_state)
-                    .expect("a grouped content is shown or placed");
-            placement_rect(placement)
-        })
-        .reduce(|bounds, rect| bounds.joined(rect))
-        .expect("grouping takes at least one slot")
 }
 
 /// Plans ungrouping the non-empty `project`, and selecting its ungrouped slots when the focus moves
@@ -102,17 +72,21 @@ pub fn plan_ungroup(
     focus: UngroupingFocus,
     configuration: &RuntimeConfiguration,
 ) -> Changes {
-    let (parent, slot) = configuration
+    let project_slot = configuration
         .slot_of_content(project)
         .expect("an ungrouped project sits in a slot");
-    let landings = configuration.ungroup_landings(project, slot);
-    let landing_slots: Vec<_> = landings.iter().map(|(_, landing)| *landing).collect();
+    let ProjectSlot {
+        project: parent,
+        position: slot,
+    } = project_slot;
+    let moves = configuration.slots_after_ungrouping(project, slot);
+    let destinations: Vec<_> = moves.iter().map(|slot_move| slot_move.to).collect();
 
     let mut changes = Changes::Empty;
     let selection = match focus {
         UngroupingFocus::MoveToUngroupedSlots => {
             let (focused, selection) =
-                ungrouped_focus(project, slot, &landings, &landing_slots, configuration);
+                ungrouped_focus(project, slot, &moves, &destinations, configuration);
             changes += set_focus(
                 Some(focused.focusable_target()),
                 KeyboardFocusReason::Ungroup,
@@ -121,17 +95,17 @@ pub fn plan_ungroup(
         }
         UngroupingFocus::Keep => None,
     };
-    for (from, to) in configuration.ungroup_pushes(parent, slot, &landing_slots) {
+    for push in configuration.ungroup_pushes(parent, slot, &destinations) {
         changes <<= ConfigurationChange::MoveSlot {
-            source: (parent, from),
-            dest: (parent, to),
+            source: ProjectSlot::new(parent, push.from),
+            dest: ProjectSlot::new(parent, push.to),
         };
     }
-    for (inner, _) in landings {
-        changes += reparenting::plan((project, inner), parent, configuration);
+    for SlotMove { from, .. } in moves {
+        changes += reparenting::plan(ProjectSlot::new(project, from), parent, configuration);
     }
     changes <<= TopologyChange::Remove(DesktopTarget::Project(project, ProjectPart::Project));
-    changes <<= ConfigurationChange::Ungroup { parent, slot };
+    changes <<= ConfigurationChange::Ungroup { slot: project_slot };
     if let Some(ungrouped) = selection {
         changes <<= DesktopChange::SetSelection(ungrouped);
     }
@@ -139,42 +113,42 @@ pub fn plan_ungroup(
 }
 
 /// The ungrouped slot content that takes the focus, and the selection that covers the ungrouped
-/// slots from there. `project` sits at `slot`, and `landings` pairs each of its slots with where it
-/// lands in the parent.
+/// slots from there. `project` sits at `slot`, and `moves` moves each of its slots to one of the
+/// `destinations` in the parent.
 fn ungrouped_focus(
     project: ProjectId,
     slot: SlotPosition,
-    landings: &[(SlotPosition, SlotPosition)],
-    landing_slots: &[SlotPosition],
+    moves: &[SlotMove],
+    destinations: &[SlotPosition],
     configuration: &RuntimeConfiguration,
 ) -> (SlotContent, Option<Selection>) {
-    let selection = ungrouped_selection(landing_slots);
-    // Without an assigned corner, the slot that lands on the project's own slot takes the focus, or
+    let selection = ungrouped_selection(destinations);
+    // Without an assigned corner, the slot that moves to the project's own slot takes the focus, or
     // else the first slot.
-    let focused_landing = selection.map(|(corner, _)| corner).unwrap_or_else(|| {
-        landing_slots
+    let focused_destination = selection.map(|(corner, _)| corner).unwrap_or_else(|| {
+        destinations
             .iter()
             .copied()
-            .find(|landing| *landing == slot)
-            .or(landing_slots.first().copied())
+            .find(|destination| *destination == slot)
+            .or(destinations.first().copied())
             .expect("only a project with slots is ungrouped")
     });
-    let (focused_inner, _) = landings
+    let focused_move = moves
         .iter()
-        .find(|(_, landing)| *landing == focused_landing)
-        .expect("the focused landing belongs to a slot");
+        .find(|slot_move| slot_move.to == focused_destination)
+        .expect("a slot moves to the focused destination");
     let focused = configuration
-        .content_at(project, *focused_inner)
-        .expect("a landing belongs to a slot");
+        .content_at((project, focused_move.from))
+        .expect("a moved slot has content");
     (focused, selection.map(|(_, ungrouped)| ungrouped))
 }
 
-/// The selection that covers all ungrouped slots at `landings` (ADR 0026): the landing at a corner
-/// of their bounding box, which takes the focus, and the selection that reaches the opposite
-/// corner. The corners are tried from the top-left, then the top-right, the bottom-left, and the
-/// bottom-right. `None` when every corner is unassigned.
-fn ungrouped_selection(landings: &[SlotPosition]) -> Option<(SlotPosition, Selection)> {
-    let bounds = matrix_bounding_box(landings.iter().map(|&landing| landing.into()));
+/// The selection that covers all ungrouped slots at `destinations` (ADR 0026): the destination at
+/// a corner of their bounding box, which takes the focus, and the selection that reaches the
+/// opposite corner. The corners are tried from the top-left, then the top-right, the bottom-left,
+/// and the bottom-right. `None` when every corner is unassigned.
+fn ungrouped_selection(destinations: &[SlotPosition]) -> Option<(SlotPosition, Selection)> {
+    let bounds = matrix_bounding_box(destinations.iter().map(|&destination| destination.into()));
     let (first, last) = (bounds.min, bounds.max - vec2(1, 1));
     let top_right = point2(last.x, first.y);
     let bottom_left = point2(first.x, last.y);
@@ -185,28 +159,11 @@ fn ungrouped_selection(landings: &[SlotPosition]) -> Option<(SlotPosition, Selec
         (last, first),
     ]
     .into_iter()
-    .find(|(corner, _)| landings.contains(&(*corner).into()))
+    .find(|(corner, _)| destinations.contains(&(*corner).into()))
     .map(|(corner, opposite)| {
         let offset = opposite.to_i32() - corner.to_i32();
         (corner.into(), Selection::from_diagonal(offset))
     })
-}
-
-/// The rectangle that `placement` covers in its parent's coordinates.
-fn placement_rect(placement: TransformedRect) -> Rect {
-    let origin = placement.pivoted_at_origin();
-    let start = origin.transform_point(Vector3::new(0.0, 0.0, 0.0));
-    let end = origin.transform_point(Vector3::new(
-        placement.size.width,
-        placement.size.height,
-        0.0,
-    ));
-    Rect {
-        left: start.x,
-        top: start.y,
-        right: end.x,
-        bottom: end.y,
-    }
 }
 
 #[cfg(test)]
@@ -214,7 +171,7 @@ mod tests {
     use super::*;
 
     fn at(column: u32, row: u32) -> SlotPosition {
-        SlotPosition { column, row }
+        SlotPosition::new(column, row)
     }
 
     /// The focus takes the first assigned corner in reading order, and the selection reaches the

@@ -8,7 +8,7 @@ Status: **draft, not approved**. Decisions were taken in a session discussion
 Let massive applications run in their own OS processes and still meet the
 in-process performance bar. The motivation is:
 
-- **Crash and hang isolation.** A panicking or stuck application (e.g. `mt` under an
+- **Crash and hang isolation.** A panicking or stuck application (e.g. under an
   output burst) must not take the desktop down or stall its frames.
 - **Independent lifecycles.** Applications are built, versioned, and launched
   separately from the desktop. An application binary built against an older
@@ -23,14 +23,14 @@ application code is the same in either mode.
 
 ## Performance bar
 
-Measured with the `metrics` feature, `mt` running out of process under a sustained
+Measured with the `metrics` feature, an application running out of process under a sustained
 output burst (e.g. `cat` of a large file) at display refresh rate:
 
 - no added frame of latency between `ApplyAnimations(tick)` and the submission
   appearing on screen, compared with in-process;
 - desktop frame time unaffected while the application is saturated;
 - input→echo latency within ~1 ms of in-process;
-- the above holds with 10 concurrent `mt` instances.
+- the above holds with 10 concurrent instances.
 
 ## Current situation
 
@@ -63,13 +63,13 @@ output burst (e.g. `cat` of a large file) at display refresh rate:
 
 ## Feasibility (measured 2026-10-11)
 
-Feasibility study: can `mt` run remotely without dropping performance? The result:
+Feasibility study: can an application run remotely without dropping performance? The result:
 the process boundary fits the performance bar. The blockers are missing
 infrastructure, not transport cost.
 
 Setup: Apple M4, two real processes over a Unix socketpair, release build. The test
 frame is a full 200×60 terminal screen with every line new, which is what a `cat` burst
-produces. `mt` keeps one `Visual` per line and scrolls through transforms, but during a
+produces. The application keeps one `Visual` per line and scrolls through transforms, but during a
 burst every visible line gets new content each frame. Today's `RunGlyph` is 40 bytes
 of plain integers, so the frame holds 394 KB of glyph data.
 
@@ -89,7 +89,7 @@ A small message round trip (tick, keystroke) takes 6.7 µs at p50 and 8.4 µs at
 Consequences:
 
 - **Tick → submission and input → echo add tens of µs.** Both are well within the
-  bar. `mt` submits on every pty notification, not only per vblank, and that rate is
+  bar. The application submits on every pty notification, not only per vblank, and that rate is
   fine at these message costs.
 - **Every connection sets 1 MB socket buffers.** macOS defaults Unix stream sockets
   to 8 KB (`net.local.stream.sendspace`), which splits a frame into ~50 small
@@ -118,13 +118,13 @@ Consequences:
   `interactive-thread-priority` only raises threads inside the desktop process. Remote
   application threads need the same treatment; otherwise macOS may schedule them on
   efficiency cores under load, at a cost far above the socket's.
-- **Blockers for a remote `mt`:**
+- **Blockers for a remote application:**
   - winit types in `ViewEvent` and in `ViewChange::SetCursor`;
-  - `FaceId` is local to the process, while `mt` uses system font fallback;
-  - the `mt` binary is the desktop (`DesktopEnvironment::run` in `src/main.rs`, which runs
+  - `FaceId` is local to the process, while the application uses system font fallback;
+  - the application's binary is the desktop (it calls `DesktopEnvironment::run`, which runs
     the desktop as the shell's instance, ADR 0039), and there is no client entry point;
   - not verified: `arboard` (clipboard) and `opener` (hyperlinks) are expected to
-    work unchanged from `mt`'s own process, because they only need the user session.
+    work unchanged from the application's own process, because they only need the user session.
 
 ## Decisions (taken)
 
@@ -139,8 +139,8 @@ Consequences:
   instances. A crash takes down all instances of that application, but nothing else.
 - **The code boundary is a new crate, `massive-remote`, with two halves:**
   - `client`, used in the application process, builds a real `InstanceContext`
-    whose submissions and events flow over the connection, so application code such
-    as `mt` is unchanged;
+    whose submissions and events flow over the connection, so application code is
+    unchanged;
   - `host`, used in the desktop, registers a remote application as an ordinary
     `Application` whose `run` future proxies one instance over the connection. The
     desktop core is unaware of remoteness.
@@ -254,8 +254,8 @@ Consequences:
   - An attaching application registers its name in the handshake.
 - **Discovery.**
   - The desktop sets `MASSIVE_SOCKET` (socket path) and `MASSIVE_INSTANCE` (the id of
-    the instance whose process tree this is) in every process it spawns. `mt` passes
-    both through to its shell, so anything started from a terminal inside the desktop
+    the instance whose process tree this is) in every process it spawns. The application passes
+    both through to its shell, so anything started from an instance inside the desktop
     connects to that desktop. ADR 0036 introduces both, together with the desktop
     socket and the `Connect` enum of `massive-protocol`, whose first frame names the
     protocol. The protocols of this plan arrive as another `Connect` variant.
@@ -268,7 +268,7 @@ Consequences:
   - Interim focus behaviour: the new instance takes keyboard focus via the usual
     command path (ADR 0002). The real policy is open (see below).
 - **Without a reachable desktop, each binary has one fixed behaviour, chosen at
-  build time.** Applications that also ship in-process (`mt`) run standalone with
+  build time.** Applications that also ship in-process run standalone with
   the in-process shell and their own window. Remote-only applications fail with a
   clear error. There is no runtime fallback heuristic.
 - **Crash and hang.**
@@ -286,7 +286,7 @@ Each phase can ship and be measured on its own.
    the 10-instance case, so remote has a reference.
 1. **Winit-free `ViewEvent` and view changes.** Replace winit types in the in-process
    event API and in outbound view changes (`CursorIcon`) with own serializable domain
-   types. Convert from and to winit at the shell edge, and update `mt` and the
+   types. Convert from and to winit at the shell edge, and update the applications and the
    examples.
 2. **Serializable domain.**
    - Make the wire-path payloads serializable without `Arc` sharing, with glyph
@@ -300,15 +300,15 @@ Each phase can ship and be measured on its own.
      protocols, golden fixtures, id remapping, face announcement, and outbound
      coalescing.
    - Implement the `zerocopy` wire structs and postcard messages of the v1 modules.
-   - Run `mt` through the loopback. This proves the protocol semantics with no
+   - Run an application through the loopback. This proves the protocol semantics with no
      process boundary, separating "the protocol is correct" from "the boundary is
      fast".
 4. **Real processes.** Spawn with a pre-connected socket, the attach socket, the
    handshake (including the deprecation flag and byte order), liveness, and the crash/hang
-   presentation and manual restart. Add a client entry point for `mt`, raise the
+   presentation and manual restart. Add a client entry point for the application, raise the
    priority of application-process instance threads as `interactive-thread-priority`
-   does in-process, and verify clipboard and hyperlink opening from the remote `mt`.
-5. **Performance gate.** Check the bar with 10 out-of-process `mt` instances. Two
+   does in-process, and verify clipboard and hyperlink opening from the remote application.
+5. **Performance gate.** Check the bar with 10 out-of-process instances. Two
    go/no-go decisions follow:
    - a shared-memory ring for bulk payloads;
    - desktop-side animation interpolation, as a separate plan if needed.
@@ -320,7 +320,7 @@ Each phase can ship and be measured on its own.
 - Golden fixtures per `(protocol, version)` pin the frozen wire formats.
 - One test per downgrade conversion pins projection: a new event is not sent, a new
   field is dropped, and no substitute is produced.
-- Loopback runs of `mt` (phase 3) match in-process behaviour.
+- Loopback runs of the application (phase 3) match in-process behaviour.
 - Phase 0 and phase 5 measurements are recorded in this document next to the bar.
 
 ## Prior art for object identity and lifetime

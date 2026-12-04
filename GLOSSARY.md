@@ -5,7 +5,7 @@ This context defines the interaction and presentation language for desktop insta
 ## Language
 
 **Desktop configuration**:
-The set of projects, their assigned slots (each hosting a launcher or a nested project), and the startup launcher. It persists across sessions and names no root project — the terminal synthesizes one.
+The set of projects, their assigned slots (each hosting a launcher or a nested project), and the startup launcher. It persists across sessions and names no root project — the desktop synthesizes one.
 _Avoid_: settings, workspace, layout
 
 **Configuration change**:
@@ -21,8 +21,12 @@ The hierarchy's virtual root target. It is never inserted explicitly and only pa
 _Avoid_: desktop depth, root project (the root project hangs *below* it)
 
 **Project**:
-A named group that owns a matrix of slots. A project without assigned slots is empty and still valid; assigning a project name into a slot creates one. Project names may repeat. Exactly one project is the root — synthesized by the terminal with the fixed id `ProjectId::ROOT` and named `Projects`, created by the boot flow's first command (`AddProject { under: None }`) — and every other project is nested in a slot of another project.
+A named group that owns a matrix of slots. A project without assigned slots is empty and still valid; assigning a project name into a slot creates one. Project names may repeat. Exactly one project is the root — synthesized by the desktop with the fixed id `ProjectId::ROOT` and named `Projects`, created by the boot flow's first command (`AddProject { under: None }`) — and every other project is nested in a slot of another project.
 _Avoid_: workspace, section, top-level group
+
+**Named project**:
+A project given by its id and its name, as an assignment or a grouping names it (`NamedProject`). The configuration creates the project when it does not know the id yet, and then numbers the name when another project already uses it. Grouping always names a new project; boot re-assigns projects that already exist.
+_Avoid_: new project (it may already exist), project spec, project template
 
 **Slot**:
 A position in a project's matrix, identified by its slot position. Every position is a slot. An assigned slot hosts either a launcher or a nested project, never both; an unassigned slot is empty. Clearing a slot makes it unassigned. Only assigned slots are stored, so a project whose slots are all unassigned stores none.
@@ -39,6 +43,14 @@ _Avoid_: empty placement, gap, free placement
 **Slot position**:
 A slot's column and row in its project's matrix, the column counted first. Positions are unique within a project; adding or moving slot content shifts the positions of the assigned slots it displaces.
 _Avoid_: matrix placement, placement, coordinates, index
+
+**Project slot**:
+A slot together with the project whose matrix holds it. A slot position is unique only within its project, so a slot named outside its project is named by its project slot (`ProjectSlot`). Several slots of one project, such as the slots a grouping takes, are named together with that project (`ProjectSlots`).
+_Avoid_: slot key, slot id, slot address
+
+**Slot move**:
+The move of a slot's content from one slot position to another, with the position it moves from and its destination (`SlotMove`). Grouping, ungrouping, and moving a block compute their slot moves before they apply them.
+_Avoid_: landing
 
 **Matrix interval**:
 The stretch a column or a row of a project's matrix covers along its axis. Every column interval is one slot extent wide, and a row interval is as tall as the tallest slot in it. Intervals are separated by a fixed spacing.
@@ -93,7 +105,7 @@ The non-persisted desktop state reconstructed every session: running instances, 
 _Avoid_: session state, ephemeral state
 
 **Instance title bar**:
-The bar the desktop draws above an instance's panel, outside the instance's content grid, so the content's size is unaffected. It is one left-aligned string: the primary view's title (for the terminal, its working directory), a separator, then the launcher's name (marked as an assistant for an assistant instance); the name alone while the title is empty. It exists for every instance with a primary view, has a fixed height at regular presentation scale even in Full Screen Mode, and is part of the instance's extent for layout. It follows the instance's placement visibility and structural animation, and a click on it selects the instance. It is the instance-level counterpart of a project header.
+The bar the desktop draws above an instance's panel, outside the instance's content grid, so the content's size is unaffected. It is one left-aligned string: the primary view's title, a separator, then the launcher's name (marked as an assistant for an assistant instance); the name alone while the title is empty. It exists for every instance with a primary view, has a fixed height at regular presentation scale even in Full Screen Mode, and is part of the instance's extent for layout. It follows the instance's placement visibility and structural animation, and a click on it selects the instance. It is the instance-level counterpart of a project header.
 _Avoid_: status panel, status bar, instance header
 
 **Part**:
@@ -161,8 +173,12 @@ An instance created through the assistant entry point: `Shift+Cmd+T` / `Shift+Cm
 _Avoid_: aux instance, sidecar, secondary instance
 
 **Application**:
-The program an instance runs, such as the Markdown viewer, in its own task, drawing into the instance's views. The desktop and the shell both run applications, and only the shell runs one that renders into windows of its own, such as the desktop itself. The desktop reaches it through its instance with view events, which include the keys no desktop level consumed. The desktop also sends it animation ticks while it animates, calls of its application tools and their cancellations, and the shutdown request that a close request or stopping the instance sends. It answers only the tool calls.
+The program an instance runs, such as the Markdown viewer, in its own task, drawing into the instance's views. The desktop and the shell both run applications, and only the shell runs one that renders into windows of its own, such as the desktop itself. The desktop reaches it through its instance with view events, which include the keys no desktop level consumed. The desktop also sends it an `ApplyAnimations` message for each display refresh while it animates, calls of its application tools and their cancellations, and the shutdown request that a close request or stopping the instance sends. It answers only the tool calls.
 _Avoid_: app
+
+**Client**:
+A program built on massive, in a repository of its own. It provides applications and runs the desktop or the shell with them. massive describes a client only by what massive offers it, never by which client it is or what kind.
+_Avoid_: embedder, host application, remote client (the out-of-process plan's `client` is the half of `massive-remote` in an application's process)
 
 **Instance**:
 A single running application session, owned by a launcher in the desktop or run alone by the shell. Multiple instances of the same launcher can coexist, are presented by the visor, and appear or disappear dynamically as the user opens or closes them.
@@ -221,15 +237,23 @@ Any visor instance that is not the center instance and is transitioned to invisi
 _Avoid_: background card, side panel
 
 **Structural animation**:
-The shared layout transition animation used for placement changes, including transform and visibility alpha transitions.
-_Avoid_: ad-hoc tween, per-feature animation
+A location's animated move from the presence it is shown at toward its target presence, which the renderer runs in camera space for every placement change (ADR 0050). A location transition starts it. The location's children move with it without structural animations of their own. A structural animation ends, and the location is shown under its parent again, once it, the camera, and the structural animations of all its ancestors have settled.
+_Avoid_: flight, fly, takeoff, land, ride, ride along, lift, lifted node, location animation, ad-hoc tween, per-feature animation
 
-**Structural animator**:
-The one movement in the desktop that runs the structural animations of scene locations in absolute space. Presenters get their locations from it and set local targets on them, and it writes the local transforms that show the animated absolute ones (ADR 0048).
-_Avoid_: animation controller, placement animator
+**Structural location**:
+A scene location that layout places, owned by its presenter together with its transform. It writes its presence to its handles and sends a location transition with each change, so the renderer shows the change as a structural animation or at once (ADR 0050). The desktop keeps no other model of the location tree.
+_Avoid_: structural animator, managed location
+
+**Presence**:
+A location's transform and visibility alpha, which a structural animation moves together. A parent's presence composes with a child's local one by multiplying both (ADR 0049, ADR 0050).
+_Avoid_: pose, placement (layout's term)
+
+**Location transition**:
+The request that comes with a change to a location and says how the renderer shows that change. It animates the change from where the location is shown, animates it from a given start, or snaps the location and everything below it. A change without a location transition shows at once.
+_Avoid_: mark, transition flag
 
 **Visibility alpha**:
-An animation channel that drives fade-in and fade-out based on placement visibility and composes with view alpha.
+The alpha that placement visibility gives a structural location, 1 when visible and 0 when hidden, as part of its presence. It multiplies with the alphas of its ancestors and, for an instance, with its view alpha.
 _Avoid_: opacity hack, visual-only alpha
 
 **Hidden depth baseline**:
@@ -237,7 +261,7 @@ The z position used when an instance becomes invisible so hidden visor panels re
 _Avoid_: parked z, offscreen depth
 
 **Visibility-gated hit testing**:
-The rule that invisible placements are excluded from hit-testing immediately, independent of in-flight fade animation.
+The rule that invisible placements are excluded from hit-testing immediately, independent of a running fade animation.
 _Avoid_: alpha-threshold hit test, delayed interaction disable
 
 **Exceptional behavior**:
@@ -436,6 +460,38 @@ A change to a scene object as the renderer receives it: a create, an update, or 
 lifetime stage produces render changes, so a delete reaches the renderer only once nothing refers to
 the object any more (ADR 0040).
 _Avoid_: resolved change, renderer change
+
+**Motion**:
+How one animated value moves from where it is shown toward its target. It follows an interpolation path, shaped by an easing curve, and blends into a new path when the target changes before the value arrives. A motion depends on no animation cycle, so whoever holds the value can advance it to any time.
+_Avoid_: animation (the cycle runtime's term), tween
+
+**Animation cycle**:
+One pass of a task from an event to its frame submission, in which every animated value reads the same animation time. A cycle that starts with a display refresh is a refresh cycle, and any other is an event processing cycle.
+_Avoid_: tick, frame
+
+**Refresh cycle**:
+An animation cycle that starts with a display refresh. While a task animates, it receives an `ApplyAnimations` message for each refresh of the display and runs this cycle for it. The shell sends the message to the application it runs, such as the desktop, and the desktop forwards it to every instance that animates. Its animation time is the time of that refresh. Only this cycle advances the running movements, and only this cycle ends the task's animating, once its animation time has reached the end of every animation.
+_Avoid_: apply-animations cycle, tick, display tick, animation tick
+
+**Event processing cycle**:
+An animation cycle that starts with an event other than a display refresh, such as input or a message from another task. While animations run, it keeps the animation time of the cycle before it, so it never advances the running movements. Otherwise its animation time is the time it starts. A display refresh that arrives during the cycle turns it into a refresh cycle.
+_Avoid_: implicit cycle
+
+**Animation time**:
+The one timestamp that all animated values of a task use during an animation cycle. In a refresh cycle, it is the time of the display refresh that started the cycle. While animations run, an event processing cycle keeps the time of the previous cycle, so only refresh cycles advance it. It never runs backwards.
+_Avoid_: now, current time
+
+**Animation coordinator**:
+A task's record of its animation time and of when its last running animation ends. At the end of each animation cycle, it decides whether the task is still animating.
+_Avoid_: animation controller, animation scheduler
+
+**Movement**:
+A presenter's long-lived value together with the function that applies motion to it. The movement runtime advances it across animation cycles until its motions end. Presenters change it only through queued modifications.
+_Avoid_: animation, animator, tween
+
+**Movement runtime**:
+A task's owner of all its mounted movements. It runs their queued modifications and advances every running movement once per refresh cycle.
+_Avoid_: animation loop, scheduler
 
 **Mounting**:
 Wiring a movement's value and apply-animations callback into a task's movement runtime, done once at presenter construction, before any frame exists. Mounting only enqueues the movement's actions; it does not animate or read the animation clock.

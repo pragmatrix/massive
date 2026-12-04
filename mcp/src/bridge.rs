@@ -64,8 +64,9 @@ where
                     let reason = reason.context("the tool connection task failed")?;
                     info!("The desktop ended the tool connection: {reason}");
                     // The tool connection failed every pending call. rmcp writes those answers
-                    // only while its tasks run, and mt's runtime ends when `serve` returns, so
-                    // cancelling and waiting lets rmcp drain them first, as its docs require.
+                    // only while its tasks run, and the caller's runtime can end when `serve`
+                    // returns, so cancelling and waiting lets rmcp drain them first, as its docs
+                    // require.
                     cancel.cancel();
                     waiting.await?;
                 }
@@ -216,9 +217,9 @@ mod tests {
     use crate::connection::tests::close_after_one_call;
 
     /// When the desktop ends the tool connection, the agent still gets the `connection_closed`
-    /// answer of its pending call before `serve` returns, as mt's current-thread runtime ends
-    /// then. The race this guards against is too narrow to reproduce here, so the test pins the
-    /// behavior, not the race.
+    /// answer of its pending call before `serve` returns, because a caller's current-thread runtime
+    /// can end then. The race this guards against is too narrow to reproduce here, so the test
+    /// pins the behavior, not the race.
     #[test]
     fn pending_calls_are_answered_when_the_desktop_ends() {
         let (mut agent, bridge_end) = io::duplex(1 << 16);
@@ -247,7 +248,7 @@ mod tests {
             let connected = connection::bind(connection_end, Target::Path("/a".into())).await;
             serve_on(connected, io::split(bridge_end)).await.unwrap();
         });
-        // Dropping the runtime drops every task that still holds the transport, as mt's does.
+        // Dropping the runtime drops every task that still holds the transport, as a caller's does.
         drop(bridge_runtime);
 
         let output = runtime().block_on(async {

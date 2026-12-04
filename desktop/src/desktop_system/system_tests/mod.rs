@@ -26,7 +26,10 @@ use crate::desktop_environment::DesktopEnvironment;
 use crate::instance_manager::InstanceManager;
 use crate::instance_presenter::{InstanceKind, InstanceRoot, InstanceTitleBarMetrics};
 use crate::projects::persistence::parse_configuration;
-use crate::projects::{self, FullScreenMode, SlotAssignment, SlotContent, SlotPosition};
+use crate::projects::{
+    self, FullScreenMode, NamedProject, ProjectSlot, ProjectSlots, SlotAssignment, SlotContent,
+    SlotPosition,
+};
 use crate::tools::ToolCatalog;
 use crate::window_state::WindowState;
 
@@ -37,6 +40,7 @@ mod focus;
 mod fullscreen;
 mod layout;
 mod navigation;
+mod rendered_scene;
 mod selection;
 mod tools;
 mod transform_resolver;
@@ -98,7 +102,7 @@ fn nested_siblings_with(applications: Vec<Application>) -> Result<NestedSiblings
     let project_b = system
         .aggregates
         .configuration
-        .slots_ordered(ProjectId::ROOT)
+        .ordered_slots_of(ProjectId::ROOT)
         .find_map(|(_, content)| match content {
             SlotContent::Project(project) if project != project_a => Some(project),
             _ => None,
@@ -107,7 +111,7 @@ fn nested_siblings_with(applications: Vec<Application>) -> Result<NestedSiblings
     let launcher_b = system
         .aggregates
         .configuration
-        .slots_ordered(project_b)
+        .ordered_slots_of(project_b)
         .find_map(|(_, content)| match content {
             SlotContent::Launcher(launcher) => Some(launcher),
             SlotContent::Project(_) => None,
@@ -143,6 +147,11 @@ fn run(
     Ok(())
 }
 
+/// Runs `future` with the task context installed, as the desktop's task runs.
+async fn with_desktop_context<F: Future>(future: F) -> F::Output {
+    task_context::with_context(task_context(), future).await
+}
+
 fn task_context() -> TaskContext {
     TaskContext::new(
         AnyCollector::for_type::<SceneChange>(),
@@ -171,7 +180,7 @@ fn system_from(
 }
 
 /// A system booted from `config` whose environment registers `applications`, while every instance
-/// runs the primary application `terminal`.
+/// runs the primary application `primary`.
 fn system_with_applications(
     config: &str,
     applications: Vec<Application>,
@@ -182,7 +191,7 @@ fn system_with_applications(
     let (_sender, receiver) = unbounded_channel();
     let applications = ApplicationRegistry::new(applications).unwrap();
     let environment = DesktopEnvironment {
-        primary_application: "terminal".into(),
+        primary_application: "primary".into(),
         tool_catalog: ToolCatalog::new(&applications).unwrap(),
         applications,
         projects_dir: None,

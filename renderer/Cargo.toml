@@ -12,6 +12,7 @@ dump_edge = []
 [dependencies]
 smallvec.workspace = true
 massive-geometry = { workspace = true }
+massive-motion = { workspace = true }
 massive-scene = { workspace = true }
 massive-shapes = { workspace = true }
 
@@ -28,7 +29,6 @@ static_assertions = { workspace = true }
 swash = { workspace = true }
 tracing = { workspace = true }
 wgpu = { workspace = true }
-winit = { workspace = true }
 
 sys-locale = "0.3.2"
 unicode-script = "0.5.7"

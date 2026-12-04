@@ -10,8 +10,8 @@ use super::effects::DesktopEffect;
 use super::topology::DesktopTopology;
 use super::{DesktopSystem, Direction, FocusableTarget, KeyboardFocusReason, LayoutContext};
 use crate::projects::{
-    MatrixPoint, MatrixRect, MatrixUnit, ProjectId, RuntimeConfiguration, SharedColumnCounts,
-    SlotContent, SlotPosition, matrix_bounding_box,
+    MatrixPoint, MatrixRect, MatrixUnit, ProjectId, ProjectSlot, ProjectSlots,
+    RuntimeConfiguration, SharedColumnCounts, SlotContent, SlotPosition, matrix_bounding_box,
 };
 
 impl DesktopSystem {
@@ -28,8 +28,8 @@ impl DesktopSystem {
     /// the focus sits in no slot.
     pub fn project_holding_selection(&self) -> Option<ProjectId> {
         let focused = self.keyboard_focus.focused()?;
-        let (_, project, _) = self.selection_context().focused_slot(focused)?;
-        Some(project)
+        let (_, slot) = self.selection_context().focused_slot(focused)?;
+        Some(slot.project)
     }
 
     /// Replaces the selection. Every change of the selection goes through here. A focus or zoom
@@ -90,16 +90,16 @@ impl Selection {
         let Some(focused) = focused else {
             return Changes::Empty;
         };
-        let Some((content, project, slot)) = context.focused_slot(focused) else {
+        let Some((content, slot)) = context.focused_slot(focused) else {
             return Changes::Empty;
         };
         let bounds = context.shared_column_counts.shared_matrix_bounds(
             context
                 .configuration
-                .project(project)
+                .project(slot.project)
                 .expect("a selection's project is configured"),
         );
-        let Some(extended) = self.extended(slot, direction, bounds) else {
+        let Some(extended) = self.extended(slot.position, direction, bounds) else {
             return Changes::Empty;
         };
         plan_selection(extended, focused, content)
@@ -114,18 +114,18 @@ impl Selection {
         context: &SelectionContext,
     ) -> Changes {
         let focused = focused.expect("selecting all starts from the keyboard focus");
-        let (content, focused_project, slot) = context
+        let (content, focused_slot) = context
             .focused_slot(focused)
             .expect("selecting all starts from a focused slot");
         assert_eq!(
-            focused_project, project,
+            focused_slot.project, project,
             "selecting all acts on the project of the focused slot"
         );
         let slots = context
             .configuration
-            .slots_ordered(project)
+            .ordered_slots_of(project)
             .map(|(slot, _)| slot.into());
-        let all = Self::from_rect(slot, matrix_bounding_box(slots));
+        let all = Self::from_rect(focused_slot.position, matrix_bounding_box(slots));
         plan_selection(all, focused, content)
     }
 
@@ -135,29 +135,31 @@ impl Selection {
         focused: FocusableTarget,
         context: &SelectionContext,
     ) -> Option<ProjectId> {
-        let (project, selected) = self.selected_slots(focused, context)?;
-        (selected.len() == context.configuration.slots_ordered(project).count()).then_some(project)
+        let selected = self.selected_slots(focused, context)?;
+        let project = selected.project;
+        (selected.positions.len() == context.configuration.ordered_slots_of(project).count())
+            .then_some(project)
     }
 
-    /// The slots the selection around the `focused` target covers: the project whose matrix
-    /// holds them, and its assigned slots inside the selection, in the matrix's slot order. Without
+    /// The slots the selection around the `focused` target covers: the assigned slots inside the
+    /// selection, in the matrix's slot order. Without
     /// a selection beyond the focused slot, this is the focused slot alone. `None` when the focus
     /// sits in no slot.
     pub fn selected_slots(
         &self,
         focused: FocusableTarget,
         context: &SelectionContext,
-    ) -> Option<(ProjectId, Vec<SlotPosition>)> {
+    ) -> Option<ProjectSlots> {
         let (project, rect) = self.selected_rect(focused, context)?;
-        let slots = context
+        let positions = context
             .configuration
             .project(project)
             .expect("a selection's project is configured")
             .slot_contents()
-            .map(|(slot, _)| slot)
-            .filter(|&slot| rect.contains(slot.into()))
+            .map(|(position, _)| position)
+            .filter(|&position| rect.contains(position.into()))
             .collect();
-        Some((project, slots))
+        Some(ProjectSlots { project, positions })
     }
 
     /// The rectangle the selection around the `focused` target spans, and the project whose matrix
@@ -168,8 +170,8 @@ impl Selection {
         focused: FocusableTarget,
         context: &SelectionContext,
     ) -> Option<(ProjectId, MatrixRect)> {
-        let (_, project, slot) = context.focused_slot(focused)?;
-        Some((project, self.matrix_rect_around(slot)))
+        let (_, slot) = context.focused_slot(focused)?;
+        Some((slot.project, self.matrix_rect_around(slot.position)))
     }
 
     /// The rectangle the selection spans around the `focused` slot's position. The selection stays
@@ -253,19 +255,16 @@ impl<'a> From<&LayoutContext<'a>> for SelectionContext<'a> {
 }
 
 impl SelectionContext<'_> {
-    /// The slot the `focused` target belongs to: its content, the project whose matrix holds it,
-    /// and the slot itself. An instance belongs to its launcher's slot. `None` when the focus sits
-    /// in no slot, which is the case for the root project.
-    pub fn focused_slot(
-        &self,
-        focused: FocusableTarget,
-    ) -> Option<(SlotContent, ProjectId, SlotPosition)> {
+    /// The slot the `focused` target belongs to, together with its content. An instance belongs to
+    /// its launcher's slot. `None` when the focus sits in no slot, which is the case for the root
+    /// project.
+    pub fn focused_slot(&self, focused: FocusableTarget) -> Option<(SlotContent, ProjectSlot)> {
         let content = self.hierarchy.slot_content_of_target(&focused.into())?;
-        let (project, slot) = self
+        let slot = self
             .configuration
             .slot_of_content(content)
             .expect("slot content sits in a slot");
-        Some((content, project, slot))
+        Some((content, slot))
     }
 }
 
@@ -304,7 +303,7 @@ mod tests {
     /// bottom-right corner.
     #[test]
     fn the_selection_extends_one_slot_at_a_time_inside_the_matrix() {
-        let focused = SlotPosition { column: 1, row: 0 };
+        let focused = SlotPosition::new(1, 0);
         let bounds = MatrixRect::new(MatrixPoint::origin(), MatrixPoint::new(4, 2));
         let extend = |from: Selection, direction| from.extended(focused, direction, bounds);
 
@@ -330,7 +329,7 @@ mod tests {
     /// a selection around the focused slot shrinks towards it before it grows again (ADR 0030).
     #[test]
     fn a_step_shrinks_the_opposite_side_before_it_grows() {
-        let focused = SlotPosition { column: 1, row: 1 };
+        let focused = SlotPosition::new(1, 1);
         let bounds = MatrixRect::new(MatrixPoint::origin(), MatrixPoint::new(3, 3));
         let extend = |from: Selection, direction| from.extended(focused, direction, bounds);
         let all = selection((1, 1), (1, 1));

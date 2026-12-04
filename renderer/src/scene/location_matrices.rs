@@ -62,6 +62,11 @@ impl LocationTransforms {
     pub fn get_space(&self, location_id: Id<Location>) -> LocationSpace {
         self.location_properties[location_id].space
     }
+
+    #[cfg(test)]
+    pub fn get_resolved(&self, location_id: Id<Location>) -> ResolvedLocation {
+        *self.location_properties[location_id]
+    }
 }
 
 // Quick hack to prevent the use of Option<Versioned>
@@ -88,31 +93,38 @@ impl DependencyResolver for VisualLocation {
 
     fn resolve_dependencies(
         head_version: Version,
+        id: Id<Location>,
         source: &Versioned<Self::Source>,
         scene: &Scene,
         caches: &mut LocationTransforms,
     ) -> Version {
-        let (parent_id, transform_id) = match source.parent {
-            LocationParent::Location(parent) => (Some(parent), source.transform),
-            LocationParent::Root(_) => (None, source.transform),
-        };
-
         // Find out the max version of all the immediate and (indirect / computed) dependencies.
 
-        // Get the _three_ versions of the elements this one is computed on.
+        // Get the versions of the elements this one is computed on.
         // a) The self location's version.
         // b) The local transform's version.
-        // c) The computed transform of the parent (representing all its dependencies).
+        // c) The location's animation presence version (ADR 0050).
+        // d) The computed transform of the parent (representing all its dependencies), unless the
+        //    location is animating, which makes it independent of its parent.
+        let animated_presence = scene.animated_presence(id);
         let max_deps_version = source
             .updated_at
-            .max(scene.transforms[transform_id].updated_at);
+            .max(scene.transforms[source.transform].updated_at)
+            .max(animated_presence.map_or(0, |presence| presence.updated_at));
+
+        // `compute` does not read the parent of an animating location (d). When the animation ends,
+        // the presence gets a new version, so the location is computed again from its parent.
+        if animated_presence.is_some_and(|presence| presence.is_some()) {
+            return max_deps_version;
+        }
 
         // Combine with the optional parent location.
-        if let Some(parent_id) = parent_id {
-            // Make sure the parent is up to date and combine its max_deps_version.
-            resolve::<Self>(head_version, scene, caches, parent_id).max(max_deps_version)
-        } else {
-            max_deps_version
+        match source.parent {
+            LocationParent::Location(parent_id) => {
+                // Make sure the parent is up to date and combine its max_deps_version.
+                resolve::<Self>(head_version, scene, caches, parent_id).max(max_deps_version)
+            }
+            LocationParent::Root(_) => max_deps_version,
         }
     }
 
@@ -126,8 +138,17 @@ impl DependencyResolver for VisualLocation {
     fn compute(
         scene: &Scene,
         caches: &LocationTransforms,
+        id: Id<Location>,
         source: &Self::Source,
     ) -> Self::Computed {
+        // An animating location shows its animation's presence in camera space (ADR 0050).
+        if let Some(presence) = scene.animated_presence(id).and_then(|presence| **presence) {
+            return ResolvedLocation {
+                transform: presence.transform,
+                alpha: presence.alpha,
+                space: LocationSpace::Camera,
+            };
+        }
         source.resolve(*scene.transforms[source.transform], |parent| {
             *caches.location_properties[parent]
         })
@@ -208,22 +229,18 @@ mod tests {
         scene.apply(
             RenderSceneChange::Location(RenderChange::Create(
                 parent_location_id,
-                Location {
-                    parent: LocationSpace::World.into(),
-                    transform: parent_transform_id,
-                    alpha: 0.5,
-                },
+                Location::new(LocationSpace::World, parent_transform_id).with_alpha(0.5),
             )),
             &transaction,
         );
         scene.apply(
             RenderSceneChange::Location(RenderChange::Create(
                 child_location_id,
-                Location {
-                    parent: LocationParent::Location(parent_location_id),
-                    transform: child_transform_id,
-                    alpha: 0.25,
-                },
+                Location::new(
+                    LocationParent::Location(parent_location_id),
+                    child_transform_id,
+                )
+                .with_alpha(0.25),
             )),
             &transaction,
         );
@@ -265,22 +282,18 @@ mod tests {
         scene.apply(
             RenderSceneChange::Location(RenderChange::Create(
                 parent_location_id,
-                Location {
-                    parent: LocationSpace::World.into(),
-                    transform: parent_transform_id,
-                    alpha: 0.5,
-                },
+                Location::new(LocationSpace::World, parent_transform_id).with_alpha(0.5),
             )),
             &transaction,
         );
         scene.apply(
             RenderSceneChange::Location(RenderChange::Create(
                 child_location_id,
-                Location {
-                    parent: LocationParent::Location(parent_location_id),
-                    transform: child_transform_id,
-                    alpha: 2.0,
-                },
+                Location::new(
+                    LocationParent::Location(parent_location_id),
+                    child_transform_id,
+                )
+                .with_alpha(2.0),
             )),
             &transaction,
         );
@@ -312,11 +325,7 @@ mod tests {
         scene.apply(
             RenderSceneChange::Location(RenderChange::Create(
                 location_id,
-                Location {
-                    parent: LocationSpace::World.into(),
-                    transform: transform_id,
-                    alpha: 0.25,
-                },
+                Location::new(LocationSpace::World, transform_id).with_alpha(0.25),
             )),
             &transaction,
         );
@@ -339,11 +348,7 @@ mod tests {
         scene.apply(
             RenderSceneChange::Location(RenderChange::Update(
                 location_id,
-                Location {
-                    parent: LocationSpace::World.into(),
-                    transform: transform_id,
-                    alpha: 0.75,
-                },
+                Location::new(LocationSpace::World, transform_id).with_alpha(0.75),
             )),
             &transaction,
         );
@@ -372,11 +377,7 @@ mod tests {
         scene.apply(
             RenderSceneChange::Location(RenderChange::Create(
                 location_id,
-                Location {
-                    parent: LocationSpace::World.into(),
-                    transform: transform_id,
-                    alpha,
-                },
+                Location::new(LocationSpace::World, transform_id).with_alpha(alpha),
             )),
             &transaction,
         );

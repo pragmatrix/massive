@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use anyhow::Result;
 
-use massive_animation::{Animated, AnimationAllocator, AnimationProgress, Movement};
+use massive_animation::Movement;
 use massive_applications::prelude::*;
 use massive_geometry::{Rect, SizePx, Transform, TransformedRect};
 use massive_layout::{ChildPlacement, LayoutAxis, MeasuredLayout, Offset, Placement};
+use massive_motion::{Animated, AnimationAllocator, AnimationProgress};
 use massive_scene::prelude::*;
 use massive_shapes::{IntoShape, Shape, StrokeRect};
 
@@ -18,6 +19,7 @@ use crate::desktop_system::{
 use crate::policy::colors;
 use crate::policy::constants::hover_outline;
 use crate::policy::when::{self, PressingEscape};
+use crate::structural_location::StructuralLocation;
 
 /// Presents desktop-level visuals and scene anchors.
 ///
@@ -26,12 +28,14 @@ use crate::policy::when::{self, PressingEscape};
 /// - Presents the hover outline visual.
 #[derive(Debug)]
 pub struct DesktopPresenter {
-    pub location: Handle<Location>,
+    /// The root structural location. The root project hangs below it, and a camera snap snaps
+    /// everything below it.
+    pub location: StructuralLocation,
     hover_movement: Movement<HoverMovement>,
 }
 
 impl DesktopPresenter {
-    pub fn new(location: Handle<Location>) -> Self {
+    pub fn new(location: StructuralLocation) -> Self {
         let (mut hover_scene_transform, hover_location) = identity_location().submit();
         let mut hover_visual = create_hover_shapes(None)
             .into_visual()

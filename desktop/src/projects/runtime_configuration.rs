@@ -10,7 +10,7 @@ use std::iter;
 use std::ops::Index;
 
 use anyhow::{Context, Result, bail, ensure};
-use derive_more::{From, Into};
+use derive_more::{Constructor, From, Into};
 use euclid::{Vector2D, vec2};
 use indexmap::IndexMap;
 use log::warn;
@@ -27,7 +27,7 @@ use crate::policy::when::{self, Booting};
 /// the configuration file stores an array or an object as `(json)` text (ADR 0037).
 pub type Params = Map<String, Value>;
 
-/// The name the terminal gives the root project it synthesizes.
+/// The name the desktop gives the root project it synthesizes.
 pub const ROOT_PROJECT_NAME: &str = "Projects";
 
 /// The default name a project created by an assignment takes when the assignment
@@ -134,8 +134,8 @@ impl RuntimeConfiguration {
     /// Removing a project's last slot does not remove the project — empty projects are legal.
     #[cfg(test)]
     pub fn remove_project(&mut self, id: ProjectId) {
-        if let Some((parent, slot)) = self.slot_of_content(id) {
-            self.clear_slot(parent, slot);
+        if let Some(slot) = self.slot_of_content(id) {
+            self.clear_slot(slot);
         }
     }
 
@@ -168,7 +168,7 @@ impl RuntimeConfiguration {
                 project.assign_slot(Slot::launcher(position, launcher));
                 Some(parent)
             }
-            SlotAssignment::Project { id, name } => {
+            SlotAssignment::Project(NamedProject { id, name }) => {
                 // A duplicate id is re-application — the boot Setup transaction
                 // re-applies commands derived from this very aggregate — so it is
                 // ignored, not rejected.
@@ -216,14 +216,14 @@ impl RuntimeConfiguration {
     ///
     /// Returns the content that left the configuration: the slot's content and, for a nested
     /// project, everything below it. The caller removes their presenters.
-    pub fn clear_slot(&mut self, project: ProjectId, slot: SlotPosition) -> RemovedContent {
+    pub fn clear_slot(&mut self, slot: ProjectSlot) -> RemovedContent {
         let mut removed = RemovedContent::default();
-        let Some(content) = self.content_at(project, slot) else {
+        let Some(content) = self.content_at(slot) else {
             return removed;
         };
-        self.project_mut(project)
+        self.project_mut(slot.project)
             .expect("the project hosting the slot exists")
-            .remove_slot(slot);
+            .remove_slot(slot.position);
         removed.content.push(content);
         if let SlotContent::Project(nested) = content {
             self.remove_project_subtree(nested, &mut removed);
@@ -255,18 +255,20 @@ impl RuntimeConfiguration {
     /// Rejected — with no change emitted — when the source slot is empty, when the
     /// destination is inside the moved project's own subtree, or when the
     /// destination project is not in the tree.
-    pub fn move_slot(
-        &mut self,
-        source: (ProjectId, SlotPosition),
-        dest: (ProjectId, SlotPosition),
-    ) -> bool {
-        let (source_project, source_position) = source;
-        let (dest_project, dest_position) = dest;
+    pub fn move_slot(&mut self, source: ProjectSlot, dest: ProjectSlot) -> bool {
+        let ProjectSlot {
+            project: source_project,
+            position: source_position,
+        } = source;
+        let ProjectSlot {
+            project: dest_project,
+            position: dest_position,
+        } = dest;
 
         if source == dest || self.project(dest_project).is_none() {
             return false;
         }
-        let Some(content) = self.content_at(source_project, source_position) else {
+        let Some(content) = self.content_at((source_project, source_position)) else {
             return false;
         };
         if let SlotContent::Project(moved) = content
@@ -296,35 +298,34 @@ impl RuntimeConfiguration {
 
     /// Wraps `parent`'s `grouped` slots into a new project with the id `project`. The slots move
     /// into the new project and the project takes their place in `parent`, both where
-    /// [`group_landings`] says.
+    /// [`slots_after_grouping`] says.
     ///
     /// This is one step, because the project's slot is usually one of the grouped slots.
     /// With separate moves and assignments, one of them would first have to wait in a temporary
     /// slot.
-    pub fn group_slots(
-        &mut self,
-        parent: ProjectId,
-        grouped: &[SlotPosition],
-        project: ProjectId,
-        name: &str,
-    ) {
-        let (project_slot, landings) = group_landings(grouped);
+    pub fn group_slots(&mut self, grouped: &ProjectSlots, into_project: &NamedProject) {
+        let project = into_project.id;
+        let parent = grouped.project;
+        let SlotsAfterGrouping {
+            project_position,
+            moves,
+        } = slots_after_grouping(&grouped.positions);
         let parent_project = self
             .project_mut(parent)
             .expect("the parent of grouped slots exists");
-        let slots: Vec<Slot> = landings
+        let slots: Vec<Slot> = moves
             .into_iter()
-            .map(|(outer, inner)| {
+            .map(|SlotMove { from, to }| {
                 let index = parent_project
-                    .slot_index(outer)
+                    .slot_index(from)
                     .expect("a grouped slot has content");
                 let mut slot = parent_project.slots.remove(index);
-                slot.position = inner;
+                slot.position = to;
                 slot
             })
             .collect();
 
-        let name = self.new_project_name(project, DEFAULT_NEW_PROJECT_NAME, name);
+        let name = self.new_project_name(project, DEFAULT_NEW_PROJECT_NAME, &into_project.name);
         self.add_project(project, name);
         let grouped = self
             .project_mut(project)
@@ -334,22 +335,27 @@ impl RuntimeConfiguration {
         }
         self.project_mut(parent)
             .expect("the parent of grouped slots exists")
-            .assign_slot(Slot::project(project_slot, project));
+            .assign_slot(Slot::project(project_position, project));
     }
 
-    /// Moves the slots of the project in `parent`'s `grouped` slot into `parent` and removes the
-    /// project. Each slot lands where [`Self::ungroup_landings`] says. The landing slots must be
-    /// unassigned, which the planned collision pushes ([`Self::ungroup_pushes`]) make sure of.
+    /// Moves the slots of the project in the `grouped` slot into the project that holds `grouped`,
+    /// and removes the project. Each slot moves where [`Self::slots_after_ungrouping`] says. The
+    /// slots it moves to must be unassigned, which the planned collision pushes
+    /// ([`Self::ungroup_pushes`]) make sure of.
     ///
     /// This is one step for the same reason as [`Self::group_slots`]. The project's first slot
     /// usually lands on the project's own slot, so the project has to leave it at the same time.
     ///
     /// Returns the id of the removed project, whose presenter the caller removes.
-    pub fn ungroup_slot(&mut self, parent: ProjectId, grouped: SlotPosition) -> ProjectId {
-        let Some(SlotContent::Project(project)) = self.content_at(parent, grouped) else {
+    pub fn ungroup_slot(&mut self, grouped: ProjectSlot) -> ProjectId {
+        let ProjectSlot {
+            project: parent,
+            position: grouped,
+        } = grouped;
+        let Some(SlotContent::Project(project)) = self.content_at((parent, grouped)) else {
             panic!("an ungrouped slot holds a project");
         };
-        let landings = self.ungroup_landings(project, grouped);
+        let moves = self.slots_after_ungrouping(project, grouped);
         let grouped_project = self
             .projects
             .shift_remove(&project)
@@ -359,28 +365,29 @@ impl RuntimeConfiguration {
             .project_mut(parent)
             .expect("the parent of an ungrouped slot exists");
         parent_project.remove_slot(grouped);
-        for (mut slot, (_, landing)) in grouped_project.slots.into_iter().zip(landings) {
+        for (mut slot, SlotMove { to, .. }) in grouped_project.slots.into_iter().zip(moves) {
             assert!(
-                parent_project.content_at(landing).is_none(),
-                "the landing slot {landing:?} was cleared before ungrouping"
+                parent_project.content_at(to).is_none(),
+                "the slot {to:?} was cleared before ungrouping"
             );
-            slot.position = landing;
+            slot.position = to;
             parent_project.assign_slot(slot);
         }
         project
     }
 
-    /// Where each slot of `project` lands in its parent when the project in the `grouped` slot is
-    /// ungrouped, as pairs of the slot inside the project and its landing slot. The slots keep
-    /// their arrangement. The top-left corner of their bounding box lands on `grouped`, so a
-    /// project that grouping created gives back exactly what was grouped.
+    /// Where each slot of `project` moves in its parent when the project in the `grouped` slot is
+    /// ungrouped, as moves from the slot inside the project to the slot in the parent. It only
+    /// computes the result, and [`Self::ungroup_slot`] applies it. The slots keep their
+    /// arrangement. The top-left corner of their bounding box moves to `grouped`, so a project that
+    /// grouping created gives back exactly what was grouped.
     ///
-    /// The pairs are in the project's slot order.
-    pub fn ungroup_landings(
+    /// The moves are in the project's slot order.
+    pub fn slots_after_ungrouping(
         &self,
         project: ProjectId,
         grouped: SlotPosition,
-    ) -> Vec<(SlotPosition, SlotPosition)> {
+    ) -> Vec<SlotMove> {
         let inner: Vec<SlotPosition> = self
             .project(project)
             .expect("the ungrouped project exists")
@@ -394,23 +401,23 @@ impl RuntimeConfiguration {
         };
         inner
             .into_iter()
-            .map(|inner| {
-                let landing = SlotPosition {
-                    column: grouped.column + inner.column - min_column,
-                    row: grouped.row + inner.row - min_row,
-                };
-                (inner, landing)
+            .map(|inner| SlotMove {
+                from: inner,
+                to: SlotPosition::new(
+                    grouped.column + inner.column - min_column,
+                    grouped.row + inner.row - min_row,
+                ),
             })
             .collect()
     }
 
-    /// The moves in `parent` that clear the `landings` of an ungrouping, before the slots of the
-    /// project in the `grouped` slot land there. The project's own slot counts as unassigned,
+    /// The moves in `parent` that clear the `destinations` of an ungrouping, before the slots of
+    /// the project in the `grouped` slot move there. The project's own slot counts as unassigned,
     /// because the project leaves it.
     ///
-    /// Only rows in which a landing slot is assigned are touched. In such a row, the slots from
-    /// the first assigned landing slot onwards are pushed right, so that the first of them ends up
-    /// just after the row's last landing slot. Each further slot moves only as far as
+    /// Only rows in which a destination is assigned are touched. In such a row, the slots from the
+    /// first assigned destination onwards are pushed right, so that the first of them ends up just
+    /// after the row's last destination. Each further slot moves only as far as
     /// needed to stay right of the slot before it. The push therefore stops at the first slot that
     /// already sits right of the slot before it. Unassigned slots between two slots absorb as many
     /// columns of the push as there are of them.
@@ -420,35 +427,38 @@ impl RuntimeConfiguration {
         &self,
         parent: ProjectId,
         grouped: SlotPosition,
-        landings: &[SlotPosition],
-    ) -> Vec<(SlotPosition, SlotPosition)> {
+        destinations: &[SlotPosition],
+    ) -> Vec<SlotMove> {
         let parent_project = self
             .project(parent)
             .expect("the parent of an ungrouped slot exists");
         let is_taken =
             |slot: SlotPosition| slot != grouped && parent_project.content_at(slot).is_some();
 
-        let mut rows: Vec<u32> = landings.iter().map(|landing| landing.row).collect();
+        let mut rows: Vec<u32> = destinations
+            .iter()
+            .map(|destination| destination.row)
+            .collect();
         rows.sort_unstable();
         rows.dedup();
 
         let mut pushes = Vec::new();
         for row in rows {
-            let columns = landings
+            let columns = destinations
                 .iter()
-                .filter(|landing| landing.row == row)
-                .map(|landing| landing.column);
+                .filter(|destination| destination.row == row)
+                .map(|destination| destination.column);
             let Some(first_taken) = columns
                 .clone()
-                .filter(|&column| is_taken(SlotPosition { column, row }))
+                .filter(|&column| is_taken(SlotPosition::new(column, row)))
                 .min()
             else {
                 continue;
             };
-            let after_landings = columns.max().expect("a landing row has landings") + 1;
+            let after_destinations = columns.max().expect("a destination row has destinations") + 1;
 
             let mut row_pushes = Vec::new();
-            let mut next_free = after_landings;
+            let mut next_free = after_destinations;
             for (from, _) in parent_project.slot_contents() {
                 if from.row != row || from.column < first_taken || from == grouped {
                     continue;
@@ -457,10 +467,13 @@ impl RuntimeConfiguration {
                 if column == from.column {
                     break;
                 }
-                row_pushes.push((from, SlotPosition { column, row }));
+                row_pushes.push(SlotMove {
+                    from,
+                    to: SlotPosition::new(column, row),
+                });
                 next_free = column + 1;
             }
-            // Rightmost first, so every push lands on a slot that is already unassigned.
+            // Rightmost first, so every push goes to a slot that is already unassigned.
             pushes.extend(row_pushes.into_iter().rev());
         }
         pushes
@@ -479,31 +492,27 @@ impl RuntimeConfiguration {
         sort_slots(&mut project.slots);
     }
 
-    /// Moves the contents of `project`'s slots to new slots of the same matrix, each `(source,
-    /// dest)` pair of `landings` at once. Every source holds content, and after the move no two
-    /// contents share a slot. This is one step, so that a block move is planned as one mapping
-    /// (ADR 0033) and not as an ordered chain of swaps and moves, whose result would depend on the
-    /// order the changes run in.
-    pub fn relocate_slots(
-        &mut self,
-        project: ProjectId,
-        landings: &[(SlotPosition, SlotPosition)],
-    ) {
+    /// Moves the contents of `project`'s slots to new slots of the same matrix, all `moves` at
+    /// once. Every slot a move starts from holds content, and after the moves no two contents share
+    /// a slot. This is one step, so that a block move is planned as one mapping (ADR 0033) and not
+    /// as an ordered chain of swaps and moves, whose result would depend on the order the changes
+    /// run in.
+    pub fn relocate_slots(&mut self, project: ProjectId, moves: &[SlotMove]) {
         let project = self
             .project_mut(project)
             .expect("the project of relocated slots exists");
-        // All indices are taken before any position changes, so a source cannot be confused with
-        // a slot that has just landed there.
-        let indices: Vec<usize> = landings
+        // All indices are taken before any position changes, so the slot a move starts from cannot
+        // be confused with a content that another move has just put there.
+        let indices: Vec<usize> = moves
             .iter()
-            .map(|(source, _)| {
+            .map(|slot_move| {
                 project
-                    .slot_index(*source)
+                    .slot_index(slot_move.from)
                     .expect("a relocated slot has content")
             })
             .collect();
-        for (index, (_, dest)) in indices.into_iter().zip(landings) {
-            project.slots[index].position = *dest;
+        for (index, slot_move) in indices.into_iter().zip(moves) {
+            project.slots[index].position = slot_move.to;
         }
         // The aggregate's readers rely on slots in position order.
         sort_slots(&mut project.slots);
@@ -521,18 +530,17 @@ impl RuntimeConfiguration {
     /// Rejected when the source slot is empty, when the destination project is not
     /// in the tree, and when the destination is inside the moved project's own
     /// subtree — a project cannot be moved into itself.
-    pub fn can_move_slot(
-        &self,
-        source: (ProjectId, SlotPosition),
-        dest: (ProjectId, SlotPosition),
-    ) -> bool {
-        let (source_project, source_slot) = source;
-        let (dest_project, _) = dest;
+    pub fn can_move_slot(&self, source: ProjectSlot, dest: ProjectSlot) -> bool {
+        let ProjectSlot {
+            project: source_project,
+            position: source_slot,
+        } = source;
+        let dest_project = dest.project;
 
         if source == dest || self.project(dest_project).is_none() {
             return false;
         }
-        let Some(content) = self.content_at(source_project, source_slot) else {
+        let Some(content) = self.content_at((source_project, source_slot)) else {
             return false;
         };
         if let SlotContent::Project(moved) = content
@@ -830,7 +838,7 @@ impl RuntimeConfiguration {
             let Some(next) = leading.neighbor(direction) else {
                 bail!("Can't shift slot content beyond the matrix boundary");
             };
-            if self.content_at(project, next).is_none() {
+            if self.content_at((project, next)).is_none() {
                 break;
             }
             run.push(next);
@@ -855,15 +863,12 @@ impl RuntimeConfiguration {
         project: ProjectId,
         slot: SlotPosition,
     ) -> Vec<(SlotPosition, SlotPosition)> {
-        self.slots_ordered(project)
+        self.ordered_slots_of(project)
             .filter(|(candidate, _)| candidate.row == slot.row && candidate.column > slot.column)
             .map(|(candidate, _)| {
                 (
                     candidate,
-                    SlotPosition {
-                        column: candidate.column - 1,
-                        row: candidate.row,
-                    },
+                    SlotPosition::new(candidate.column - 1, candidate.row),
                 )
             })
             .collect()
@@ -877,25 +882,22 @@ impl RuntimeConfiguration {
         project.launchers().position(|l| l.id == launcher)
     }
 
-    /// The project and position of the slot holding `content`.
-    pub fn slot_of_content(
-        &self,
-        content: impl Into<SlotContent>,
-    ) -> Option<(ProjectId, SlotPosition)> {
+    /// The slot holding `content`.
+    pub fn slot_of_content(&self, content: impl Into<SlotContent>) -> Option<ProjectSlot> {
         let content = content.into();
         self.projects.values().find_map(|project| {
             project
                 .position_of_content(content)
-                .map(|position| (project.id, position))
+                .map(|position| ProjectSlot::new(project.id, position))
         })
     }
 
-    /// The content of `project`'s `slot`, `None` when the slot is unassigned.
-    /// This is the assignment query the shift planner and `AssignSlot`
-    /// validation need; slot positions are unique per project, so it is a lookup.
-    pub fn content_at(&self, project: ProjectId, slot: SlotPosition) -> Option<SlotContent> {
+    /// The content of `slot`, `None` when the slot is unassigned. A caller that holds the project
+    /// and the position apart passes them as a pair, `(project, position)`.
+    pub fn content_at(&self, slot: impl Into<ProjectSlot>) -> Option<SlotContent> {
+        let ProjectSlot { project, position } = slot.into();
         self.project(project)
-            .and_then(|project| project.content_at(slot))
+            .and_then(|project| project.content_at(position))
     }
 
     /// All launchers of the project, kept in matrix-position order (the
@@ -924,13 +926,13 @@ impl RuntimeConfiguration {
     /// the right source when the scene hierarchy is available.
     pub fn project_of_launcher(&self, launcher: LaunchProfileId) -> Option<&Project> {
         self.slot_of_content(launcher)
-            .and_then(|(project, _)| self.project(project))
+            .and_then(|launcher_slot| self.project(launcher_slot.project))
     }
 
     /// Every assigned slot of `project`, in position order. `SlotPosition`
     /// and `SlotContent` are both `Copy`, so the items are values without a
     /// collection to build first.
-    pub fn slots_ordered(
+    pub fn ordered_slots_of(
         &self,
         project: ProjectId,
     ) -> impl Iterator<Item = (SlotPosition, SlotContent)> + '_ {
@@ -941,7 +943,7 @@ impl RuntimeConfiguration {
 
     /// The first assigned slot of `project` in matrix-position order.
     pub fn first_slot(&self, project: ProjectId) -> Option<(SlotPosition, SlotContent)> {
-        self.slots_ordered(project).next()
+        self.ordered_slots_of(project).next()
     }
 
     pub fn project(&self, id: ProjectId) -> Option<&Project> {
@@ -952,7 +954,7 @@ impl RuntimeConfiguration {
     /// slots.
     pub fn project_depth(&self, project: ProjectId) -> usize {
         iter::successors(Some(project), |&project| {
-            self.slot_of_content(project).map(|(parent, _)| parent)
+            self.slot_of_content(project).map(|slot| slot.project)
         })
         .count()
             - 1
@@ -977,7 +979,7 @@ impl RuntimeConfiguration {
     /// exists (ADR 0036).
     pub fn mcp_root_of(&self, project: ProjectId) -> Option<ProjectId> {
         iter::successors(Some(project), |&project| {
-            self.slot_of_content(project).map(|(parent, _)| parent)
+            self.slot_of_content(project).map(|slot| slot.project)
         })
         .find(|&project| self[project].mcp.is_some())
     }
@@ -1014,11 +1016,8 @@ pub fn to_commands(configuration: &RuntimeConfiguration) -> Vec<ConfigurationCom
         .unwrap_or_else(|| ROOT_PROJECT_NAME.to_string());
     commands.push(ConfigurationCommand::AssignSlot {
         parent: None,
-        slot: SlotPosition { column: 0, row: 0 },
-        content: SlotAssignment::Project {
-            id: ProjectId::ROOT,
-            name: root_name,
-        },
+        slot: SlotPosition::new(0, 0),
+        content: SlotAssignment::Project(NamedProject::new(ProjectId::ROOT, root_name)),
         // Ignored for the parentless root creation.
         shift: SlotShift::default(),
     });
@@ -1043,10 +1042,10 @@ fn subtree_commands(
                 id: launcher.id,
                 profile: launcher.profile(),
             },
-            SlotPayload::Project(child) => SlotAssignment::Project {
-                id: *child,
-                name: configuration[*child].name.clone(),
-            },
+            SlotPayload::Project(child) => SlotAssignment::Project(NamedProject::new(
+                *child,
+                configuration[*child].name.clone(),
+            )),
         };
 
         commands.push(ConfigurationCommand::AssignSlot {
@@ -1351,8 +1350,8 @@ pub struct LaunchProfile {
     pub full_screen_mode: FullScreenMode,
 }
 
-/// What a slot of a project's matrix hosts: a launcher or a nested project,
-/// never both. A slot that hosts neither is unassigned and is not stored. The launcher record rides inside the variant —
+/// What a slot of a project's matrix hosts: a launcher or a nested project, never both. A slot that
+/// hosts neither is unassigned and is not stored. The launcher record rides inside the variant —
 /// there is no second parallel field the two could disagree in.
 #[derive(Debug, Clone)]
 pub enum SlotPayload {
@@ -1411,23 +1410,53 @@ pub enum SlotAssignment {
         id: LaunchProfileId,
         profile: LaunchProfile,
     },
-    Project {
-        id: ProjectId,
-        name: String,
-    },
+    Project(NamedProject),
+}
+
+/// A project given by its id and its name. A configuration change that names an unknown id creates
+/// the project, and numbers the name when another project already uses it. Boot re-applies
+/// projects that already exist, which stay as they are.
+#[derive(Debug, Clone)]
+pub struct NamedProject {
+    pub id: ProjectId,
+    pub name: String,
+}
+
+impl NamedProject {
+    pub fn new(id: ProjectId, name: impl Into<String>) -> Self {
+        Self {
+            id,
+            name: name.into(),
+        }
+    }
 }
 
 impl SlotAssignment {
     pub fn content(&self) -> SlotContent {
         match self {
             SlotAssignment::Launcher { id, .. } => SlotContent::Launcher(*id),
-            SlotAssignment::Project { id, .. } => SlotContent::Project(*id),
+            SlotAssignment::Project(NamedProject { id, .. }) => SlotContent::Project(*id),
         }
     }
 }
 
+/// A slot together with the project whose matrix holds it. A slot position is unique only within
+/// its project, so a slot named outside its project carries the project along.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Constructor, From)]
+pub struct ProjectSlot {
+    pub project: ProjectId,
+    pub position: SlotPosition,
+}
+
+/// Slots of one project's matrix, such as the slots a grouping takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectSlots {
+    pub project: ProjectId,
+    pub positions: Vec<SlotPosition>,
+}
+
 /// A slot's column and row in its project's matrix. The slot there may be assigned or unassigned.
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Constructor, From)]
 pub struct SlotPosition {
     pub column: u32,
     pub row: u32,
@@ -1457,22 +1486,41 @@ pub type MatrixPoint = euclid::Point2D<u32, MatrixUnit>;
 /// one column and one row past the bottom-right position it contains.
 pub type MatrixRect = euclid::Box2D<u32, MatrixUnit>;
 
-/// Where grouping the `grouped` slots puts them (ADR 0026). The new project takes the top-left
-/// slot of their bounding box, and each slot keeps its offset from that corner inside the project.
-/// Returns the project's slot and, for each grouped slot, the slot inside the project it moves to.
-/// There is at least one grouped slot.
-pub fn group_landings(
-    grouped: &[SlotPosition],
-) -> (SlotPosition, Vec<(SlotPosition, SlotPosition)>) {
+/// The move of a slot's content from one slot position to another (see "Slot move" in the
+/// glossary). Whether both positions lie in the same matrix depends on the move's producer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SlotMove {
+    pub from: SlotPosition,
+    pub to: SlotPosition,
+}
+
+/// Where grouping puts its slots, as [`slots_after_grouping`] computes it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlotsAfterGrouping {
+    /// The slot position the new project takes in the parent's matrix.
+    pub project_position: SlotPosition,
+    /// For each grouped slot, the move from its position in the parent's matrix to its position in
+    /// the new project's matrix.
+    pub moves: Vec<SlotMove>,
+}
+
+/// Where grouping the `grouped` slots puts them (ADR 0026). It only computes the result, and
+/// [`RuntimeConfiguration::group_slots`] applies it. The new project takes the top-left slot of
+/// their bounding box, and each slot keeps its offset from that corner inside the project. There is
+/// at least one grouped slot.
+pub fn slots_after_grouping(grouped: &[SlotPosition]) -> SlotsAfterGrouping {
     let top_left = matrix_bounding_box(grouped.iter().map(|&slot| slot.into())).min;
-    let landings = grouped
+    let moves = grouped
         .iter()
-        .map(|&slot| {
-            let inner = MatrixPoint::from(slot) - top_left.to_vector();
-            (slot, inner.into())
+        .map(|&slot| SlotMove {
+            from: slot,
+            to: (MatrixPoint::from(slot) - top_left.to_vector()).into(),
         })
         .collect();
-    (top_left.into(), landings)
+    SlotsAfterGrouping {
+        project_position: top_left.into(),
+        moves,
+    }
 }
 
 /// Where moving the `block`, a rectangle of a matrix, one slot in `direction` puts the assigned
@@ -1480,12 +1528,12 @@ pub fn group_landings(
 /// directly in front of the block jumps back across the block's extent, into the strip the block
 /// leaves. The other slots stay and are not listed. `None` when the block would leave `bounds`,
 /// the rectangle the matrix lays out before the move, so a move never grows the matrix (ADR 0035).
-pub fn move_landings(
+pub fn slots_after_block_move(
     block: MatrixRect,
     direction: Direction,
     slots: impl IntoIterator<Item = SlotPosition>,
     bounds: MatrixRect,
-) -> Option<Vec<(SlotPosition, SlotPosition)>> {
+) -> Option<Vec<SlotMove>> {
     let slots: Vec<SlotPosition> = slots.into_iter().collect();
     let step: Vector2D<i32, MatrixUnit> = match direction {
         Direction::Left => vec2(-1, 0),
@@ -1498,10 +1546,11 @@ pub fn move_landings(
         return None;
     }
     let hop = -step.component_mul(block.size().to_vector().to_i32());
-    let landing = |point, by| -> SlotPosition {
-        offset(point, by)
-            .expect("a landing lies inside the moved block or the block itself")
-            .into()
+    let moved_by = |slot, point, by| SlotMove {
+        from: slot,
+        to: offset(point, by)
+            .expect("a slot moves inside the moved block or the block itself")
+            .into(),
     };
     Some(
         slots
@@ -1509,9 +1558,9 @@ pub fn move_landings(
             .filter_map(|slot| {
                 let point = MatrixPoint::from(slot);
                 if block.contains(point) {
-                    Some((slot, landing(point, step)))
+                    Some(moved_by(slot, point, step))
                 } else if moved.contains(point) {
-                    Some((slot, landing(point, hop)))
+                    Some(moved_by(slot, point, hop))
                 } else {
                     None
                 }
@@ -1564,29 +1613,23 @@ impl SlotPosition {
     /// The neighboring slot one `direction` step away, `None` past the matrix edge.
     pub fn neighbor(self, direction: Direction) -> Option<SlotPosition> {
         match direction {
-            Direction::Left => self.column.checked_sub(1).map(|column| SlotPosition {
-                column,
-                row: self.row,
-            }),
-            Direction::Right => self.column.checked_add(1).map(|column| SlotPosition {
-                column,
-                row: self.row,
-            }),
-            Direction::Up => self.row.checked_sub(1).map(|row| SlotPosition {
-                row,
-                column: self.column,
-            }),
-            Direction::Down => self.row.checked_add(1).map(|row| SlotPosition {
-                row,
-                column: self.column,
-            }),
+            Direction::Left => self
+                .column
+                .checked_sub(1)
+                .map(|column| SlotPosition::new(column, self.row)),
+            Direction::Right => self
+                .column
+                .checked_add(1)
+                .map(|column| SlotPosition::new(column, self.row)),
+            Direction::Up => self
+                .row
+                .checked_sub(1)
+                .map(|row| SlotPosition::new(self.column, row)),
+            Direction::Down => self
+                .row
+                .checked_add(1)
+                .map(|row| SlotPosition::new(self.column, row)),
         }
-    }
-}
-
-impl From<(u32, u32)> for SlotPosition {
-    fn from((column, row): (u32, u32)) -> Self {
-        Self { column, row }
     }
 }
 
@@ -1623,37 +1666,37 @@ mod tests {
     /// block, `(4, 0)` beyond the strip in front, and `(3, 2)` below the block stay.
     #[test]
     fn a_moving_block_takes_the_strip_in_front_to_where_it_leaves() {
-        let at = |column, row| SlotPosition { column, row };
+        let at = |column, row| SlotPosition::new(column, row);
         let block = MatrixRect::new(MatrixPoint::new(1, 0), MatrixPoint::new(3, 2));
         let slots = [at(0, 0), at(1, 0), at(2, 1), at(3, 0), at(4, 0), at(3, 2)];
         let bounds = matrix_bounds(slots);
 
         assert_eq!(
-            move_landings(block, Direction::Right, slots, bounds),
+            slots_after_block_move(block, Direction::Right, slots, bounds),
             Some(vec![
-                (at(1, 0), at(2, 0)),
-                (at(2, 1), at(3, 1)),
-                (at(3, 0), at(1, 0)),
+                slot_move(at(1, 0), at(2, 0)),
+                slot_move(at(2, 1), at(3, 1)),
+                slot_move(at(3, 0), at(1, 0)),
             ])
         );
         assert_eq!(
-            move_landings(block, Direction::Left, slots, bounds),
+            slots_after_block_move(block, Direction::Left, slots, bounds),
             Some(vec![
-                (at(0, 0), at(2, 0)),
-                (at(1, 0), at(0, 0)),
-                (at(2, 1), at(1, 1)),
+                slot_move(at(0, 0), at(2, 0)),
+                slot_move(at(1, 0), at(0, 0)),
+                slot_move(at(2, 1), at(1, 1)),
             ])
         );
 
         // The block never leaves the matrix, which ends at column 4 and row 2.
         let at_left_edge = MatrixRect::new(MatrixPoint::new(0, 0), MatrixPoint::new(1, 1));
         assert_eq!(
-            move_landings(at_left_edge, Direction::Left, slots, bounds),
+            slots_after_block_move(at_left_edge, Direction::Left, slots, bounds),
             None
         );
         let at_right_edge = MatrixRect::new(MatrixPoint::new(4, 0), MatrixPoint::new(5, 1));
         assert_eq!(
-            move_landings(at_right_edge, Direction::Right, slots, bounds),
+            slots_after_block_move(at_right_edge, Direction::Right, slots, bounds),
             None
         );
     }
@@ -1663,7 +1706,7 @@ mod tests {
     /// unassigned slots behind it, `w` stays.
     #[test]
     fn ungroup_pushes_move_blocking_slots_just_far_enough() {
-        let at = |column| SlotPosition { column, row: 0 };
+        let at = |column| SlotPosition::new(column, 0);
 
         let one_unassigned_slot = configuration([("p", at(0)), ("y", at(1)), ("w", at(3))]);
         assert_eq!(
@@ -1672,7 +1715,7 @@ mod tests {
                 at(0),
                 &[at(0), at(1), at(2)]
             ),
-            vec![(at(3), at(4)), (at(1), at(3))]
+            vec![slot_move(at(3), at(4)), slot_move(at(1), at(3))]
         );
 
         let two_unassigned_slots = configuration([("p", at(0)), ("y", at(1)), ("w", at(4))]);
@@ -1682,7 +1725,7 @@ mod tests {
                 at(0),
                 &[at(0), at(1), at(2)]
             ),
-            vec![(at(1), at(3))]
+            vec![slot_move(at(1), at(3))]
         );
     }
 
@@ -1690,8 +1733,8 @@ mod tests {
     /// aggregate's readers rely on.
     #[test]
     fn swap_slots_exchanges_contents_and_keeps_position_order() {
-        let first_at = SlotPosition { column: 0, row: 0 };
-        let second_at = SlotPosition { column: 1, row: 1 };
+        let first_at = SlotPosition::new(0, 0);
+        let second_at = SlotPosition::new(1, 1);
         let mut configuration = configuration([("first", first_at), ("second", second_at)]);
         let root = root_id_of(&configuration);
         let id_of = |configuration: &RuntimeConfiguration, name| {
@@ -1717,15 +1760,15 @@ mod tests {
     #[test]
     fn shifted_slots_moves_a_contiguous_run_in_reverse_order() {
         let configuration = configuration([
-            ("first", SlotPosition { column: 1, row: 0 }),
-            ("second", SlotPosition { column: 2, row: 0 }),
-            ("third", SlotPosition { column: 3, row: 0 }),
+            ("first", SlotPosition::new(1, 0)),
+            ("second", SlotPosition::new(2, 0)),
+            ("third", SlotPosition::new(3, 0)),
         ]);
 
         let shifted = configuration
             .shifted_slots(
                 root_id_of(&configuration),
-                SlotPosition { column: 1, row: 0 },
+                SlotPosition::new(1, 0),
                 Direction::Right,
             )
             .unwrap();
@@ -1733,18 +1776,9 @@ mod tests {
         assert_eq!(
             shifted,
             vec![
-                (
-                    SlotPosition { column: 3, row: 0 },
-                    SlotPosition { column: 4, row: 0 }
-                ),
-                (
-                    SlotPosition { column: 2, row: 0 },
-                    SlotPosition { column: 3, row: 0 }
-                ),
-                (
-                    SlotPosition { column: 1, row: 0 },
-                    SlotPosition { column: 2, row: 0 }
-                ),
+                (SlotPosition::new(3, 0), SlotPosition::new(4, 0)),
+                (SlotPosition::new(2, 0), SlotPosition::new(3, 0)),
+                (SlotPosition::new(1, 0), SlotPosition::new(2, 0)),
             ]
         );
     }
@@ -1752,36 +1786,33 @@ mod tests {
     #[test]
     fn shifted_slots_stops_at_the_first_empty_slot() {
         let configuration = configuration([
-            ("first", SlotPosition { column: 1, row: 0 }),
-            ("second", SlotPosition { column: 3, row: 0 }),
+            ("first", SlotPosition::new(1, 0)),
+            ("second", SlotPosition::new(3, 0)),
         ]);
 
         let shifted = configuration
             .shifted_slots(
                 root_id_of(&configuration),
-                SlotPosition { column: 1, row: 0 },
+                SlotPosition::new(1, 0),
                 Direction::Right,
             )
             .unwrap();
 
         assert_eq!(
             shifted,
-            vec![(
-                SlotPosition { column: 1, row: 0 },
-                SlotPosition { column: 2, row: 0 }
-            )]
+            vec![(SlotPosition::new(1, 0), SlotPosition::new(2, 0))]
         );
     }
 
     #[test]
     fn shifted_slots_rejects_left_and_up_boundaries() {
-        let configuration = configuration([("only", SlotPosition { column: 0, row: 0 })]);
+        let configuration = configuration([("only", SlotPosition::new(0, 0))]);
 
         assert!(
             configuration
                 .shifted_slots(
                     root_id_of(&configuration),
-                    SlotPosition { column: 0, row: 0 },
+                    SlotPosition::new(0, 0),
                     Direction::Left
                 )
                 .is_err()
@@ -1790,7 +1821,7 @@ mod tests {
             configuration
                 .shifted_slots(
                     root_id_of(&configuration),
-                    SlotPosition { column: 0, row: 0 },
+                    SlotPosition::new(0, 0),
                     Direction::Up
                 )
                 .is_err()
@@ -1800,26 +1831,17 @@ mod tests {
     #[test]
     fn shifted_left_slots_pulls_the_same_row_left() {
         let configuration = configuration([
-            ("a", SlotPosition { column: 0, row: 0 }),
-            ("b", SlotPosition { column: 1, row: 0 }),
-            ("c", SlotPosition { column: 2, row: 0 }),
-            ("other-row", SlotPosition { column: 0, row: 1 }),
+            ("a", SlotPosition::new(0, 0)),
+            ("b", SlotPosition::new(1, 0)),
+            ("c", SlotPosition::new(2, 0)),
+            ("other-row", SlotPosition::new(0, 1)),
         ]);
 
         assert_eq!(
-            configuration.shifted_left_slots(
-                root_id_of(&configuration),
-                SlotPosition { column: 0, row: 0 }
-            ),
+            configuration.shifted_left_slots(root_id_of(&configuration), SlotPosition::new(0, 0)),
             vec![
-                (
-                    SlotPosition { column: 1, row: 0 },
-                    SlotPosition { column: 0, row: 0 }
-                ),
-                (
-                    SlotPosition { column: 2, row: 0 },
-                    SlotPosition { column: 1, row: 0 }
-                ),
+                (SlotPosition::new(1, 0), SlotPosition::new(0, 0)),
+                (SlotPosition::new(2, 0), SlotPosition::new(1, 0)),
             ]
         );
     }
@@ -1827,41 +1849,43 @@ mod tests {
     #[test]
     fn content_at_classifies_both_kinds_of_slot_content() {
         let nested = ProjectId::new();
-        let position = SlotPosition { column: 0, row: 0 };
+        let position = SlotPosition::new(0, 0);
         let mut configuration = configuration([("only", position)]);
         let root = root_id_of(&configuration);
 
         let existing = configuration.launcher_at(root, position).unwrap();
         assert_eq!(
-            configuration.content_at(root, position),
+            configuration.content_at((root, position)),
             Some(SlotContent::Launcher(existing))
         );
 
         configuration.assign_slot(Some(root), position, nested_assignment(nested));
         assert_eq!(
-            configuration.content_at(root, position),
+            configuration.content_at((root, position)),
             Some(SlotContent::Project(nested))
         );
     }
 
     #[test]
     fn a_move_into_the_moved_subtree_is_rejected() {
-        let position = SlotPosition { column: 0, row: 0 };
+        let position = SlotPosition::new(0, 0);
         let nested = ProjectId::new();
         let mut configuration = configuration([("only", position)]);
         let root = root_id_of(&configuration);
         configuration.assign_slot(Some(root), position, named_project(nested, "nested"));
 
-        let inner = SlotPosition { column: 0, row: 0 };
-        assert!(!configuration.can_move_slot((root, position), (nested, inner)));
-        assert!(!configuration.move_slot((root, position), (nested, inner)));
+        let inner = SlotPosition::new(0, 0);
+        let source = ProjectSlot::new(root, position);
+        let dest = ProjectSlot::new(nested, inner);
+        assert!(!configuration.can_move_slot(source, dest));
+        assert!(!configuration.move_slot(source, dest));
     }
 
     #[test]
     fn assigning_a_project_creates_it_in_the_parent_slot() {
-        let position = SlotPosition { column: 1, row: 0 };
+        let position = SlotPosition::new(1, 0);
         let nested = ProjectId::new();
-        let mut configuration = configuration([("only", SlotPosition { column: 0, row: 0 })]);
+        let mut configuration = configuration([("only", SlotPosition::new(0, 0))]);
         let root = root_id_of(&configuration);
 
         configuration.assign_slot(Some(root), position, named_project(nested, "labs"));
@@ -1885,8 +1909,8 @@ mod tests {
     /// configuration, and reports everything that left.
     #[test]
     fn clearing_a_project_slot_removes_its_subtree_and_reports_it() {
-        let slot = SlotPosition { column: 0, row: 0 };
-        let mut configuration = configuration([("top", SlotPosition { column: 1, row: 0 })]);
+        let slot = SlotPosition::new(0, 0);
+        let mut configuration = configuration([("top", SlotPosition::new(1, 0))]);
         let root = root_id_of(&configuration);
         let labs = ProjectId::new();
         configuration.assign_slot(Some(root), slot, named_project(labs, "labs"));
@@ -1895,7 +1919,9 @@ mod tests {
         let launcher = LaunchProfileId::new();
         configuration.assign_slot(Some(inner), slot, launcher_assignment_for(launcher));
 
-        let removed = configuration.clear_slot(root, slot).content;
+        let removed = configuration
+            .clear_slot(ProjectSlot::new(root, slot))
+            .content;
 
         assert_eq!(
             removed,
@@ -1905,7 +1931,7 @@ mod tests {
                 SlotContent::Launcher(launcher)
             ]
         );
-        assert_eq!(configuration.content_at(root, slot), None);
+        assert_eq!(configuration.content_at((root, slot)), None);
         assert!(configuration.project(labs).is_none());
         assert!(configuration.project(inner).is_none());
         assert!(configuration.launcher(launcher).is_none());
@@ -1914,15 +1940,15 @@ mod tests {
 
     #[test]
     fn removing_a_project_takes_its_subtree_and_frees_the_parent_slot() {
-        let root_position = SlotPosition { column: 0, row: 0 };
-        let mut configuration = configuration([("only", SlotPosition { column: 1, row: 0 })]);
+        let root_position = SlotPosition::new(0, 0);
+        let mut configuration = configuration([("only", SlotPosition::new(1, 0))]);
         let root = root_id_of(&configuration);
         let labs = ProjectId::new();
         configuration.assign_slot(Some(root), root_position, named_project(labs, "labs"));
         let inner = ProjectId::new();
         configuration.assign_slot(
             Some(labs),
-            SlotPosition { column: 0, row: 0 },
+            SlotPosition::new(0, 0),
             named_project(inner, "inner"),
         );
 
@@ -1930,13 +1956,13 @@ mod tests {
 
         assert!(configuration.project(labs).is_none());
         assert!(configuration.project(inner).is_none());
-        assert_eq!(configuration.content_at(root, root_position), None);
+        assert_eq!(configuration.content_at((root, root_position)), None);
     }
 
     #[test]
     fn launcher_count_and_first_launcher_walk_nested_projects() {
-        let position = SlotPosition { column: 0, row: 0 };
-        let mut configuration = configuration([("top", SlotPosition { column: 0, row: 1 })]);
+        let position = SlotPosition::new(0, 0);
+        let mut configuration = configuration([("top", SlotPosition::new(0, 1))]);
         let root = root_id_of(&configuration);
         let nested = ProjectId::new();
         configuration.assign_slot(Some(root), position, named_project(nested, "labs"));
@@ -1949,16 +1975,16 @@ mod tests {
         assert_eq!(configuration.launcher_count(), 2);
         assert_eq!(
             configuration.first_launcher_depth_first(),
-            configuration.launcher_at(root, SlotPosition { column: 0, row: 1 })
+            configuration.launcher_at(root, SlotPosition::new(0, 1))
         );
     }
 
     #[test]
     fn first_launcher_descends_when_the_root_has_none_of_its_own() {
-        let position = SlotPosition { column: 0, row: 0 };
-        let mut configuration = configuration([("top", SlotPosition { column: 0, row: 1 })]);
+        let position = SlotPosition::new(0, 0);
+        let mut configuration = configuration([("top", SlotPosition::new(0, 1))]);
         let root = root_id_of(&configuration);
-        configuration.clear_slot(root, SlotPosition { column: 0, row: 1 });
+        configuration.clear_slot(ProjectSlot::new(root, SlotPosition::new(0, 1)));
         let nested = ProjectId::new();
         configuration.assign_slot(Some(root), position, named_project(nested, "labs"));
         let inner = LaunchProfileId::new();
@@ -1969,19 +1995,18 @@ mod tests {
 
     #[test]
     fn a_startup_target_path_resolves_relative_to_its_base() {
-        let mut configuration =
-            configuration([("root-launcher", SlotPosition { column: 0, row: 0 })]);
+        let mut configuration = configuration([("root-launcher", SlotPosition::new(0, 0))]);
         let root = root_id_of(&configuration);
         let labs = ProjectId::new();
         configuration.assign_slot(
             Some(root),
-            SlotPosition { column: 0, row: 1 },
+            SlotPosition::new(0, 1),
             named_project(labs, "labs"),
         );
         let shell = LaunchProfileId::new();
         configuration.assign_slot(
             Some(labs),
-            SlotPosition { column: 0, row: 0 },
+            SlotPosition::new(0, 0),
             launcher_assignment_for(shell),
         );
         configuration
@@ -2020,7 +2045,7 @@ mod tests {
     /// so its slots' parents exist before the slots are assigned under them.
     #[test]
     fn to_commands_starts_with_the_root_parentless_assign_slot() {
-        let configuration = configuration([("shell", SlotPosition { column: 0, row: 0 })]);
+        let configuration = configuration([("shell", SlotPosition::new(0, 0))]);
 
         let commands = to_commands(&configuration);
 
@@ -2033,10 +2058,10 @@ mod tests {
             commands.next(),
             Some(ConfigurationCommand::AssignSlot {
                 parent: None,
-                content: SlotAssignment::Project {
+                content: SlotAssignment::Project(NamedProject {
                     id: ProjectId::ROOT,
                     ..
-                },
+                }),
                 ..
             })
         ));
@@ -2076,10 +2101,7 @@ mod tests {
     }
 
     fn named_project(id: ProjectId, name: &str) -> SlotAssignment {
-        SlotAssignment::Project {
-            id,
-            name: name.into(),
-        }
+        SlotAssignment::Project(NamedProject::new(id, name))
     }
 
     fn launcher_assignment_for(id: LaunchProfileId) -> SlotAssignment {
@@ -2097,16 +2119,23 @@ mod tests {
         ProjectId::ROOT
     }
 
+    fn slot_move(from: SlotPosition, to: SlotPosition) -> SlotMove {
+        SlotMove { from, to }
+    }
+
     /// The new project sits at the top-left corner of the grouped slots' bounding box, even when
     /// that corner is empty, and the slots keep their arrangement inside it.
     #[test]
     fn grouped_slots_keep_their_arrangement_from_their_top_left_corner() {
-        let at = |column, row| SlotPosition { column, row };
+        let at = |column, row| SlotPosition::new(column, row);
 
-        let (position, landings) = group_landings(&[at(2, 1), at(1, 2)]);
+        let after_grouping = slots_after_grouping(&[at(2, 1), at(1, 2)]);
 
-        assert_eq!(position, at(1, 1));
-        assert_eq!(landings, [(at(2, 1), at(1, 0)), (at(1, 2), at(0, 1))]);
+        assert_eq!(after_grouping.project_position, at(1, 1));
+        assert_eq!(
+            after_grouping.moves,
+            [slot_move(at(2, 1), at(1, 0)), slot_move(at(1, 2), at(0, 1))]
+        );
     }
 
     /// A `MatrixRect` excludes its maximum, so the covering rectangle reaches one past the last

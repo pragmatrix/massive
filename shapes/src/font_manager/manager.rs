@@ -707,8 +707,8 @@ mod tests {
     }
 
     /// No engine may emit a cluster with an *empty* `glyph_range`: consumers resolve the
-    /// cluster's face through its first glyph (`cluster_glyphs(cluster)[0]`, e.g.
-    /// `src/terminal/view.rs`), which panics on an empty slice.
+    /// cluster's face through its first glyph (`cluster_glyphs(cluster)[0]`, as a
+    /// client's cell grid does), which panics on an empty slice.
     ///
     /// Probe battery: sequences that could plausibly shape to zero glyphs — stray combining
     /// marks and joiners without a base, zero-width characters, and lone tag/regional

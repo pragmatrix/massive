@@ -15,7 +15,7 @@ use crate::config::RendererConfig;
 use crate::pods::{AsBytes, ClipRect, Immediates, ToPod};
 use crate::render_batches::RenderBatches;
 use crate::render_geometry::ViewProjections;
-use crate::scene::SceneState;
+use crate::scene::{AnimationFrame, SceneState};
 use crate::stats::MeasureSeries;
 use crate::tools::{DEPTH_FORMAT, PipelineVariant, QuadIndexBuffer};
 
@@ -201,16 +201,18 @@ impl Renderer {
         renderer
     }
 
-    /// Apply changes to the renderer's [`SceneState`].
+    /// Apply changes to the renderer's [`SceneState`] and advance its structural animations to
+    /// `frame`.
     ///
     /// This touches CPU state only and is safe to call without rendering. The next
     /// [`Self::render_and_present`] prepares the changes for the GPU.
     #[tracing::instrument(skip_all)]
     pub fn apply_changes(
         &mut self,
-        changes: impl IntoIterator<Item = RenderSceneChange>,
+        changes: Vec<RenderSceneChange>,
+        frame: AnimationFrame,
     ) -> Result<()> {
-        self.scene_state.apply_changes(changes);
+        self.scene_state.apply_changes(changes, frame);
         Ok(())
     }
 

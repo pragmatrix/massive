@@ -47,7 +47,7 @@ focused target by one level ([ADR 0031](./0031-esc-escapes-the-focused-target-by
 ## Consequences
 
 - Selecting all slots from inside an instance takes a step out first, to the launcher. The
-  terminal client drops Cmd+A until it binds it to select all of its text.
+  client drops Cmd+A until it binds it to select all of its text.
 - Ungrouping still focuses a corner of the ungrouped slots and selects to the opposite one
   (ADR 0026). It could now keep the focus elsewhere, but that is left for a later decision.
 - A selection made with Cmd+A shrinks towards the focused slot from whichever side the arrow points

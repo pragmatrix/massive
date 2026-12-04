@@ -11,7 +11,8 @@
 //! in `massive-shapes`/`massive-animation` because the task-locals they read are installed above
 //! them.
 
-use massive_animation::{Animated, Interpolatable, Interpolation, TimeScale};
+use massive_animation::TimeScale;
+use massive_motion::{Animated, Interpolatable, Interpolation};
 use massive_shapes::{GlyphRun, SizedTextShaper};
 use std::time::Duration;
 

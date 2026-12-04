@@ -35,7 +35,7 @@ where
 
     let source = Resolver::get_source(shared_storage, id);
     let max_deps_version =
-        Resolver::resolve_dependencies(head_version, source, shared_storage, computed_storage);
+        Resolver::resolve_dependencies(head_version, id, source, shared_storage, computed_storage);
 
     // If the max_deps_version is smaller or equal to the one of the computed value, the value is ok
     // and can be marked as validated at `head_version`.
@@ -45,7 +45,7 @@ where
     }
 
     // Compute a new value and store it.
-    let new_value = Resolver::compute(shared_storage, computed_storage, source);
+    let new_value = Resolver::compute(shared_storage, computed_storage, id, source);
     *Resolver::computed_mut(computed_storage, id) = Computed {
         validated_at: head_version,
         versioned: Versioned::new(new_value, max_deps_version),
@@ -73,6 +73,7 @@ pub trait DependencyResolver {
     /// Make sure that all dependencies are up to date and return their maximum version.
     fn resolve_dependencies(
         head_version: Version,
+        id: Id<Self::Object>,
         source: &Versioned<Self::Source>,
         shared: &Self::SourceStorage,
         computed: &mut Self::ComputedStorage,
@@ -81,6 +82,7 @@ pub trait DependencyResolver {
     fn compute(
         shared: &Self::SourceStorage,
         computed: &Self::ComputedStorage,
+        id: Id<Self::Object>,
         source: &Self::Source,
     ) -> Self::Computed;
 

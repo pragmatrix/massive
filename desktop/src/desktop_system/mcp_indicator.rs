@@ -80,7 +80,7 @@ impl DesktopSystem {
                 let slots: Vec<_> = self
                     .aggregates
                     .configuration
-                    .slots_ordered(project)
+                    .ordered_slots_of(project)
                     .map(|(_, content)| content)
                     .collect();
                 for content in slots {

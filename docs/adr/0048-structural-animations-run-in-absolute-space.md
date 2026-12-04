@@ -2,6 +2,11 @@
 
 ## Status: proposed
 
+> Note: [ADR 0049](0049-structural-animations-lift-into-camera-space-while-moving.md) refines the
+> structural animator described here. Moving locations lift temporarily into `LocationSpace::Camera`
+> alongside the camera's own animation instead of inverting `parent_abs.inverse() * own_abs` in
+> world space.
+
 ## Context
 
 Every presenter of slot content animates its own placement. A launcher, a project and a project's
@@ -52,7 +57,7 @@ relative to their parents.
   animator. It sets the location's local target and parent through that handle and says whether a
   change animates. It no longer owns a movement for its placement transform.
 - **Every managed location always holds its own absolute `Animated<Transform>`.** There is no
-  separate riding-versus-moving mode and no pinning step. Once a location has been shown, its
+  separate following-versus-moving mode and no pinning step. Once a location has been shown, its
   current absolute transform lives directly in its `Animated<Transform>`.
 - **Re-parenting needs no coordinate conversion.** Moving a location under another parent only
   updates the parent link in the animator and on the scene location. The location's animated
@@ -81,9 +86,9 @@ relative to their parents.
   the group of 3D similarity transforms, so rotation, translation, and ratio scaling change together
   along one screw path. Because `interpolate(A * L, B * L, t) == interpolate(A, B, t) * L`, and
   `BlendedAnimation` blends through the same interpolation, a child whose local target is unchanged
-  follows a moving, scaling, or 3D rotating parent rigidly without a separate riding mode. An exact
-  half-turn is the exception. Its turn direction is undefined, so parent and child may turn opposite
-  ways.
+  follows a moving, scaling, or 3D rotating parent rigidly without a separate following mode. An
+  exact half-turn is the exception. Its turn direction is undefined, so parent and child may turn
+  opposite ways.
 - **Ends that differ in rotation move along arcs.** Before `Sim(3)`, such transforms moved their
   translation along a straight line. Now visor panels, the focus outline, title bars, and the
   camera follow the arc of the rotation. A camera move between a turned and a flat view bows
@@ -113,13 +118,21 @@ Because the animator is a movement, it advances with the same animation time as 
 movement, keeps frames coming while any location animates, and snaps cleanly when the movement is
 snapped.
 
-The animator animates transforms only. A placement also has a size, and sizes do not compose along
-the location tree, so a size cannot swing the way nested transforms do. A launcher's logical size is
+The animator animates transforms only. A placement also has a size. Sizes do not compose along the
+location tree, but a size drawn under a scaling parent shows on screen multiplied by the parent's
+absolute scale. A project's header is such a size. On ungrouping, its project's scale shrinks by ratio
+while the header widens, and a linearly interpolated width made the shown width swell by about 2%
+between two equal ends. The title bar therefore animates a `RatioSizedRect`, whose size interpolates
+by ratio on the same duration and curve, so that the product of both moves evenly
+([interpolatable.rs](../../animation/src/interpolatable.rs)). Animating sizes in
+absolute space in the animator would hold for any curve, but sizes reach the screen through the
+presenters' visuals, not through scene transforms. It is the path to take when a second size needs
+it. A launcher's logical size is
 always one slot extent ([launcher_presenter.rs](../../desktop/src/projects/launcher_presenter.rs),
 [matrix_layout.rs](../../desktop/src/projects/matrix_layout.rs)), which changes only on window
 resize when placements snap. A launcher therefore needs no animated size movement and updates its
-background rectangle directly on `set_placement`. Any presenter whose size does animate keeps
-animating that size in its own movement on the same duration and curve. Alpha fades, colors, and
+background rectangle directly on `set_placement`. Any other presenter whose size does animate
+keeps animating that size in its own movement on the same duration and curve. Alpha fades, colors, and
 other non-nesting values stay in the presenters' movements as well. Keeping the scene tree nested
 preserves inherited `Location::alpha` and aligns with the uniform stage locations of
 [ADR 0046](0046-projects-and-launchers-are-layout-stages.md), where the animator's per-frame
@@ -130,43 +143,59 @@ and `massive-animation` does not depend on `massive-scene`. The desktop is its o
 
 ## The structural animator
 
-This section sketches the animator's types and steps. Names and signatures may adjust during
-implementation, while the state model and single-pass flow stay the same.
+This section describes the animator's types and steps as implemented in
+`desktop/src/structural_animator.rs`. [ADR 0050](0050-structural-animations-run-in-the-renderer.md)
+removed that file and replaced the animator with `StructuralLocation`.
 
 ### Types
 
+The rules live in a model without scene handles, so that they can be tested as plain values. A
+thin `SceneStructure` around it is the movement's value. It keeps the scene handles of every
+location and writes the local transforms the model produces.
+
 ```rust
-/// The entry point through which presenters create managed locations. Clones share one movement
-/// and one pending operation queue.
-#[derive(Clone)]
-pub struct StructuralAnimator {
-    movement: Arc<Movement<Structure>>,
-    pending: Arc<Mutex<Vec<Op>>>,
+task_local! {
+    /// The desktop task's animator, installed by `scope` around the desktop's run, like the task
+    /// context installs the movement runtime (ADR 0008).
+    static ANIMATOR: RefCell<StructuralAnimator>;
 }
 
 /// A scene location whose transform the animator owns. The presenter keeps it in place of its
 /// `Handle<Location>`. Dropping it enqueues removal of the node.
 pub struct StructuralLocation {
     id: Id<Location>,
-    animator: StructuralAnimator,
 }
 
-/// The movement's value. It holds every managed location in one flat table.
-struct Structure {
-    nodes: HashMap<Id<Location>, Node>,
+/// The animator's movement, and the operations of the current transaction.
+struct StructuralAnimator {
+    movement: Movement<SceneStructure>,
+    pending: Vec<PendingOp>,
 }
 
-struct Node {
-    /// The managed parent, or `None` when this node hangs directly under a frame.
-    parent: Option<Id<Location>>,
-    /// The scene location handle. Its scene parent matches `parent` or the top node's frame.
-    location: Handle<Location>,
-    /// The local transform handle written to the scene.
-    transform: Handle<Transform>,
-    /// The desired transform relative to `parent`, or `None` until the first target arrives.
-    local_target: Option<Transform>,
-    /// The presented transform in frame (absolute) space, or `None` until shown.
-    presented: Option<Animated<Transform>>,
+/// The movement's value: the model and the scene handles of every managed location.
+struct SceneStructure {
+    structure: Structure<Id<Location>>,
+    handles: HashMap<Id<Location>, SceneHandles>,
+}
+
+/// The model. It holds every managed location in one flat table, keyed by `K`.
+struct Structure<K> {
+    nodes: HashMap<K, Node<K>>,
+}
+
+struct Node<K> {
+    /// The managed parent, or `None` for the root node.
+    parent: Option<K>,
+    state: NodeState,
+}
+
+enum NodeState {
+    /// Waits for its first target.
+    Untargeted,
+    /// Has a target relative to its parent, but an ancestor has none yet, so it is not shown.
+    Targeted(Transform),
+    /// Shown, with its presented transform in world (absolute) space.
+    Shown { local_target: Transform, presented: Animated<Transform> },
 }
 ```
 
@@ -174,22 +203,22 @@ All transforms are scene transforms pivoted at the origin of the location's rect
 what the scene composes along the tree, and `Interpolatable for Transform` interpolates them by
 screw interpolation in `Sim(3)`, the group of 3D similarity transforms.
 
-Absolute means relative to a frame. A frame is a scene location that the animator neither knows nor
-moves, such as the desktop's root location that the root project hangs under. A node created with
-`insert_top` has `parent: None`, so its absolute transform equals its local transform. Storing
-`parent: Option<Id<Location>>` explicitly avoids confusing a dropped parent with a frame when
-sibling fields drop in declaration order. `set_parent` accepts only a `&StructuralLocation`, so
-re-parenting never moves a node into another frame, and every absolute transform compared by the
-animator shares the same frame.
+Absolute means relative to world space. The desktop's own location is the one root node, as the
+desktop is the hierarchy's root target. The desktop creates it with `StructuralLocation::new_root`
+when it starts and gives it a fixed identity target. Every other location hangs below it, the root
+project included. A root node has `parent: None`, so its absolute transform equals its local
+transform. `set_parent` accepts only a `&StructuralLocation`, so
+re-parenting never moves a node out of the tree, and every absolute transform compared by the
+animator is relative to world space.
 
 ```mermaid
 flowchart TD
-    Frame["Frame (desktop_location, unmanaged)"]
-    P["Project Node — parent: None, presented: abs_P"]
+    D["Desktop Node — parent: None, presented: identity"]
+    P["Project Node — parent: Some(Desktop), presented: abs_P"]
     M["Matrix Node — parent: Some(Project), presented: abs_M"]
     L["Launcher Node — parent: Some(Matrix), presented: abs_L"]
 
-    Frame -->|"scene transform = abs_P"| P
+    D -->|"scene transform = abs_P"| P
     P -->|"scene transform = abs_P^-1 * abs_M"| M
     M -->|"scene transform = abs_M^-1 * abs_L"| L
 ```
@@ -197,17 +226,15 @@ flowchart TD
 ### Entry points
 
 ```rust
-impl StructuralAnimator {
-    /// Mounts the animator's movement. The desktop creates one and hands clones to presenters.
-    pub fn new() -> Self;
-    /// Creates a top node under `frame`.
-    pub fn insert_top(&self, frame: Id<Location>) -> StructuralLocation;
-    /// Creates a node under `parent`.
-    pub fn insert_under(&self, parent: &StructuralLocation) -> StructuralLocation;
-}
+/// Runs `future` with the desktop task's animator installed.
+pub async fn scope<F: Future>(future: F) -> F::Output;
 
 impl StructuralLocation {
+    /// Creates a root node in world space. The desktop creates its own location this way.
+    pub fn new_root() -> Self;
     pub fn id(&self) -> Id<Location>;
+    /// Creates a node under this one, so that a presenter needs only its parent's location.
+    pub fn insert_child(&self) -> StructuralLocation;
     /// Sets the local target relative to the current parent.
     pub fn set_target(&self, target: Transform, animate: bool);
     /// Places the location at `local` relative to its parent before its first target arrives,
@@ -219,10 +246,12 @@ impl StructuralLocation {
 }
 ```
 
-`insert_top` and `insert_under` submit the scene location and its transform immediately so the
+`new_root` and `insert_child` submit the scene location and its transform immediately so the
 presenter knows `id` and can attach visuals or child locations in the same call. They then enqueue
-an `Op::Insert` that moves both handles into `Structure`. Every other entry point and `Drop`
-enqueues an `Op` onto `pending`.
+an insert that moves both handles into the scene structure. Every other entry point and `Drop`
+enqueues an `Op` onto `pending`. The animator is task-local, so locations and the flush reach it
+without shared ownership or locks. A location that a movement keeps for a fade can drop after the
+animator ended with its task. Its node ended with the animator then, so its removal is skipped.
 
 Whenever `pending` transitions from empty to non-empty, the animator calls `movement.modify` once
 with a flush closure. Subsequent operations in the same transaction simply append to `pending`
@@ -234,32 +263,38 @@ When `MovementRuntime::run_actions` runs the single flush closure, it drains `pe
 two passes.
 
 1. **Apply queued operations in order.**
-   - `Insert`: inserts the `Node` into `nodes`.
-   - `Remove`: removes the `Node` from `nodes`, dropping its scene handles.
-   - `SetParent`: sets `node.parent = Some(parent)` and calls `node.location.set_parent(parent)`.
-     `node.presented` is already in absolute space and stays untouched.
-   - `ShowAt`: resolves `parent`'s current `presented` absolute transform and sets
-     `node.presented = Some((parent_presented * local).into())`. Because `SetTarget` only updates
-     `local_target` in this pass, `parent`'s presented transform still reflects what is on screen
-     regardless of operation order.
-   - `SetTarget`: stores `node.local_target = Some(target)`. When `animate` is `false`, inserts
-     the node's id into a local `snapped: HashSet<Id<Location>>`.
+   - `Insert`: inserts the `Node` into `nodes`, and the scene structure keeps its scene handles.
+   - `Remove`: removes the `Node` and every node still below it from `nodes`. A node below can
+     outlive its parent, such as a project that its header keeps for the fade-out while its parent
+     matrix is cleared. Its own removal arrives later and finds nothing. The scene structure drops
+     a node's scene handles on the node's own removal.
+   - `SetParent`: sets `node.parent = Some(parent)`, and the scene structure calls `set_parent` on
+     the scene location. A shown node's presented transform is already in absolute space and stays
+     untouched.
+   - `ShowAt`: records the start `parent_presented * local` for the node's first animation. The
+     start is local to the flush, so a node is never shown without a target. Because `SetTarget`
+     does not touch presented transforms in this pass, `parent`'s presented transform still
+     reflects what is on screen regardless of operation order.
+   - `SetTarget`: stores the local target, which makes an untargeted node `Targeted`. When
+     `animate` is `false`, it records a snap for the node. The snap reaches the node's subtree when
+     the node is already shown, and only the node itself on its first target.
 
 2. **Retarget once (memoized top-down).**
-   For every node whose `local_target` and ancestor targets are all present:
-   - Compose `abs_target = parent_abs_target * local_target` (or `local_target` for a top node).
-   - If the node or any ancestor is in `snapped`, set `node.presented = Some(abs_target.into())`.
-   - Else if `node.presented` is `None` (the node's first target), initialize `node.presented` at
-     `parent_presented * local_target` (or `abs_target` for a top node), then call
-     `animate_if_changed_with` toward `abs_target`. When the parent is settled, both transforms are
-     equal, so no animation starts. When the parent is already moving, the new child starts in the
-     parent's current frame and rides smoothly with it.
-   - Else (`node.presented` already exists), call `animate_if_changed_with` toward `abs_target`,
-     blending smoothly with any running animation.
+   For every node whose local target and ancestor targets are all present:
+   - Compose `abs_target = parent_abs_target * local_target` (or `local_target` for a root node).
+   - A `Targeted` node becomes `Shown`. It starts at its recorded start, or else at
+     `parent_presented * local_target` (or `abs_target` for a root node). When the parent is
+     settled, both transforms are equal, so no animation starts. When the parent is already moving,
+     the new child starts in the parent's current frame and moves smoothly with it.
+   - If the node snaps, or an ancestor's snap reaches its subtree, its presented transform snaps to
+     `abs_target`.
+   - Otherwise, call `animate_if_changed_with` toward `abs_target`, blending smoothly with any
+     running animation.
 
 Because all operations from a transaction apply before `retarget` runs, a parent and child that both
 update in the same transaction never create an intermediate blend toward `old_parent * new_child`.
-`snapped` is a local variable of the flush closure rather than persistent state on `Structure`.
+The snaps and starts are local to the flush rather than persistent state on `Structure`. After a
+flush, every shown node has an absolute target, and every start was used, which the flush asserts.
 
 ```mermaid
 sequenceDiagram
@@ -289,14 +324,13 @@ The movement's apply closure runs right after the flush closure (at the movement
 keeping new animations at `t = 0`) and on every subsequent animation frame until all animations
 settle.
 
-1. Advance every node's `presented` animation to `progress` (memoizing resolved absolute transforms
-   top-down).
+1. Advance every node's `presented` animation to `progress`.
 2. For each node with `presented: Some(abs)`:
-   - If neither the node nor its direct parent is actively animating and both have a `local_target`,
-     write `node.local_target` via `update_if_changed`. Settled nodes therefore hold their exact
+   - If neither the node nor its direct parent is actively animating, write `node.local_target`
+     via `update_if_changed`. Settled nodes therefore hold their exact
      local target with no floating-point inversion residual and emit no scene updates when an
      unrelated subtree animates.
-   - Otherwise, write `parent_abs.inverse() * abs` (or `abs` for a top node) via
+   - Otherwise, write `parent_abs.inverse() * abs` (or `abs` for a root node) via
      `update_if_changed`.
 
 When `MovementAction::Snap` sends `AnimationProgress::Snap`, `proceed_with` finishes every
@@ -307,7 +341,7 @@ When a parent moves, scales, or rotates in 3D and a child's local target does no
 `BlendedAnimation` commute with right-multiplication by any constant 3D local transform. The
 child's independent absolute animation therefore equals `parent_abs * local_target` at every step,
 keeping rigid children locked to their parent along exact 3D screw paths (circular arcs when the
-scale stays constant) and fixed-point zooms without re-introducing a riding mode. A relative
+scale stays constant) and fixed-point zooms without re-introducing a following mode. A relative
 half-turn of exactly 180 degrees is the exception, because its turn direction is undefined. Rounding
 can then make parent and child turn opposite ways. No desktop animation turns that far today,
 because visor yaws stay within 90 degrees.
@@ -361,13 +395,14 @@ animator is a movement, the animation clock, frame requests, and snapping need n
   completion event has to move.
 
 Hit testing and the camera read layout placements, not presented transforms, so they stay as they
-are. The camera's zoom is not a location in the tree, so the screen still shows the camera's
-animation multiplied by the placements'. Interpolating the camera's distance by ratio keeps that
-product even.
+are. The camera is not a location in the tree, so the screen still shows the camera's animation
+multiplied by the placements'. Content that moves while the camera moves therefore still swings on
+screen. [ADR 0049](0049-structural-animations-lift-into-camera-space-while-moving.md) animates the
+camera in the same movement and lifts moving locations into camera space.
 
 ## Considered options
 
-- **Keep a riding-versus-moving state machine inside `StructuralAnimator`.** An earlier draft of
+- **Keep a following-versus-moving state machine inside `StructuralAnimator`.** An earlier draft of
   this ADR split nodes into `Rides` (skip on frame) and `Moves` (animate in absolute space), with
   separate `moving` and `snapped` sets, explicit pinning on `set_parent`, `retarget` on every
   `modify`, and a `releasing` flag. That optimization introduced several interacting invariants. A

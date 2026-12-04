@@ -56,6 +56,36 @@ impl PixelCamera {
         self
     }
 
+    /// The similarity transform mapping world space into camera space at `pixel_perfect_distance`,
+    /// where `LocationSpace::Camera` lives (ADR 0049).
+    ///
+    /// With `world_clip_range` scaled by `distance / pixel_perfect_distance`, projecting a world
+    /// point through this transform in camera space matches projecting through `self` in world
+    /// space.
+    pub fn view_transform(&self) -> Transform {
+        debug_assert!(
+            (self.look_at.scale - 1.0).abs() < 1e-9,
+            "a camera look_at carries no model scale: {}",
+            self.look_at.scale
+        );
+        debug_assert!(
+            self.distance.is_finite() && self.distance > 0.0,
+            "a camera distance is finite and positive: {}",
+            self.distance
+        );
+        let scale = Self::pixel_perfect_distance(self.fovy) / self.distance;
+        Transform::from_scale(scale) * self.look_at.inverse()
+    }
+
+    /// Reconstructs a `PixelCamera` at `fovy` from its camera-space view transform `view`
+    /// (ADR 0049).
+    pub fn from_view_transform(view: Transform, fovy: f64) -> Self {
+        let inv = view.inverse();
+        let look_at = Transform::new(inv.translate, inv.rotate, 1.0);
+        let distance = Self::pixel_perfect_distance(fovy) * inv.scale;
+        Self::look_at(look_at, distance, fovy)
+    }
+
     /// The matrix that moves the model so that the camera target is at 0,0. World-only: the
     /// pixel-perfect distance and any dolly live in [`ndc_camera_move`], kept separate from
     /// camera-space content (which is not dollied).

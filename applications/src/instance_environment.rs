@@ -106,7 +106,7 @@ pub enum InstanceChange {
     Configuration(ConfigurationRequest),
 }
 
-/// Requests sent by the terminal CLI as JSON over its desktop request stream.
+/// Requests a CLI sends as JSON over its desktop request stream.
 #[derive(Debug, Serialize, Deserialize)]
 pub enum ConfigurationRequest {
     /// Adds content right of the focused launcher; `None` picks the target's default name.

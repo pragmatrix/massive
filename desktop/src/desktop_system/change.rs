@@ -8,7 +8,10 @@ use super::{FocusableTarget, InputFocus, KeyboardFocusReason};
 use crate::DesktopTarget;
 use crate::desktop_system::ZoomLevel;
 use crate::instance_presenter::{InstanceKind, InstanceRoot};
-use crate::projects::{LaunchProfileId, ProjectId, SlotAssignment, SlotContent, SlotPosition};
+use crate::projects::{
+    LaunchProfileId, NamedProject, ProjectId, ProjectSlot, ProjectSlots, SlotAssignment,
+    SlotContent, SlotMove, SlotPosition,
+};
 use crate::targeted_event::EventTransitions;
 use crate::window_state::WindowState;
 
@@ -121,33 +124,30 @@ pub enum ConfigurationChange {
         slot: SlotPosition,
         assignment: SlotAssignment,
     },
-    /// Unassigns `parent`'s `slot`.
+    /// Unassigns `slot`.
     ClearSlot {
-        parent: ProjectId,
-        slot: SlotPosition,
+        slot: ProjectSlot,
     },
     /// Moves the content of the source slot to the destination slot. The content
     /// may move to another project's matrix, but not into its own subtree.
     MoveSlot {
-        source: (ProjectId, SlotPosition),
-        dest: (ProjectId, SlotPosition),
+        source: ProjectSlot,
+        dest: ProjectSlot,
     },
-    /// Wraps `parent`'s `slots` into a new project, which takes their place (ADR 0026). Grouping
-    /// needs its own change, because the project's slot is usually one of the grouped slots. Expressed as assignments and moves, one of them would first have
-    /// to wait in a temporary slot.
+    /// Wraps `slots` into `into_project`, which takes their place in their project (ADR 0026).
+    /// Grouping needs its own change, because the project's slot is usually one of the grouped
+    /// slots. Expressed as assignments and moves, one of them would first have to wait in a
+    /// temporary slot.
     Group {
-        parent: ProjectId,
-        slots: Vec<SlotPosition>,
-        project: ProjectId,
-        name: String,
+        slots: ProjectSlots,
+        into_project: NamedProject,
     },
-    /// Moves the slots of the project in `parent`'s `slot` into `parent` and removes the project,
-    /// the inverse of `Group`. It needs its own change for the same reason: the project's first
-    /// slot usually lands on the project's own slot. Slots in the way are pushed aside by
-    /// `MoveSlot`s planned before it.
+    /// Moves the slots of the project in `slot` into the project that holds `slot`, and
+    /// removes the project, the inverse of `Group`. It needs its own change for the same reason:
+    /// the project's first slot usually lands on the project's own slot. Slots in the way are
+    /// pushed aside by `MoveSlot`s planned before it.
     Ungroup {
-        parent: ProjectId,
-        slot: SlotPosition,
+        slot: ProjectSlot,
     },
     /// Exchanges the contents of two slots in `parent`'s matrix. A swap needs its own change,
     /// because each content needs the other's slot at the same time. Expressed as moves, one
@@ -157,14 +157,13 @@ pub enum ConfigurationChange {
         a: SlotPosition,
         b: SlotPosition,
     },
-    /// Moves the contents of slots in `parent`'s matrix, each from the first slot of a pair in
-    /// `landings` to the second, all at once (ADR 0033). A moved block needs its own change for the
-    /// same reason as a swap: its content and the strip that jumps behind it need each other's
-    /// slots. Only moving the selection plans it, which is why it keeps the selection (see
-    /// [`ConfigurationChange::keeps_selection`]).
+    /// Moves the contents of slots in `parent`'s matrix, all `moves` at once (ADR 0033). A moved
+    /// block needs its own change for the same reason as a swap: its content and the strip that
+    /// jumps behind it need each other's slots. Only moving the selection plans it, which is why it
+    /// keeps the selection (see [`ConfigurationChange::keeps_selection`]).
     RelocateSlots {
         parent: ProjectId,
-        landings: Vec<(SlotPosition, SlotPosition)>,
+        moves: Vec<SlotMove>,
     },
     SetStartupPath(Option<String>),
     ConfigureMcp {
@@ -216,18 +215,16 @@ impl ConfigurationChange {
                 parent: Some(parent),
                 ..
             }
-            | Self::ClearSlot { parent, .. }
-            | Self::Ungroup { parent, .. }
             | Self::SwapSlots { parent, .. }
             | Self::RelocateSlots { parent, .. } => (*parent).into(),
-            Self::MoveSlot {
-                source: (source, _),
-                dest: (dest, _),
-            } => [*source, *dest].into_iter().collect(),
+            Self::ClearSlot { slot } | Self::Ungroup { slot } => slot.project.into(),
+            Self::MoveSlot { source, dest } => [source.project, dest.project].into_iter().collect(),
             // The new project is touched too, because it takes slots from its parent.
             Self::Group {
-                parent, project, ..
-            } => [*parent, *project].into_iter().collect(),
+                slots,
+                into_project,
+                ..
+            } => [slots.project, into_project.id].into_iter().collect(),
             Self::SetStartupPath(_) | Self::ConfigureMcp { .. } => CollectingSet::default(),
         }
     }
@@ -239,10 +236,9 @@ impl ConfigurationChange {
     pub fn mcp_indicator_projects(&self) -> CollectingSet<ProjectId> {
         match self {
             Self::ConfigureMcp { project, .. } => (*project).into(),
-            Self::MoveSlot {
-                source: (source, _),
-                dest: (dest, _),
-            } if source != dest => (*dest).into(),
+            Self::MoveSlot { source, dest } if source.project != dest.project => {
+                dest.project.into()
+            }
             Self::AssignSlot { .. }
             | Self::ClearSlot { .. }
             | Self::MoveSlot { .. }

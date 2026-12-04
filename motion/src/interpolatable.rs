@@ -60,14 +60,41 @@ impl Interpolatable for Transform {
     }
 }
 
-/// Interpolates the transforms pivoted at their origins, because the pivot at the center moves when
-/// the size changes. The screw interpolation needs both ends pivoted at the same point.
 impl Interpolatable for TransformedRect {
     fn interpolate(from: &Self, to: &Self, t: f64) -> Self {
-        let size = interpolate(&from.size, &to.size, t);
-        let origin = interpolate(&from.pivoted_at_origin(), &to.pivoted_at_origin(), t);
-        TransformedRect::new(origin.pivoted_at(size.center()), size)
+        interpolate_rect_to_size(from, to, t, interpolate(&from.size, &to.size, t))
     }
+}
+
+/// A [`TransformedRect`] whose size interpolates by ratio ([`interpolate_ratio`]).
+///
+/// A rectangle drawn under a parent whose scale interpolates by ratio shows on screen at its size
+/// times that scale. Its size has to interpolate by ratio, too, so that the product moves evenly
+/// (`a_ratio_sized_rect_shows_evenly_under_a_scaling_parent`). Its sizes have to be above zero.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RatioSizedRect(pub TransformedRect);
+
+impl Interpolatable for RatioSizedRect {
+    fn interpolate(Self(from): &Self, Self(to): &Self, t: f64) -> Self {
+        let size = Size::new(
+            interpolate_ratio(from.size.width, to.size.width, t),
+            interpolate_ratio(from.size.height, to.size.height, t),
+        );
+        Self(interpolate_rect_to_size(from, to, t, size))
+    }
+}
+
+/// Interpolates the transforms of `from` and `to` pivoted at their origins, and pivots the result
+/// at the center of `size`. The pivot at the center moves when the size changes, and the screw
+/// interpolation needs both ends pivoted at the same point.
+fn interpolate_rect_to_size(
+    from: &TransformedRect,
+    to: &TransformedRect,
+    t: f64,
+    size: Size,
+) -> TransformedRect {
+    let origin = interpolate(&from.pivoted_at_origin(), &to.pivoted_at_origin(), t);
+    TransformedRect::new(origin.pivoted_at(size.center()), size)
 }
 
 impl Interpolatable for PixelCamera {
@@ -126,6 +153,19 @@ where
     T: Interpolatable,
 {
     T::interpolate(from, to, t)
+}
+
+/// Interpolates from `from` to `to` by ratio, so that equal steps of `t` multiply by equal factors.
+///
+/// A length drawn under a parent whose scale interpolates by ratio needs this. Their product then
+/// moves evenly between its ends, where a linear length would make it swell in between (ADR 0048).
+/// Both ends have to be above zero.
+pub fn interpolate_ratio(from: f64, to: f64, t: f64) -> f64 {
+    assert!(
+        from > 0.0 && to > 0.0,
+        "ratio interpolation needs both ends above zero: {from} to {to}"
+    );
+    from * (to / from).powf(t)
 }
 
 /// Asserts that two transforms map alike within `eps`, counting `q` and `-q` as one rotation.
@@ -187,8 +227,27 @@ mod tests {
         }
     }
 
+    /// A header whose project halves its scale while the header doubles its width shows the same
+    /// width on screen throughout the animation.
+    #[test]
+    fn a_ratio_sized_rect_shows_evenly_under_a_scaling_parent() {
+        let parent_from = Transform::from_scale(0.5);
+        let parent_to = Transform::from_scale(0.25);
+        let rect =
+            |width: f64| RatioSizedRect(TransformedRect::new(Transform::IDENTITY, (width, 40.0)));
+        let (rect_from, rect_to) = (rect(4000.0), rect(8000.0));
+
+        for step in 0..=10 {
+            let t = f64::from(step) / 10.0;
+            let parent = interpolate(&parent_from, &parent_to, t);
+            let RatioSizedRect(shown) = interpolate(&rect_from, &rect_to, t);
+            let shown_width = parent.scale * shown.size.width;
+            assert!((shown_width - 2000.0).abs() < 1e-6, "{shown_width} at {t}");
+        }
+    }
+
     /// A child animated independently in absolute space follows a rotating, translating, and
-    /// scaling 3D parent along the exact same trajectory as if it rode on the parent (ADR 0048).
+    /// scaling 3D parent along the exact same trajectory as if it moved with the parent (ADR 0048).
     #[test]
     fn a_child_follows_a_rotating_and_scaling_3d_parent_rigidly() {
         let parent_from = Transform::new(

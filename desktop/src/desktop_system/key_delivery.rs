@@ -57,7 +57,7 @@ impl DesktopSystem {
             let focused_slot_project = focused.and_then(|focused| {
                 self.selection_context()
                     .focused_slot(focused)
-                    .map(|(_, project, _)| project)
+                    .map(|(_, slot)| slot.project)
             });
             let context = KeyContext {
                 is_focused: false,
