@@ -14,7 +14,7 @@ pub enum RenderSceneChange {
     Visual(RenderChange<Visual>),
     /// Passed through from [`SceneChange::LocationTransition`](crate::SceneChange) (ADR 0050).
     #[from(skip)]
-    LocationTransition(Id<Location>, LocationTransition),
+    LocationTransition(LocationTransition),
 }
 
 /// A create, update, or delete of one object, keyed by its id.

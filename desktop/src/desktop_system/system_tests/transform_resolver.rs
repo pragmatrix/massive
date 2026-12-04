@@ -33,10 +33,13 @@ impl TransformResolver {
                 ) => {
                     locations.insert(*id, *location);
                 }
+                SceneChange::LocationTransition(transition) => {
+                    transforms.insert(transition.location.transform, transition.transform);
+                    locations.insert(transition.id, transition.location);
+                }
                 SceneChange::Transform(Change::Release(_))
                 | SceneChange::Location(Change::Release(_))
-                | SceneChange::Visual(_)
-                | SceneChange::LocationTransition(..) => {}
+                | SceneChange::Visual(_) => {}
             }
         }
 

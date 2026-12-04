@@ -76,6 +76,11 @@ impl<T: Object> Handle<T> {
         true
     }
 
+    /// Set the value without sending it, for a change that sends it in another form.
+    pub(crate) fn set_value(&mut self, value: T) {
+        self.value = value;
+    }
+
     fn send_update(&self) {
         current_queue::send(T::scene_change(Change::Update(self.id, self.value.clone())));
     }

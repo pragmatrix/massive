@@ -12,10 +12,9 @@ pub enum SceneChange {
     Transform(Change<Transform>),
     Location(Change<Location>),
     Visual(Change<Visual>),
-    /// How the renderer shows the location's change in this scene change batch (ADR 0050). It is
-    /// not an object, so the lifetime stage counts no reference for it.
+    /// An update of a location and its transform, with how the renderer shows it (ADR 0050).
     #[from(skip)]
-    LocationTransition(Id<Location>, LocationTransition),
+    LocationTransition(LocationTransition),
 }
 
 /// A create, update, or release of one object, keyed by its id.

@@ -46,10 +46,25 @@ impl Scene {
                 self.locations.apply_versioned(change, current_version)
             }
             RenderSceneChange::Visual(change) => self.visuals.apply(change),
-            RenderSceneChange::LocationTransition(id, _) => {
-                panic!("the transition of location {id:?} belongs to the structural animations")
-            }
+            RenderSceneChange::LocationTransition(transition) => panic!(
+                "the location transition of {:?} belongs to the structural animations",
+                transition.id
+            ),
         }
+    }
+
+    /// Write the values of a location transition at `version`.
+    pub fn write_location_transition(
+        &mut self,
+        id: Id<Location>,
+        location: Location,
+        transform: Transform,
+        version: Version,
+    ) {
+        self.transforms
+            .apply_versioned(RenderChange::Update(location.transform, transform), version);
+        self.locations
+            .apply_versioned(RenderChange::Update(id, location), version);
     }
 
     pub fn visuals(&self) -> &IdTable<Visual, Option<Visual>> {
@@ -87,8 +102,7 @@ impl Scene {
     }
 
     /// The version at which the location at `id` or its local transform was last written, or
-    /// `None` if the location does not exist. Every write stamps the version of its batch, so this
-    /// tells whether a batch wrote the location.
+    /// `None` if the location does not exist.
     pub fn location_written_at(&self, id: Id<Location>) -> Option<Version> {
         let location = self.locations.get(id)?.as_ref()?;
         Some(

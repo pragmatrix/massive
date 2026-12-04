@@ -2,7 +2,7 @@ use std::mem;
 
 use crate::id_generator;
 use crate::object_kinds::{OBJECT_KINDS, RENDER_DELETES, References, TaggedId};
-use crate::{Change, Location, Object, RenderChange, RenderSceneChange, SceneChange};
+use crate::{Change, Id, Object, RenderChange, RenderSceneChange, SceneChange, Transform};
 
 /// Decides when scene objects end (ADR 0040).
 ///
@@ -40,12 +40,15 @@ impl LifetimeStage {
                 SceneChange::Transform(change) => self.resolve_change(change, &mut resolution),
                 SceneChange::Location(change) => self.resolve_change(change, &mut resolution),
                 SceneChange::Visual(change) => self.resolve_change(change, &mut resolution),
-                SceneChange::LocationTransition(id, transition) => {
+                SceneChange::LocationTransition(transition) => {
                     debug_assert!(
-                        self.tables[Location::INDEX].is_alive(id.index()),
-                        "Transitioned location {id:?} is not alive"
+                        self.tables[Transform::INDEX]
+                            .is_alive(transition.location.transform.index()),
+                        "The transform of a location transition {:?} is not alive",
+                        transition.location.transform
                     );
-                    resolution.emit(RenderSceneChange::LocationTransition(id, transition));
+                    self.update_references(transition.id, &transition.location, &mut resolution);
+                    resolution.emit(RenderSceneChange::LocationTransition(transition));
                 }
             }
         }
@@ -65,20 +68,26 @@ impl LifetimeStage {
                 resolution.emit(T::render_change(RenderChange::Create(id, value)));
             }
             Change::Update(id, value) => {
-                let references = value.references();
-                let table = &mut self.tables[T::INDEX];
-                debug_assert!(
-                    table.is_alive(id.index()),
-                    "Updated object {id:?} is not alive"
-                );
-                let previous = table.references.replace(id.index(), references);
-                if references != previous {
-                    self.retain_all(references);
-                    self.release_all(previous.iter(), resolution);
-                }
+                self.update_references(id, &value, resolution);
                 resolution.emit(T::render_change(RenderChange::Update(id, value)));
             }
             Change::Release(id) => self.release_all([id.into()], resolution),
+        }
+    }
+
+    /// Count the references of the live object `id`'s new value in place of those of its previous
+    /// value.
+    fn update_references<T: Object>(&mut self, id: Id<T>, value: &T, resolution: &mut Resolution) {
+        let references = value.references();
+        let table = &mut self.tables[T::INDEX];
+        debug_assert!(
+            table.is_alive(id.index()),
+            "Updated object {id:?} is not alive"
+        );
+        let previous = table.references.replace(id.index(), references);
+        if references != previous {
+            self.retain_all(references);
+            self.release_all(previous.iter(), resolution);
         }
     }
 

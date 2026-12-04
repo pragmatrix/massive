@@ -71,10 +71,10 @@ the current alphas of its ancestors would show ghosts. A ghost is content that i
 ends of an animation but shows halfway. A child that fades out while its parent fades in is such a
 ghost, because the two alphas multiply to a quarter at the midpoint.
 
-- **Start.** Before the renderer applies a scene change batch, it captures the presented presence
-  of every location that the batch gives a location transition. For an animating location, that is
-  the animation's current value. For any other location, it is the last presented camera view times
-  the location's resolved presence.
+- **Start.** Before the renderer writes the values of a location transition, it reads where the
+  location is shown. For an animating location, that is the animation's current value. For any
+  other location, it is the last presented camera view times the presence that the values written
+  so far resolve to.
 - **Target.** An animation aims at `V_target * W_target`. `V_target` is the camera's target view.
   `W_target` is the location's world presence, composed from the values last written to the scene
   objects by walking up its parents and ignoring any animations. After each batch, every animation
@@ -91,13 +91,23 @@ ghost, because the two alphas multiply to a quarter at the midpoint.
 
 ### Location transitions in the scene protocol
 
-`SceneChange` and `RenderSceneChange` gain `LocationTransition(Id<Location>, LocationTransition)`.
-A location's handle sends it into the task's change queue, like any other change of the location.
-The lifetime stage passes it through and counts no reference for it. If the location ends at the end
-of the batch, the renderer drops its animation.
+`SceneChange` and `RenderSceneChange` gain `LocationTransition`. It is one change that writes a
+location and its transform, and its kind says how the renderer shows the new values.
+`Handle<Location>::transition` stores both values in the location's and the transform's handles and
+sends the change into the task's change queue. The lifetime stage counts the location's references
+as it does for an update of the location. If the location ends at the end of the batch, the renderer
+drops its animation.
 
 ```rust
-pub enum LocationTransition {
+pub struct LocationTransition {
+    pub id: Id<Location>,
+    pub location: Location,
+    /// The value of the transform `location` refers to.
+    pub transform: Transform,
+    pub kind: TransitionKind,
+}
+
+pub enum TransitionKind {
     /// The location animates from where it is shown to its new presence.
     Animate(TransitionTiming),
     /// The location animates to its new presence from `from_local`, relative to its parent, at the
@@ -106,23 +116,37 @@ pub enum LocationTransition {
         from_local: Transform,
         timing: TransitionTiming,
     },
+    /// The location follows the animation of `leader`, a location below it.
+    Follow { leader: Id<Location> },
     /// The location and every location below it show their presences at once, and their animations
     /// end.
     SnapSubtree,
 }
 ```
 
-A change without a location transition takes effect at once for that location only. If the location
-was animating, its animation ends. Animations below it keep animating and retarget. Writers that
+The renderer applies the changes of a batch in their order. A location transition takes one step:
+
+1. The renderer reads where the location is shown, which is where an `Animate` starts.
+2. It writes both values.
+3. It starts, retimes, follows or ends the location's animation. `AnimateFrom` starts relative to
+   the new parent. `SnapSubtree` ends the animations of the location and of every location below
+   it. A transition that comes later in the batch starts a new one.
+
+A change without a location transition takes effect at once for that location only. If it writes an
+animating location after the location's latest transition, the animation ends. Each location
+transition and the plain changes after it get versions of their own, so the renderer tells this from
+the versions of the location's values. Animations below it keep animating and retarget. Writers that
 know nothing about animations, such as instances, therefore never disturb them.
 
-The desktop sends a transition as a scene change of its own,
-`SceneChange::LocationTransition(id, transition)`, keyed by the location, for two reasons:
+The values and the kind travel in one change for three reasons:
 
+- The renderer reads the start, writes the values and starts the animation in one step, in the
+  order of the scene changes. A kind sent apart from the values would make it capture every start
+  before it applies a batch and match the kinds to the writes after.
 - A move often changes only the location's transform, which is a separate `Transform` object. The
-  transition still belongs to the location.
-- A transition applies to one change. Stored in the `Location` value, it would stay there and apply
-  to every later change until a second write removed it.
+  change carries both values, so the move still belongs to the location.
+- A kind applies to one change. Stored in the `Location` value, it would stay there and apply to
+  every later change until a second write removed it.
 
 ### Timing travels with each transition
 
@@ -195,7 +219,8 @@ cannot give back `V` without loss ([window_renderer.rs](../../shell/src/window_r
 time. `AsyncWindowRenderer` keeps the last target camera beside its `RenderGeometry`, so both views
 are always forwarded.
 - A camera snap sends `SnapSubtree` for the desktop's root location. It ends every animation, as a
-  camera snap does today.
+  camera snap does today. The desktop synchronizes the camera after it applies the placements, so
+  the snap also ends the animations that the placements of the same transaction start.
 
 ### `Presence` moves to `massive-scene`
 
@@ -228,11 +253,12 @@ impl StructuralLocation {
     pub fn set_presence(&mut self, presence: Presence, animate: bool);
     pub fn animate_in_from(&mut self, start: Transform, presence: Presence);
     pub fn reparent(&mut self, new_parent: Id<Location>);
-    pub fn snap_subtree(&self);
+    pub fn snap_subtree(&mut self);
 }
 ```
 
-Each call writes the location's handles and sends the location transition below.
+Each call with a kind below sends the location's values as a location transition of that kind. A
+call without one writes the handles.
 
 | Call | Location transition |
 |---|---|
@@ -240,6 +266,7 @@ Each call writes the location's handles and sends the location transition below.
 | `set_presence` with `animate` | `Animate`, if the presence changed |
 | `set_presence` without `animate` | `SnapSubtree` |
 | `animate_in_from` | `AnimateFrom` with `start`, as the first placement |
+| `follow` | `Follow` with the leader, as the first placement |
 | `reparent` of a placed location | `Animate`, so the location animates from where it was shown under its old parent |
 | `reparent` of an unplaced location | none, because it was never shown at a placement |
 | `snap_subtree` | `SnapSubtree`, which the desktop sends on its root when the camera snaps |
@@ -331,6 +358,39 @@ originates in the renderer, passes through the desktop, and returns. This may be
 keep the animation clock in the renderer, or to unify how the renderer and the tasks get animation
 time. This ADR does not change the clock. It only carries the time the cycle already uses.
 
+## Follow-up: motions that need no refresh cycle
+
+The renderer could run more motions than the structural animations, and advance them at each
+display refresh without the task that started them. Nothing here is decided.
+
+Today, every motion depends on the refresh cycles of its task, including the motions the renderer
+runs. The desktop's `allocate_animation_time` keeps the desktop's cycles running, and the renderer
+evaluates at the animation time of the latest submission (see "Timing travels with each
+transition"). While a task animates, only refresh cycles advance its animation time. The report
+that a task animates travels from its animation coordinator through the desktop to the render
+thread, and the `ApplyAnimations` messages travel back. If one of them fails to arrive, the task's
+motions stop.
+
+With the animation clock in the renderer (see "Follow-up: one animation clock"), a task could hand
+over a value's target and timing, as a location transition does, and the renderer would advance the
+motion by itself. The renderer then knows from its own state that something moves, and until when.
+A task whose motions all run this way needs no refresh cycles, and nothing has to report that it
+animates.
+
+Two limits are known.
+
+- A task that needs the animated value itself still needs refresh cycles. A movement reports its
+  completion, the camera stays in the desktop (see "The camera stays in the desktop"), and an
+  application may decide from an animated value what it draws.
+- A motion that the renderer advances at its own display refresh runs one refresh ahead of the
+  values a task animates. This ADR evaluates at the submission's animation time to avoid that (see
+  "Why the renderer"). The two kinds of motion therefore cannot be mixed where they have to stay in
+  step.
+
+The [out-of-process plan](../out-of-process-applications-plan.md) keeps animations driven by the
+application and names interpolation on the desktop's side as a fallback. This follow-up goes one
+step further, to the renderer.
+
 ## Considered options
 
 - **Keep the animator in the desktop, with entries only for lifted locations.** Settled locations
@@ -352,5 +412,10 @@ time. This ADR does not change the clock. It only carries the time the cycle alr
   any plain write above an animation would end it.
 - **A change without a location transition retargets a running animation.** Behavior would then
   depend on whether an animation happens to run, and nothing could snap without a transition.
+- **Send only the kind, as a change of its own after the writes.** The renderer would capture the
+  start of every location that gets one before it applies a batch, and the kind would apply to
+  whatever the batch writes. Rejected. The renderer would match kinds to writes over the whole
+  batch, so the order of the changes would not count. A `SnapSubtree` would end
+  animations that start after it, and `Follow` would wait for the whole batch.
 - **One timing setting on the renderer.** Rejected, because the duration the desktop allocates and
   the duration the renderer animates with would be two copies.

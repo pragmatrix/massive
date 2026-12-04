@@ -1,15 +1,15 @@
 //! The desktop's interface to a location that layout places (ADR 0050).
 //!
-//! A structural location owns its scene handles and writes its final values to them. With each
-//! change, it tells the renderer through a location transition how to show the change. The renderer
-//! runs the animations. The desktop keeps no model of the location tree.
+//! A structural location owns its scene handles and writes its final values to them. It sends each
+//! change that animates or snaps together with a location transition, which tells the renderer how
+//! to show it. The renderer runs the animations. The desktop keeps no model of the location tree.
 
 use std::mem;
 
 use massive_applications::task_context;
 use massive_geometry::Transform;
 use massive_scene::prelude::*;
-use massive_scene::{Id, LocationTransition, Presence, TransitionTiming};
+use massive_scene::{Id, Presence, TransitionKind, TransitionTiming};
 
 use crate::policy::constants::structural_animation;
 
@@ -64,27 +64,27 @@ impl StructuralLocation {
     /// alone. After that, an animated change moves the location from where it is shown. A change
     /// that does not animate shows the location and every location below it at once.
     pub fn set_presence(&mut self, presence: Presence, animate: bool) {
-        let changed = self.write(presence);
         if !mem::replace(&mut self.placed_by_layout, true) {
-            return;
-        }
-        if !animate {
-            self.location.transition(LocationTransition::SnapSubtree);
-        } else if changed {
-            self.location
-                .transition(LocationTransition::Animate(allocate_timing()));
+            self.transform.update_if_changed(presence.transform);
+            self.location.set_alpha(presence.alpha);
+        } else if !animate {
+            self.transition(presence, TransitionKind::SnapSubtree);
+        } else if presence != self.presence() {
+            self.transition(presence, TransitionKind::Animate(allocate_timing()));
         }
     }
 
     /// Places the location for the first time and animates it in from `start`, relative to its
     /// parent. It appears at the alpha of `presence`.
     pub fn animate_in_from(&mut self, start: Transform, presence: Presence) {
-        self.write(presence);
         self.placed_by_layout = true;
-        self.location.transition(LocationTransition::AnimateFrom {
-            from_local: start,
-            timing: allocate_timing(),
-        });
+        self.transition(
+            presence,
+            TransitionKind::AnimateFrom {
+                from_local: start,
+                timing: allocate_timing(),
+            },
+        );
     }
 
     /// Places the location for the first time and lets it follow `leader`, a location
@@ -93,10 +93,8 @@ impl StructuralLocation {
     /// While the leader is animating, the renderer derives this location's presence from the
     /// leader's, so a new group has no start or animation of its own that could leave its slots.
     pub fn follow(&mut self, leader: Id<Location>, presence: Presence) {
-        self.write(presence);
         self.placed_by_layout = true;
-        self.location
-            .transition(LocationTransition::Follow { leader });
+        self.transition(presence, TransitionKind::Follow { leader });
     }
 
     /// Moves the location under `new_parent` at `local` and shows it there at once.
@@ -120,17 +118,25 @@ impl StructuralLocation {
     /// The parent is named by id, because the presenters of a location and of its new parent can
     /// live in the same map, which cannot lend one mutably and the other at once.
     pub fn reparent(&mut self, new_parent: Id<Location>) {
-        self.location.set_parent(new_parent);
-        if self.placed_by_layout {
-            self.location
-                .transition(LocationTransition::Animate(allocate_timing()));
+        if !self.placed_by_layout {
+            self.location.set_parent(new_parent);
+            return;
         }
+        let location = self.location.value().relative_to(new_parent);
+        let transform = self.local_transform();
+        self.location.transition(
+            &mut self.transform,
+            location,
+            transform,
+            TransitionKind::Animate(allocate_timing()),
+        );
     }
 
     /// Shows the location and every location below it at their presences at once, such as when
     /// the camera snaps.
-    pub fn snap_subtree(&self) {
-        self.location.transition(LocationTransition::SnapSubtree);
+    pub fn snap_subtree(&mut self) {
+        let presence = self.presence();
+        self.transition(presence, TransitionKind::SnapSubtree);
     }
 
     fn new(location: Handle<Location>, transform: Handle<Transform>) -> Self {
@@ -141,11 +147,19 @@ impl StructuralLocation {
         }
     }
 
-    /// Write `presence` to the handles, and return whether either field changed.
-    fn write(&mut self, presence: Presence) -> bool {
-        let transform_changed = self.transform.update_if_changed(presence.transform);
-        let alpha_changed = self.location.set_alpha(presence.alpha);
-        transform_changed || alpha_changed
+    /// The presence the location was last placed at.
+    fn presence(&self) -> Presence {
+        Presence {
+            transform: self.local_transform(),
+            alpha: self.location.value().alpha(),
+        }
+    }
+
+    /// Send `presence` with `transition` as one change.
+    fn transition(&mut self, presence: Presence, kind: TransitionKind) {
+        let location = self.location.value().with_alpha(presence.alpha);
+        self.location
+            .transition(&mut self.transform, location, presence.transform, kind);
     }
 }
 

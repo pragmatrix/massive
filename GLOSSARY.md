@@ -241,7 +241,7 @@ A location's animated move from the presence it is shown at toward its target pr
 _Avoid_: flight, fly, takeoff, land, ride, ride along, lift, lifted node, location animation, ad-hoc tween, per-feature animation
 
 **Structural location**:
-A scene location that layout places, owned by its presenter together with its transform. It writes its presence to its handles and sends a location transition with each change, so the renderer shows the change as a structural animation or at once (ADR 0050). The desktop keeps no other model of the location tree.
+A scene location that layout places, owned by its presenter together with its transform. It writes its presence to its handles, and sends each change that animates or snaps as a location transition, so the renderer shows the change as a structural animation or at once (ADR 0050). The desktop keeps no other model of the location tree.
 _Avoid_: structural animator, managed location
 
 **Presence**:
@@ -249,8 +249,8 @@ A location's transform and visibility alpha, which a structural animation moves 
 _Avoid_: pose, placement (layout's term)
 
 **Location transition**:
-The request that comes with a change to a location and says how the renderer shows that change. It animates the change from where the location is shown, animates it from a given start, or snaps the location and everything below it. A change without a location transition shows at once.
-_Avoid_: mark, transition flag
+One scene change that writes a location and its transform and says how the renderer shows the new values. Its kind animates them from where the location is shown, animates them from a given start, lets the location follow an animation below it, or snaps the location and everything below it. The renderer reads where the location is shown, writes the values, and starts or ends the location's structural animation in one step, in the order of the scene changes (ADR 0050). A change without a location transition shows at once.
+_Avoid_: mark, transition flag, transitioned location
 
 **Visibility alpha**:
 The alpha that placement visibility gives a structural location, 1 when visible and 0 when hidden, as part of its presence. It multiplies with the alphas of its ancestors and, for an instance, with its view alpha.

@@ -5,12 +5,9 @@ use massive_motion::{Instant, Interpolation};
 
 use crate::{Handle, Id, Location, SceneChange, current_queue};
 
-/// How the renderer shows the change a location gets in the same scene change batch (ADR 0050).
-///
-/// A change without a location transition shows at once and affects only its own location, so
-/// writers that know nothing about animations never disturb them.
+/// How the renderer shows the new values of a location transition (ADR 0050).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub enum LocationTransition {
+pub enum TransitionKind {
     /// The location animates from where it is shown to its new presence.
     Animate(TransitionTiming),
     /// The location animates to its new presence from `from_local`, which is relative to its
@@ -41,9 +38,46 @@ pub struct TransitionTiming {
     pub interpolation: Interpolation,
 }
 
+/// One change that writes a location and its transform and says how the renderer shows the new
+/// values (ADR 0050).
+///
+/// Values and kind travel together, so the renderer reads where the location is shown, writes the
+/// values and starts the animation in one step, in the order of the scene changes. A change without
+/// a location transition shows at once and affects only its own location, so writers that know
+/// nothing about animations never disturb them.
+#[derive(Debug)]
+pub struct LocationTransition {
+    pub id: Id<Location>,
+    pub location: Location,
+    /// The value of the transform `location` refers to.
+    pub transform: Transform,
+    pub kind: TransitionKind,
+}
+
 impl Handle<Location> {
-    /// Sends how the renderer shows this location's change in the current scene change batch.
-    pub fn transition(&self, transition: LocationTransition) {
-        current_queue::send(SceneChange::LocationTransition(self.id(), transition));
+    /// Sets this location to `location` and its transform to `transform`, and sends both as one
+    /// location transition of `kind`.
+    ///
+    /// `transform_handle` must be the handle of the transform that `location` refers to.
+    pub fn transition(
+        &mut self,
+        transform_handle: &mut Handle<Transform>,
+        location: Location,
+        transform: Transform,
+        kind: TransitionKind,
+    ) {
+        assert_eq!(
+            location.transform,
+            transform_handle.id(),
+            "A location transition must refer to the transform it writes"
+        );
+        self.set_value(location);
+        transform_handle.set_value(transform);
+        current_queue::send(SceneChange::LocationTransition(LocationTransition {
+            id: self.id(),
+            location,
+            transform,
+            kind,
+        }));
     }
 }
