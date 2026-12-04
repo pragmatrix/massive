@@ -24,6 +24,10 @@ _Avoid_: desktop depth, root project (the root project hangs *below* it)
 A named group that owns a matrix of slots. A project without assigned slots is empty and still valid; assigning a project name into a slot creates one. Project names may repeat. Exactly one project is the root — synthesized by the terminal with the fixed id `ProjectId::ROOT` and named `Projects`, created by the boot flow's first command (`AddProject { under: None }`) — and every other project is nested in a slot of another project.
 _Avoid_: workspace, section, top-level group
 
+**Named project**:
+A project given by its id and its name, as an assignment or a grouping names it (`NamedProject`). The configuration creates the project when it does not know the id yet, and then numbers the name when another project already uses it. Grouping always names a new project; boot re-assigns projects that already exist.
+_Avoid_: new project (it may already exist), project spec, project template
+
 **Slot**:
 A position in a project's matrix, identified by its slot position. Every position is a slot. An assigned slot hosts either a launcher or a nested project, never both; an unassigned slot is empty. Clearing a slot makes it unassigned. Only assigned slots are stored, so a project whose slots are all unassigned stores none.
 _Avoid_: cell, launcher cell, tile, container, occupied, empty placement
@@ -39,6 +43,14 @@ _Avoid_: empty placement, gap, free placement
 **Slot position**:
 A slot's column and row in its project's matrix, the column counted first. Positions are unique within a project; adding or moving slot content shifts the positions of the assigned slots it displaces.
 _Avoid_: matrix placement, placement, coordinates, index
+
+**Project slot**:
+A slot together with the project whose matrix holds it. A slot position is unique only within its project, so a slot named outside its project is named by its project slot (`ProjectSlot`). Several slots of one project, such as the slots a grouping takes, are named together with that project (`ProjectSlots`).
+_Avoid_: slot key, slot id, slot address
+
+**Slot move**:
+The move of a slot's content from one slot position to another, with the position it moves from and its destination (`SlotMove`). Grouping, ungrouping, and moving a block compute their slot moves before they apply them.
+_Avoid_: landing, which a flight does when it ends
 
 **Matrix interval**:
 The stretch a column or a row of a project's matrix covers along its axis. Every column interval is one slot extent wide, and a row interval is as tall as the tallest slot in it. Intervals are separated by a fixed spacing.

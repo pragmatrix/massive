@@ -218,10 +218,7 @@ async fn adding_content_with_a_kept_focus_leaves_the_focus_alone() -> Result<()>
             &mut instance_manager,
             ConfigurationCommand::AddNextTo {
                 anchor: SlotContent::Project(labs_b),
-                content: SlotAssignment::Project {
-                    id: ProjectId::new(),
-                    name: "added".into(),
-                },
+                content: SlotAssignment::Project(NamedProject::new(ProjectId::new(), "added")),
                 focus: FocusIntent::Keep,
             }
             .into(),
@@ -269,7 +266,7 @@ async fn ungrouping_with_a_kept_focus_moves_it_only_off_the_removed_project() ->
         let Some(SlotContent::Launcher(shell_a)) = system
             .aggregates
             .configuration
-            .content_at(labs_a, SlotPosition { column: 0, row: 0 })
+            .content_at((labs_a, SlotPosition::new(0, 0)))
         else {
             panic!("labs-a holds its launcher");
         };
@@ -368,7 +365,7 @@ fn root_project_at(system: &DesktopSystem, column: u32) -> ProjectId {
     match system
         .aggregates
         .configuration
-        .content_at(ProjectId::ROOT, SlotPosition { column, row: 0 })
+        .content_at((ProjectId::ROOT, SlotPosition::new(column, 0)))
     {
         Some(SlotContent::Project(project)) => project,
         other => panic!("expected a project at column {column}, found {other:?}"),

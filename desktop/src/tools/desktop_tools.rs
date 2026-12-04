@@ -26,8 +26,8 @@ use crate::desktop_system::{
 };
 use crate::instance_presenter::InstanceKind;
 use crate::projects::{
-    FullScreenMode, LaunchProfile, LaunchProfileId, ProjectId, SlotAssignment, SlotContent,
-    SlotPosition,
+    FullScreenMode, LaunchProfile, LaunchProfileId, NamedProject, ProjectId, ProjectSlot,
+    ProjectSlots, SlotAssignment, SlotContent, SlotPosition,
 };
 use crate::security::{
     self, CallingTool, ConnectingToTarget, CreatingLauncher, ForwardingCall, NamingSlot,
@@ -171,7 +171,7 @@ impl<'a> DesktopTools<'a> {
         root: ProjectId,
         params: AssignSlotParams,
     ) -> Result<ToolCallPlan, ToolError> {
-        let (parent, slot) = self.covered_slot(root, &params.slot)?;
+        let slot = self.covered_slot(root, &params.slot)?;
         if let ContentSpec::Launcher(spec) = &params.content {
             let sets_params = spec
                 .params
@@ -193,8 +193,8 @@ impl<'a> DesktopTools<'a> {
             SlotContent::Project(project) => uuid::Uuid::from(project),
         };
         let command = ConfigurationCommand::AssignSlot {
-            parent: Some(parent),
-            slot,
+            parent: Some(slot.project),
+            slot: slot.position,
             content,
             shift: params.shift.into(),
         };
@@ -206,9 +206,8 @@ impl<'a> DesktopTools<'a> {
         root: ProjectId,
         params: ClearSlotParams,
     ) -> Result<ToolCallPlan, ToolError> {
-        let (parent, slot) = self.covered_slot(root, &params.slot)?;
+        let slot = self.covered_slot(root, &params.slot)?;
         let command = ConfigurationCommand::ClearSlot {
-            parent,
             slot,
             shift: params.shift.into(),
             instances: RunningInstances::Refuse,
@@ -234,9 +233,8 @@ impl<'a> DesktopTools<'a> {
         root: ProjectId,
         params: PushSlotParams,
     ) -> Result<ToolCallPlan, ToolError> {
-        let (parent, slot) = self.covered_slot(root, &params.slot)?;
+        let slot = self.covered_slot(root, &params.slot)?;
         let command = ConfigurationCommand::PushSlot {
-            parent,
             slot,
             direction: params.direction.into(),
         };
@@ -245,21 +243,19 @@ impl<'a> DesktopTools<'a> {
 
     /// The planner groups only the assigned slots among the positions, and refuses when none is.
     fn group(&self, root: ProjectId, params: GroupParams) -> Result<ToolCallPlan, ToolError> {
-        let parent = self.covered_project(root, &params.project_id)?;
-        let slots = params
+        let project = self.covered_project(root, &params.project_id)?;
+        let positions = params
             .positions
             .into_iter()
-            .map(|position| self.matrix_slot(parent, position))
+            .map(|position| self.matrix_slot(project, position))
             .collect::<Result<Vec<_>, _>>()?;
-        let project = ProjectId::new();
+        let new_project = ProjectId::new();
         let command = ConfigurationCommand::Group {
-            parent,
-            slots,
-            project,
-            name: params.name.into(),
+            slots: ProjectSlots { project, positions },
+            into_project: NamedProject::new(new_project, params.name),
             focus: FocusIntent::Keep,
         };
-        let id = uuid::Uuid::from(project).to_string();
+        let id = uuid::Uuid::from(new_project).to_string();
         Ok(issue(command, &CreatedContent { id }))
     }
 
@@ -346,13 +342,12 @@ impl<'a> DesktopTools<'a> {
     }
 
     /// The slot that `slot` names, when the MCP root `root` covers its project.
-    fn covered_slot(
-        &self,
-        root: ProjectId,
-        slot: &SlotRef,
-    ) -> Result<(ProjectId, SlotPosition), ToolError> {
+    fn covered_slot(&self, root: ProjectId, slot: &SlotRef) -> Result<ProjectSlot, ToolError> {
         let project = self.covered_project(root, &slot.project_id)?;
-        Ok((project, self.matrix_slot(project, slot.position)?))
+        Ok(ProjectSlot::new(
+            project,
+            self.matrix_slot(project, slot.position)?,
+        ))
     }
 
     /// `position` as a slot of `project`'s matrix, when it lies inside the matrix.
@@ -361,10 +356,7 @@ impl<'a> DesktopTools<'a> {
         project: ProjectId,
         position: SlotPositionValue,
     ) -> Result<SlotPosition, ToolError> {
-        let slot = SlotPosition {
-            column: position.column,
-            row: position.row,
-        };
+        let slot = SlotPosition::new(position.column, position.row);
         let matrix = self.system.configuration()[project].matrix_bounds();
         match security::naming_slot(slot.into(), matrix) {
             NamingSlot::Allow => Ok(slot),
@@ -418,7 +410,7 @@ impl<'a> DesktopTools<'a> {
             id: uuid::Uuid::from(project).to_string(),
             name: configuration[project].name.clone(),
             slots: configuration
-                .slots_ordered(project)
+                .ordered_slots_of(project)
                 .map(|(position, content)| SlotDescription {
                     position: SlotPositionValue {
                         column: position.column,
@@ -477,10 +469,9 @@ fn slot_assignment(content: ContentSpec) -> SlotAssignment {
                     .map_or(FullScreenMode::Regular, Into::into),
             },
         },
-        ContentSpec::Project(name) => SlotAssignment::Project {
-            id: ProjectId::new(),
-            name: name.into(),
-        },
+        ContentSpec::Project(name) => {
+            SlotAssignment::Project(NamedProject::new(ProjectId::new(), name))
+        }
     }
 }
 

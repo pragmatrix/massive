@@ -23,7 +23,7 @@ fn two_launchers() -> Result<TwoLaunchers> {
     let Some(SlotContent::Launcher(b)) = system
         .aggregates
         .configuration
-        .content_at(ProjectId::ROOT, SlotPosition { column: 1, row: 0 })
+        .content_at((ProjectId::ROOT, SlotPosition::new(1, 0)))
     else {
         panic!("the second launcher sits right of the first");
     };
@@ -206,7 +206,7 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
             a,
             b,
         } = two_launchers()?;
-        let at = |column| SlotPosition { column, row: 0 };
+        let at = |column| SlotPosition::new(column, 0);
         focus(
             &mut system,
             &mut instance_manager,
@@ -221,13 +221,19 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
         )?;
 
         let configuration = &system.aggregates.configuration;
-        let Some(SlotContent::Project(group)) = configuration.content_at(ProjectId::ROOT, at(0))
+        let Some(SlotContent::Project(group)) = configuration.content_at((ProjectId::ROOT, at(0)))
         else {
             panic!("a project takes the selection's top-left slot");
         };
-        assert_eq!(configuration.slots_ordered(ProjectId::ROOT).count(), 1);
-        assert_eq!(configuration.slot_of_content(a), Some((group, at(0))));
-        assert_eq!(configuration.slot_of_content(b), Some((group, at(1))));
+        assert_eq!(configuration.ordered_slots_of(ProjectId::ROOT).count(), 1);
+        assert_eq!(
+            configuration.slot_of_content(a),
+            Some(ProjectSlot::new(group, at(0)))
+        );
+        assert_eq!(
+            configuration.slot_of_content(b),
+            Some(ProjectSlot::new(group, at(1)))
+        );
         assert_eq!(
             system.keyboard_focus.focused(),
             Some(FocusableTarget::Project(group))
@@ -243,11 +249,11 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
         let configuration = &system.aggregates.configuration;
         assert_eq!(
             configuration.slot_of_content(a),
-            Some((ProjectId::ROOT, at(0)))
+            Some(ProjectSlot::new(ProjectId::ROOT, at(0)))
         );
         assert_eq!(
             configuration.slot_of_content(b),
-            Some((ProjectId::ROOT, at(1)))
+            Some(ProjectSlot::new(ProjectId::ROOT, at(1)))
         );
         assert_eq!(
             system.keyboard_focus.focused(),
@@ -311,7 +317,7 @@ async fn selecting_all_slots_of_a_project_ungroups_it() -> Result<()> {
             a,
             b,
         } = two_launchers()?;
-        let at = |column| SlotPosition { column, row: 0 };
+        let at = |column| SlotPosition::new(column, 0);
         focus(
             &mut system,
             &mut instance_manager,
@@ -339,11 +345,11 @@ async fn selecting_all_slots_of_a_project_ungroups_it() -> Result<()> {
         let configuration = &system.aggregates.configuration;
         assert_eq!(
             configuration.slot_of_content(a),
-            Some((ProjectId::ROOT, at(0)))
+            Some(ProjectSlot::new(ProjectId::ROOT, at(0)))
         );
         assert_eq!(
             configuration.slot_of_content(b),
-            Some((ProjectId::ROOT, at(1)))
+            Some(ProjectSlot::new(ProjectId::ROOT, at(1)))
         );
 
         drop(frame.submission::<SceneChange>());
@@ -375,7 +381,9 @@ async fn selecting_all_root_slots_ungroups_the_focused_project() -> Result<()> {
             &mut instance_manager,
             DesktopCommand::ConfigureSelection(SelectionOperation::Group),
         )?;
-        let Some((group, _)) = system.aggregates.configuration.slot_of_content(a) else {
+        let Some(ProjectSlot { project: group, .. }) =
+            system.aggregates.configuration.slot_of_content(a)
+        else {
             panic!("grouping keeps the launcher in a slot");
         };
 
@@ -393,7 +401,7 @@ async fn selecting_all_root_slots_ungroups_the_focused_project() -> Result<()> {
 
         assert_eq!(
             system.aggregates.configuration.slot_of_content(a),
-            Some((ProjectId::ROOT, SlotPosition { column: 0, row: 0 }))
+            Some(ProjectSlot::new(ProjectId::ROOT, SlotPosition::new(0, 0)))
         );
 
         drop(frame.submission::<SceneChange>());
@@ -472,7 +480,7 @@ fn root_content(system: &DesktopSystem, column: u32) -> Option<SlotContent> {
     system
         .aggregates
         .configuration
-        .content_at(ProjectId::ROOT, SlotPosition { column, row: 0 })
+        .content_at((ProjectId::ROOT, SlotPosition::new(column, 0)))
 }
 
 /// Moving a selection moves its slots as one block, and the launcher in front of it jumps to the
@@ -539,7 +547,7 @@ async fn a_selection_reaches_the_columns_a_wider_sibling_shares() -> Result<()> 
             system
                 .aggregates
                 .configuration
-                .content_at(narrow, SlotPosition { column, row: 0 })
+                .content_at((narrow, SlotPosition::new(column, 0)))
         };
         let n = narrow_content(&system, 0).expect("the narrow project holds a launcher");
         focus(&mut system, &mut instance_manager, n.focusable_target())?;

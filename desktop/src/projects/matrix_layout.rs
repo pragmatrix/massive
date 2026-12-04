@@ -345,7 +345,7 @@ mod tests {
             layout_size: size,
             size,
             scale: 1.0,
-            position: SlotPosition { column, row },
+            position: SlotPosition::new(column, row),
         };
         let slots = [slot(Size([50, 40]), 0, 0), slot(Size([400, 70]), 2, 0)];
 
@@ -361,7 +361,7 @@ mod tests {
             layout_size,
             size: layout_size,
             scale: 1.0,
-            position: SlotPosition { column: 1, row: 1 },
+            position: SlotPosition::new(1, 1),
         };
         let extents: Extents = [vec![500, 200], vec![400, 300]];
 
@@ -383,7 +383,7 @@ mod tests {
             layout_size,
             size: Size([50, 25]),
             scale: 0.5,
-            position: SlotPosition { column: 0, row: 0 },
+            position: SlotPosition::new(0, 0),
         };
         let extents: Extents = [vec![201], vec![301]];
 

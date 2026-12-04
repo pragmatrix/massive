@@ -33,11 +33,11 @@ an instance has the focus, its launcher is meant.
 **Ungrouping (Cmd+Shift+G) is the inverse.** It acts on the focused nested project, or on the project whose slots
 are all selected (ADR 0029), never on the root.
 
-- **The slots land where the project was.** The top-left corner of their bounding box lands on the
-  project's slot, and they keep their arrangement. Ungrouping a project that grouping just
+- **The slots move to where the project was.** The top-left corner of their bounding box moves to
+  the project's slot, and they keep their arrangement. Ungrouping a project that grouping just
   created therefore gives back exactly what was grouped.
-- **Slots in the way are pushed right.** Only rows in which a landing slot is assigned are
-  touched. The slots in such a row move right just far enough to clear the landings, and
+- **Slots in the way are pushed right.** Only rows in which a destination is assigned are
+  touched. The slots in such a row move right just far enough to clear the destinations, and
   unassigned slots between them absorb the push.
 - **The ungrouped slots are selected.** The focus goes to the slot at a corner of their bounding
   box, the top-left corner first, and the selection's delta reaches the opposite corner. The

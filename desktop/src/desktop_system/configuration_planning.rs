@@ -25,8 +25,9 @@ use crate::policy::when::{
     self, NestingProjects, RemovingSlotContent, SlotSuccessor, UngroupingProject,
 };
 use crate::projects::{
-    LaunchProfileId, MatrixRect, ProjectId, RuntimeConfiguration, SharedColumnCounts,
-    SlotAssignment, SlotContent, SlotPosition, move_landings,
+    LaunchProfileId, MatrixRect, NamedProject, ProjectId, ProjectSlot, ProjectSlots,
+    RuntimeConfiguration, SharedColumnCounts, SlotAssignment, SlotContent, SlotPosition,
+    slots_after_block_move,
 };
 use crate::security::{self, MakingMcpRoot};
 
@@ -110,7 +111,7 @@ impl ConfigurationPlanning<'_> {
         };
         // Assigned content is new, so a project brings one level and nothing below it.
         let assigned_height = |assignment: &SlotAssignment| match assignment {
-            SlotAssignment::Project { .. } => 1,
+            SlotAssignment::Project(_) => 1,
             SlotAssignment::Launcher { .. } => 0,
         };
         match command {
@@ -122,26 +123,27 @@ impl ConfigurationPlanning<'_> {
             ConfigurationCommand::AddNextTo {
                 anchor, content, ..
             } => {
-                let (parent, _) = configuration
+                let anchor_slot = configuration
                     .slot_of_content(*anchor)
                     .expect("the anchor of an addition sits in a slot");
-                placed_under(parent, assigned_height(content))
+                placed_under(anchor_slot.project, assigned_height(content))
             }
             // The new project takes the grouped contents one level deeper.
-            ConfigurationCommand::Group { parent, slots, .. } => placed_under(
-                *parent,
+            ConfigurationCommand::Group { slots, .. } => placed_under(
+                slots.project,
                 1 + slots
+                    .positions
                     .iter()
-                    .filter_map(|&slot| configuration.content_at(*parent, slot))
+                    .filter_map(|&position| configuration.content_at((slots.project, position)))
                     .map(|content| configuration.nesting_height(content))
                     .max()
                     .unwrap_or(0),
             ),
             // An agent names the source, so it may be unassigned. That moves nothing, and the
             // planner refuses it below.
-            ConfigurationCommand::MoveSlot { source, dest } if source.0 != dest.0 => {
-                let content = configuration.content_at(source.0, source.1)?;
-                placed_under(dest.0, configuration.nesting_height(content))
+            ConfigurationCommand::MoveSlot { source, dest } if source.project != dest.project => {
+                let content = configuration.content_at(*source)?;
+                placed_under(dest.project, configuration.nesting_height(content))
             }
             _ => None,
         }
@@ -166,34 +168,29 @@ impl ConfigurationPlanning<'_> {
                 None => self.plan_root_creation(slot, content)?.into(),
             },
             ConfigurationCommand::ClearSlot {
-                parent,
                 slot,
                 shift,
                 instances,
-            } => self.plan_clear_slot(parent, slot, shift, instances)?,
+            } => self.plan_clear_slot(slot, shift, instances)?,
             ConfigurationCommand::MoveSlot { source, dest } => self.plan_move_slot(source, dest),
             ConfigurationCommand::MoveSlots {
                 parent,
                 block,
                 direction,
             } => self.plan_move_slots(parent, block, direction).into(),
-            ConfigurationCommand::PushSlot {
-                parent,
-                slot,
-                direction,
-            } => self.plan_push_slot(parent, slot, direction),
+            ConfigurationCommand::PushSlot { slot, direction } => {
+                self.plan_push_slot(slot, direction)
+            }
             ConfigurationCommand::AddNextTo {
                 anchor,
                 content,
                 focus,
             } => self.plan_add_next_to(anchor, content, focus)?,
             ConfigurationCommand::Group {
-                parent,
                 slots,
-                project,
-                name,
+                into_project,
                 focus,
-            } => self.plan_group(parent, slots, project, name, focus),
+            } => self.plan_group(slots, into_project, focus),
             ConfigurationCommand::Ungroup { project, focus } => {
                 self.plan_ungroup(project, focus)?
             }
@@ -213,14 +210,14 @@ impl ConfigurationPlanning<'_> {
     /// the `Desktop` target: the root is hosted by no project and lives in no
     /// slot, so `slot` is carried through but never slotted.
     fn plan_root_creation(&self, slot: SlotPosition, content: SlotAssignment) -> Result<Changes> {
-        let (id, name) = match content {
-            SlotAssignment::Project { id, name } => (id, name),
+        let root = match content {
+            SlotAssignment::Project(root) => root,
             // Only boot plans a parentless assignment, and it only creates the root.
             SlotAssignment::Launcher { .. } => {
                 panic!("a launcher is always assigned into a project's slot")
             }
         };
-        if id != ProjectId::ROOT
+        if root.id != ProjectId::ROOT
             || self.hierarchy.exists(&DesktopTarget::Project(
                 ProjectId::ROOT,
                 ProjectPart::Project,
@@ -235,43 +232,39 @@ impl ConfigurationPlanning<'_> {
         changes <<= ConfigurationChange::AssignSlot {
             parent: None,
             slot,
-            assignment: SlotAssignment::Project { id, name },
+            assignment: SlotAssignment::Project(root.clone()),
         };
-        changes += plan_add_project_topology(id, DesktopTarget::Desktop);
+        changes += plan_add_project_topology(root.id, DesktopTarget::Desktop);
         Ok(changes)
     }
 
     /// A move onto an assigned slot of the same project exchanges the two contents, so an issuer
     /// only names where the content goes. Contents of two projects are never exchanged.
-    fn plan_move_slot(
-        &self,
-        source: (ProjectId, SlotPosition),
-        dest: (ProjectId, SlotPosition),
-    ) -> Planned {
+    fn plan_move_slot(&self, source: ProjectSlot, dest: ProjectSlot) -> Planned {
         let configuration = self.configuration;
         if source == dest {
             return Refusal::SameSlot.into();
         }
-        if configuration.content_at(source.0, source.1).is_none() {
+        if configuration.content_at(source).is_none() {
             return Refusal::SlotUnassigned.into();
         }
         let mut changes = Changes::Empty;
-        match configuration.content_at(dest.0, dest.1) {
-            Some(_) if source.0 != dest.0 => {
+        match configuration.content_at(dest) {
+            Some(_) if source.project != dest.project => {
                 return Refusal::ExchangeAcrossProjects.into();
             }
             Some(_) => {
                 changes <<= ConfigurationChange::SwapSlots {
-                    parent: source.0,
-                    a: source.1,
-                    b: dest.1,
+                    parent: source.project,
+                    a: source.position,
+                    b: dest.position,
                 };
             }
             None if !configuration.can_move_slot(source, dest) => {
                 return Refusal::MoveIntoOwnSubtree.into();
             }
             None => {
-                changes += reparenting::plan(source, dest.0, configuration);
+                changes += reparenting::plan(source, dest.project, configuration);
                 changes <<= ConfigurationChange::MoveSlot { source, dest };
             }
         }
@@ -294,26 +287,21 @@ impl ConfigurationPlanning<'_> {
         let slots = project.slot_contents().map(|(slot, _)| slot);
         let bounds = self.shared_column_counts.shared_matrix_bounds(project);
         let mut changes = Changes::Empty;
-        if let Some(landings) = move_landings(block, direction, slots, bounds)
-            && !landings.is_empty()
+        if let Some(moves) = slots_after_block_move(block, direction, slots, bounds)
+            && !moves.is_empty()
         {
-            changes <<= ConfigurationChange::RelocateSlots { parent, landings };
+            changes <<= ConfigurationChange::RelocateSlots { parent, moves };
         }
         changes
     }
 
     /// A push of an unassigned slot, or one that would move content out of the matrix, left of its
     /// first column or above its first row, is refused.
-    fn plan_push_slot(
-        &self,
-        parent: ProjectId,
-        slot: SlotPosition,
-        direction: Direction,
-    ) -> Planned {
-        if self.configuration.content_at(parent, slot).is_none() {
+    fn plan_push_slot(&self, slot: ProjectSlot, direction: Direction) -> Planned {
+        if self.configuration.content_at(slot).is_none() {
             return Refusal::SlotUnassigned.into();
         }
-        match self.slot_shift_sequence(parent, slot, direction) {
+        match self.slot_shift_sequence(slot.project, slot.position, direction) {
             Ok(changes) => changes.into(),
             Err(_) => Refusal::PushPastEdge.into(),
         }
@@ -325,21 +313,22 @@ impl ConfigurationPlanning<'_> {
         content: SlotAssignment,
         focus: FocusIntent,
     ) -> Result<Planned> {
-        let (parent, slot) = self
+        let anchor_slot = self
             .configuration
             .slot_of_content(anchor)
             .expect("the anchor of an addition sits in a slot");
 
         let added = content.content().focusable_target();
-        let next_to = SlotPosition {
-            column: slot.column + 1,
-            row: slot.row,
+        let next_to = SlotPosition::new(anchor_slot.position.column + 1, anchor_slot.position.row);
+        let mut changes = match self.plan_assign_slot(
+            anchor_slot.project,
+            next_to,
+            content,
+            SlotShift::default(),
+        )? {
+            Planned::Changes(changes) => changes,
+            refused => return Ok(refused),
         };
-        let mut changes =
-            match self.plan_assign_slot(parent, next_to, content, SlotShift::default())? {
-                Planned::Changes(changes) => changes,
-                refused => return Ok(refused),
-            };
         if focus == FocusIntent::Follow {
             changes += set_focus(Some(added), KeyboardFocusReason::AddSlotContent);
         }
@@ -350,22 +339,23 @@ impl ConfigurationPlanning<'_> {
     /// without any is refused.
     fn plan_group(
         &self,
-        parent: ProjectId,
-        slots: Vec<SlotPosition>,
-        project: ProjectId,
-        name: String,
+        slots: ProjectSlots,
+        into_project: NamedProject,
         focus: FocusIntent,
     ) -> Planned {
-        let assigned: Vec<SlotPosition> = self
-            .configuration
-            .slots_ordered(parent)
-            .map(|(slot, _)| slot)
-            .filter(|slot| slots.contains(slot))
-            .collect();
-        if assigned.is_empty() {
+        let assigned = ProjectSlots {
+            project: slots.project,
+            positions: self
+                .configuration
+                .ordered_slots_of(slots.project)
+                .map(|(position, _)| position)
+                .filter(|position| slots.positions.contains(position))
+                .collect(),
+        };
+        if assigned.positions.is_empty() {
             return Refusal::NothingToGroup.into();
         }
-        grouping::plan(parent, assigned, project, name, focus, self.configuration).into()
+        grouping::plan(assigned, into_project, focus, self.configuration).into()
     }
 
     fn plan_ungroup(&self, project: ProjectId, focus: FocusIntent) -> Result<Planned> {
@@ -383,10 +373,10 @@ impl ConfigurationPlanning<'_> {
             }
             UngroupingProject::RefuseWhileMcpRoot => Ok(Refusal::UngroupingMcpRoot.into()),
             UngroupingProject::RemoveProject => {
-                let (parent, slot) = configuration
+                let project_slot = configuration
                     .slot_of_content(project)
                     .expect("a nested project sits in a slot");
-                self.plan_clear_slot(parent, slot, SlotShift::Keep, RunningInstances::Refuse)
+                self.plan_clear_slot(project_slot, SlotShift::Keep, RunningInstances::Refuse)
             }
         }
     }
@@ -398,7 +388,7 @@ impl ConfigurationPlanning<'_> {
         if mcp.is_some() {
             let mcp_root_above = configuration
                 .slot_of_content(project)
-                .and_then(|(parent, _)| configuration.mcp_root_of(parent))
+                .and_then(|project_slot| configuration.mcp_root_of(project_slot.project))
                 .is_some();
             match security::making_mcp_root(
                 project == ProjectId::ROOT,
@@ -429,7 +419,7 @@ impl ConfigurationPlanning<'_> {
         // configuration already holds slots whose scene the replay is still building.
         let displaced = self
             .configuration
-            .content_at(parent, slot)
+            .content_at((parent, slot))
             .filter(|content| self.hierarchy.exists(&content.target()));
         if displaced.is_some() {
             match shift {
@@ -437,8 +427,7 @@ impl ConfigurationPlanning<'_> {
                     changes += self.slot_shift_sequence(parent, slot, Direction::Right)?;
                 }
                 SlotShift::Keep => match self.plan_clear_slot(
-                    parent,
-                    slot,
+                    ProjectSlot::new(parent, slot),
                     SlotShift::Keep,
                     RunningInstances::Refuse,
                 )? {
@@ -471,12 +460,11 @@ impl ConfigurationPlanning<'_> {
     /// below it, unless the issuer asks to stop them (see `when::removing_slot_content`).
     fn plan_clear_slot(
         &self,
-        parent: ProjectId,
-        slot: SlotPosition,
+        slot: ProjectSlot,
         shift: SlotShift,
         instances: RunningInstances,
     ) -> Result<Planned> {
-        let Some(content) = self.configuration.content_at(parent, slot) else {
+        let Some(content) = self.configuration.content_at(slot) else {
             return Ok(Refusal::SlotUnassigned.into());
         };
         let instances_run_below = self.hierarchy.has_instances_below(&content.target());
@@ -501,13 +489,16 @@ impl ConfigurationPlanning<'_> {
                 changes <<= TopologyChange::Remove(project.into());
             }
         }
-        changes <<= ConfigurationChange::ClearSlot { parent, slot };
+        changes <<= ConfigurationChange::ClearSlot { slot };
 
         if shift == SlotShift::Shift {
-            for (source, dest) in self.configuration.shifted_left_slots(parent, slot) {
+            let shifted = self
+                .configuration
+                .shifted_left_slots(slot.project, slot.position);
+            for (source, dest) in shifted {
                 changes <<= ConfigurationChange::MoveSlot {
-                    source: (parent, source),
-                    dest: (parent, dest),
+                    source: ProjectSlot::new(slot.project, source),
+                    dest: ProjectSlot::new(slot.project, dest),
                 };
             }
         }
@@ -534,7 +525,7 @@ impl ConfigurationPlanning<'_> {
     /// The focus replacement when slot `content` is removed, as the desktop policy
     /// chooses it from the nearest assigned slot in its matrix and its hosting project.
     fn slot_removal_focus(&self, content: SlotContent) -> FocusableTarget {
-        let (parent, slot) = self
+        let removed_slot = self
             .configuration
             .slot_of_content(content)
             .expect("removed content is assigned to a project slot");
@@ -543,9 +534,11 @@ impl ConfigurationPlanning<'_> {
             .into_iter()
             .find_map(|successor| match successor {
                 SlotSuccessor::Neighbor(direction) => matrix_navigation
-                    .navigate_within_matrix(parent, slot, direction, None)
+                    .navigate_within_matrix(removed_slot, direction, None)
                     .map(|replacement| self.focus_targets.slot_focus_target(replacement)),
-                SlotSuccessor::HostingProject => Some(FocusableTarget::Project(parent)),
+                SlotSuccessor::HostingProject => {
+                    Some(FocusableTarget::Project(removed_slot.project))
+                }
             })
             .expect("the hosting project always takes the focus")
     }
@@ -564,7 +557,7 @@ impl ConfigurationPlanning<'_> {
 
     fn plan_remove_project_content(&self, project: ProjectId) -> Changes {
         let mut changes = Changes::Empty;
-        for slot in self.configuration.slots_ordered(project) {
+        for slot in self.configuration.ordered_slots_of(project) {
             match slot.1 {
                 SlotContent::Launcher(launcher) => {
                     changes += self.plan_remove_launcher_instances(launcher);
@@ -591,8 +584,8 @@ impl ConfigurationPlanning<'_> {
         let mut changes = Changes::Empty;
         for (source, dest) in self.configuration.shifted_slots(project, slot, direction)? {
             changes <<= ConfigurationChange::MoveSlot {
-                source: (project, source),
-                dest: (project, dest),
+                source: ProjectSlot::new(project, source),
+                dest: ProjectSlot::new(project, dest),
             };
         }
         Ok(changes)

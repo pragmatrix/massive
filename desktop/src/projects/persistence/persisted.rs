@@ -163,14 +163,12 @@ fn ensure_launcher(configuration: &mut RuntimeConfiguration) {
     match when::loading_without_launcher() {
         LoadingWithoutLauncher::AddDefaultLauncher => {
             // The new row below the root's slots displaces nothing.
-            let position = SlotPosition {
-                column: 0,
-                row: configuration
-                    .slots_ordered(ProjectId::ROOT)
-                    .map(|(position, _)| position.row)
-                    .max()
-                    .map_or(0, |row| row + 1),
-            };
+            let row = configuration
+                .ordered_slots_of(ProjectId::ROOT)
+                .map(|(position, _)| position.row)
+                .max()
+                .map_or(0, |row| row + 1);
+            let position = SlotPosition::new(0, row);
             let profile = LaunchProfile {
                 name: DEFAULT_NEW_LAUNCHER_NAME.into(),
                 params: Params::new(),
@@ -236,10 +234,10 @@ mod tests {
         let configuration = read(text)?.into_configuration();
 
         let outer = configuration
-            .child_project_at(ProjectId::ROOT, SlotPosition { column: 0, row: 0 })
+            .child_project_at(ProjectId::ROOT, SlotPosition::new(0, 0))
             .expect("outer is a root slot");
         let inner = configuration
-            .child_project_at(outer, SlotPosition { column: 0, row: 0 })
+            .child_project_at(outer, SlotPosition::new(0, 0))
             .expect("inner is a slot of outer");
         assert_eq!(
             configuration[outer].mcp,

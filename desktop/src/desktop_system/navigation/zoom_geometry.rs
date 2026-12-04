@@ -65,7 +65,7 @@ impl<'a> ZoomGeometry<'a> {
     ) -> Option<(SlotContent, SlotPosition)> {
         let focus_path = self.hierarchy.resolve_path(Some(&target.into()));
         self.configuration
-            .slots_ordered(project)
+            .ordered_slots_of(project)
             .find_map(|(slot, content)| {
                 focus_path
                     .contains(&content.target())
@@ -231,7 +231,7 @@ impl<'a> ZoomGeometry<'a> {
     fn matrix_row_rect_for_project(&self, project_id: ProjectId, row: u32) -> Option<Rect> {
         let mut rect: Option<Rect> = None;
 
-        for (position, content) in self.configuration.slots_ordered(project_id) {
+        for (position, content) in self.configuration.ordered_slots_of(project_id) {
             if position.row != row {
                 continue;
             }

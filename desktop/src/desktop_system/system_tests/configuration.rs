@@ -11,11 +11,11 @@ async fn a_second_parentless_assign_slot_is_rejected() -> Result<()> {
         let changes = system.plan(
             ConfigurationCommand::AssignSlot {
                 parent: None,
-                slot: SlotPosition { column: 0, row: 0 },
-                content: SlotAssignment::Project {
-                    id: ProjectId::ROOT,
-                    name: projects::ROOT_PROJECT_NAME.into(),
-                },
+                slot: SlotPosition::new(0, 0),
+                content: SlotAssignment::Project(NamedProject::new(
+                    ProjectId::ROOT,
+                    projects::ROOT_PROJECT_NAME,
+                )),
                 shift: SlotShift::default(),
             }
             .into(),
@@ -32,11 +32,8 @@ async fn a_second_parentless_assign_slot_is_rejected() -> Result<()> {
                     .plan(
                         ConfigurationCommand::AssignSlot {
                             parent: None,
-                            slot: SlotPosition { column: 0, row: 0 },
-                            content: SlotAssignment::Project {
-                                id,
-                                name: "again".into(),
-                            },
+                            slot: SlotPosition::new(0, 0),
+                            content: SlotAssignment::Project(NamedProject::new(id, "again")),
                             shift: SlotShift::default(),
                         }
                         .into()
@@ -67,12 +64,12 @@ async fn add_launcher_inserts_right_of_the_focused_slot_and_focuses_it() -> Resu
         for command in projects::to_commands(&system.aggregates.configuration) {
             run(&mut system, &mut instance_manager, command.into())?;
         }
-        let at = |column| SlotPosition { column, row: 0 };
+        let at = |column| SlotPosition::new(column, 0);
         let a = system.aggregates.configuration.boot_launcher().unwrap();
         let b = system
             .aggregates
             .configuration
-            .content_at(ProjectId::ROOT, at(1))
+            .content_at((ProjectId::ROOT, at(1)))
             .unwrap();
         system.transact(
             set_focus(
@@ -90,12 +87,12 @@ async fn add_launcher_inserts_right_of_the_focused_slot_and_focuses_it() -> Resu
         )?;
 
         let configuration = &system.aggregates.configuration;
-        let Some(SlotContent::Launcher(added)) = configuration.content_at(ProjectId::ROOT, at(1))
+        let Some(SlotContent::Launcher(added)) = configuration.content_at((ProjectId::ROOT, at(1)))
         else {
             panic!("a launcher is added right of the focused one");
         };
         assert_ne!(SlotContent::Launcher(added), b);
-        assert_eq!(configuration.content_at(ProjectId::ROOT, at(2)), Some(b));
+        assert_eq!(configuration.content_at((ProjectId::ROOT, at(2))), Some(b));
         assert_eq!(
             system.keyboard_focus.focused(),
             Some(FocusableTarget::Launcher(added))
@@ -120,7 +117,10 @@ async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
             ..
         } = nested_siblings()?;
         let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
-        let (project_a, slot_a) = system
+        let ProjectSlot {
+            project: project_a,
+            position: slot_a,
+        } = system
             .aggregates
             .configuration
             .slot_of_content(launcher_a)
@@ -128,27 +128,27 @@ async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
         let project_b = system
             .aggregates
             .configuration
-            .slots_ordered(ProjectId::ROOT)
+            .ordered_slots_of(ProjectId::ROOT)
             .find_map(|(_, content)| match content {
                 SlotContent::Project(project) if project != project_a => Some(project),
                 _ => None,
             })
             .unwrap();
-        let dest = SlotPosition { column: 1, row: 0 };
+        let dest = SlotPosition::new(1, 0);
 
         run(
             &mut system,
             &mut instance_manager,
             ConfigurationCommand::MoveSlot {
-                source: (project_a, slot_a),
-                dest: (project_b, dest),
+                source: ProjectSlot::new(project_a, slot_a),
+                dest: ProjectSlot::new(project_b, dest),
             }
             .into(),
         )?;
 
         assert_eq!(
             system.aggregates.configuration.slot_of_content(launcher_a),
-            Some((project_b, dest))
+            Some(ProjectSlot::new(project_b, dest))
         );
         assert_eq!(
             system
@@ -191,19 +191,22 @@ async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
             ))
         };
         let (project_a, project_b) = (project_of(instance_a), project_of(instance_b));
-        let (_, slot_b) = system
+        let ProjectSlot {
+            project: _,
+            position: slot_b,
+        } = system
             .aggregates
             .configuration
             .slot_of_content(project_b)
             .unwrap();
-        let dest = SlotPosition { column: 1, row: 0 };
+        let dest = SlotPosition::new(1, 0);
 
         run(
             &mut system,
             &mut instance_manager,
             ConfigurationCommand::MoveSlot {
-                source: (ProjectId::ROOT, slot_b),
-                dest: (project_a, dest),
+                source: ProjectSlot::new(ProjectId::ROOT, slot_b),
+                dest: ProjectSlot::new(project_a, dest),
             }
             .into(),
         )?;
@@ -246,7 +249,10 @@ async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<(
             ..
         } = nested_siblings()?;
         let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
-        let (project_a, slot_a) = system
+        let ProjectSlot {
+            project: project_a,
+            position: slot_a,
+        } = system
             .aggregates
             .configuration
             .slot_of_content(launcher_a)
@@ -259,14 +265,15 @@ async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<(
         )?;
 
         let configuration = &system.aggregates.configuration;
-        let Some(SlotContent::Project(group)) = configuration.content_at(project_a, slot_a) else {
+        let Some(SlotContent::Project(group)) = configuration.content_at((project_a, slot_a))
+        else {
             panic!("a project takes the grouped content's slot");
         };
         assert_eq!(
             configuration.slot_of_content(launcher_a),
-            Some((group, SlotPosition { column: 0, row: 0 }))
+            Some(ProjectSlot::new(group, SlotPosition::new(0, 0)))
         );
-        assert_eq!(configuration.slots_ordered(project_a).count(), 1);
+        assert_eq!(configuration.ordered_slots_of(project_a).count(), 1);
         assert_eq!(
             system.aggregates.hierarchy.launcher_of_instance(instance_a),
             launcher_a
@@ -493,7 +500,10 @@ async fn a_move_request_onto_an_assigned_neighbor_swaps() -> Result<()> {
             ..
         } = nested_siblings()?;
         let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
-        let (project_a, slot_a) = system
+        let ProjectSlot {
+            project: project_a,
+            position: slot_a,
+        } = system
             .aggregates
             .configuration
             .slot_of_content(launcher_a)
@@ -507,14 +517,11 @@ async fn a_move_request_onto_an_assigned_neighbor_swaps() -> Result<()> {
                 name: None,
             },
         )?;
-        let neighbor_slot = SlotPosition {
-            column: slot_a.column + 1,
-            row: slot_a.row,
-        };
+        let neighbor_slot = SlotPosition::new(slot_a.column + 1, slot_a.row);
         let neighbor = system
             .aggregates
             .configuration
-            .content_at(project_a, neighbor_slot)
+            .content_at((project_a, neighbor_slot))
             .expect("the added launcher sits right of the instance's launcher");
 
         request(
@@ -529,9 +536,12 @@ async fn a_move_request_onto_an_assigned_neighbor_swaps() -> Result<()> {
         let configuration = &system.aggregates.configuration;
         assert_eq!(
             configuration.slot_of_content(launcher_a),
-            Some((project_a, neighbor_slot))
+            Some(ProjectSlot::new(project_a, neighbor_slot))
         );
-        assert_eq!(configuration.content_at(project_a, slot_a), Some(neighbor));
+        assert_eq!(
+            configuration.content_at((project_a, slot_a)),
+            Some(neighbor)
+        );
 
         Ok(())
     })

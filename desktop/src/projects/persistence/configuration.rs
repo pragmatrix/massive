@@ -134,7 +134,7 @@ project default at="0,1" {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::projects::{ProjectId, SlotAssignment, SlotPosition};
+    use crate::projects::{NamedProject, ProjectId, SlotAssignment, SlotPosition};
 
     /// A configuration whose projects nest as deep as the limit allows saves and loads again, so
     /// no configuration the desktop accepts keeps it from starting. A change to the saved format
@@ -147,17 +147,14 @@ mod tests {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("desktop.kdl");
         let mut configuration = parse_configuration(path.as_path(), "")?;
-        let first = SlotPosition { column: 0, row: 0 };
+        let first = SlotPosition::new(0, 0);
         let mut deepest = ProjectId::ROOT;
         for _ in 0..MAX_PROJECT_DEPTH {
             let nested = ProjectId::new();
             configuration.assign_slot(
                 Some(deepest),
                 first,
-                SlotAssignment::Project {
-                    id: nested,
-                    name: "nested".into(),
-                },
+                SlotAssignment::Project(NamedProject::new(nested, "nested")),
             );
             deepest = nested;
         }
@@ -223,11 +220,8 @@ mod tests {
 
         configuration.assign_slot(
             Some(ProjectId::ROOT),
-            SlotPosition { column: 1, row: 0 },
-            SlotAssignment::Project {
-                id: ProjectId::new(),
-                name: "extra".into(),
-            },
+            SlotPosition::new(1, 0),
+            SlotAssignment::Project(NamedProject::new(ProjectId::new(), "extra")),
         );
         ConfigurationPersistence::new(&path).persist(&configuration);
 

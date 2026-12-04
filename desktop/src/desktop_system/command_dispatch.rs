@@ -21,7 +21,8 @@ use crate::instance_presenter::{InstanceKind, InstanceRoot};
 use crate::policy::when::{self, TogglingFullScreen, Ungrouping};
 use crate::projects::{
     DEFAULT_NEW_LAUNCHER_NAME, DEFAULT_NEW_PROJECT_NAME, LaunchProfile, LaunchProfileId,
-    LauncherPresenter, ProjectId, ProjectPresenter, SlotAssignment, SlotContent, SlotPosition,
+    LauncherPresenter, NamedProject, ProjectId, ProjectPresenter, ProjectSlot, SlotAssignment,
+    SlotContent, SlotPosition,
 };
 use crate::security::{self, ConfiguringMcp};
 
@@ -242,7 +243,7 @@ impl DesktopSystem {
             }
             SelectionOperation::Remove => self.removal_command_for_focus(),
             SelectionOperation::Group => {
-                let Some((parent, slots)) = self.keyboard_focus.focused().and_then(|focused| {
+                let Some(slots) = self.keyboard_focus.focused().and_then(|focused| {
                     self.selection
                         .selected_slots(focused, &self.selection_context())
                 }) else {
@@ -250,10 +251,8 @@ impl DesktopSystem {
                     return None;
                 };
                 Some(ConfigurationCommand::Group {
-                    parent,
                     slots,
-                    project: ProjectId::new(),
-                    name: DEFAULT_NEW_PROJECT_NAME.into(),
+                    into_project: NamedProject::new(ProjectId::new(), DEFAULT_NEW_PROJECT_NAME),
                     focus: FocusIntent::Follow,
                 })
             }
@@ -283,13 +282,12 @@ impl DesktopSystem {
             .aggregates
             .hierarchy
             .slot_content_of_target(&self.focused_target()?)?;
-        let (parent, slot) = self
+        let slot = self
             .aggregates
             .configuration
             .slot_of_content(content)
             .expect("slot content of a live target sits in a slot");
         Some(ConfigurationCommand::ClearSlot {
-            parent,
             slot,
             shift: SlotShift::default(),
             instances: RunningInstances::Refuse,
@@ -540,8 +538,8 @@ impl DesktopSystem {
                 // working in another project does not take the user's selection away (ADR 0036).
                 // Ungrouping also moves the slots of the project it removes.
                 let ungrouped = match &project_change {
-                    ConfigurationChange::Ungroup { parent, slot } => {
-                        self.aggregates.configuration.content_at(*parent, *slot)
+                    ConfigurationChange::Ungroup { slot } => {
+                        self.aggregates.configuration.content_at(*slot)
                     }
                     _ => None,
                 };
@@ -636,10 +634,10 @@ impl DesktopSystem {
                     .assign_slot(parent, slot, assignment);
                 self.insert_slot_presenter(parent, target)?;
             }
-            ConfigurationChange::ClearSlot { parent, slot } => {
+            ConfigurationChange::ClearSlot { slot } => {
                 // A cleared project takes its whole subtree along, so every presenter below it
                 // goes too. Its counts are dropped by the refresh, which finds it gone.
-                let removed = self.aggregates.configuration.clear_slot(parent, slot);
+                let removed = self.aggregates.configuration.clear_slot(slot);
                 for content in removed.content {
                     match content {
                         SlotContent::Launcher(launcher) => {
@@ -656,51 +654,44 @@ impl DesktopSystem {
                 }
             }
             ConfigurationChange::MoveSlot { source, dest } => {
-                let (source_parent, _) = source;
-                let (dest_parent, _) = dest;
                 if self.aggregates.configuration.move_slot(source, dest) {
-                    DesktopEffect::Measure(DesktopTarget::matrix(source_parent)).mark();
-                    DesktopEffect::Measure(DesktopTarget::matrix(dest_parent)).mark();
+                    DesktopEffect::Measure(DesktopTarget::matrix(source.project)).mark();
+                    DesktopEffect::Measure(DesktopTarget::matrix(dest.project)).mark();
                 }
             }
             ConfigurationChange::Group {
-                parent,
                 slots,
-                project,
-                name,
+                into_project,
             } => {
                 // The grouped slots leave the parent's configuration below, so their bounds are
                 // read first.
                 let bounds = grouping::slot_bounds(
-                    parent,
                     &slots,
                     &self.aggregates.configuration,
                     &self.layout_state,
                 );
                 self.aggregates
                     .configuration
-                    .group_slots(parent, &slots, project, &name);
-                self.insert_slot_presenter(Some(parent), project.into())?;
+                    .group_slots(&slots, &into_project);
+                self.insert_slot_presenter(Some(slots.project), into_project.id.into())?;
                 self.aggregates
                     .projects
-                    .get_mut(&project)
+                    .get_mut(&into_project.id)
                     .expect("the grouped project has a presenter")
                     .animate_in_from(bounds.origin());
             }
-            ConfigurationChange::Ungroup { parent, slot } => {
-                let project = self.aggregates.configuration.ungroup_slot(parent, slot);
+            ConfigurationChange::Ungroup { slot } => {
+                let project = self.aggregates.configuration.ungroup_slot(slot);
                 self.aggregates.projects.remove(&project)?.fade_out();
-                DesktopEffect::Measure(DesktopTarget::matrix(parent)).mark();
+                DesktopEffect::Measure(DesktopTarget::matrix(slot.project)).mark();
                 DesktopEffect::RefreshColumnCount(project).mark();
             }
             ConfigurationChange::SwapSlots { parent, a, b } => {
                 self.aggregates.configuration.swap_slots(parent, a, b);
                 DesktopEffect::Measure(DesktopTarget::matrix(parent)).mark();
             }
-            ConfigurationChange::RelocateSlots { parent, landings } => {
-                self.aggregates
-                    .configuration
-                    .relocate_slots(parent, &landings);
+            ConfigurationChange::RelocateSlots { parent, moves } => {
+                self.aggregates.configuration.relocate_slots(parent, &moves);
                 DesktopEffect::Measure(DesktopTarget::matrix(parent)).mark();
             }
             // The startup launcher is consumed at boot (`Setup`); the runtime model
@@ -914,10 +905,7 @@ impl DesktopSystem {
                 };
                 ConfigurationCommand::AssignSlot {
                     parent: Some(parent),
-                    slot: SlotPosition {
-                        column: *column,
-                        row: *row,
-                    },
+                    slot: SlotPosition::new(*column, *row),
                     content: new_slot_assignment(*target, Some(name.clone())),
                     shift: *shift,
                 }
@@ -965,12 +953,10 @@ impl DesktopSystem {
                         SlotContent::Launcher(launcher)
                     }
                 };
-                let Some((parent, slot)) = self.aggregates.configuration.slot_of_content(content)
-                else {
+                let Some(slot) = self.aggregates.configuration.slot_of_content(content) else {
                     return Ok(ChangeOutput::default());
                 };
                 ConfigurationCommand::ClearSlot {
-                    parent,
                     slot,
                     shift: SlotShift::default(),
                     instances: RunningInstances::Stop,
@@ -978,15 +964,16 @@ impl DesktopSystem {
             }
             ConfigurationRequest::MoveLauncher { direction } => {
                 let launcher = self.aggregates.hierarchy.launcher_of_instance(instance);
-                let Some((parent, slot)) = self.aggregates.configuration.slot_of_content(launcher)
+                let Some(launcher_slot) = self.aggregates.configuration.slot_of_content(launcher)
                 else {
                     warn!("The focused launcher has no slot");
                     return Ok(ChangeOutput::default());
                 };
-                let Some(next_slot) = slot.neighbor(*direction) else {
+                let position = launcher_slot.position;
+                let Some(next_position) = position.neighbor(*direction) else {
                     warn!(
                         "Ignoring {direction:?} launcher move from slot ({}, {})",
-                        slot.column, slot.row,
+                        position.column, position.row,
                     );
                     return Ok(ChangeOutput::default());
                 };
@@ -994,19 +981,17 @@ impl DesktopSystem {
                 // Onto an assigned neighbor, the move exchanges the two, so the launcher always
                 // moves by one slot.
                 ConfigurationCommand::MoveSlot {
-                    source: (parent, slot),
-                    dest: (parent, next_slot),
+                    source: launcher_slot,
+                    dest: ProjectSlot::new(launcher_slot.project, next_position),
                 }
             }
             ConfigurationRequest::PushLauncher { direction } => {
                 let launcher = self.aggregates.hierarchy.launcher_of_instance(instance);
-                let Some((parent, slot)) = self.aggregates.configuration.slot_of_content(launcher)
-                else {
+                let Some(slot) = self.aggregates.configuration.slot_of_content(launcher) else {
                     warn!("The focused launcher has no slot");
                     return Ok(ChangeOutput::default());
                 };
                 ConfigurationCommand::PushSlot {
-                    parent,
                     slot,
                     direction: *direction,
                 }
@@ -1108,10 +1093,10 @@ impl DesktopSystem {
 /// New, empty slot content of the requested kind, named `name` or by the kind's default.
 fn new_slot_assignment(target: ConfigurationTarget, name: Option<String>) -> SlotAssignment {
     match target {
-        ConfigurationTarget::Project => SlotAssignment::Project {
-            id: ProjectId::new(),
-            name: name.unwrap_or(DEFAULT_NEW_PROJECT_NAME.to_string()),
-        },
+        ConfigurationTarget::Project => SlotAssignment::Project(NamedProject::new(
+            ProjectId::new(),
+            name.unwrap_or(DEFAULT_NEW_PROJECT_NAME.to_string()),
+        )),
         ConfigurationTarget::Launcher => SlotAssignment::Launcher {
             id: LaunchProfileId::new(),
             profile: LaunchProfile {

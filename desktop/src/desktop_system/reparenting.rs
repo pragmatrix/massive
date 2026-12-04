@@ -10,22 +10,22 @@ use anyhow::Result;
 use super::change::{Changes, DesktopChange, TopologyChange};
 use super::effects::DesktopEffect;
 use super::{Aggregates, DesktopTarget, ProjectPart};
-use crate::projects::{ProjectId, RuntimeConfiguration, SlotContent, SlotPosition};
+use crate::projects::{ProjectId, ProjectSlot, RuntimeConfiguration, SlotContent};
 
 /// Returns the topology change for slot content that moves from `source` into the matrix of
 /// `dest_parent`, either by a `MoveSlot` or by grouping. In the topology, the children of a matrix
 /// are its slots, so content that moves to another project needs a new topology parent. A move
 /// within one matrix needs no change.
 pub fn plan(
-    (source_parent, source_slot): (ProjectId, SlotPosition),
+    source: ProjectSlot,
     dest_parent: ProjectId,
     configuration: &RuntimeConfiguration,
 ) -> Changes {
-    if source_parent == dest_parent {
+    if source.project == dest_parent {
         return Changes::Empty;
     }
     let content = configuration
-        .content_at(source_parent, source_slot)
+        .content_at(source)
         .expect("a movable slot has content");
     DesktopChange::Topology(TopologyChange::Reparent {
         what: content.target(),

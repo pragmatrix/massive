@@ -24,7 +24,7 @@ async fn a_project_name_does_not_change_the_project_size() -> Result<()> {
         let measured_sizes: Vec<_> = system
             .aggregates
             .configuration
-            .slots_ordered(ProjectId::ROOT)
+            .ordered_slots_of(ProjectId::ROOT)
             .map(|(_, content)| match content {
                 SlotContent::Project(project) => {
                     system
@@ -75,7 +75,7 @@ async fn sibling_projects_lay_out_the_columns_of_the_widest_one() -> Result<()> 
         let projects: Vec<ProjectId> = system
             .aggregates
             .configuration
-            .slots_ordered(ProjectId::ROOT)
+            .ordered_slots_of(ProjectId::ROOT)
             .map(|(_, content)| match content {
                 SlotContent::Project(project) => project,
                 SlotContent::Launcher(_) => panic!("the root holds only projects"),
@@ -105,8 +105,7 @@ async fn sibling_projects_lay_out_the_columns_of_the_widest_one() -> Result<()> 
             &mut system,
             &mut instance_manager,
             ConfigurationCommand::ClearSlot {
-                parent: projects[0],
-                slot: SlotPosition { column: 2, row: 0 },
+                slot: ProjectSlot::new(projects[0], SlotPosition::new(2, 0)),
                 shift: SlotShift::Keep,
                 instances: RunningInstances::Refuse,
             }

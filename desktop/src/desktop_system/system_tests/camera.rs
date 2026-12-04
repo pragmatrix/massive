@@ -216,7 +216,7 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
         let labs = system
             .aggregates
             .configuration
-            .slots_ordered(ProjectId::ROOT)
+            .ordered_slots_of(ProjectId::ROOT)
             .find_map(|(_, content)| match content {
                 SlotContent::Project(id) => Some(id),
                 SlotContent::Launcher(_) => None,
@@ -225,7 +225,7 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
         let launcher_at = |system: &DesktopSystem, col: u32| match system
             .aggregates
             .configuration
-            .content_at(labs, SlotPosition { column: col, row: 0 })
+            .content_at((labs, SlotPosition::new(col, 0)))
         {
             Some(SlotContent::Launcher(id)) => id,
             other => panic!("expected launcher at ({col}, 0), got {other:?}"),
@@ -253,13 +253,14 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
         let frame = massive_applications::begin_frame();
         let group = system.plan(
             ConfigurationCommand::Group {
-                parent: labs,
-                slots: vec![
-                    SlotPosition { column: 1, row: 0 },
-                    SlotPosition { column: 2, row: 0 },
-                ],
-                project: ProjectId::new(),
-                name: "g".into(),
+                slots: ProjectSlots {
+                    project: labs,
+                    positions: vec![
+                        SlotPosition::new(1, 0),
+                        SlotPosition::new(2, 0),
+                    ],
+                },
+                into_project: NamedProject::new(ProjectId::new(), "g"),
                 focus: FocusIntent::Keep,
             }
             .into(),

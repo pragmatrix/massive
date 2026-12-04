@@ -7,7 +7,7 @@ use super::{HorizontalDirection, VerticalDirection, horizontal, vertical};
 use crate::desktop_system::topology::DesktopTopology;
 use crate::desktop_system::{Direction, FocusableTarget};
 use crate::projects::{
-    LaunchProfileId, ProjectId, RuntimeConfiguration, SlotContent, SlotPosition,
+    LaunchProfileId, ProjectId, ProjectSlot, RuntimeConfiguration, SlotContent, SlotPosition,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -49,41 +49,36 @@ impl<'a> MatrixNavigation<'a> {
     /// slot's own column.
     pub fn navigate_from_matrix_slot(
         &self,
-        project_id: ProjectId,
-        origin_slot: SlotPosition,
+        origin: ProjectSlot,
         direction: Direction,
         preferred_column: Option<u32>,
     ) -> Option<NavigationStep> {
-        let mut project = project_id;
-        let mut slot = origin_slot;
+        let mut slot = origin;
         let mut preferred_column = preferred_column;
         let mut escaped_from = None;
 
         loop {
-            if let Some(content) =
-                self.navigate_within_matrix(project, slot, direction, preferred_column)
-            {
+            if let Some(content) = self.navigate_within_matrix(slot, direction, preferred_column) {
                 return Some(NavigationStep {
                     target: content.focusable_target(),
                     escaped_from,
                 });
             }
 
-            (project, slot) = self.configuration.slot_of_content(project)?;
+            slot = self.configuration.slot_of_content(slot.project)?;
             preferred_column = None;
-            escaped_from = Some(slot);
+            escaped_from = Some(slot.position);
         }
     }
 
     pub fn navigate_within_matrix(
         &self,
-        project_id: ProjectId,
-        origin_slot: SlotPosition,
+        origin: ProjectSlot,
         direction: Direction,
         preferred_column: Option<u32>,
     ) -> Option<SlotContent> {
-        let entries = self.create_project_matrix_entries(project_id);
-        select_matrix_neighbor(&entries, origin_slot, direction, preferred_column)
+        let entries = self.create_project_matrix_entries(origin.project);
+        select_matrix_neighbor(&entries, origin.position, direction, preferred_column)
     }
 
     pub fn navigate_from_child(
@@ -115,8 +110,8 @@ impl<'a> MatrixNavigation<'a> {
         direction: Direction,
         preferred_column: Option<u32>,
     ) -> Option<NavigationStep> {
-        let (project_id, origin_slot) = self.configuration.slot_of_content(content)?;
-        self.navigate_from_matrix_slot(project_id, origin_slot, direction, preferred_column)
+        let origin = self.configuration.slot_of_content(content)?;
+        self.navigate_from_matrix_slot(origin, direction, preferred_column)
     }
 
     fn create_project_matrix_entries(
@@ -124,7 +119,7 @@ impl<'a> MatrixNavigation<'a> {
         project_id: ProjectId,
     ) -> Vec<MatrixEntry<SlotContent>> {
         self.configuration
-            .slots_ordered(project_id)
+            .ordered_slots_of(project_id)
             .map(|(position, content)| MatrixEntry {
                 key: content,
                 position,
@@ -366,8 +361,7 @@ mod tests {
             preferred_column: Option<u32>,
         ) -> Option<NavigationStep> {
             MatrixNavigation::new(&self.hierarchy, &self.configuration).navigate_from_matrix_slot(
-                project,
-                position.into(),
+                ProjectSlot::new(project, position.into()),
                 direction,
                 preferred_column,
             )
@@ -375,7 +369,7 @@ mod tests {
 
         fn target_at(&self, project: ProjectId, slot: (u32, u32)) -> FocusableTarget {
             self.configuration
-                .content_at(project, slot.into())
+                .content_at((project, slot.into()))
                 .unwrap()
                 .focusable_target()
         }
