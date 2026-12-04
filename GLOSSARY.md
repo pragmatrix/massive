@@ -173,7 +173,7 @@ An instance created through the assistant entry point: `Shift+Cmd+T` / `Shift+Cm
 _Avoid_: aux instance, sidecar, secondary instance
 
 **Application**:
-The program an instance runs, such as the Markdown viewer, in its own task, drawing into the instance's views. The desktop and the shell both run applications, and only the shell runs one that renders into windows of its own, such as the desktop itself. The desktop reaches it through its instance with view events, which include the keys no desktop level consumed. The desktop also sends it animation ticks while it animates, calls of its application tools and their cancellations, and the shutdown request that a close request or stopping the instance sends. It answers only the tool calls.
+The program an instance runs, such as the Markdown viewer, in its own task, drawing into the instance's views. The desktop and the shell both run applications, and only the shell runs one that renders into windows of its own, such as the desktop itself. The desktop reaches it through its instance with view events, which include the keys no desktop level consumed. The desktop also sends it an `ApplyAnimations` message for each display refresh while it animates, calls of its application tools and their cancellations, and the shutdown request that a close request or stopping the instance sends. It answers only the tool calls.
 _Avoid_: app
 
 **Instance**:
@@ -462,15 +462,19 @@ How one animated value moves from where it is shown toward its target. It follow
 _Avoid_: animation (the cycle runtime's term), tween
 
 **Animation cycle**:
-One pass of a task from an event to its frame submission, in which every animated value reads the same animation time. A cycle that starts with a display refresh is a refresh cycle.
+One pass of a task from an event to its frame submission, in which every animated value reads the same animation time. A cycle that starts with a display refresh is a refresh cycle, and any other is an event processing cycle.
 _Avoid_: tick, frame
 
 **Refresh cycle**:
-An animation cycle that starts with a display refresh. While a task animates, it receives an `ApplyAnimations` message for each refresh of the display and runs this cycle for it. The shell sends the message to the desktop, and the desktop forwards it to every instance that animates. Its animation time is the time of that refresh. Only this cycle advances the running movements, and only this cycle ends the task's animating, once its animation time has reached the end of every animation.
+An animation cycle that starts with a display refresh. While a task animates, it receives an `ApplyAnimations` message for each refresh of the display and runs this cycle for it. The shell sends the message to the application it runs, such as the desktop, and the desktop forwards it to every instance that animates. Its animation time is the time of that refresh. Only this cycle advances the running movements, and only this cycle ends the task's animating, once its animation time has reached the end of every animation.
 _Avoid_: apply-animations cycle, tick, display tick, animation tick
 
+**Event processing cycle**:
+An animation cycle that starts with an event other than a display refresh, such as input or a message from another task. While animations run, it keeps the animation time of the cycle before it, so it never advances the running movements. Otherwise its animation time is the time it starts. A display refresh that arrives during the cycle turns it into a refresh cycle.
+_Avoid_: implicit cycle
+
 **Animation time**:
-The one timestamp that all animated values of a task use during an animation cycle. In a refresh cycle, it is the time of the display refresh that started the cycle. While animations run, any other cycle keeps the time of the previous cycle, so only refresh cycles advance it. It never runs backwards.
+The one timestamp that all animated values of a task use during an animation cycle. In a refresh cycle, it is the time of the display refresh that started the cycle. While animations run, an event processing cycle keeps the time of the previous cycle, so only refresh cycles advance it. It never runs backwards.
 _Avoid_: now, current time
 
 **Animation coordinator**:

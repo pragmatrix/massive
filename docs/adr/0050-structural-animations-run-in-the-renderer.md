@@ -135,10 +135,10 @@ pub struct TransitionTiming {
   cycle while animations run.
 - `RenderSubmission` gains `animation_time`, the time of the cycle that built it. The renderer
   evaluates animations at the animation time of the latest submission it applied.
-- While animations run, only refresh cycles advance the animation time. The desktop also
-  processes events between them, such as input. Such an event processing cycle keeps the animation
-  time of the cycle before it. Desktop movements advance only in refresh cycles, and
-  animations and the camera must not run ahead of them.
+- While animations run, only refresh cycles advance the animation time. Between them, the desktop
+  runs event processing cycles, such as for input, which keep the animation time of the cycle before
+  them. Desktop movements advance only in refresh cycles, and animations and the camera must not
+  run ahead of them.
 - Each transition carries its own start time, because `AsyncWindowRenderer` merges several
   submissions into one scene change batch before a redraw.
 - The duration that keeps the desktop's cycles running is the duration the renderer animates with.

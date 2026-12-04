@@ -13,8 +13,8 @@
 //!   - The current timestamp is not set initially.
 //!   - The current timestamp is lazily set on first used.
 //!   -   In a smooth pacing situation, it is set directly to the time the vblank was observed that
-//!       triggered the cycle (`upgrade_to_refresh_cycle`), independent of when the event
-//!       was processed.
+//!       triggered the cycle (`upgrade_to_refresh_cycle`), independent of when the event was
+//!       processed.
 //!   -   While animations run, a cycle that no vblank triggered keeps the timestamp of the
 //!       previous cycle, so that only vblanks advance animated values.
 //!   - The current timestamp is reset at the time the changes are pushed to the renderer.
@@ -118,7 +118,7 @@ impl AnimationCoordinator {
                 Instant::now()
             };
             let start_time = self.monotonic_start_time(requested);
-            self.cycle = Some(AnimationCycle::implicit(start_time));
+            self.cycle = Some(AnimationCycle::for_event_processing(start_time));
         }
     }
 
@@ -194,10 +194,10 @@ struct AnimationCycle {
 }
 
 impl AnimationCycle {
-    fn implicit(start_time: Instant) -> Self {
+    fn for_event_processing(start_time: Instant) -> Self {
         Self {
             start_time,
-            mode: CycleMode::Implicit,
+            mode: CycleMode::EventProcessing,
         }
     }
 }
@@ -205,7 +205,7 @@ impl AnimationCycle {
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum CycleMode {
     #[default]
-    Implicit,
+    EventProcessing,
     Refresh,
 }
 
@@ -246,7 +246,7 @@ mod tests {
     }
 
     #[test]
-    fn implicit_cycle_does_not_start_before_the_previous_cycle() {
+    fn event_processing_cycle_does_not_start_before_the_previous_cycle() {
         let mut coordinator = AnimationCoordinator::new();
         let later = Instant::now() + Duration::from_millis(50);
         coordinator.upgrade_to_refresh_cycle(later);
@@ -259,7 +259,7 @@ mod tests {
     /// Only ticks advance animation time while animations run, so that a cycle that an input event
     /// starts shows everything at the same time as the movements.
     #[test]
-    fn implicit_cycle_keeps_the_previous_time_while_animating() {
+    fn event_processing_cycle_keeps_the_previous_time_while_animating() {
         let mut coordinator = AnimationCoordinator::new();
         coordinator.begin_cycle();
         let previous = coordinator.allocate_animation_time(Duration::from_secs(1));
@@ -273,7 +273,7 @@ mod tests {
     /// Without running animations, a cycle starts at the current time, so that an animation it
     /// starts does not begin in the past.
     #[test]
-    fn implicit_cycle_starts_now_when_settled() {
+    fn event_processing_cycle_starts_now_when_settled() {
         let mut coordinator = AnimationCoordinator::new();
         coordinator.begin_cycle();
         let previous = coordinator.animation_time();

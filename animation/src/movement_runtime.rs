@@ -113,11 +113,11 @@ impl MovementRuntime {
     /// completion events take effect in the same cycle.
     ///
     /// After a modify, the runtime applies the movement right away, at the time of the movement's
-    /// last apply. A modify only changes the movement's value. Otherwise only apply-animations
-    /// cycles, which follow the display refresh, write a movement's value to the scene. Without
-    /// the extra apply, a modify would show up one frame late. A modify that changes the value
-    /// without starting an animation would never show up, because nothing would schedule the
-    /// movement for a refresh cycle.
+    /// last apply. A modify only changes the movement's value. Otherwise only refresh cycles,
+    /// which follow the display refresh, write a movement's value to the scene. Without the extra
+    /// apply, a modify would show up one frame late. A modify that changes the value without
+    /// starting an animation would never show up, because nothing would schedule the movement for a
+    /// refresh cycle.
     ///
     /// Showing a modify one frame late becomes visible when the same transaction also changes the
     /// scene directly. Re-parenting is such a case. It switches the parent of a scene location at

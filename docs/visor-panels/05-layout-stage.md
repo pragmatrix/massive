@@ -68,9 +68,9 @@ needs ([06](06-visor-layouter.md)).
 - **A stage learns everything from its two sides.** It keeps state of its own and never reads the
   desktop's aggregate, the target tree or a `LayoutContext`.
   - Through `SyncChildren`, it receives its direct children, only when they change.
-  - From its parent stage, it receives its placement, the layout focus, the animation ticks, and
-    values its parent settles for it. For a visor stage, these include the connector lanes that the
-    connector stage needs ([07](07-connector-routing.md)).
+  - From its parent stage, it receives its placement, the layout focus, the `ApplyAnimations`
+    messages, and values its parent settles for it. For a visor stage, these include the connector
+    lanes that the connector stage needs ([07](07-connector-routing.md)).
   - To its parent side, it reports its extent and what its layouter reports. A visor stage reports
     its center visor view, its panel structure, and its remembered views.
 - **Every node animates its own placement.** A generic placed node with a scene location, a movement

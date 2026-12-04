@@ -140,7 +140,7 @@ the arc, and only the desktop knows the arc.
   - Its placement and its presentation scale
     ([ADR 0023](archive/0023-matrix-slots-share-one-slot-extent-and-center-their-content.md)), from its
     parent stage.
-  - The layout focus and the animation ticks.
+  - The layout focus and the `ApplyAnimations` messages.
   - Values that its parent settles for it. A visor stage receives the connector lanes that its
     connector stage needs.
   - The window size and the default panel size, which the layout of Full Screen Mode needs.

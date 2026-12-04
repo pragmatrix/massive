@@ -192,9 +192,10 @@ impl InstanceContext {
 
     /// Waits for the next events, all that are pending, and treats custom events of type `T`.
     ///
-    /// On an animation tick, the task's animation cycle starts at the tick's vblank time and the
-    /// movements advance to it, before the instance opens its next frame. A movement's completion
-    /// event arrives as [`InstanceEvent::Custom`], and one that is not a `T` is an error.
+    /// On an `ApplyAnimations` message, the task starts a refresh cycle at the message's vblank
+    /// time, and the movements advance to it before the instance opens its next frame. A
+    /// movement's completion event arrives as [`InstanceEvent::Custom`], and one that is not a `T`
+    /// is an error.
     pub async fn wait_for_events<T: Any>(&mut self) -> Result<Vec<InstanceEvent<T>>> {
         let messages = self.events.recv_all().await?;
 
