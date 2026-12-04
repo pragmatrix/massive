@@ -2,10 +2,11 @@
 //!
 //! An animation moves one location's presence, its transform and its alpha, along one path in
 //! camera space. It starts where the location is shown and heads for `V_target * W_target`.
-//! `V_target` is the camera's target view, and `W_target` is the location's world presence from the
-//! scene's values. While a location is animating, it resolves to its animation's presence in
-//! `LocationSpace::Camera`, and its children compose with that presence. An animation ends once its
-//! motion and the camera have settled and no location above it is animating.
+//! `V_target` is the camera's target view, and `W_target` is the location's world presence,
+//! composed from the values last written to the scene objects. While a location is animating, it
+//! resolves to its animation's presence in `LocationSpace::Camera`, and its children compose with
+//! that presence. An animation ends once its motion and the camera have settled and no location
+//! above it is animating.
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -13,7 +14,7 @@ use std::time::Duration;
 use massive_geometry::{PixelCamera, Transform};
 use massive_motion::{Animated, Instant, Interpolation};
 use massive_scene::{
-    AnimationTiming, Id, Location, LocationParent, LocationSpace, LocationTransition, Presence,
+    Id, Location, LocationParent, LocationSpace, LocationTransition, Presence, TransitionTiming,
 };
 
 use crate::Version;
@@ -56,7 +57,7 @@ impl StructuralAnimations {
             match transition {
                 LocationTransition::Animate(timing) => {
                     // A follower has no animation to retime. Its new target reaches its leader's
-                    // animation through the scene's values.
+                    // animation through the values last written to the scene objects.
                     if self.animations.contains_key(&id) || self.followers.contains_key(&id) {
                         batch.animates.push(AnimateRequest::Retime { id, timing });
                     } else if scene.location(id).is_some() {
@@ -338,12 +339,12 @@ impl TransitionBatch {
 enum AnimateRequest {
     Retime {
         id: Id<Location>,
-        timing: AnimationTiming,
+        timing: TransitionTiming,
     },
     Launch {
         id: Id<Location>,
         start: Presence,
-        timing: AnimationTiming,
+        timing: TransitionTiming,
     },
 }
 
@@ -359,7 +360,7 @@ impl AnimateRequest {
 struct AnimateFromRequest {
     id: Id<Location>,
     from_local: Transform,
-    timing: AnimationTiming,
+    timing: TransitionTiming,
 }
 
 /// The animation time and the camera views of the latest submission the renderer applied.
@@ -404,7 +405,7 @@ struct Animation {
 }
 
 impl Animation {
-    fn new(start: Presence, timing: AnimationTiming) -> Self {
+    fn new(start: Presence, timing: TransitionTiming) -> Self {
         Self {
             presence: Animated::new(start),
             duration: timing.duration,
@@ -417,7 +418,7 @@ impl Animation {
     ///
     /// The running animation keeps its path if the target stays unchanged; `start_time` is
     /// consumed on the next [`Self::aim_at`].
-    fn retime(&mut self, timing: AnimationTiming) {
+    fn retime(&mut self, timing: TransitionTiming) {
         self.duration = timing.duration;
         self.interpolation = timing.interpolation;
         self.pending_start = Some(timing.start_time);
@@ -460,7 +461,7 @@ fn is_in_snapped_subtree(scene: &Scene, id: Id<Location>, snapped: &HashSet<Id<L
 /// Where `id` is shown in camera space with the camera at `view`.
 ///
 /// An animating location, or one that follows an animation, contributes that presence in place of
-/// its own and its ancestors' scene values.
+/// the values last written to its own scene objects and those of its ancestors.
 fn shown_presence(
     scene: &Scene,
     id: Id<Location>,
@@ -508,10 +509,10 @@ fn project_from_parent(
 /// Where `id` is shown so that `leader`, a location below it, appears at
 /// `leader_presence` when the scene composes the local transforms between the two.
 ///
-/// Those transforms are the scene's values, which are the final ones, so the follower shows its
-/// own presence exactly when the leader reaches its target. The alpha is the follower's settled
-/// one, its own times those of its ancestors, because the leader's animation carries the leader's
-/// alpha. `None` when `leader` is not below `id`.
+/// Those transforms are the values last written to the scene objects, which are the final ones, so
+/// the follower shows its own presence exactly when the leader reaches its target. The alpha is the
+/// follower's settled one, its own times those of its ancestors, because the leader's animation
+/// carries the leader's alpha. `None` when `leader` is not below `id`.
 fn presence_from_leader(
     scene: &Scene,
     id: Id<Location>,
@@ -540,7 +541,7 @@ fn presence_from_leader(
 }
 
 /// Where `id` will be shown in camera space once every animation has ended and the camera has
-/// reached `target_view`, composed strictly from the scene's values.
+/// reached `target_view`, composed strictly from the values last written to the scene objects.
 fn settled_target_presence(scene: &Scene, id: Id<Location>, target_view: Transform) -> Presence {
     let first = scene.location_unwrapped(id);
     let mut below = scene.local_presence(first);
@@ -1140,8 +1141,8 @@ mod tests {
         animations
     }
 
-    fn timing(start: Duration) -> AnimationTiming {
-        AnimationTiming {
+    fn timing(start: Duration) -> TransitionTiming {
+        TransitionTiming {
             start_time: self::start() + start,
             duration: DURATION,
             interpolation: INTERPOLATION,

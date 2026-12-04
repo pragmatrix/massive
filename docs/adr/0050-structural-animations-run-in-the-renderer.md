@@ -76,10 +76,10 @@ ghost, because the two alphas multiply to a quarter at the midpoint.
   the animation's current value. For any other location, it is the last presented camera view times
   the location's resolved presence.
 - **Target.** An animation aims at `V_target * W_target`. `V_target` is the camera's target view.
-  `W_target` is the location's world presence from the scene's values, resolved by walking up its
-  parents and ignoring any animations. After each batch, every animation recomputes its target. When
-  the target changed, the animation blends into a new path that starts at the batch's animation
-  time, with the animation's own timing.
+  `W_target` is the location's world presence, composed from the values last written to the scene
+  objects by walking up its parents and ignoring any animations. After each batch, every animation
+  recomputes its target. When the target changed, the animation blends into a new path that starts
+  at the batch's animation time, with the animation's own timing.
 - **Showing.** An animating location resolves to its animation's current value in
   `LocationSpace::Camera`. Its children compose with that value through the renderer's normal
   resolution and inherit the camera space, as ADR 0049's attached children of a lifted node do.
@@ -99,12 +99,12 @@ of the batch, the renderer drops its animation.
 ```rust
 pub enum LocationTransition {
     /// The location animates from where it is shown to its new presence.
-    Animate(AnimationTiming),
+    Animate(TransitionTiming),
     /// The location animates to its new presence from `from_local`, relative to its parent, at the
     /// alpha of its new presence.
     AnimateFrom {
         from_local: Transform,
-        timing: AnimationTiming,
+        timing: TransitionTiming,
     },
     /// The location and every location below it show their presences at once, and their animations
     /// end.
@@ -116,14 +116,13 @@ A change without a location transition takes effect at once for that location on
 was animating, its animation ends. Animations below it keep animating and retarget. Writers that
 know nothing about animations, such as instances, therefore never disturb them.
 
-A transition is a change of its own, keyed by the location, for two reasons. An animation belongs to
-a location, but a change of its transform arrives on a separate `Transform` object. A field in the
-`Location` value would also stick and need a second write to clear it.
+The desktop sends a transition as a scene change of its own,
+`SceneChange::LocationTransition(id, transition)`.
 
 ### Timing travels with each transition
 
 ```rust
-pub struct AnimationTiming {
+pub struct TransitionTiming {
     pub start_time: Instant,
     pub duration: Duration,
     pub interpolation: Interpolation,
@@ -142,7 +141,6 @@ pub struct AnimationTiming {
 - Each transition carries its own start time, because `AsyncWindowRenderer` merges several
   submissions into one scene change batch before a redraw.
 - The duration that keeps the desktop's cycles running is the duration the renderer animates with.
-  A timing setting on the renderer would be a second copy that has to agree.
 - Each `Animation` stores its timing for retargets that come without a transition of their own, such
   as a moving ancestor or a new camera target. Whatever caused such a retarget allocated its own
   animation time, so the desktop keeps submitting long enough.
@@ -152,8 +150,7 @@ pub struct AnimationTiming {
 The desktop needs the live camera in three places. A gesture freezes the camera at the presented
 view ([camera_presentation.rs](../../desktop/src/desktop_system/camera_presentation.rs)). Each
 submission carries the presented camera ([desktop.rs](../../desktop/src/desktop.rs)). Hit testing
-reads it through `renderer.geometry()`. The camera is a single value, not a tree, so its animation
-stays on the desktop side.
+reads it through `renderer.geometry()`.
 
 - `CameraPresentation` holds the camera's `Animated<Transform>` for the view transform `V`
   directly, not inside a movement. A movement's runtime owns its value, so `CameraPresentation`
@@ -292,7 +289,7 @@ split along its module dependencies.
 - `massive-animation` keeps `animation_coordinator`, `movement_runtime` and `TimeScale`. It depends
   on `massive-motion` and does not re-export its types.
 - `massive-renderer` depends on `massive-motion` for animations. `massive-scene` depends on it for
-  the `Interpolation` in `AnimationTiming` and for `Presence`'s `Interpolatable` implementation.
+  the `Interpolation` in `TransitionTiming` and for `Presence`'s `Interpolatable` implementation.
   Both edges point down a layer.
 
 ## Consequences

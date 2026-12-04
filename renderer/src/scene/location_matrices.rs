@@ -112,6 +112,8 @@ impl DependencyResolver for VisualLocation {
             .max(scene.transforms[source.transform].updated_at)
             .max(animated_presence.map_or(0, |presence| presence.updated_at));
 
+        // An animating location does not read its parent in `compute`, so the parent need not be
+        // resolved. When the animation ends, its new version brings the parent back in.
         if animated_presence.is_some_and(|presence| presence.is_some()) {
             return max_deps_version;
         }

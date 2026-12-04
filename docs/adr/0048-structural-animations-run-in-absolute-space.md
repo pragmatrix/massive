@@ -144,7 +144,8 @@ and `massive-animation` does not depend on `massive-scene`. The desktop is its o
 ## The structural animator
 
 This section describes the animator's types and steps as implemented in
-[structural_animator.rs](../../desktop/src/structural_animator.rs).
+`desktop/src/structural_animator.rs`. [ADR 0050](0050-structural-animations-run-in-the-renderer.md)
+removed that file and replaced the animator with `StructuralLocation`.
 
 ### Types
 

@@ -9,7 +9,7 @@ use std::mem;
 use massive_applications::task_context;
 use massive_geometry::Transform;
 use massive_scene::prelude::*;
-use massive_scene::{AnimationTiming, Id, LocationTransition, Presence};
+use massive_scene::{Id, LocationTransition, Presence, TransitionTiming};
 
 use crate::policy::constants::structural_animation;
 
@@ -151,8 +151,8 @@ impl StructuralLocation {
 
 /// The timing of a structural animation that starts in the current animation cycle. Allocating it
 /// keeps the desktop's animation cycles running until the animation ends.
-fn allocate_timing() -> AnimationTiming {
-    AnimationTiming {
+fn allocate_timing() -> TransitionTiming {
+    TransitionTiming {
         start_time: task_context::allocate_animation_time(structural_animation::DURATION),
         duration: structural_animation::DURATION,
         interpolation: structural_animation::INTERPOLATION,
