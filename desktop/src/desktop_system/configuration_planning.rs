@@ -11,7 +11,7 @@ use derive_more::{Display, From};
 use massive_applications::{Direction, McpConfiguration, SlotShift};
 
 use super::change::{Changes, ConfigurationChange, DesktopChange, TopologyChange, set_focus};
-use super::grouping;
+use super::grouping::{self, GroupingFocus};
 use super::navigation::{FocusTargets, MatrixNavigation};
 use super::reparenting;
 use super::topology::DesktopTopology;
@@ -355,7 +355,35 @@ impl ConfigurationPlanning<'_> {
         if assigned.positions.is_empty() {
             return Refusal::NothingToGroup.into();
         }
+        let focus = match focus {
+            FocusIntent::Keep => GroupingFocus::Keep,
+            FocusIntent::Follow => GroupingFocus::SelectAround(self.focused_slot_in(&assigned)),
+        };
         grouping::plan(assigned, into_project, focus, self.configuration).into()
+    }
+
+    /// The position of the slot that holds the keyboard focus among the `grouped` slots.
+    ///
+    /// The focus always sits in one of them, because a grouping whose focus follows groups the
+    /// selection around the focus. That selection contains the focused slot (ADR 0030).
+    fn focused_slot_in(&self, grouped: &ProjectSlots) -> SlotPosition {
+        let focused = self
+            .focused
+            .expect("a grouping whose focus follows starts from the keyboard focus");
+        let content = self
+            .hierarchy
+            .slot_content_of_target(&focused.into())
+            .expect("a grouping whose focus follows starts from a focused slot");
+        let focused_slot = self
+            .configuration
+            .slot_of_content(content)
+            .expect("slot content sits in a slot");
+        assert!(
+            focused_slot.project == grouped.project
+                && grouped.positions.contains(&focused_slot.position),
+            "the focus sits in a grouped slot"
+        );
+        focused_slot.position
     }
 
     fn plan_ungroup(&self, project: ProjectId, focus: FocusIntent) -> Result<Planned> {

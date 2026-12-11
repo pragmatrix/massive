@@ -1,5 +1,6 @@
 //! Grouping wraps slots into a new project (Cmd+G, ADR 0026). The new project takes the slots'
-//! place, so they stay where they were on the desktop, one nesting level deeper.
+//! place, so they stay where they were on the desktop, one nesting level deeper. The focus stays
+//! where it is, and the grouped slots are selected around it.
 //!
 //! Ungrouping is the inverse (Cmd+Shift+G). It moves a project's slots into the project's parent,
 //! starting at the project's own slot, removes the project, and selects the ungrouped slots.
@@ -10,28 +11,49 @@ use super::change::{Changes, ConfigurationChange, DesktopChange, TopologyChange,
 use super::configuration_planning::plan_add_project_topology;
 use super::reparenting;
 use super::selection::Selection;
-use super::{DesktopTarget, FocusIntent, FocusableTarget, KeyboardFocusReason, ProjectPart};
+use super::{DesktopTarget, KeyboardFocusReason, ProjectPart};
 use crate::policy::when::UngroupingFocus;
 use crate::projects::{
     NamedProject, ProjectId, ProjectSlot, ProjectSlots, RuntimeConfiguration, SlotContent,
     SlotMove, SlotPosition, matrix_bounding_box, slots_after_grouping,
 };
 
-/// Plans grouping the `selected_slots` into `into_project`, and focusing it when `focus` follows.
+/// What grouping does with the keyboard focus and the selection (ADR 0026).
+///
+/// Grouping needs two modes because its issuers treat the user's view differently. Cmd+G selects
+/// the grouped slots. A tool such as `desktop_group` leaves the selection alone, because a
+/// selection also moves the camera (ADR 0032).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupingFocus {
+    /// The focus stays, and a selection in the grouped slots' matrix collapses (ADR 0025).
+    Keep,
+    /// The focus stays on the content at this slot of the parent, one of the grouped slots. The
+    /// grouped slots are then selected around it, so Cmd+Shift+G gives them back at once.
+    SelectAround(SlotPosition),
+}
+
+/// Plans grouping the `selected_slots` into `into_project`, and selecting them again when `focus`
+/// asks for it.
 ///
 /// The changes run in this order, because each one needs what the one before it creates. The
 /// `Group` change creates the project and its presenter. The topology change adds the project's
 /// nodes under the parent's matrix. The re-parents then move each slot's node and presenter under
-/// the new project's matrix, which keeps its running instances and lets it animate into place.
+/// the new project's matrix, which keeps its running instances and the keyboard focus, and lets it
+/// animate into place. The selection comes last, so that it survives the `Group` change, which
+/// collapses the selection in the parent's matrix.
 pub fn plan(
     selected_slots: ProjectSlots,
     into_project: NamedProject,
-    focus: FocusIntent,
+    focus: GroupingFocus,
     configuration: &RuntimeConfiguration,
 ) -> Changes {
     let parent = selected_slots.project;
     let project = into_project.id;
     let moves = slots_after_grouping(&selected_slots.positions).moves;
+    let selection = match focus {
+        GroupingFocus::Keep => None,
+        GroupingFocus::SelectAround(focused) => Some(grouped_selection(focused, &moves)),
+    };
 
     let mut changes = Changes::Empty;
     changes <<= ConfigurationChange::Group {
@@ -42,13 +64,22 @@ pub fn plan(
     for SlotMove { from, .. } in moves {
         changes += reparenting::plan(ProjectSlot::new(parent, from), project, configuration);
     }
-    if focus == FocusIntent::Follow {
-        changes += set_focus(
-            Some(FocusableTarget::Project(project)),
-            KeyboardFocusReason::AddSlotContent,
-        );
+    if let Some(grouped) = selection {
+        changes <<= DesktopChange::SetSelection(grouped);
     }
     changes
+}
+
+/// The selection that covers all grouped slots in the new project's matrix, around the slot that
+/// the parent's `focused` slot moves to. The grouped slots keep their arrangement, so their
+/// bounding box spans the whole new matrix.
+fn grouped_selection(focused: SlotPosition, moves: &[SlotMove]) -> Selection {
+    let focused_move = moves
+        .iter()
+        .find(|slot_move| slot_move.from == focused)
+        .expect("the focus sits in a grouped slot");
+    let grouped = matrix_bounding_box(moves.iter().map(|slot_move| slot_move.to.into()));
+    Selection::from_rect(focused_move.to, grouped)
 }
 
 /// Plans ungrouping the non-empty `project`, and selecting its ungrouped slots when the focus moves

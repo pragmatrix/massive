@@ -220,7 +220,7 @@ impl Selection {
 
     /// The selection around the `focused` slot whose rectangle is `rect`, which contains the slot.
     /// It is the inverse of [`Self::matrix_rect_around`].
-    fn from_rect(focused: SlotPosition, rect: MatrixRect) -> Self {
+    pub fn from_rect(focused: SlotPosition, rect: MatrixRect) -> Self {
         let focused = MatrixPoint::from(focused);
         Self {
             top_left: focused - rect.min,

@@ -193,8 +193,8 @@ async fn the_camera_encloses_a_selection_beyond_the_view() -> Result<()> {
 }
 
 /// Cmd+G with a selection wraps all selected slots into one project at the selection's top-left
-/// slot, keeping their arrangement. Cmd+Shift+G gives them back and selects them again
-/// (ADR 0026).
+/// slot, keeping their arrangement. The focus stays, and the grouped slots stay selected, so
+/// Cmd+Shift+G right away gives them back and selects them again (ADR 0026).
 #[tokio::test]
 async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Result<()> {
     with_desktop_context(async {
@@ -236,9 +236,9 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
         );
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Project(group))
+            Some(FocusableTarget::Launcher(a))
         );
-        assert_eq!(system.selection, Selection::default());
+        assert_eq!(system.selection, Selection::from_diagonal(vec2(1, 0)));
 
         run(
             &mut system,

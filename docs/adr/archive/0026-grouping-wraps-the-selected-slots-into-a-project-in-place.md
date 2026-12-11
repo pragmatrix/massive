@@ -28,7 +28,10 @@ an instance has the focus, its launcher is meant.
   outside the selection moves.
 - **Content moves, it is not recreated.** Each slot's content is re-parented, so its instances keep
   running and slide to their new places.
-- **The new project takes the focus,** and the selection collapses.
+- **The focus stays, and the grouped slots stay selected.** The focused content moves into the new
+  project with the others and keeps the focus. The selection covers all grouped slots around it,
+  which is the whole new project, so Cmd+Shift+G right away gives back what was grouped. The
+  project itself is one Esc away (ADR 0031).
 
 **Ungrouping (Cmd+Shift+G) is the inverse.** It acts on the focused nested project, or on the project whose slots
 are all selected (ADR 0029), never on the root.
@@ -54,7 +57,7 @@ temporary slot.
 ## Consequences
 
 - A configuration change collapses the selection (ADR 0025) unless the operation sets a new one,
-  as ungrouping does.
+  as grouping and ungrouping do.
 - The `Group` change takes several slots, and each of them is re-parented on its own.
 - Grouping never moves anything outside the selection, but ungrouping can push slots of the
   parent. The asymmetry is deliberate. A project needs one slot, while its ungrouped slots can
