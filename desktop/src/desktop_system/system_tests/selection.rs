@@ -521,6 +521,38 @@ async fn a_moved_selection_takes_the_focus_and_the_selection_along() -> Result<(
     .await
 }
 
+/// Navigation remembers the focused slot's column across vertical steps. Moving the focused slot
+/// to another column forgets it, so the next vertical step starts from the slot's new column.
+#[tokio::test]
+async fn moving_the_focused_slot_makes_navigation_forget_its_column() -> Result<()> {
+    with_desktop_context(async {
+        let (mut system, mut instance_manager) = boot(
+            r#"
+                startup "/a"
+                launcher a at="0,0"
+                launcher b at="1,0"
+                launcher c at="0,1"
+                launcher d at="1,1"
+            "#,
+        )?;
+        let [a, b] = [0, 1].map(|column| root_content(&system, column).unwrap());
+        focus(&mut system, &mut instance_manager, a.focusable_target())?;
+        let navigate = |system: &mut DesktopSystem, manager: &mut InstanceManager, direction| {
+            run(system, manager, DesktopCommand::Navigate(direction))
+        };
+
+        // The step down remembers column 0, and the move takes `c` to column 1.
+        navigate(&mut system, &mut instance_manager, Direction::Down)?;
+        move_selection(&mut system, &mut instance_manager, Direction::Right)?;
+        navigate(&mut system, &mut instance_manager, Direction::Up)?;
+
+        assert_eq!(system.keyboard_focus.focused(), Some(b.focusable_target()));
+
+        Ok(())
+    })
+    .await
+}
+
 /// A project lays out the columns of its widest sibling, so a selected block moves into those
 /// columns although nothing is assigned there, but not beyond them. The selection extends into
 /// them too, and the outline covers them (ADR 0035).
