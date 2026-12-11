@@ -11,7 +11,7 @@ use derive_more::{Display, From};
 use massive_applications::{Direction, McpConfiguration, SlotShift};
 
 use super::change::{Changes, ConfigurationChange, DesktopChange, move_slots_within, set_focus};
-use super::grouping::{self, GroupingFocus};
+use super::grouping::{self, FocusAfterGrouping};
 use super::navigation::{FocusTargets, MatrixNavigation};
 use super::topology::DesktopTopology;
 use super::{
@@ -21,7 +21,7 @@ use super::{
 use crate::controls::DesktopControl;
 use crate::policy::constants;
 use crate::policy::when::{
-    self, NestingProjects, RemovingSlotContent, SlotSuccessor, UngroupingProject,
+    self, GroupingFocus, NestingProjects, RemovingSlotContent, SlotSuccessor, UngroupingProject,
 };
 use crate::projects::{
     MatrixRect, NamedProject, ProjectId, ProjectSlot, ProjectSlots, SharedColumnCounts,
@@ -318,9 +318,25 @@ impl ConfigurationPlanning<'_> {
         if assigned.positions.is_empty() {
             return Refusal::NothingToGroup.into();
         }
-        let focus = match focus {
-            FocusIntent::Keep => GroupingFocus::Keep,
-            FocusIntent::Follow => GroupingFocus::SelectAround(self.focused_slot_in(&assigned)),
+        // A lone grouped project cannot keep the focus. Cmd+Shift+G would then ungroup that
+        // project instead of undoing the grouping (ADR 0026).
+        let grouping_lone_project = match assigned.positions.as_slice() {
+            [lone] => matches!(
+                self.topology
+                    .configuration
+                    .content_at((assigned.project, *lone)),
+                Some(SlotContent::Project(_))
+            ),
+            _ => false,
+        };
+        // Users may question where the focus goes, so the policy decides it (ADR 0029). The
+        // selection also needs the focused slot's position, so it is added here.
+        let focus = match when::grouping_focus(focus, grouping_lone_project) {
+            GroupingFocus::Keep => FocusAfterGrouping::Keep,
+            GroupingFocus::SelectGroupedSlots => {
+                FocusAfterGrouping::SelectAround(self.focused_slot_in(&assigned))
+            }
+            GroupingFocus::MoveToNewProject => FocusAfterGrouping::FocusNewProject,
         };
         grouping::plan(assigned, into_project, focus).into()
     }

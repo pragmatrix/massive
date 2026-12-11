@@ -260,7 +260,8 @@ async fn a_grouped_slot_that_keeps_its_placement_is_shown_in_the_group() -> Resu
 }
 
 /// Cmd+Shift+G on a project that Cmd+G created gives back exactly what was grouped. The content
-/// returns to its slot with its running instance and takes the focus, and the project is gone.
+/// returns to its slot with its running instance, its launcher takes the focus, and the project is
+/// gone.
 #[tokio::test]
 async fn ungroup_reverses_group() -> Result<()> {
     with_desktop_context(async {

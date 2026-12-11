@@ -1,47 +1,54 @@
 //! Grouping wraps slots into a new project (Cmd+G, ADR 0026). The new project takes the slots'
-//! place, so they stay where they were on the desktop, one nesting level deeper. The focus stays
-//! where it is, and the grouped slots are selected around it.
+//! place, so they stay where they were on the desktop, one nesting level deeper. Cmd+G keeps the
+//! focus and selects the grouped slots around it, unless it groups a lone project.
 //!
 //! Ungrouping is the inverse (Cmd+Shift+G). It moves a project's slots into the project's parent,
 //! starting at the project's own slot, removes the project, and selects the ungrouped slots.
 
 use euclid::{point2, vec2};
 
-use super::KeyboardFocusReason;
 use super::change::{Changes, ConfigurationChange, DesktopChange, move_slots_within, set_focus};
 use super::selection::Selection;
+use super::{DesktopTarget, KeyboardFocusReason};
 use crate::policy::when::UngroupingFocus;
 use crate::projects::{
     NamedProject, ProjectId, ProjectSlot, ProjectSlots, RuntimeConfiguration, SlotContent,
     SlotMove, SlotPosition, matrix_bounding_box,
 };
 
-/// What grouping does with the keyboard focus and the selection (ADR 0026).
+/// What grouping does with the keyboard focus and the selection, as
+/// [`grouping_focus`](crate::policy::when::grouping_focus) decides it.
 ///
-/// Grouping needs two modes because its issuers treat the user's view differently. Cmd+G selects
-/// the grouped slots. A tool such as `desktop_group` leaves the selection alone, because a
-/// selection also moves the camera (ADR 0032).
+/// The plan needs its own type because selecting the grouped slots needs the focused slot's
+/// position, which the rule does not know. The planner adds that position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum GroupingFocus {
+pub enum FocusAfterGrouping {
     /// The focus stays, and a selection in the grouped slots' matrix collapses (ADR 0025).
     Keep,
     /// The focus stays on the content at this slot of the parent, one of the grouped slots. The
     /// grouped slots are then selected around it, so Cmd+Shift+G gives them back at once.
     SelectAround(SlotPosition),
+    /// The new project takes the focus.
+    FocusNewProject,
 }
 
-/// Plans grouping the `selected_slots` into `into_project`, and selecting them again when `focus`
-/// asks for it.
+/// Plans grouping the `selected_slots` into `into_project`, and moving the focus or selecting the
+/// grouped slots as `focus` asks.
 pub fn plan(
     selected_slots: ProjectSlots,
     into_project: NamedProject,
-    focus: GroupingFocus,
+    focus: FocusAfterGrouping,
 ) -> Changes {
-    let selection = match focus {
-        GroupingFocus::Keep => None,
-        GroupingFocus::SelectAround(focused) => {
-            Some(grouped_selection(focused, &selected_slots.positions))
+    let focus_changes = match focus {
+        FocusAfterGrouping::Keep => Changes::Empty,
+        FocusAfterGrouping::SelectAround(focused) => {
+            DesktopChange::SetSelection(grouped_selection(focused, &selected_slots.positions))
+                .into()
         }
+        FocusAfterGrouping::FocusNewProject => set_focus(
+            Some(DesktopTarget::Project(into_project.id)),
+            KeyboardFocusReason::AddSlotContent,
+        ),
     };
 
     let mut changes = Changes::Empty;
@@ -49,10 +56,9 @@ pub fn plan(
         slots: selected_slots,
         into_project,
     };
-    // The `Group` change collapses the selection in the parent's matrix, so the new one follows it.
-    if let Some(grouped) = selection {
-        changes <<= DesktopChange::SetSelection(grouped);
-    }
+    // The `Group` change creates the project that may take the focus. It also collapses the
+    // selection in the parent's matrix, so the new selection follows it.
+    changes += focus_changes;
     changes
 }
 
