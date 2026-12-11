@@ -86,7 +86,6 @@ impl WindowRenderer {
             // Detail: Because the previous event may take some time to process, there might be some
             // additional messages pending, but we don't pull them to avoid getting into a situation
             // in smooth rendering that we are never rendering.
-            let vblank_driven = self.renderer.is_vblank_driven();
             if messages.is_empty() {
                 // Detail: In all states we block until there is something to do before processing
                 // any message; the match below decides the work and whether to block on events.
@@ -103,7 +102,7 @@ impl WindowRenderer {
                 //   updated pacing); the re-entered render_frame blocks at the next VSync.
                 //   Otherwise park on events.
                 // - fast pacing: nothing to render, park on events.
-                let wait = match (self.surface_occluded, vblank_driven) {
+                let wait = match (self.surface_occluded, self.renderer.is_vblank_driven()) {
                     (true, _) => {
                         self.apply_submission_while_occluded(&submission)?;
                         true
@@ -137,7 +136,12 @@ impl WindowRenderer {
                 }
                 RendererMessage::Redraw => {
                     // In smooth mode, we ignore explicit redraw requests.
-                    if !vblank_driven {
+                    //
+                    // The present mode is read at this point, because the frame rendered above may
+                    // have switched the pacing from Smooth to Fast. A `Redraw` judged by the mode
+                    // from before that frame is dropped, and the submission it announced then
+                    // waits for a frame that nothing else requests.
+                    if !self.renderer.is_vblank_driven() {
                         let _ = self.render_frame(&application_messages, &submission)?;
                     } else {
                         // Architecture: Well, what to do with all the Redraw requests in smooth
