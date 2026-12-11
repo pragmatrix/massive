@@ -222,6 +222,12 @@ impl Selection {
     /// It is the inverse of [`Self::matrix_rect_around`].
     pub fn from_rect(focused: SlotPosition, rect: MatrixRect) -> Self {
         let focused = MatrixPoint::from(focused);
+        // Release builds do not check integer overflow, so a rect beside the focused slot would
+        // wrap around silently.
+        assert!(
+            rect.contains(focused),
+            "a selection contains the focused slot"
+        );
         Self {
             top_left: focused - rect.min,
             bottom_right: rect.max - vec2(1, 1) - focused,

@@ -42,8 +42,8 @@ zoom level's framing (ADR 0025 collapses the selection on every zoom).
   with its margin along one axis. The zoom level's camera stays only when it shows that extra as
   well, and a joined view zooms out a little further than the selection alone would need.
 - A joined camera facing halfway between two rotated framings matches neither of them. With an
-  extended selection the focus sits on a launcher (ADR 0025), whose framing faces the matrix plane
-  head-on like the selection's, so this does not happen today.
+  [extended selection](../../../GLOSSARY.md), the focus sits on a launcher or a nested project,
+  whose framing faces the matrix plane head-on like the selection's, so this does not happen today.
 
 ## Considered options
 

@@ -297,7 +297,8 @@ async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<(
 }
 
 /// Cmd+Shift+G on a project that Cmd+G created gives back exactly what was grouped. The content
-/// returns to its slot with its running instance and takes the focus, and the project is gone.
+/// returns to its slot with its running instance, its launcher takes the focus, and the project is
+/// gone.
 #[tokio::test]
 async fn ungroup_reverses_group() -> Result<()> {
     with_desktop_context(async {

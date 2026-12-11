@@ -193,8 +193,8 @@ async fn the_camera_encloses_a_selection_beyond_the_view() -> Result<()> {
 }
 
 /// Cmd+G with a selection wraps all selected slots into one project at the selection's top-left
-/// slot, keeping their arrangement. The focus stays, and the grouped slots stay selected, so
-/// Cmd+Shift+G right away gives them back and selects them again (ADR 0026).
+/// slot, keeping their arrangement. The focus stays, and the grouped slots stay selected around it,
+/// so Cmd+Shift+G right away gives them back and selects them again (ADR 0026).
 #[tokio::test]
 async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Result<()> {
     with_desktop_context(async {
@@ -207,12 +207,14 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
             b,
         } = two_launchers()?;
         let at = |column| SlotPosition::new(column, 0);
+        // The focus sits right of the selection's top-left slot, so the grouped selection must
+        // reach to the left of it.
         focus(
             &mut system,
             &mut instance_manager,
-            FocusableTarget::Launcher(a),
+            FocusableTarget::Launcher(b),
         )?;
-        extend(&mut system, &mut instance_manager, Direction::Right)?;
+        extend(&mut system, &mut instance_manager, Direction::Left)?;
 
         run(
             &mut system,
@@ -236,9 +238,9 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
         );
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Launcher(a))
+            Some(FocusableTarget::Launcher(b))
         );
-        assert_eq!(system.selection, Selection::from_diagonal(vec2(1, 0)));
+        assert_eq!(system.selection, Selection::from_diagonal(vec2(-1, 0)));
 
         run(
             &mut system,
@@ -260,6 +262,62 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
             Some(FocusableTarget::Launcher(a))
         );
         assert_eq!(system.selection, Selection::from_diagonal(vec2(1, 0)));
+
+        drop(frame.submission::<SceneChange>());
+        Ok(())
+    })
+    .await
+}
+
+/// Cmd+G on a lone focused project hands the focus to the new project. Cmd+Shift+G then undoes
+/// the grouping instead of ungrouping the focused project, which would win over a selection that
+/// is not extended (ADR 0026, ADR 0029).
+#[tokio::test]
+async fn grouping_a_lone_project_focuses_the_new_project_so_ungrouping_undoes_it() -> Result<()> {
+    with_desktop_context(async {
+        // Re-parenting animates the slot content, which allocates animation time from a frame.
+        let frame = massive_applications::begin_frame();
+        let (mut system, mut instance_manager) = boot(
+            r#"
+                startup "/p/a"
+                project p at="0,0" {
+                    launcher a at="0,0"
+                }
+            "#,
+        )?;
+        let Some(SlotContent::Project(p)) = root_content(&system, 0) else {
+            panic!("the project sits in the root's first slot");
+        };
+        focus(
+            &mut system,
+            &mut instance_manager,
+            FocusableTarget::Project(p),
+        )?;
+
+        run(
+            &mut system,
+            &mut instance_manager,
+            DesktopCommand::ConfigureSelection(SelectionOperation::Group),
+        )?;
+
+        let Some(SlotContent::Project(group)) = root_content(&system, 0) else {
+            panic!("the new project takes the grouped project's slot");
+        };
+        assert_eq!(
+            system.keyboard_focus.focused(),
+            Some(FocusableTarget::Project(group))
+        );
+
+        run(
+            &mut system,
+            &mut instance_manager,
+            DesktopCommand::ConfigureSelection(SelectionOperation::Ungroup),
+        )?;
+
+        let configuration = &system.aggregates.configuration;
+        assert_eq!(root_content(&system, 0), Some(SlotContent::Project(p)));
+        assert!(configuration.project(group).is_none());
+        assert_eq!(configuration.ordered_slots_of(p).count(), 1);
 
         drop(frame.submission::<SceneChange>());
         Ok(())

@@ -24,6 +24,29 @@ pub fn removing_slot_content(instances_run_below: bool) -> RemovingSlotContent {
     RemovingSlotContent::Remove
 }
 
+/// Where the focus goes when slots are grouped into a new project (ADR 0026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupingFocus {
+    /// The focus stays, and a selection in the grouped slots' matrix collapses (ADR 0025).
+    Keep,
+    /// The focus stays on its content, and the selection covers the grouped slots around it.
+    SelectGroupedSlots,
+    /// The new project takes the focus.
+    MoveToNewProject,
+}
+
+/// A lone grouped project gives the focus to the new project, so that Cmd+Shift+G undoes the
+/// grouping. With the focus left on the grouped project, nothing would count as extended, and
+/// Cmd+Shift+G would ungroup the focused project instead of the new one (ADR 0029).
+#[must_use]
+pub fn grouping_focus(intent: FocusIntent, grouping_lone_project: bool) -> GroupingFocus {
+    match intent {
+        FocusIntent::Keep => GroupingFocus::Keep,
+        FocusIntent::Follow if grouping_lone_project => GroupingFocus::MoveToNewProject,
+        FocusIntent::Follow => GroupingFocus::SelectGroupedSlots,
+    }
+}
+
 /// What Cmd+Shift+G does (ADR 0026).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ungrouping {

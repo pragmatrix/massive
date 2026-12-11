@@ -32,6 +32,10 @@ an instance has the focus, its launcher is meant.
   project with the others and keeps the focus. The selection covers all grouped slots around it,
   which is the whole new project, so Cmd+Shift+G right away gives back what was grouped. The
   project itself is one Esc away (ADR 0031).
+- **A lone grouped project hands the focus to the new project.** This keeps Cmd+Shift+G undoing the
+  grouping. With the focus left on the grouped project, it would be the new project's only slot,
+  so the selection would not be extended. Cmd+Shift+G then ungroups the focused project
+  (ADR 0029), which would dissolve the grouped project instead of the new one.
 
 **Ungrouping (Cmd+Shift+G) is the inverse.** It acts on the focused nested project, or on the project whose slots
 are all selected (ADR 0029), never on the root.
@@ -71,5 +75,10 @@ temporary slot.
 - **Compact the parent after grouping.** The slots right of and below the selection would close
   the gaps it leaves. Rejected, because slots the user did not select would move, and ungrouping
   could no longer restore the arrangement.
+- **Let a fully selected project win over the focused one when it is its only slot.** Grouping
+  a lone project could then keep the focus like any other grouping. Rejected, because it changes
+  Cmd+Shift+G for a state that exists without grouping. A user who enters a project holding a
+  single project and presses Cmd+Shift+G would dissolve the outer project instead of the focused
+  one.
 - **Ungroup every selected project.** Rejected for now. It is unclear where the slots of several
   projects should land when their bounding boxes overlap after ungrouping.
