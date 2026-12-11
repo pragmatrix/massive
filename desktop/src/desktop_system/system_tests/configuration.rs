@@ -166,7 +166,7 @@ async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
 
 /// Cmd+G wraps the content of the focused slot into a new project in the content's slot.
 /// The content moves into the project together with its running instance. Afterwards, the parent
-/// holds only the new project, and the new project has the focus.
+/// holds only the new project, and the focus stays on the instance.
 #[tokio::test]
 async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<()> {
     with_desktop_context(async {
@@ -206,7 +206,7 @@ async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<(
         assert_eq!(system.project_hosting(launcher_a), Some(group));
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(DesktopTarget::Project(group))
+            Some(DesktopTarget::Instance(instance_a))
         );
 
         Ok(())
@@ -281,8 +281,10 @@ async fn ungroup_reverses_group() -> Result<()> {
             &mut instance_manager,
             DesktopCommand::ConfigureSelection(SelectionOperation::Group),
         )?;
-        let Some(DesktopTarget::Project(group)) = system.keyboard_focus.focused() else {
-            panic!("grouping focuses the new project");
+        let Some(ProjectSlot { project: group, .. }) =
+            system.aggregates.configuration.slot_of_content(launcher_a)
+        else {
+            panic!("grouping keeps the launcher in a slot");
         };
 
         run(
@@ -420,9 +422,21 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
             &mut instance_manager,
             DesktopCommand::ConfigureSelection(SelectionOperation::Group),
         )?;
-        let Some(DesktopTarget::Project(idle_project)) = system.keyboard_focus.focused() else {
-            panic!("grouping focuses the new project");
+        let Some(ProjectSlot {
+            project: idle_project,
+            ..
+        }) = system.aggregates.configuration.slot_of_content(idle)
+        else {
+            panic!("grouping keeps the launcher in a slot");
         };
+        system.transact(
+            set_focus(
+                Some(DesktopTarget::Project(idle_project)),
+                KeyboardFocusReason::InputTransition,
+            ),
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
 
         run(
             &mut system,
