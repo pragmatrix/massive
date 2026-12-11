@@ -35,6 +35,13 @@ descriptor, or MCP, and update it in the same change.
 A size, duration, threshold, or easing curve that was picked by taste rather than derived lives in
 `desktop/src/policy/constants.rs`, and a color lives in `desktop/src/policy/colors.rs`.
 
+## Command behavior
+
+What a command does is written down in its `DesktopCommand` or `ConfigurationCommand` doc
+(`desktop/src/desktop_system/commands.rs`), `docs/keyboard-shortcuts.md`,
+`docs/mcp-desktop-tools.md`, `GLOSSARY.md`, and the ADR that decided it. A change to that behavior
+updates each of them that describes it.
+
 ## Key bindings
 
 `docs/keyboard-shortcuts.md` lists every key binding of the desktop, the shell and the client, plus

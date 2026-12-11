@@ -281,8 +281,8 @@ desktop_push_slot {
 Access scope `organize`. Wraps slots of one project into a new project, which takes the top-left
 slot of their bounding box (ADR 0026).
 
-**Issues:** `ConfigurationCommand::Group`, without its focus change. **Keyboard:** Cmd+G, on the
-selected slots.
+**Issues:** `ConfigurationCommand::Group`, without moving the focus or selecting the grouped
+slots. **Keyboard:** Cmd+G, on the selected slots.
 
 ```text
 desktop_group {

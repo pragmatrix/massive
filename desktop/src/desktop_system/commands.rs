@@ -170,7 +170,9 @@ pub enum ConfigurationCommand {
     },
     /// Wraps `slots` into `into_project`, which takes their place in their project (ADR 0026). The
     /// issuer creates the project's id, as for [`ConfigurationCommand::AssignSlot`], so a tool can
-    /// answer with it. With [`FocusIntent::Follow`], the project receives the focus.
+    /// answer with it. With [`FocusIntent::Follow`], the focus stays and the slots are selected
+    /// around it, so the slots must contain the focused slot. A lone grouped project hands the focus
+    /// to the new project instead ([`when::grouping_focus`](crate::policy::when::grouping_focus)).
     Group {
         slots: ProjectSlots,
         into_project: NamedProject,

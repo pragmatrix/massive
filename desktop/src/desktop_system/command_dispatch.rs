@@ -543,13 +543,17 @@ impl DesktopSystem {
                     }
                     _ => None,
                 };
-                let under_selection = !project_change.keeps_selection()
-                    && self.project_holding_selection().is_some_and(|holding| {
-                        project_change.touched_projects().contains(&holding)
-                            || ungrouped == Some(SlotContent::Project(holding))
-                    });
-                if under_selection {
-                    self.set_selection(Selection::default());
+                let in_focused_matrix = self.project_holding_selection().is_some_and(|holding| {
+                    project_change.touched_projects().contains(&holding)
+                        || ungrouped == Some(SlotContent::Project(holding))
+                });
+                if in_focused_matrix {
+                    // Navigation remembers a column of the focused slot's matrix for vertical
+                    // steps. The change may move the focused slot, so the column is forgotten.
+                    self.navigation_control.commit_column_affinity(None);
+                    if !project_change.keeps_selection() {
+                        self.set_selection(Selection::default());
+                    }
                 }
                 DesktopEffect::PersistConfiguration.mark();
                 return self.apply_project_change(project_change);

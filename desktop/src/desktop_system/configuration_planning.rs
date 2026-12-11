@@ -11,9 +11,10 @@ use derive_more::{Display, From};
 use massive_applications::{Direction, McpConfiguration, SlotShift};
 
 use super::change::{Changes, ConfigurationChange, DesktopChange, TopologyChange, set_focus};
-use super::grouping;
+use super::grouping::{self, FocusAfterGrouping};
 use super::navigation::{FocusTargets, MatrixNavigation};
 use super::reparenting;
+use super::selection::SelectionContext;
 use super::topology::DesktopTopology;
 use super::{
     ConfigurationCommand, DesktopSystem, DesktopTarget, FocusIntent, FocusableTarget,
@@ -22,7 +23,7 @@ use super::{
 use crate::focus_path::PathResolver;
 use crate::policy::constants;
 use crate::policy::when::{
-    self, NestingProjects, RemovingSlotContent, SlotSuccessor, UngroupingProject,
+    self, GroupingFocus, NestingProjects, RemovingSlotContent, SlotSuccessor, UngroupingProject,
 };
 use crate::projects::{
     LaunchProfileId, MatrixRect, NamedProject, ProjectId, ProjectSlot, ProjectSlots,
@@ -355,7 +356,49 @@ impl ConfigurationPlanning<'_> {
         if assigned.positions.is_empty() {
             return Refusal::NothingToGroup.into();
         }
+        // A lone grouped project cannot keep the focus. Cmd+Shift+G would then ungroup that
+        // project instead of undoing the grouping (ADR 0026).
+        let grouping_lone_project = match assigned.positions.as_slice() {
+            [lone] => matches!(
+                self.configuration.content_at((assigned.project, *lone)),
+                Some(SlotContent::Project(_))
+            ),
+            _ => false,
+        };
+        // Users may question where the focus goes, so the policy decides it (ADR 0029). The
+        // selection also needs the focused slot's position, so it is added here.
+        let focus = match when::grouping_focus(focus, grouping_lone_project) {
+            GroupingFocus::Keep => FocusAfterGrouping::Keep,
+            GroupingFocus::SelectGroupedSlots => {
+                FocusAfterGrouping::SelectAround(self.focused_slot_in(&assigned))
+            }
+            GroupingFocus::MoveToNewProject => FocusAfterGrouping::FocusNewProject,
+        };
         grouping::plan(assigned, into_project, focus, self.configuration).into()
+    }
+
+    /// The position of the slot that holds the keyboard focus among the `grouped` slots.
+    ///
+    /// The focus always sits in one of them, because a grouping whose focus follows groups the
+    /// selection around the focus. That selection contains the focused slot (ADR 0030).
+    fn focused_slot_in(&self, grouped: &ProjectSlots) -> SlotPosition {
+        let focused = self
+            .focused
+            .expect("a grouping whose focus follows starts from the keyboard focus");
+        let context = SelectionContext {
+            hierarchy: self.hierarchy,
+            configuration: self.configuration,
+            shared_column_counts: self.shared_column_counts,
+        };
+        let (_, focused_slot) = context
+            .focused_slot(focused)
+            .expect("a grouping whose focus follows starts from a focused slot");
+        assert!(
+            focused_slot.project == grouped.project
+                && grouped.positions.contains(&focused_slot.position),
+            "the focus sits in a grouped slot"
+        );
+        focused_slot.position
     }
 
     fn plan_ungroup(&self, project: ProjectId, focus: FocusIntent) -> Result<Planned> {
