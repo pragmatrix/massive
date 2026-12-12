@@ -428,7 +428,7 @@ presenters ([layout_effects.rs](../../desktop/src/desktop_system/layout_effects.
 location therefore starts with a creation transform that no layout chose. That is the only reason
 for the `Unplaced` stage. Layout places a new location in the transaction that creates it, so its
 creation transform is never shown, but its first placement must not animate out of it.
-[ADR 0052](0052-controls-create-their-scene-objects-at-first-placement.md) proposes to create scene
+[ADR 0052](0052-controls.md) proposes to create scene
 objects at their first placement, which removes the `Unplaced` stage.
 
 ## Follow-up: one animation clock
@@ -492,7 +492,7 @@ step further, to the renderer.
 - **Detect the first placement elsewhere.** The renderer could detect it from the visuals drawn
   below a location or from the scene change batch that creates it, and the desktop from its layout
   state. Rejected for the reasons in the considered options of
-  [ADR 0052](0052-controls-create-their-scene-objects-at-first-placement.md).
+  [ADR 0052](0052-controls.md).
 - **Animate the camera in the renderer too.** Rejected, because the desktop needs the live camera
   for `Freeze`, hit testing and each submission.
 - **A change without a location transition snaps the subtree.** It matches today's non-animated
