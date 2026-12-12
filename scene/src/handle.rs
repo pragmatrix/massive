@@ -3,7 +3,7 @@ use std::fmt;
 use crate::object_kinds::{References, Sealed};
 
 use crate::{
-    Change, Id, RenderChange, RenderSceneChange, SceneChange, current_queue, id_generator,
+    Change, Id, RenderChange, RenderObjectChange, SceneChange, current_queue, id_generator,
 };
 
 /// The single owner and writer of an object submitted to a queue.
@@ -103,5 +103,5 @@ pub trait Object: Sized + Clone + fmt::Debug + Sealed {
 
     fn scene_change(change: Change<Self>) -> SceneChange;
 
-    fn render_change(change: RenderChange<Self>) -> RenderSceneChange;
+    fn render_change(change: RenderChange<Self>) -> RenderObjectChange;
 }

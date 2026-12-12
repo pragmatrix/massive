@@ -1,5 +1,5 @@
 use massive_motion::Instant;
-use massive_scene::{ChangedIds, Id, Location, RenderSceneChange, Visual};
+use massive_scene::{ChangedIds, Id, Location, RenderObjectChange, RenderSceneChange, Visual};
 
 use crate::scene::structural_animations::StructuralAnimations;
 use crate::scene::{LocationTransforms, Scene};
@@ -44,22 +44,24 @@ impl SceneState {
         let mut change_version = LazyVersion::default();
         for change in changes {
             match change {
-                RenderSceneChange::Transform(change) => {
-                    locations_changed = true;
+                RenderSceneChange::Object(change) => {
+                    // Visuals carry no version, but a new visual may need a location that was never
+                    // resolved, so a visual change creates the version as well.
                     let version = change_version.get_or_create(&mut self.transaction_manager);
-                    self.scene.apply_transform(change, version);
-                }
-                RenderSceneChange::Location(change) => {
-                    locations_changed = true;
-                    let version = change_version.get_or_create(&mut self.transaction_manager);
-                    self.scene.apply_location(change, version);
-                }
-                RenderSceneChange::Visual(change) => {
-                    self.changed_visuals.add(change.id());
-                    // A new visual may need a location that was never resolved, so the version
-                    // moves on although visuals are not versioned.
-                    change_version.get_or_create(&mut self.transaction_manager);
-                    self.scene.apply_visual(change);
+                    match change {
+                        RenderObjectChange::Transform(change) => {
+                            locations_changed = true;
+                            self.scene.apply_transform(change, version);
+                        }
+                        RenderObjectChange::Location(change) => {
+                            locations_changed = true;
+                            self.scene.apply_location(change, version);
+                        }
+                        RenderObjectChange::Visual(change) => {
+                            self.changed_visuals.add(change.id());
+                            self.scene.apply_visual(change);
+                        }
+                    }
                 }
                 RenderSceneChange::LocationTransition(transition) => {
                     locations_changed = true;

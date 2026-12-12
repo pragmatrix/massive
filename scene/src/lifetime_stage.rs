@@ -169,8 +169,8 @@ struct Resolution {
 }
 
 impl Resolution {
-    fn emit(&mut self, change: RenderSceneChange) {
-        self.render_changes.push(change);
+    fn emit(&mut self, change: impl Into<RenderSceneChange>) {
+        self.render_changes.push(change.into());
     }
 }
 
@@ -254,7 +254,7 @@ mod tests {
     use super::LifetimeStage;
     use crate::current_queue::test_queue::{take_changes, with_test_queue};
     use crate::prelude::{Submit, identity_location};
-    use crate::{RenderChange, RenderSceneChange, Visual};
+    use crate::{RenderChange, RenderObjectChange, RenderSceneChange, Visual};
 
     /// A location kept alive only by a visual that refers to it still needs its transform, so
     /// dropping both handles must not end the transform. The location and the transform end
@@ -312,9 +312,15 @@ mod tests {
         changes
             .into_iter()
             .filter_map(|change| match change {
-                RenderSceneChange::Transform(RenderChange::Delete(_)) => Some("transform"),
-                RenderSceneChange::Location(RenderChange::Delete(_)) => Some("location"),
-                RenderSceneChange::Visual(RenderChange::Delete(_)) => Some("visual"),
+                RenderSceneChange::Object(RenderObjectChange::Transform(RenderChange::Delete(
+                    _,
+                ))) => Some("transform"),
+                RenderSceneChange::Object(RenderObjectChange::Location(RenderChange::Delete(
+                    _,
+                ))) => Some("location"),
+                RenderSceneChange::Object(RenderObjectChange::Visual(RenderChange::Delete(_))) => {
+                    Some("visual")
+                }
                 _ => None,
             })
             .collect()

@@ -3,18 +3,25 @@ use massive_geometry::Transform;
 
 use crate::{Id, Location, LocationTransition, Visual};
 
-/// One structural change to a scene object as the renderer receives it.
+/// One change as the renderer receives it: a render change of a scene object, or a location
+/// transition.
 ///
 /// Only the lifetime stage produces these, so a delete reaches the renderer only once nothing
 /// refers to the object any more (ADR 0040).
 #[derive(Debug, From)]
 pub enum RenderSceneChange {
-    Transform(RenderChange<Transform>),
-    Location(RenderChange<Location>),
-    Visual(RenderChange<Visual>),
+    Object(RenderObjectChange),
     /// Passed through from [`SceneChange::LocationTransition`](crate::SceneChange) (ADR 0050).
     #[from(skip)]
     LocationTransition(LocationTransition),
+}
+
+/// The render change of a scene object of any kind.
+#[derive(Debug, From)]
+pub enum RenderObjectChange {
+    Transform(RenderChange<Transform>),
+    Location(RenderChange<Location>),
+    Visual(RenderChange<Visual>),
 }
 
 /// A create, update, or delete of one object, keyed by its id.

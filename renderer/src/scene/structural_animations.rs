@@ -450,7 +450,7 @@ mod tests {
 
     use massive_geometry::Quaternion;
     use massive_motion::{Ease, interpolate};
-    use massive_scene::{RenderChange, RenderSceneChange, id_generator};
+    use massive_scene::{RenderChange, RenderObjectChange, RenderSceneChange, id_generator};
 
     use super::*;
     use crate::scene::SceneState;
@@ -1051,15 +1051,12 @@ mod tests {
                 None => LocationSpace::World.into(),
             };
             let location = Location::new(parent, transform_id).with_alpha(presence.alpha);
+            self.pending.push(object(RenderChange::Create(
+                transform_id,
+                presence.transform,
+            )));
             self.pending
-                .push(RenderSceneChange::Transform(RenderChange::Create(
-                    transform_id,
-                    presence.transform,
-                )));
-            self.pending
-                .push(RenderSceneChange::Location(RenderChange::Create(
-                    id, location,
-                )));
+                .push(object(RenderChange::Create(id, location)));
             self.locations.insert(
                 key,
                 TestLocation {
@@ -1079,15 +1076,9 @@ mod tests {
             let entry = self.set_values(key, presence);
             let (location, transform) = (entry.location, entry.transform);
             self.pending
-                .push(RenderSceneChange::Transform(RenderChange::Update(
-                    location.transform,
-                    transform,
-                )));
+                .push(object(RenderChange::Update(location.transform, transform)));
             self.pending
-                .push(RenderSceneChange::Location(RenderChange::Update(
-                    self.id(key),
-                    location,
-                )));
+                .push(object(RenderChange::Update(self.id(key), location)));
         }
 
         fn animate(&mut self, key: u32, presence: impl Into<Presence>, start: Duration) {
@@ -1109,12 +1100,9 @@ mod tests {
 
         fn remove(&mut self, key: u32) {
             let entry = self.locations.remove(&key).unwrap();
+            self.pending.push(object(RenderChange::Delete(entry.id)));
             self.pending
-                .push(RenderSceneChange::Location(RenderChange::Delete(entry.id)));
-            self.pending
-                .push(RenderSceneChange::Transform(RenderChange::Delete(
-                    entry.location.transform,
-                )));
+                .push(object(RenderChange::Delete(entry.location.transform)));
         }
 
         /// Send the location's latest values with `transition`.
@@ -1206,6 +1194,10 @@ mod tests {
         animations.commit(DURATION / 4);
         assert!(animations.is_animating(FOLLOWING_GROUP));
         animations
+    }
+
+    fn object(change: impl Into<RenderObjectChange>) -> RenderSceneChange {
+        RenderSceneChange::Object(change.into())
     }
 
     fn timing(start: Duration) -> TransitionTiming {

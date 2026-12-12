@@ -126,6 +126,8 @@ cannot drift apart.
 
 `SceneChange` and `RenderSceneChange` gain `LocationTransition`. It is one change that writes a
 location and its transform, and its kind says how the renderer shows the new values.
+`RenderSceneChange` keeps it apart from the render changes of scene objects, which it holds as
+`Object(RenderObjectChange)`.
 `Handle<Location>::transition(transform_handle, parent, presence, kind)` builds the `Location` from
 the parent, the transform handle's id and the presence's alpha. It stores both values in the
 location's and the transform's handles and sends the change into the task's change queue. The
