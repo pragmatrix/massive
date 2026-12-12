@@ -148,11 +148,23 @@ impl Interpolatable for Rect {
     }
 }
 
+/// Interpolates from `from` to `to`, and returns `from` itself at `t <= 0` and `to` itself at
+/// `t >= 1`.
+///
+/// The exact ends let an animation stop on its target. Interpolating a type at 1 does not guarantee
+/// that. A `Transform`, for instance, interpolates as `from * (from⁻¹ * to)^t`, and rounding leaves
+/// the result at `t = 1` a few bits off `to`.
 pub fn interpolate<T>(from: &T, to: &T, t: f64) -> T
 where
     T: Interpolatable,
 {
-    T::interpolate(from, to, t)
+    if t <= 0.0 {
+        from.clone()
+    } else if t >= 1.0 {
+        to.clone()
+    } else {
+        T::interpolate(from, to, t)
+    }
 }
 
 /// Interpolates from `from` to `to` by ratio, so that equal steps of `t` multiply by equal factors.
