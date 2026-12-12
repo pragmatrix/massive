@@ -9,9 +9,9 @@ use parking_lot::Mutex;
 use tokio::sync::mpsc::WeakUnboundedSender;
 
 use massive_applications::{InstanceMessage, ViewEvent};
-use massive_geometry::{Color, PixelCamera, SizePx};
+use massive_geometry::{Color, SizePx};
 use massive_motion::Instant;
-use massive_renderer::{CameraUpdate, RenderGeometry, RenderSubmission, RenderTarget};
+use massive_renderer::{RenderGeometry, RenderSubmission, RenderTarget};
 
 use crate::platform;
 use crate::window_renderer::{RenderThreadSubmission, RendererMessage, WindowRenderer};
@@ -21,9 +21,6 @@ pub struct AsyncWindowRenderer {
     msg_sender: Sender<RendererMessage>,
     thread_handle: Option<JoinHandle<()>>,
     geometry: RenderGeometry,
-    /// The camera views of the latest submission that carried them. `geometry` holds the
-    /// presented camera built from them.
-    camera: CameraUpdate,
     /// All current changes (taken out when the renderer processes Submit)
     ///
     /// This is not transferred together with Submit, so that renderer can pick it up as fast as
@@ -40,11 +37,6 @@ impl AsyncWindowRenderer {
         application_messages: WeakUnboundedSender<InstanceMessage>,
     ) -> Self {
         let view_projections = geometry.view_projections();
-        let view = geometry.camera().view_transform();
-        let camera = CameraUpdate {
-            presented_view: view,
-            target_view: view,
-        };
 
         let (msg_sender, msg_receiver) = mpsc::channel();
 
@@ -54,7 +46,6 @@ impl AsyncWindowRenderer {
         let submission = Arc::new(Mutex::new(RenderThreadSubmission::new(
             view_projections,
             Instant::now(),
-            camera,
         )));
         let renderer_submission = submission.clone();
 
@@ -78,7 +69,6 @@ impl AsyncWindowRenderer {
             msg_sender,
             thread_handle: Some(thread_handle),
             geometry,
-            camera,
             submission,
         }
     }
@@ -164,14 +154,8 @@ impl RenderTarget for AsyncWindowRenderer {
         // may asynchronously overtake the subsequent redraw / resize requests if a previous one is
         // currently on its way.
 
-        if let Some(camera) = render_submission.camera_update {
-            // The one place the presented camera is built from its view. A view carries no field
-            // of view, and every presented camera uses the default one.
-            self.geometry.set_camera(PixelCamera::from_view_transform(
-                camera.presented_view,
-                PixelCamera::DEFAULT_FOVY,
-            ));
-            self.camera = camera;
+        if let Some(camera) = render_submission.camera {
+            self.geometry.set_camera(camera);
         }
 
         let submission = RenderThreadSubmission {
@@ -179,7 +163,6 @@ impl RenderTarget for AsyncWindowRenderer {
             pacing: render_submission.pacing,
             view_projections: self.geometry.view_projections(),
             animation_time: render_submission.animation_time,
-            camera: self.camera,
         };
 
         self.submission.lock().accumulate(submission);

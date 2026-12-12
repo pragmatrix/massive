@@ -51,7 +51,7 @@ use log::warn;
 use massive_applications::{InstanceId, ViewId};
 use massive_geometry::{PixelCamera, SizePx, Transform};
 use massive_layout::{LayoutTopology, Placement};
-use massive_renderer::{CameraUpdate, RenderPacing};
+use massive_renderer::RenderPacing;
 use massive_util::CollectingVec;
 
 use camera_presentation::{CameraPresentation, CameraPresentationMode};
@@ -529,9 +529,9 @@ impl DesktopSystem {
         self.camera.presented_view()
     }
 
-    /// Advance the camera's animation to the current cycle and return the presented view with the
-    /// target's view. Requires a live frame.
-    pub fn present_camera(&mut self) -> CameraUpdate {
+    /// Advance the camera's animation to the current cycle and return the presented camera.
+    /// Requires a live frame.
+    pub fn present_camera(&mut self) -> PixelCamera {
         self.camera.present()
     }
 

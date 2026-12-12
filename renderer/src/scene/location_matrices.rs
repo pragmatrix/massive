@@ -146,15 +146,16 @@ impl DependencyResolver for VisualLocation {
         id: Id<Location>,
         source: &Self::Source,
     ) -> Self::Computed {
-        // An animating location shows its animation's presence in camera space (ADR 0050). An
-        // interpolation that overshoots can carry the animation's alpha out of `[0, 1]`.
+        // An animating location shows its animation's presence in the space of its root
+        // (ADR 0050). An interpolation that overshoots can carry the animation's alpha out of
+        // `[0, 1]`.
         if let Some(presence) = scene.animated_presence(id) {
             return ResolvedLocation {
                 presence: Presence {
                     alpha: presence.alpha.clamp(0.0, 1.0),
                     ..presence
                 },
-                space: LocationSpace::Camera,
+                space: scene.root_space(id),
             };
         }
         source.resolve(*scene.transforms[source.transform], |parent| {

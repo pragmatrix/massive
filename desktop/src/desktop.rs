@@ -523,8 +523,8 @@ fn finalize_desktop_frame(
 
     // The camera is presented at the cycle's animation time, so it is read before the submission
     // ends the cycle. The renderer evaluates the structural animations at the same time (ADR 0050).
-    let camera_update = system.present_camera();
-    let mut submission = frame.render_submission().with_camera_update(camera_update);
+    let camera = system.present_camera();
+    let mut submission = frame.render_submission().with_camera(camera);
     // If any instance runs on smooth pacing, we need to, too.
     if system.effective_pacing() == RenderPacing::Smooth {
         submission = submission.with_pacing(RenderPacing::Smooth);

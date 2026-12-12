@@ -1,6 +1,8 @@
 use std::iter;
 
-use massive_scene::{Id, Location, LocationParent, Presence, RenderChange, Transform, Visual};
+use massive_scene::{
+    Id, Location, LocationParent, LocationSpace, Presence, RenderChange, Transform, Visual,
+};
 
 use crate::{Version, tools::Versioned};
 
@@ -22,7 +24,7 @@ pub struct Scene {
     transforms: IdTable<Transform, Versioned<Transform>>,
     locations: IdTable<Location, Option<Versioned<Location>>>,
     visuals: IdTable<Visual, Option<Visual>>,
-    /// The presence of each animating location, which it resolves to in `LocationSpace::Camera`
+    /// The presence of each animating location in the space of its root, which it resolves to
     /// instead of composing its own values with its parent's (ADR 0050). `None` for a location
     /// that is not animating.
     animated_presences: IdTable<Location, Versioned<Option<Presence>>>,
@@ -83,6 +85,16 @@ impl Scene {
             LocationParent::Location(parent) => Some(parent),
             LocationParent::Root(_) => None,
         })
+    }
+
+    /// Returns the space of the root that `id` hangs below.
+    pub fn root_space(&self, mut id: Id<Location>) -> LocationSpace {
+        loop {
+            match self.location_unwrapped(id).parent {
+                LocationParent::Location(parent) => id = parent,
+                LocationParent::Root(space) => return space,
+            }
+        }
     }
 
     /// The version at which the location at `id` or its local transform was last written, or

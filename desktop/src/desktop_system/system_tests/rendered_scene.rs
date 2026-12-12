@@ -23,19 +23,19 @@ impl RenderedScene {
         let camera = system.present_camera();
         let (changes, _) = frame.submission::<SceneChange>().into_parts();
         let changes = self.lifetimes.resolve(changes.release());
-        self.state.apply_changes(changes, animation_time, camera);
-        self.camera_view = camera.presented_view;
-        camera.presented_view
+        self.state.apply_changes(changes, animation_time);
+        self.camera_view = camera.view_transform();
+        self.camera_view
     }
 
-    /// The world matrix of `location`, which no structural animation may move.
+    /// Returns the world matrix of `location`.
     pub fn world_matrix(&mut self, location: Id<Location>) -> Matrix4 {
         self.state.resolve_locations([location].into_iter());
         let resolved = self.state.locations();
         assert_eq!(
             resolved.get_space(location),
             LocationSpace::World,
-            "an animating location has no world matrix"
+            "the location resolves in camera space"
         );
         *resolved.get_matrix(location)
     }
@@ -46,22 +46,17 @@ impl RenderedScene {
         self.state.locations().get_alpha(location)
     }
 
-    /// The space each location resolves into, and its matrix in camera space.
-    pub fn screens<const N: usize>(
-        &mut self,
-        locations: [Id<Location>; N],
-    ) -> [(LocationSpace, Matrix4); N] {
+    /// Returns the matrix of each location in camera space.
+    pub fn screens<const N: usize>(&mut self, locations: [Id<Location>; N]) -> [Matrix4; N] {
         self.state.resolve_locations(locations.into_iter());
         let resolved = self.state.locations();
         let view = self.camera_view.to_matrix4();
         locations.map(|location| {
-            let space = resolved.get_space(location);
             let matrix = *resolved.get_matrix(location);
-            let screen = match space {
+            match resolved.get_space(location) {
                 LocationSpace::World => view * matrix,
                 LocationSpace::Camera => matrix,
-            };
-            (space, screen)
+            }
         })
     }
 }

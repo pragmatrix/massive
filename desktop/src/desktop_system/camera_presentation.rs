@@ -1,7 +1,6 @@
-use massive_applications::{AmbientAnimation, task_context};
+use massive_applications::AmbientAnimation;
 use massive_geometry::{PixelCamera, Transform};
 use massive_motion::Animated;
-use massive_renderer::CameraUpdate;
 
 use crate::policy::constants::structural_animation;
 
@@ -25,8 +24,8 @@ impl CameraPresentationMode {
 /// (ADR 0050).
 ///
 /// The camera stays in the desktop, because the desktop needs the live camera to freeze it, to
-/// submit it, and to hit test. Structural animations run in the renderer and read the presented and
-/// the target camera from each submission.
+/// submit it, and to hit test. Structural animations run in the renderer in the space of each
+/// location's root, so they need nothing from the camera.
 ///
 /// The presentation is settled at `target`, animating toward it, or held behind `desired` after a
 /// gesture froze it, until the next synchronization that animates or snaps. Without a desired
@@ -76,9 +75,6 @@ impl CameraPresentation {
                 // The view snaps to the target's own transform rather than to `frozen`, so the
                 // two stay exactly equal despite the round trip.
                 self.view.snap(self.target.view_transform());
-                // The renderer's animations retarget toward the frozen view, so the desktop has to
-                // keep submitting until they arrive.
-                task_context::allocate_animation_time(structural_animation::DURATION);
             }
             _ => {}
         }
@@ -102,12 +98,11 @@ impl CameraPresentation {
     }
 
     /// Advance the camera's animation to the current cycle's animation time and return the
-    /// presented view with the target's view. Requires a live frame.
-    pub fn present(&mut self) -> CameraUpdate {
-        CameraUpdate {
-            presented_view: *self.view.proceed(),
-            target_view: self.target.view_transform(),
-        }
+    /// presented camera. Requires a live frame.
+    pub fn present(&mut self) -> PixelCamera {
+        // The one place the presented camera is built from its view. A view carries no field of
+        // view, and every presented camera uses the default one.
+        PixelCamera::from_view_transform(*self.view.proceed(), PixelCamera::DEFAULT_FOVY)
     }
 
     /// The view presented at the latest [`Self::present`].
@@ -126,7 +121,7 @@ impl CameraPresentation {
 mod tests {
     use massive_animation::{AnimationCoordinator, MovementRuntime};
     use massive_applications::begin_frame;
-    use massive_applications::task_context::TaskContext;
+    use massive_applications::task_context::{self, TaskContext};
     use massive_renderer::{FontManager, ShapingEngineKind};
     use massive_scene::{AnyCollector, SceneChange};
 

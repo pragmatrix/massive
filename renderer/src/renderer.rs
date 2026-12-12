@@ -10,7 +10,6 @@ use wgpu::{CurrentSurfaceTexture, PresentMode, StoreOp, SurfaceTexture};
 use massive_geometry::{Color, Matrix4, SizePx, Vector3};
 use massive_scene::{Id, Location, LocationSpace, RenderSceneChange, Visual};
 
-use crate::CameraUpdate;
 use crate::RenderDevice;
 use crate::config::RendererConfig;
 use crate::pods::{AsBytes, ClipRect, Immediates, ToPod};
@@ -203,7 +202,7 @@ impl Renderer {
     }
 
     /// Apply changes to the renderer's [`SceneState`] and advance its structural animations to
-    /// `animation_time` under `camera`.
+    /// `animation_time`.
     ///
     /// This touches CPU state only and is safe to call without rendering. The next
     /// [`Self::render_and_present`] prepares the changes for the GPU.
@@ -212,10 +211,8 @@ impl Renderer {
         &mut self,
         changes: Vec<RenderSceneChange>,
         animation_time: massive_motion::Instant,
-        camera: CameraUpdate,
     ) -> Result<()> {
-        self.scene_state
-            .apply_changes(changes, animation_time, camera);
+        self.scene_state.apply_changes(changes, animation_time);
         Ok(())
     }
 

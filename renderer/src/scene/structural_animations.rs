@@ -1,21 +1,19 @@
 //! Structural animations (ADR 0050).
 //!
 //! While a location is animating or follows an animation, it resolves to its animation presence
-//! in `LocationSpace::Camera`. The scene's table of animation presences is the only place that
+//! in the space of its root. The scene's table of animation presences is the only place that
 //! presence is kept, so the start of a later transition reads it there.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
-use massive_geometry::Transform;
 use massive_motion::{Animated, Instant, Interpolation};
 use massive_scene::{
-    Id, Location, LocationParent, LocationSpace, LocationTransition, Presence, TransitionKind,
-    TransitionTiming,
+    Id, Location, LocationParent, LocationTransition, Presence, TransitionKind, TransitionTiming,
 };
 
+use crate::Version;
 use crate::scene::Scene;
-use crate::{CameraUpdate, Version};
 
 /// Every location that is animating or follows an animation.
 ///
@@ -23,9 +21,6 @@ use crate::{CameraUpdate, Version};
 #[derive(Debug, Default)]
 pub struct StructuralAnimations {
     locations: HashMap<Id<Location>, AnimatedLocation>,
-    /// The camera target view of the previous [`Self::advance`]. When unchanged and the scene had
-    /// no writes, existing animations keep their targets without re-walking the scene tree.
-    previous_camera_target_view: Transform,
     /// Reusable buffer of locations whose entries end, collected while the entries are read,
     /// keeping the per-frame hot path allocation-free.
     ended: Vec<Id<Location>>,
@@ -36,14 +31,12 @@ impl StructuralAnimations {
     /// location's animation.
     ///
     /// The renderer calls it in the order of the scene changes, with a version of its own, so a
-    /// write without a transition that comes later gets a later version. `camera_view` is the
-    /// camera view of the frame being built.
+    /// write without a transition that comes later gets a later version.
     pub fn apply_transition(
         &mut self,
         scene: &mut Scene,
         transition: LocationTransition,
         version: Version,
-        camera_view: Transform,
     ) {
         let LocationTransition {
             id,
@@ -66,7 +59,7 @@ impl StructuralAnimations {
                     None => {
                         // The start is read before the write, because it is where the location is
                         // shown now.
-                        let start = shown_presence(scene, id, camera_view);
+                        let start = shown_presence(scene, id);
                         let animation = MovedBy::OwnAnimation(Animation::new(start, timing));
                         self.insert(scene, id, start, animation, version);
                     }
@@ -79,7 +72,7 @@ impl StructuralAnimations {
                     transform: from_local,
                     alpha: location.alpha(),
                 };
-                let start = shown_under(scene, location.parent, local, camera_view);
+                let start = shown_under(scene, location.parent, local);
                 let animation = MovedBy::OwnAnimation(Animation::new(start, timing));
                 self.insert(scene, id, start, animation, version);
             }
@@ -87,7 +80,7 @@ impl StructuralAnimations {
                 // The leader may start animating or move below the location later in the scene
                 // changes. Until [`Self::advance`] derives the follower's presence from it, the
                 // follower stays where it is shown now.
-                let shown = shown_presence(scene, id, camera_view);
+                let shown = shown_presence(scene, id);
                 scene.write_location_transition(id, location, transform, version);
                 self.insert(scene, id, shown, MovedBy::Leader(leader), version);
             }
@@ -143,25 +136,14 @@ impl StructuralAnimations {
         scene: &mut Scene,
         locations_changed: bool,
         animation_time: Instant,
-        camera: CameraUpdate,
         version: &mut impl FnMut() -> Version,
     ) {
         if locations_changed {
             self.end_overwritten(scene, version);
         }
-        self.step_animations(
-            scene,
-            locations_changed,
-            animation_time,
-            camera.target_view,
-            version,
-        );
-        if camera.is_settled() {
-            self.end_settled(scene, version);
-        }
+        self.step_animations(scene, locations_changed, animation_time, version);
+        self.end_settled(scene, version);
         self.step_followers(scene, version);
-
-        self.previous_camera_target_view = camera.target_view;
     }
 
     /// End the animations whose location was deleted, or written without a transition after its
@@ -184,18 +166,15 @@ impl StructuralAnimations {
         scene: &mut Scene,
         locations_changed: bool,
         animation_time: Instant,
-        camera_target_view: Transform,
         version: &mut impl FnMut() -> Version,
     ) {
-        // A transition counts as a changed location, so every pending start is consumed here.
-        let targets_dirty =
-            locations_changed || camera_target_view != self.previous_camera_target_view;
         for (&id, animated) in &mut self.locations {
             let MovedBy::OwnAnimation(animation) = &mut animated.moved_by else {
                 continue;
             };
-            if targets_dirty {
-                let target = settled_target_presence(scene, id, camera_target_view);
+            // A transition counts as a changed location, so every pending start is consumed here.
+            if locations_changed {
+                let target = settled_target_presence(scene, id);
                 animation.aim_at(animation_time, target);
             }
             let presence = *animation.presence.proceed_with(animation_time);
@@ -205,9 +184,9 @@ impl StructuralAnimations {
 
     /// End every settled animation that has no animating ancestor.
     ///
-    /// A child whose ancestor still animates stays animating so it does not jump from its
-    /// camera-space target to the moving ancestor. Checking whether any ancestor still animates is
-    /// independent of removal order, so no depth sort is needed.
+    /// A child whose ancestor still animates stays animating so it does not jump from its target
+    /// to the moving ancestor. Checking whether any ancestor still animates is independent of
+    /// removal order, so no depth sort is needed.
     fn end_settled(&mut self, scene: &mut Scene, version: &mut impl FnMut() -> Version) {
         let locations = &self.locations;
         let is_animating = |id: Id<Location>| {
@@ -294,10 +273,10 @@ enum MovedBy {
 /// One location's animation.
 #[derive(Debug)]
 struct Animation {
-    /// The location's presence in camera space.
+    /// The location's presence in the space of its root.
     presence: Animated<Presence>,
     /// The duration of the latest location transition. A retarget that comes without a transition
-    /// of its own, such as from a moving ancestor or a new camera target, animates with it.
+    /// of its own, such as from a moving ancestor, animates with it.
     duration: Duration,
     /// The interpolation of the latest location transition, used like `duration`.
     interpolation: Interpolation,
@@ -341,61 +320,52 @@ impl Animation {
     }
 }
 
-/// Where `id` is shown in camera space with the camera at `view`.
-fn shown_presence(scene: &Scene, id: Id<Location>, view: Transform) -> Presence {
+/// Where `id` is shown in the space of its root.
+fn shown_presence(scene: &Scene, id: Id<Location>) -> Presence {
     if let Some(presence) = scene.animated_presence(id) {
         return presence;
     }
     let location = scene.location_unwrapped(id);
-    shown_under(scene, location.parent, scene.local_presence(location), view)
+    shown_under(scene, location.parent, scene.local_presence(location))
 }
 
-/// Where a location at `local` under `parent` is shown in camera space with the camera at `view`.
+/// Where a location at `local` under `parent` is shown in the space of its root.
 ///
 /// An ancestor that is animating, or follows an animation, contributes its animation presence in
 /// place of its own values and those above it.
-fn shown_under(
-    scene: &Scene,
-    parent: LocationParent,
-    local: Presence,
-    view: Transform,
-) -> Presence {
-    composed_under(scene, parent, local, view, |ancestor| {
+fn shown_under(scene: &Scene, parent: LocationParent, local: Presence) -> Presence {
+    composed_under(scene, parent, local, |ancestor| {
         scene.animated_presence(ancestor)
     })
 }
 
-/// Where `id` will be shown in camera space once every animation has ended and the camera has
-/// reached `target_view`, composed strictly from the values last written to the scene objects.
-fn settled_target_presence(scene: &Scene, id: Id<Location>, target_view: Transform) -> Presence {
+/// Where `id` will be shown in the space of its root once every animation has ended, composed
+/// strictly from the values last written to the scene objects.
+fn settled_target_presence(scene: &Scene, id: Id<Location>) -> Presence {
     let location = scene.location_unwrapped(id);
     composed_under(
         scene,
         location.parent,
         scene.local_presence(location),
-        target_view,
         |_| None,
     )
 }
 
-/// Composes `local` with the values of every location above it and views the result with
-/// `view` if the root is in world space.
+/// Composes `local` with the values of every location above it, up to its root.
 ///
 /// The walk ends early at the first ancestor for which `ancestor_presence` gives a presence in
-/// camera space, which then stands for that ancestor and everything above it.
+/// the space of the root, which then stands for that ancestor and everything above it.
 fn composed_under(
     scene: &Scene,
     mut parent: LocationParent,
     local: Presence,
-    view: Transform,
     ancestor_presence: impl Fn(Id<Location>) -> Option<Presence>,
 ) -> Presence {
     // The presence relative to `parent`, as the walk moves up.
     let mut in_parent = local;
     loop {
         match parent {
-            LocationParent::Root(LocationSpace::World) => return Presence::from(view) * in_parent,
-            LocationParent::Root(LocationSpace::Camera) => return in_parent,
+            LocationParent::Root(_) => return in_parent,
             LocationParent::Location(ancestor) => {
                 if let Some(presence) = ancestor_presence(ancestor) {
                     return presence * in_parent;
@@ -448,9 +418,11 @@ mod tests {
     use std::mem;
     use std::sync::OnceLock;
 
-    use massive_geometry::Quaternion;
-    use massive_motion::{Ease, interpolate};
-    use massive_scene::{RenderChange, RenderObjectChange, RenderSceneChange, id_generator};
+    use massive_geometry::{Quaternion, Transform};
+    use massive_motion::Ease;
+    use massive_scene::{
+        LocationSpace, RenderChange, RenderObjectChange, RenderSceneChange, id_generator,
+    };
 
     use super::*;
     use crate::scene::SceneState;
@@ -464,82 +436,23 @@ mod tests {
     const GRANDCHILD: u32 = 4;
     const SIBLING: u32 = 5;
 
-    /// Freezing the camera mid-move stops locations that are not animating at once, while an
-    /// animation retargets smoothly toward the frozen view without snapping (ADR 0049).
+    /// An animating location resolves in the space of its root, so one below a camera root keeps
+    /// following the camera while it animates.
     #[test]
-    fn freezing_the_camera_retargets_animations_without_snapping() {
-        let mut animations = settled_pair(Transform::IDENTITY, Transform::from_xy(10.0, 0.0));
-        animations.insert(OTHER_PARENT, None, Transform::from_xy(500.0, 0.0));
-        animations.commit(Duration::ZERO);
-        let camera_target = Transform::new((-300.0, 0.0, 0.0), Quaternion::IDENTITY, 0.5);
-        let child_target = Transform::from_xy(200.0, 0.0);
-
-        animations.camera_target = camera_target;
-        animations.animate(CHILD, child_target, Duration::ZERO);
-        animations.commit(Duration::ZERO);
-        let frozen_camera = Transform::new((-150.0, 0.0, 0.0), Quaternion::IDENTITY, 0.75);
-        animations.camera_view = frozen_camera;
-        animations.commit(DURATION / 2);
-        let child_at_freeze = animations.shown(CHILD);
-
-        animations.camera_target = frozen_camera;
-        animations.commit(DURATION / 2);
-        animations.commit(DURATION * 3 / 4);
-
-        assert_eq!(
-            animations.world(OTHER_PARENT).transform,
-            Transform::from_xy(500.0, 0.0),
-            "locations not animating stop dead with the frozen camera"
-        );
-        let child = animations.animated(CHILD);
-        assert_ne!(
-            child.transform,
-            frozen_camera * child_target,
-            "an animation keeps blending toward the frozen view instead of snapping"
-        );
-        assert_ne!(child, child_at_freeze);
-
-        // Once the retargeted animation finishes, the child is shown under its parent again.
-        animations.commit(DURATION + DURATION / 2);
-        assert_eq!(animations.world(CHILD).transform, child_target);
-    }
-
-    /// Grouping moves a framed location `x` and a grouped location `a1` while the camera moves to
-    /// keep `x` framed. `x` stays still on screen, and `a1` follows one camera-space `Sim(3)` screw
-    /// before both return to world space (ADR 0049).
-    #[test]
-    fn simultaneous_camera_and_layout_motion_keeps_framed_content_still_and_moving_content_on_one_screw()
-     {
-        let x_start = Transform::from_xy(100.0, 0.0);
-        let a1_start = Transform::from_xy(400.0, 0.0);
+    fn an_animating_location_resolves_in_the_space_of_its_root() {
         let mut animations = Animations::default();
-        animations.insert(PARENT, None, Transform::IDENTITY);
-        animations.insert(CHILD, Some(PARENT), x_start);
-        animations.insert(SIBLING, Some(PARENT), a1_start);
+        animations.insert_under(PARENT, LocationSpace::Camera.into(), Transform::IDENTITY);
+        animations.insert(OTHER_PARENT, None, Transform::IDENTITY);
         animations.commit(Duration::ZERO);
 
-        let x_end = Transform::new((200.0, 40.0, 0.0), Quaternion::IDENTITY, 0.5);
-        let a1_end = Transform::new((350.0, 90.0, 0.0), Quaternion::IDENTITY, 0.25);
-        // The camera moves so that `x` stays at the same transform on screen
-        // (`V_end * x_end == x_start`).
-        let camera_end = x_start * x_end.inverse();
-
-        animations.camera_target = camera_end;
-        animations.animate(CHILD, x_end, Duration::ZERO);
-        animations.animate(SIBLING, a1_end, Duration::ZERO);
+        animations.animate(PARENT, Transform::from_xy(100.0, 0.0), Duration::ZERO);
+        animations.animate(OTHER_PARENT, Transform::from_xy(100.0, 0.0), Duration::ZERO);
         animations.commit(Duration::ZERO);
-
-        animations.camera_view = interpolate(&Transform::IDENTITY, &camera_end, 0.5);
         animations.commit(DURATION / 2);
-        assert_close(animations.animated(CHILD).transform, x_start);
-        let eased_t = Ease::interpolate(0.5, INTERPOLATION);
-        let expected_a1 = interpolate(&a1_start, &(camera_end * a1_end), eased_t);
-        assert_close(animations.animated(SIBLING).transform, expected_a1);
 
-        animations.camera_view = camera_end;
-        animations.commit(DURATION);
-        assert_eq!(animations.world(CHILD).transform, x_end);
-        assert_eq!(animations.world(SIBLING).transform, a1_end);
+        assert!(animations.is_animating(PARENT));
+        assert_eq!(animations.space(PARENT), LocationSpace::Camera);
+        assert_eq!(animations.space(OTHER_PARENT), LocationSpace::World);
     }
 
     /// A child whose values stay the same does not animate with an animating parent. It composes
@@ -598,7 +511,7 @@ mod tests {
         animations.commit(Duration::ZERO);
         animations.commit(DURATION / 2);
 
-        // The grandparent moves on while the grandchild's target in camera space stays the same,
+        // The grandparent moves on while the grandchild's target in world space stays the same,
         // so the grandchild's animation keeps its end time and the grandparent's ends later.
         let gp_target_2 = Transform::from_xy(200.0, 0.0);
         let gc_target_2 = Transform::from_xy(-50.0, 0.0);
@@ -909,25 +822,6 @@ mod tests {
         assert!(animations.state.scene().animated_presence(child).is_none());
     }
 
-    /// A transition in the first scene change batch the renderer applies starts where the camera
-    /// of that scene change batch shows the location, not under an identity camera.
-    #[test]
-    fn a_transition_in_the_first_batch_starts_under_its_camera() {
-        let camera = Transform::new((-200.0, 50.0, 0.0), Quaternion::IDENTITY, 0.8);
-        let local = Transform::from_xy(100.0, 0.0);
-        let mut animations = Animations {
-            camera_view: camera,
-            camera_target: camera,
-            ..Animations::default()
-        };
-
-        animations.insert(PARENT, None, local);
-        animations.animate(PARENT, Transform::from_xy(300.0, 0.0), Duration::ZERO);
-        animations.commit(Duration::ZERO);
-
-        assert_close(animations.animated(PARENT).transform, camera * local);
-    }
-
     /// An interpolation that overshoots does not carry the resolved alpha out of `[0, 1]`.
     #[test]
     fn an_overshooting_fade_resolves_to_a_valid_alpha() {
@@ -1014,12 +908,11 @@ mod tests {
 
     /// A [`SceneState`] driven with location transitions and frames, its locations named by
     /// numbers.
+    #[derive(Default)]
     struct Animations {
         state: SceneState,
         locations: HashMap<u32, TestLocation>,
         pending: Vec<RenderSceneChange>,
-        camera_view: Transform,
-        camera_target: Transform,
     }
 
     /// A location's ids and the values last sent for it.
@@ -1029,27 +922,25 @@ mod tests {
         transform: Transform,
     }
 
-    impl Default for Animations {
-        fn default() -> Self {
-            Self {
-                state: SceneState::default(),
-                locations: HashMap::new(),
-                pending: Vec::new(),
-                camera_view: Transform::IDENTITY,
-                camera_target: Transform::IDENTITY,
-            }
-        }
-    }
-
     impl Animations {
+        /// Insert a location below the location `parent`, or below the world root without one.
         fn insert(&mut self, key: u32, parent: Option<u32>, presence: impl Into<Presence>) {
-            let presence = presence.into();
-            let id = id_generator::acquire::<Location>();
-            let transform_id = id_generator::acquire::<Transform>();
             let parent = match parent {
                 Some(parent) => LocationParent::Location(self.id(parent)),
                 None => LocationSpace::World.into(),
             };
+            self.insert_under(key, parent, presence);
+        }
+
+        fn insert_under(
+            &mut self,
+            key: u32,
+            parent: LocationParent,
+            presence: impl Into<Presence>,
+        ) {
+            let presence = presence.into();
+            let id = id_generator::acquire::<Location>();
+            let transform_id = id_generator::acquire::<Transform>();
             let location = Location::new(parent, transform_id).with_alpha(presence.alpha);
             self.pending.push(object(RenderChange::Create(
                 transform_id,
@@ -1126,12 +1017,8 @@ mod tests {
 
         /// Apply the pending changes in a frame at `offset` from the start.
         fn commit(&mut self, offset: Duration) {
-            let camera = CameraUpdate {
-                presented_view: self.camera_view,
-                target_view: self.camera_target,
-            };
             self.state
-                .apply_changes(mem::take(&mut self.pending), start() + offset, camera);
+                .apply_changes(mem::take(&mut self.pending), start() + offset);
             let location_ids: Vec<_> = self.locations.values().map(|entry| entry.id).collect();
             self.state.resolve_locations(location_ids.into_iter());
         }
@@ -1140,13 +1027,13 @@ mod tests {
             self.state.scene().animated_presence(self.id(key)).is_some()
         }
 
-        /// Where the location is shown, in camera space.
+        /// Where the location is shown, in the space of its root.
         fn shown(&self, key: u32) -> Presence {
-            let resolved = self.state.locations().get_resolved(self.id(key));
-            match resolved.space {
-                LocationSpace::World => Presence::from(self.camera_view) * resolved.presence,
-                LocationSpace::Camera => resolved.presence,
-            }
+            self.state.locations().get_resolved(self.id(key)).presence
+        }
+
+        fn space(&self, key: u32) -> LocationSpace {
+            self.state.locations().get_resolved(self.id(key)).space
         }
 
         /// The animation presence of an animating location.
@@ -1158,9 +1045,7 @@ mod tests {
         /// The resolved world presence of a location that is not animating.
         fn world(&self, key: u32) -> Presence {
             assert!(!self.is_animating(key), "location {key} is animating");
-            let resolved = self.state.locations().get_resolved(self.id(key));
-            assert_eq!(resolved.space, LocationSpace::World);
-            resolved.presence
+            self.shown(key)
         }
     }
 

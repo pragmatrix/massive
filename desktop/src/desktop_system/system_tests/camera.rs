@@ -178,15 +178,10 @@ async fn the_camera_catches_up_with_the_focus_after_a_gesture() -> Result<()> {
 }
 
 /// Grouping `a1` and `a2` inside a nested project while `x`'s instance stays focused rescales the
-/// project and moves the camera at the same time. `x` stays pinned on screen, `a1` animates in
-/// `LocationSpace::Camera` along one `Sim(3)` screw without swinging, and both return to
-/// `LocationSpace::World` once settled (ADR 0049, ADR 0050).
+/// project and moves the camera at the same time. `x` stays still on screen, because the camera
+/// and the project move along the same `Sim(3)` screw with the same timing (ADR 0050).
 #[tokio::test]
-async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still_and_ends_in_world()
--> Result<()> {
-    use massive_motion::{Ease, interpolate};
-    use massive_scene::LocationSpace;
-
+async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still() -> Result<()> {
     use super::rendered_scene::RenderedScene;
     use crate::policy::constants::structural_animation;
 
@@ -242,9 +237,7 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
 
         let x_loc = system.aggregates.launchers[&x].location().id();
         let a1_loc = system.aggregates.launchers[&a1].location().id();
-        let [(x_space_0, x_screen_0), (a1_space_0, a1_screen_0)] = scene.screens([x_loc, a1_loc]);
-        assert_eq!(x_space_0, LocationSpace::World);
-        assert_eq!(a1_space_0, LocationSpace::World);
+        let [x_screen_0, a1_screen_0] = scene.screens([x_loc, a1_loc]);
         let a1_start_screen = camera_0 * a1_start_world;
         assert!(a1_screen_0.abs_diff_eq(a1_start_screen.to_matrix4(), 1e-6));
 
@@ -254,10 +247,7 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
             ConfigurationCommand::Group {
                 slots: ProjectSlots {
                     project: labs,
-                    positions: vec![
-                        SlotPosition::new(1, 0),
-                        SlotPosition::new(2, 0),
-                    ],
+                    positions: vec![SlotPosition::new(1, 0), SlotPosition::new(2, 0)],
                 },
                 into_project: NamedProject::new(ProjectId::new(), "g"),
                 focus: FocusIntent::Keep,
@@ -278,40 +268,24 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
         };
         let a1_screen_end = (desired_camera.view_transform() * a1_end_world).to_matrix4();
 
-        // Halfway through the transition: `a1` animates in `LocationSpace::Camera` along one screw,
-        // and `x` stays pinned at its pre-group screen transform.
+        // Halfway through the transition, `x` is still at its screen transform from before the
+        // grouping.
         let mut frame = massive_applications::begin_frame();
         frame.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION / 2);
         scene.submit(&mut system, frame);
 
-        let [(_, x_screen_mid), (a1_space_mid, a1_screen_mid)] = scene.screens([x_loc, a1_loc]);
-        assert_eq!(a1_space_mid, LocationSpace::Camera);
+        let [x_screen_mid] = scene.screens([x_loc]);
         assert!(
             x_screen_mid.abs_diff_eq(x_screen_0, 1e-6),
             "framed launcher x drifted on screen: before={x_screen_0:?}, mid={x_screen_mid:?}"
         );
-        let eased = Ease::interpolate(0.5, structural_animation::INTERPOLATION);
-        let expected_a1_mid = interpolate(
-            &a1_start_screen,
-            &(desired_camera.view_transform() * a1_end_world),
-            eased,
-        )
-        .to_matrix4();
-        assert!(
-            a1_screen_mid.abs_diff_eq(expected_a1_mid, 1e-6),
-            "grouped launcher a1 swung off its screw: actual={a1_screen_mid:?}, expected={expected_a1_mid:?}"
-        );
-
-        // Once the transition finishes, both launchers return to `LocationSpace::World`.
+        // Once the transition finishes, both launchers are shown at their placements.
         let mut frame = massive_applications::begin_frame();
         frame.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION);
         let camera_end = scene.submit(&mut system, frame);
 
-        let [(x_space_end, x_screen_end), (a1_space_end, a1_screen_actual_end)] =
-            scene.screens([x_loc, a1_loc]);
+        let [x_screen_end, a1_screen_actual_end] = scene.screens([x_loc, a1_loc]);
         assert_eq!(camera_end, desired_camera.view_transform());
-        assert_eq!(x_space_end, LocationSpace::World);
-        assert_eq!(a1_space_end, LocationSpace::World);
         assert!(x_screen_end.abs_diff_eq(x_screen_0, 1e-6));
         assert!(a1_screen_actual_end.abs_diff_eq(a1_screen_end, 1e-6));
 
@@ -386,7 +360,7 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
         scene.submit(&mut system, frame);
 
         scene.submit(&mut system, refresh_cycle_at(release));
-        let [(_, hidden_screen)] = scene.screens([location]);
+        let [hidden_screen] = scene.screens([location]);
         assert_eq!(scene.alpha(location), 0.0, "the press must keep it hidden");
 
         // The release lets layout catch up with the focus, which expands the visor.
@@ -397,7 +371,7 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
             TransactionEffectsMode::Normal,
         )?;
         scene.submit(&mut system, frame);
-        let [(_, released_screen)] = scene.screens([location]);
+        let [released_screen] = scene.screens([location]);
         assert_eq!(scene.alpha(location), 0.0, "it must not pop up at the release");
         assert!(
             released_screen.abs_diff_eq(hidden_screen, 1e-6),
@@ -429,6 +403,149 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
                 .abs_diff_eq(expanded.to_matrix4(), 1e-6)
         );
 
+        Ok(())
+    })
+    .await
+}
+
+/// Three projects stacked vertically, each with one launcher.
+const STACKED_PROJECTS_CONFIG: &str = r#"
+    startup "/upper/u"
+    project upper at="0,0" {
+        launcher u at="0,0"
+    }
+    project middle at="0,1" {
+        launcher m at="0,0"
+    }
+    project lower at="0,2" {
+        launcher l at="0,0"
+    }
+"#;
+
+/// A visor that starts to expand or collapse while the camera is still moving stays on its
+/// launcher's row on screen. Navigating down twice in quick succession retargets the moving camera
+/// and starts the lower visor's animations at the same time. Every instance of a visor stands at
+/// the same height within its launcher, so its screen offset from the launcher, in the launcher's
+/// scale, must not change while the animations run (ADR 0050).
+#[tokio::test]
+async fn a_visor_stays_on_its_row_while_the_camera_is_retargeted() -> Result<()> {
+    use std::array;
+    use std::time::Duration;
+
+    use super::rendered_scene::RenderedScene;
+    use crate::policy::constants::structural_animation;
+
+    with_desktop_context(async {
+        let mut scene = RenderedScene::default();
+        let (mut system, receiver) = system_from(STACKED_PROJECTS_CONFIG);
+        let mut instance_manager = instance_manager(&receiver);
+        let frame = massive_applications::begin_frame();
+        for command in projects::to_commands(&system.aggregates.configuration) {
+            let changes = system.plan(command.into())?;
+            system.transact(
+                changes,
+                &mut instance_manager,
+                TransactionEffectsMode::Setup,
+            )?;
+        }
+        let launchers: Vec<LaunchProfileId> = system
+            .aggregates
+            .configuration
+            .ordered_slots_of(ProjectId::ROOT)
+            .filter_map(|(_, content)| match content {
+                SlotContent::Project(project) => system
+                    .aggregates
+                    .configuration
+                    .ordered_slots_of(project)
+                    .find_map(|(_, content)| match content {
+                        SlotContent::Launcher(launcher) => Some(launcher),
+                        SlotContent::Project(_) => None,
+                    }),
+                SlotContent::Launcher(_) => None,
+            })
+            .collect();
+        assert_eq!(launchers.len(), 3);
+
+        let mut instances = Vec::new();
+        for &launcher in &launchers {
+            for index in 0..3 {
+                let instance = start_instance(&mut system, &mut instance_manager, launcher, index)?;
+                deliver_view(&mut system, &mut instance_manager, instance)?;
+                instances.push((launcher, instance));
+            }
+        }
+        system.transact(
+            set_focus(
+                Some(FocusableTarget::Instance(instances[1].1)),
+                KeyboardFocusReason::InputTransition,
+            ),
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
+        scene.submit(&mut system, frame);
+
+        // Each instance with its launcher's location.
+        let pairs: [_; 9] = array::from_fn(|n| {
+            let (launcher, instance) = instances[n];
+            (
+                system.aggregates.instances[&instance].location().id(),
+                system.aggregates.launchers[&launcher].location().id(),
+            )
+        });
+        // The instance's height within its launcher on screen, in the launcher's scale.
+        let offsets = |scene: &mut RenderedScene| -> [f64; 9] {
+            let locations: [_; 18] =
+                array::from_fn(|n| if n < 9 { pairs[n].0 } else { pairs[n - 9].1 });
+            let screens = scene.screens(locations);
+            array::from_fn(|n| {
+                let instance = screens[n];
+                let launcher = screens[n + 9];
+                let scale = launcher.x_axis.truncate().length();
+                (instance.w_axis.y - launcher.w_axis.y) / scale
+            })
+        };
+        let settled = offsets(&mut scene);
+        let assert_on_rows = |scene: &mut RenderedScene, phase: &str| {
+            for (n, offset) in offsets(scene).into_iter().enumerate() {
+                assert!(
+                    (offset - settled[n]).abs() < 1.0,
+                    "{phase}: instance {n} left its launcher's row by {:.1} px",
+                    offset - settled[n]
+                );
+            }
+        };
+
+        let navigate_down = |system: &mut DesktopSystem, instance_manager: &mut InstanceManager| {
+            let changes = system.plan(DesktopCommand::Navigate(Direction::Down))?;
+            system.transact(changes, instance_manager, TransactionEffectsMode::Normal)
+        };
+
+        // The first navigation starts from rest. The second one comes while the camera is still
+        // on its way to the middle project.
+        let frame = massive_applications::begin_frame();
+        navigate_down(&mut system, &mut instance_manager)?;
+        let mut time = task_context::animation_time();
+        scene.submit(&mut system, frame);
+        let refresh = |scene: &mut RenderedScene, system: &mut DesktopSystem, time| {
+            let mut frame = massive_applications::begin_frame();
+            frame.upgrade_to_refresh_cycle(time);
+            scene.submit(system, frame);
+        };
+        for _ in 0..8 {
+            time += Duration::from_millis(16);
+            refresh(&mut scene, &mut system, time);
+            assert_on_rows(&mut scene, "from rest");
+        }
+        let frame = massive_applications::begin_frame();
+        navigate_down(&mut system, &mut instance_manager)?;
+        scene.submit(&mut system, frame);
+
+        let end = time + 2 * structural_animation::DURATION;
+        while time < end {
+            time += Duration::from_millis(16);
+            refresh(&mut scene, &mut system, time);
+            assert_on_rows(&mut scene, "retargeted");
+        }
         Ok(())
     })
     .await

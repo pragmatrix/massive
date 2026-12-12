@@ -3,7 +3,7 @@ use massive_scene::{ChangedIds, Id, Location, RenderObjectChange, RenderSceneCha
 
 use crate::scene::structural_animations::StructuralAnimations;
 use crate::scene::{LocationTransforms, Scene};
-use crate::{CameraUpdate, TransactionManager, Version};
+use crate::{TransactionManager, Version};
 
 /// The renderer's CPU-side copy of the scene: its contents, versions, pending changes, and the
 /// location matrices derived from it.
@@ -26,17 +26,12 @@ pub struct SceneState {
 
 impl SceneState {
     /// Apply one scene change batch and advance the structural animations to `animation_time`
-    /// under `camera` (ADR 0050).
+    /// (ADR 0050).
     ///
     /// Call it for every rendered frame, even without changes, so that animations keep moving. No
     /// expensive value computation is done here. Nothing creates a new version unless the scene
     /// change batch changes something or an animation moved.
-    pub fn apply_changes(
-        &mut self,
-        changes: Vec<RenderSceneChange>,
-        animation_time: Instant,
-        camera: CameraUpdate,
-    ) {
+    pub fn apply_changes(&mut self, changes: Vec<RenderSceneChange>, animation_time: Instant) {
         // Whether a location or its transform changed, which can change an animation's target.
         let mut locations_changed = false;
         // After each location transition, a new version is created for the changes that follow it,
@@ -67,12 +62,8 @@ impl SceneState {
                     locations_changed = true;
                     change_version = LazyVersion::default();
                     let version = self.transaction_manager.new_transaction().current_version();
-                    self.animations.apply_transition(
-                        &mut self.scene,
-                        transition,
-                        version,
-                        camera.presented_view,
-                    );
+                    self.animations
+                        .apply_transition(&mut self.scene, transition, version);
                 }
             }
         }
@@ -85,7 +76,6 @@ impl SceneState {
             &mut self.scene,
             locations_changed,
             animation_time,
-            camera,
             &mut || change_version.get_or_create(transaction_manager),
         );
     }
