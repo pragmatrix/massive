@@ -11,9 +11,8 @@
 //! - **Modify**: [`Movement::modify`] queues a closure that mutates the value and may start
 //!   animations. The closure receives an [`AnimationAllocator`] that records the movement's
 //!   ending time (the latest end across all its animations). Right after the closure ran, the
-//!   runtime applies the movement once more, at the time of its last apply. This puts the new
-//!   value on screen in the same frame without moving a running animation forward (see
-//!   [`MovementRuntime::run_actions`]).
+//!   runtime applies the movement once more, at the cycle's animation time. This puts the new
+//!   value on screen in the same frame (see [`MovementRuntime::run_actions`]).
 //! - **Animate**: [`MovementRuntime::apply_animations`] advances every movement with a pending
 //!   ending time each cycle, until the first cycle at or past that time. It then clears the
 //!   ending time and emits the movement's completion event, if any.
@@ -100,7 +99,6 @@ impl MovementRuntime {
             MountedMovement {
                 movement: instance,
                 activity: Activity::Idle,
-                drawn_at: None,
             },
         );
 
@@ -112,8 +110,8 @@ impl MovementRuntime {
     /// Call this once per cycle, after animations have been applied, so that actions queued by
     /// completion events take effect in the same cycle.
     ///
-    /// After a modify, the runtime applies the movement right away, at the time of the movement's
-    /// last apply. A modify only changes the movement's value. Otherwise only refresh cycles,
+    /// After a modify, the runtime applies the movement right away, at the cycle's animation time.
+    /// A modify only changes the movement's value. Otherwise only refresh cycles,
     /// which follow the display refresh, write a movement's value to the scene. Without the extra
     /// apply, a modify would show up one frame late. A modify that changes the value without
     /// starting an animation would never show up, because nothing would schedule the movement for a
@@ -124,22 +122,18 @@ impl MovementRuntime {
     /// once, and the location's transform has to change in the same frame to keep the content in
     /// place.
     ///
-    /// The extra apply uses the time of the last apply, not the time of the current cycle. Event
-    /// cycles happen often and at irregular times, and moving running animations forward to those
-    /// times makes motion stutter. At the time of the last apply, an animation that the modify
-    /// started has not begun yet. The movement is therefore shown at the animation's start value,
-    /// and the animation keeps running. A snap, in contrast, finishes all animations. The
-    /// movement's ending time and its completion event stay with the refresh cycles.
+    /// The extra apply does not move running animations forward, because an event processing
+    /// cycle keeps the animation time of the cycle before it while animations run
+    /// ([`AnimationCoordinator::begin_cycle`]).
     ///
     /// As a consequence, a movement's apply closure runs after every modify, also when no
-    /// animation is running, and it has to handle that case. The extra apply repeats the time of
-    /// the last apply, so it often produces the values that are already shown. Writing them with
-    /// `update_if_changed` avoids submitting unchanged values to the scene again.
+    /// animation is running, and it has to handle that case. The extra apply often produces the
+    /// values that are already shown. Writing them with `update_if_changed` avoids submitting
+    /// unchanged values to the scene again.
     pub fn run_actions(&mut self, coordinator: &mut AnimationCoordinator) {
         mem::swap(&mut self.actions, &mut *self.action_inbox.lock());
-        // A movement that was never applied is applied at the current cycle's time. There is no
-        // current cycle only when an instance flushes its actions during teardown. Nothing is
-        // shown after teardown, so its modifies are not applied.
+        // There is no current cycle only when an instance flushes its actions during teardown.
+        // Nothing is shown after teardown, so its modifies are not applied.
         let cycle_time = coordinator.cycle_time();
 
         for action in self.actions.drain(..) {
@@ -151,11 +145,10 @@ impl MovementRuntime {
                             activity: &mut instance.activity,
                         };
                         apply(instance.movement.as_any_mut(), &mut intermediate);
-                        if let Some(time) = instance.drawn_at.or(cycle_time) {
+                        if let Some(time) = cycle_time {
                             instance
                                 .movement
                                 .apply_animations(AnimationProgress::Proceed(time));
-                            instance.drawn_at = Some(time);
                         }
                     }
                 }
@@ -210,7 +203,6 @@ impl MovementRuntime {
             movement
                 .movement
                 .apply_animations(AnimationProgress::Proceed(instant));
-            movement.drawn_at = Some(instant);
 
             // Keep applying through the first cycle at or past the movement end, then stop.
             if instant >= ending_time {
@@ -312,9 +304,6 @@ trait AnimatableMovement: Any + Send + Sync {
 struct MountedMovement {
     movement: Box<dyn AnimatableMovement>,
     activity: Activity,
-    /// The time of the movement's last apply. A modify is applied again at this time, which shows
-    /// the new value without moving running animations forward.
-    drawn_at: Option<Instant>,
 }
 
 /// Whether a mounted movement animates, and whether its handle still owns it. A released movement
@@ -427,8 +416,8 @@ mod tests {
     /// A modify reaches the scene in the same flush that runs it. A value change without an
     /// animation is shown, although no animation would ever apply it. A newly started animation
     /// is shown at its start value and keeps running, so nothing is finished as with a snap. When
-    /// a running animation gets a new target in a later cycle, the movement is shown as it was
-    /// last applied, not moved forward to that cycle's time.
+    /// a running animation gets a new target in a later event processing cycle, the movement is
+    /// shown as it was last applied, not moved forward to that cycle's time.
     #[test]
     fn modified_movements_are_drawn_in_the_same_flush() {
         let mut coordinator = AnimationCoordinator::new();
@@ -468,7 +457,7 @@ mod tests {
         assert_eq!(*drawn.lock(), Some(1.5));
         coordinator.end_cycle();
 
-        coordinator.upgrade_to_refresh_cycle(start + Duration::from_millis(700));
+        coordinator.begin_cycle();
         movement.modify(|value, context| {
             value.animate_with(context, 3.0, Duration::from_secs(1), Interpolation::Linear)
         });
