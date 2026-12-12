@@ -42,9 +42,9 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::mem;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use massive_motion::{AnimationAllocator, AnimationProgress};
+use massive_motion::{AnimationAllocator, AnimationProgress, Instant};
 use parking_lot::Mutex;
 
 use crate::AnimationCoordinator;

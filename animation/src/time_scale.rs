@@ -1,4 +1,6 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
+
+use massive_motion::Instant;
 
 /// `TimeScale` computes durations from one update cycle to the next.
 ///

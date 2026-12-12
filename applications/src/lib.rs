@@ -1,6 +1,5 @@
-use std::time::Instant;
-
 use derive_more::{Display, From};
+use massive_motion::Instant;
 use uuid::Uuid;
 
 mod ambient;

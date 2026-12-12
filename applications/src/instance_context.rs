@@ -315,10 +315,10 @@ impl InstanceContext {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use massive_animation::{AnimationCoordinator, Movement, MovementRuntime};
-    use massive_motion::{Animated, Interpolation};
+    use massive_motion::{Animated, Instant, Interpolation};
     use massive_renderer::{FontManager, ShapingEngineKind};
     use massive_scene::AnyCollector;
     use massive_scene::prelude::*;

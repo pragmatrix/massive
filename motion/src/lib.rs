@@ -14,9 +14,11 @@ pub use blended_animation::*;
 pub use interpolatable::*;
 pub use interpolation::*;
 
+/// The type of every animation time.
+///
+/// Use it instead of `std::time::Instant`, which panics on wasm. On wasm, it is `web_time::Instant`.
 pub use time::Instant;
 
-/// The clock of animated values. It is `web_time` on wasm, where `std::time::Instant` panics.
 mod time {
     #[cfg(not(target_arch = "wasm32"))]
     pub use std::time::Instant;

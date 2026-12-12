@@ -8,12 +8,12 @@
 use std::fmt;
 use std::marker::PhantomData;
 use std::panic::Location;
-use std::time::Instant;
 
 use anyhow::Result;
 use log::error;
 
 use massive_animation::CycleEnd;
+use massive_motion::Instant;
 use massive_renderer::{RenderPacing, RenderSubmission, RenderTarget};
 use massive_scene::SceneChange;
 use massive_util::ChangeSet;

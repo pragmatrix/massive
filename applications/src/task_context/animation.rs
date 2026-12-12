@@ -5,12 +5,12 @@
 
 use std::any::Any;
 use std::panic::Location;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use massive_animation::{
     AnimationCoordinator, CycleEnd, Movement, MovementInstance, MovementRuntime,
 };
-use massive_motion::AnimationProgress;
+use massive_motion::{AnimationProgress, Instant};
 
 use super::ANIMATION;
 

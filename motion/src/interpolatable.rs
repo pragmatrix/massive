@@ -1,8 +1,8 @@
-use std::time::Instant;
-
 use massive_geometry::{
     Color, PixelCamera, Point, Rect, Size, Transform, TransformedRect, Vector3,
 };
+
+use crate::Instant;
 
 /// For now we have to support `Clone`.
 ///

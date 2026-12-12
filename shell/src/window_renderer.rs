@@ -1,6 +1,7 @@
 use std::mem;
 use std::sync::Arc;
 use std::sync::mpsc::{self, TryRecvError};
+#[cfg(feature = "metrics")]
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
@@ -186,7 +187,7 @@ impl WindowRenderer {
         // Detail: The vblank time is taken right after the surface texture was acquired (which
         // blocks until the vblank in VSync mode), so animation time does not depend on how long the
         // application needs to receive the tick.
-        let vblank_time = Instant::now();
+        let vblank_time = massive_motion::Instant::now();
 
         // Detail: Presentation timestamps are only sent when the presentation is currently in
         // animation mode (smooth pacing).

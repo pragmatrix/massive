@@ -231,9 +231,9 @@ where
 #[cfg(test)]
 mod tests {
     use std::panic::{self, AssertUnwindSafe};
-    use std::time::Instant;
 
     use massive_animation::CycleEnd;
+    use massive_motion::Instant;
     use massive_renderer::{FontManager, ShapingEngineKind};
     use massive_scene::{AnyCollector, SceneChange};
 

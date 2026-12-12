@@ -34,9 +34,9 @@
 //!     this is tolerable and probably won't happen in practice and should be simple to debug.
 
 use std::cmp::max;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use massive_motion::AnimationAllocator;
+use massive_motion::{AnimationAllocator, Instant};
 
 /// How an animation cycle ended, and so whether the next frame still has work to animate.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
