@@ -23,7 +23,11 @@ decodes and checks everything that arrives on a tool connection.
 Applications run inside the desktop's process and are trusted. Each instance owns the location its
 views hang under (ADR 0040). Once applications run in their own processes, the scene protocol has
 to check every parent id an instance sends, so an instance cannot hang its content under a location
-it does not own.
+it does not own. A location transition that follows a leader names a second location, but the
+renderer follows only a leader below the transitioning location, so the parent check covers it as
+well. A transition takes its location out of its ancestors' composition while it animates, so the
+protocol also has to bound a transition's start time and duration, or an instance could keep its
+content away from where the desktop places it.
 
 ## Surfaces
 

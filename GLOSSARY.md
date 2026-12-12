@@ -241,7 +241,7 @@ A location's animated move from the presence it is shown at toward its target pr
 _Avoid_: flight, fly, takeoff, land, ride, ride along, lift, lifted node, location animation, ad-hoc tween, per-feature animation
 
 **Structural location**:
-A scene location that layout places, owned by its presenter together with its transform. It writes its presence to its handles, and sends each change that animates or snaps as a location transition, so the renderer shows the change as a structural animation or at once (ADR 0050). The desktop keeps no other model of the location tree.
+A scene location that layout places, owned by its presenter together with its transform. It writes its presence to its handles, and sends each change that animates or snaps as a location transition, so the renderer shows the change as a structural animation or at once (ADR 0050). Until its first placement it holds its entry, which its presenter sets: an animated first placement shows the location at once, animates it in from a given start, or lets it follow a leader. A first placement that does not animate always shows the location at once. The desktop keeps no other model of the location tree.
 _Avoid_: structural animator, managed location
 
 **Presence**:
@@ -249,8 +249,16 @@ A location's transform and visibility alpha, which a structural animation moves 
 _Avoid_: pose, placement (layout's term)
 
 **Location transition**:
-One scene change that writes a location and its transform and says how the renderer shows the new values. Its kind animates them from where the location is shown, animates them from a given start, lets the location follow an animation below it, or snaps the location and everything below it. The renderer reads where the location is shown, writes the values, and starts or ends the location's structural animation in one step, in the order of the scene changes (ADR 0050). A change without a location transition shows at once.
+One scene change that writes a location and its transform and says how the renderer shows the new values. Its kind animates them from where the location is shown, animates them from a given start, makes the location a follower of a leader below it, or snaps the location and everything below it. The renderer reads where the location is shown, writes the values, and starts or ends the location's structural animation in one step, in the order of the scene changes (ADR 0050). A change without a location transition shows at once.
 _Avoid_: mark, transition flag, transitioned location
+
+**Follower**:
+A location that a location transition lets follow the structural animation of its leader. While the leader animates, the renderer derives the follower's presence from the leader's animation and the local transforms between the two, and the follower counts as animating for the locations below it. Its alpha does not animate. Following ends with the leader's animation, or when the leader is no longer below the follower. A new group follows the content of one of its slots, so the two cannot drift apart (ADR 0050).
+_Avoid_: rider, tracker, attached location
+
+**Leader**:
+The location below a follower whose structural animation the follower moves with (ADR 0050).
+_Avoid_: anchor, target, followed location
 
 **Visibility alpha**:
 The alpha that placement visibility gives a structural location, 1 when visible and 0 when hidden, as part of its presence. It multiplies with the alphas of its ancestors and, for an instance, with its view alpha.

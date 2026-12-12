@@ -94,9 +94,11 @@ relative to their parents.
   camera follow the arc of the rotation. A camera move between a turned and a flat view bows
   slightly toward the viewer at its midpoint. This was watched on screen and accepted.
 - **Lifetime follows `Drop`, with no separate release mode.** Dropping a `StructuralLocation`
-  removes its node from the animator. A project whose header fades out passes its
-  `StructuralLocation` to the header's `fade_out`, where the header's movement keeps it alive via
-  `Movement::release_when_settled` until the fade completes.
+  removes its node from the animator. A project whose header fades out drops its
+  `StructuralLocation` at once. The header's location refers to the project's location, so the
+  lifetime stage of
+  [ADR 0040](0040-a-lifetime-stage-before-the-renderer-decides-when-scene-objects-end.md) keeps it
+  alive until the fade completes.
 
 The structural animator is one movement in the desktop's movement runtime. It owns the scene
 location and transform handles of every location it manages. On every animating frame, it advances
@@ -380,13 +382,10 @@ animator is a movement, the animation clock, frame requests, and snapping need n
   `StructuralLocation` from the animator instead of creating a raw `Handle<Location>` and mounting
   its own placement movement. Re-parenting calls `set_parent` on that handle.
 - **Fading out a project.** [`TitleBarPresenter::fade_out`](../../desktop/src/projects/title_bar_presenter.rs)
-  accepts a `keep: impl Any + Send + Sync` (mirroring `Movement::release_when_settled`), and
-  `ProjectPresenter::fade_out` passes its `StructuralLocation` as `keep`. The project's location
-  stays alive and continues any running motion for the exact duration of the header's fade, then
-  drops through the normal `Drop` path. Even if the project's handle dropped earlier, the lifetime
-  stage of [ADR 0040](0040-a-lifetime-stage-before-the-renderer-decides-when-scene-objects-end.md)
-  would keep the scene location alive while the header referenced it, while passing `keep` also
-  lets the project finish its motion smoothly during the fade.
+  keeps only the header's text alive until the fade ends, because nothing else refers to a visual.
+  The header's location refers to the project's location, so the lifetime stage of
+  [ADR 0040](0040-a-lifetime-stage-before-the-renderer-decides-when-scene-objects-end.md) keeps the
+  project's location alive for the fade without a handle.
 - **Sizes.** `LauncherPresenter` updates its background rectangle directly when `set_placement` runs
   instead of animating its size, because a launcher's logical size is fixed to one slot extent and
   changes only on window resize when placements snap. Its existing movement keeps only its fade and

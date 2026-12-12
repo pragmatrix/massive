@@ -64,39 +64,73 @@ this design.
 
 ### Animations in the renderer
 
-The renderer keeps `StructuralAnimations`, which holds one `Animation` per animating location. An
-entry exists only while its location is animating. An animation moves the location's presence, its
-transform and its alpha together, as ADR 0049 does. Composing an animating location's alpha with
-the current alphas of its ancestors would show ghosts. A ghost is content that is hidden at both
-ends of an animation but shows halfway. A child that fades out while its parent fades in is such a
-ghost, because the two alphas multiply to a quarter at the midpoint.
+The renderer keeps `StructuralAnimations`, which holds one entry per animating or following
+location. An entry exists only while its location is animating or following. Either an `Animation`
+of the location's own moves it, or the animation of its leader (see "Followers" below). An animation
+moves the location's presence, its transform and its alpha together, as ADR 0049 does. Composing an
+animating location's alpha with the current alphas of its ancestors would show ghosts. A ghost is
+content that is hidden at both ends of an animation but shows halfway. A child that fades out while
+its parent fades in is such a ghost, because the two alphas multiply to a quarter at the midpoint.
 
 - **Start.** Before the renderer writes the values of a location transition, it reads where the
-  location is shown. For an animating location, that is the animation's current value. For any
-  other location, it is the last presented camera view times the presence that the values written
-  so far resolve to.
+  location is shown. For an animating or following location, that is its animation presence. For
+  any other location, it is the camera view of the frame being built times the presence that the
+  values written so far resolve to. Every start of a frame uses that one view, so two starts in the
+  same scene change batch agree while the camera moves, and the first batch the renderer applies
+  needs no rule of its own.
 - **Target.** An animation aims at `V_target * W_target`. `V_target` is the camera's target view.
   `W_target` is the location's world presence, composed from the values last written to the scene
-  objects by walking up its parents and ignoring any animations. After each batch, every animation
-  recomputes its target. When the target changed, the animation blends into a new path that starts
-  at the batch's animation time, with the animation's own timing.
-- **Showing.** An animating location resolves to its animation's current value in
-  `LocationSpace::Camera`. Its children compose with that value through the renderer's normal
-  resolution and inherit the camera space, as ADR 0049's attached children of a lifted node do.
-  Nothing is re-parented in the scene.
+  objects by walking up its parents and ignoring any animations. Every animation recomputes its
+  target after a scene change batch that wrote a location, a transform or a location transition,
+  and after the camera's target view changed. A batch that changes only visuals keeps the targets.
+  When the target changed, the animation blends into a new path that starts at the frame's
+  animation time, with the animation's own timing.
+- **Showing.** An animating location resolves to its animation presence in
+  `LocationSpace::Camera`. Its alpha is clamped into `[0, 1]` there, because an interpolation that
+  overshoots can carry it outside. Its children compose with that presence through the renderer's
+  normal resolution and inherit the camera space, as ADR 0049's attached children of a lifted node
+  do. Nothing is re-parented in the scene.
 - **Ending.** An animation ends once its motion has settled, the camera has settled, and no ancestor
   is animating. The ancestor check walks up the scene's parents and looks each one up in
   `StructuralAnimations`. A child whose animation ended while its parent still animates would
   otherwise jump from its camera-space target to its parent's current presence.
 
+The scene's table of animation presences is the only place where an animation presence is kept.
+`apply_transition` writes a location's start, or a follower's first presence, into it at the
+transition's version. `StructuralAnimations::advance` writes every presence that changes while it
+steps and ends the entries, at a version it opens only when the first presence changes. A step that
+moves nothing therefore resolves no location again. The start of a later transition and the
+renderer's resolution both read the table.
+
+#### Followers
+
+A location transition of kind `Follow` makes its location a follower of its leader, a location
+below it. A new group follows the content of one of its slots this way, so the group and its slots
+cannot drift apart.
+
+- **Start.** A follower stays where it is shown until the next `advance`, because its leader may
+  start animating, or move below it, later in the same scene change batch.
+- **Presence.** From then on, the follower's presence is derived from the leader's animation
+  presence and the local transforms between the two. Those are the final values, so the follower
+  shows its own presence exactly when the leader reaches its target. The follower's alpha is its
+  settled one, its own times those of its ancestors, because the leader's animation carries the
+  leader's alpha.
+- **Below a follower.** A follower counts as animating for the locations below it while its
+  leader's animation runs, so their animations do not end early.
+- **`Animate` on a follower** starts nothing and drops its timing. A follower has no motion of its
+  own, and its new values reach the leader's animation through the composition.
+- **Ending.** Following ends when the leader's animation ends, also when a write without a
+  transition ends it early, and when the leader is no longer below the follower.
+
 ### Location transitions in the scene protocol
 
 `SceneChange` and `RenderSceneChange` gain `LocationTransition`. It is one change that writes a
 location and its transform, and its kind says how the renderer shows the new values.
-`Handle<Location>::transition` stores both values in the location's and the transform's handles and
-sends the change into the task's change queue. The lifetime stage counts the location's references
-as it does for an update of the location. If the location ends at the end of the batch, the renderer
-drops its animation.
+`Handle<Location>::transition(transform_handle, parent, presence, kind)` builds the `Location` from
+the parent, the transform handle's id and the presence's alpha. It stores both values in the
+location's and the transform's handles and sends the change into the task's change queue. The
+lifetime stage counts the location's references as it does for an update of the location. If the
+location ends at the end of the batch, the renderer drops its animation.
 
 ```rust
 pub struct LocationTransition {
@@ -124,13 +158,15 @@ pub enum TransitionKind {
 }
 ```
 
-The renderer applies the changes of a batch in their order. A location transition takes one step:
+The renderer applies the changes of a batch in their order. `StructuralAnimations::apply_transition`
+takes one step for each location transition:
 
 1. The renderer reads where the location is shown, which is where an `Animate` starts.
 2. It writes both values.
 3. It starts, retimes, follows or ends the location's animation. `AnimateFrom` starts relative to
-   the new parent. `SnapSubtree` ends the animations of the location and of every location below
-   it. A transition that comes later in the batch starts a new one.
+   the new parent, under the camera view of the frame being built. `SnapSubtree` ends the
+   animations of the location and of every location below it. A transition that comes later in
+   the batch starts a new one.
 
 A change without a location transition takes effect at once for that location only. If it writes an
 animating location after the location's latest transition, the animation ends. Each location
@@ -158,22 +194,29 @@ pub struct TransitionTiming {
 }
 ```
 
+- `start_time` is a `massive_motion::Instant`, the one type of animation time from the animation
+  coordinator to the renderer. It is `web_time::Instant` on wasm.
 - The desktop takes `start_time` from `allocate_animation_time(duration)`
   ([animation_coordinator.rs](../../animation/src/animation_coordinator.rs)). That call also keeps
   the desktop's animation cycles running until the animation ends, so the desktop submits on every
   cycle while animations run.
 - `RenderSubmission` gains `animation_time`, the time of the cycle that built it. The renderer
   evaluates animations at the animation time of the latest submission it applied.
+  `SceneState::apply_changes` takes that time together with the submission's `CameraUpdate`.
 - While animations run, only refresh cycles advance the animation time. Between them, the desktop
   runs event processing cycles, such as for input, which keep the animation time of the cycle before
   them. Desktop movements advance only in refresh cycles, and animations and the camera must not
-  run ahead of them.
+  run ahead of them. The movement runtime applies a movement right after a modify at the cycle's
+  time, which an event processing cycle keeps from the refresh cycle before it.
+- The free `interpolate` returns `from` itself at `t <= 0` and `to` itself at `t >= 1`, so every
+  animation ends exactly on its target, a `Transform` included.
 - Each transition carries its own start time, because `AsyncWindowRenderer` merges several
   submissions into one scene change batch before a redraw.
 - The duration that keeps the desktop's cycles running is the duration the renderer animates with.
 - Each `Animation` stores its timing for retargets that come without a transition of their own, such
-  as a moving ancestor or a new camera target. Whatever caused such a retarget allocated its own
-  animation time, so the desktop keeps submitting long enough.
+  as a moving ancestor or a new camera target. Such a retarget starts at the frame's animation time,
+  and it finishes only if its cause keeps the desktop's cycles running for the animation's duration
+  from that animation time.
 
 ### The camera stays in the desktop
 
@@ -189,20 +232,24 @@ reads it through `renderer.geometry()`.
   submission takes it from there.
 - The camera starts its animation with an allocator from the task's animation coordinator, so the
   desktop's animation cycles keep running while the camera moves.
-- The camera has settled when the presented view equals the target view.
+- The camera has settled when the presented view equals the target view. The comparison is exact,
+  because the camera's animation ends exactly on its target.
 
 `RenderSubmission` changes in two fields.
 
-- `camera_update: Option<CameraUpdate>` carries the presented camera together with its target, the
-  view the camera animation heads for, which is the `CameraPresentation`'s target. One value holds
-  both, because the desktop reads them from the same cycle and the renderer reads them together. The
-  renderer needs the target for three things. An animation aims at `V_target * W_target`, the place
-  the location will be shown once the camera and the layout have settled. Aiming at the presented
-  view instead would chase a target that moves every frame, and the animation would leave its single
-  `Sim(3)` path, which is what ADR 0049 measured as an 80 px swing. An animation ends only once the
-  camera has settled, which the renderer reads from the presented view equaling the target view. A
-  `Freeze` sets the target to the presented view, and the changed target retargets every animation
-  toward the frozen view. Without a camera update, the renderer keeps the last one it received.
+- `camera_update: Option<CameraUpdate>` carries `presented_view`, the view transform of the
+  presented camera, together with `target_view`, the view the camera animation heads for, which is
+  the view of the `CameraPresentation`'s target. One value holds both, because the desktop reads
+  them from the same cycle and the renderer reads them together. Views travel and not cameras, so
+  the renderer compares exactly what the desktop animated, without a round trip through a
+  `PixelCamera`. The renderer needs the target for three things. An animation aims at
+  `V_target * W_target`, the place the location will be shown once the camera and the layout have
+  settled. Aiming at the presented view instead would chase a target that moves every frame, and
+  the animation would leave its single `Sim(3)` path, which is what ADR 0049 measured as an 80 px
+  swing. An animation ends only once the camera has settled, which the renderer reads from the
+  presented view equaling the target view. A `Freeze` sets the target to the presented view, and
+  the changed target retargets every animation toward the frozen view. Without a camera update, the
+  renderer keeps the last one it received.
 - `animation_time: Instant` is the animation time of the cycle that built the submission. Every
   animated value of the desktop used it in that cycle, including the presented camera in
   `camera_update`. The renderer evaluates animations at this time, so a submission's camera and its
@@ -215,20 +262,27 @@ reads it through `renderer.geometry()`.
 
 Today the render thread receives only `ViewProjections`, which already include the perspective and
 cannot give back `V` without loss ([window_renderer.rs](../../shell/src/window_renderer.rs)).
-`RenderThreadSubmission` therefore also forwards both cameras' view transforms and the animation
-time. `AsyncWindowRenderer` keeps the last target camera beside its `RenderGeometry`, so both views
-are always forwarded.
-- A camera snap sends `SnapSubtree` for the desktop's root location. It ends every animation, as a
-  camera snap does today. The desktop synchronizes the camera after it applies the placements, so
-  the snap also ends the animations that the placements of the same transaction start.
+`RenderThreadSubmission` therefore also forwards both views and the animation time.
+`AsyncWindowRenderer` keeps the last `CameraUpdate`, so both views are always forwarded. It builds
+the presented `PixelCamera` for its `RenderGeometry` from `presented_view` with the default field of
+view.
+
+A transaction whose placements do not animate, a setup transaction or one that a window resize
+snaps, ends every animation with one `SnapSubtree` of the desktop's root location
+([desktop_system.rs](../../desktop/src/desktop_system.rs)). The transaction sends it after all its
+effects, because the `SnapPresentation` effect decides among them whether placements animate. A
+camera snap happens only in such a transaction, so it needs no snap of its own. In a resize while a
+gesture freezes the camera, and in a snapping transaction without a keyboard focus, the root snap
+also ends animations that no placement of the transaction touched.
 
 ### `Presence` moves to `massive-scene`
 
 `StructuralLocation` in the desktop and `Animation` in the renderer both use `Presence`, so it
-leaves the desktop. It moves to `massive-scene`, next to `Location` and `ResolvedLocation`, which
-already pairs a resolved transform with an alpha. It keeps its fields,
-`Presence::new(transform, visible)`, `From<Transform>`, its composition by `Mul`, and its
-`Interpolatable` implementation.
+leaves the desktop. It moves to `massive-scene`, next to `Location` and `ResolvedLocation`. It keeps
+its fields, `Presence::new(transform, visible)`, `From<Transform>`, its composition by `Mul`, and
+its `Interpolatable` implementation. `ResolvedLocation` becomes `{ presence, space }`, and
+`Location::resolve` composes through `Presence`'s `Mul`, so locations compose by one rule.
+`Location` sanitizes its alpha when it is written, so equal alphas compare equal.
 `massive-scene` depends on `massive-motion` for `Interpolatable` as well.
 
 ### `StructuralLocation`
@@ -242,16 +296,36 @@ pub struct StructuralLocation {
     transform: Handle<Transform>,
     /// Whether layout has placed this location yet. Until then, its transform is the one it was
     /// created with, which no layout chose.
-    placed_by_layout: bool,
+    stage: PlacementStage,
+}
+
+enum PlacementStage {
+    Unplaced(Entry),
+    Placed,
+}
+
+/// How an animated first placement shows a location.
+pub enum Entry {
+    AtOnce,
+    /// Animates in from this transform, relative to the parent.
+    From(Transform),
+    /// Follows the animation of this location below it.
+    Following(Id<Location>),
 }
 
 impl StructuralLocation {
     pub fn new_root() -> Self;
     pub fn id(&self) -> Id<Location>;
     pub fn insert_child(&self) -> Self;
-    pub fn insert_child_from(&self, location: Handle<Location>, transform: Handle<Transform>) -> Self;
+    pub fn insert_child_from(
+        &self,
+        location: Handle<Location>,
+        transform: Handle<Transform>,
+    ) -> Self;
+    pub fn set_entry(&mut self, entry: Entry);
     pub fn set_presence(&mut self, presence: Presence, animate: bool);
-    pub fn animate_in_from(&mut self, start: Transform, presence: Presence);
+    pub fn reparent_at_once(&mut self, new_parent: Id<Location>, local: Transform);
+    pub fn local_transform(&self) -> Transform;
     pub fn reparent(&mut self, new_parent: Id<Location>);
     pub fn snap_subtree(&mut self);
 }
@@ -262,41 +336,49 @@ call without one writes the handles.
 
 | Call | Location transition |
 |---|---|
-| `set_presence`, the first placement | none, so the location appears at its presence |
+| `set_presence`, the first placement without `animate`, or with the entry `AtOnce` | none, so the location appears at its presence |
+| `set_presence`, the first placement with `animate` and the entry `From` | `AnimateFrom` with the entry's start |
+| `set_presence`, the first placement with `animate` and the entry `Following` | `Follow` with the entry's leader |
 | `set_presence` with `animate` | `Animate`, if the presence changed |
-| `set_presence` without `animate` | `SnapSubtree` |
-| `animate_in_from` | `AnimateFrom` with `start`, as the first placement |
-| `follow` | `Follow` with the leader, as the first placement |
+| `set_presence` without `animate` | none, and the transaction's root snap ends the animations below the location |
+| `set_entry` | none, because it only chooses how the first placement shows the location |
 | `reparent` of a placed location | `Animate`, so the location animates from where it was shown under its old parent |
 | `reparent` of an unplaced location | none, because it was never shown at a placement |
-| `snap_subtree` | `SnapSubtree`, which the desktop sends on its root when the camera snaps |
+| `reparent_at_once` | none, so the location's own animation ends and it moves with its new parent |
+| `snap_subtree` | `SnapSubtree`, which the desktop sends on its root in a transaction whose placements do not animate |
 
 - Presenters build a `Presence` with `Presence::new(transform, visible)`, so `StructuralLocation`
   knows nothing about placement visibility.
 - The initial parent is given at construction, through `insert_child` or `insert_child_from`.
   `reparent` only moves a live location, as grouping and ungrouping do.
-- `animate_in_from` replaces `show_at`. Presenters already hold the start in `entering_from` and
-  call `show_at` right before the first target
-  ([project_presenter.rs](../../desktop/src/projects/project_presenter.rs),
-  [instance_presenter.rs](../../desktop/src/instance_presenter.rs)), so the start becomes an
-  argument of the same call.
+- The entry replaces `show_at`. A presenter sets it once, before the first placement. An instance
+  that another instance opened enters `From` the originating instance's center
+  ([instance_presenter.rs](../../desktop/src/instance_presenter.rs)). A new group enters
+  `Following` the content of one of its slots
+  ([project_presenter.rs](../../desktop/src/projects/project_presenter.rs)). `set_presence` stays
+  the only call that places a location, so the first placement is decided in one place. A first
+  placement that does not animate shows the location at once, whatever its entry.
 - A first placement sends no transition for two reasons. An animation would start at the creation
   transform, so a new project would animate in from its parent's origin. A `SnapSubtree` would end
   the animations below it. When slots are grouped, one transaction creates the group's location,
   re-parents the slots into it, and places the group for the first time. The slots' animations must
   continue into the group.
+- An ungrouped project fades out attached to the content of one of its former slots.
+  `reparent_at_once` moves the project's location under that content's location, at the place
+  layout last gave both, so its header stays over the ungrouped slots while it fades.
 - A new location is shown at its creation transform from the start. Nothing holds it back until its
   ancestors are placed, and the desktop's root needs no placement of its own.
 - An animated `set_presence` that changes nothing sends no transition. The renderer would otherwise
   start an animation from `V * W` toward `V_target * W` while the camera moves, and the location
   would leave the camera's motion although it did not move.
-- The methods that write take `&mut self`, because handles write through `&mut`. So the presenters'
-  `reparent(&self)` becomes `reparent(&mut self)`.
+- The methods that write take `&mut self`, because handles write through `&mut`. The desktop reaches
+  the location of a slot's content mutably through `Aggregates::slot_content_location_mut`.
 - `reparent` names the new parent by id. Re-parenting moves a project's slot into another
   project's matrix, and both presenters live in the same map, which cannot lend one mutably while
   it lends the other.
-- Every call that sends a transition allocates animation time, so it needs a live frame. The
-  desktop transacts inside a frame. `task_context::allocate_animation_time` becomes public for it.
+- A call that sends `Animate` or `AnimateFrom` allocates animation time, so it needs a live frame.
+  The desktop transacts inside a frame. `task_context::allocate_animation_time` becomes public for
+  it. `Follow` relies on its leader's allocation, and `SnapSubtree` allocates none.
 
 Both handles exist before the first placement, although the transform's value means nothing yet.
 The location must exist, because other objects attach to its id at construction. A project attaches
@@ -342,10 +424,10 @@ split along its module dependencies.
 Presenters and their locations exist before layout places them, because layout measures the
 presenters ([layout_effects.rs](../../desktop/src/desktop_system/layout_effects.rs)). Every new
 location therefore starts with a creation transform that no layout chose. That is the only reason
-for `placed_by_layout`. A location created in one transaction and placed in a later one is shown at
-its creation transform in between. An instance's locations are created at spawn and placed only
-after the instance's first submission, but its content stays at alpha 0 until it fades in. Removing
-this state belongs to the layouter, which would have to place locations as they are created.
+for the `Unplaced` stage. Layout places a new location in the transaction that creates it, so its
+creation transform is never shown, but its first placement must not animate out of it.
+[ADR 0052](0052-controls-create-their-scene-objects-at-first-placement.md) proposes to create scene
+objects at their first placement, which removes the `Unplaced` stage.
 
 ## Follow-up: one animation clock
 
@@ -405,6 +487,10 @@ step further, to the renderer.
   first placement or be re-parented, the instance's locations exist from spawn, a parent would have
   to be placed before its children, and every reader of a presenter's location would handle its
   absence.
+- **Detect the first placement elsewhere.** The renderer could detect it from the visuals drawn
+  below a location or from the scene change batch that creates it, and the desktop from its layout
+  state. Rejected for the reasons in the considered options of
+  [ADR 0052](0052-controls-create-their-scene-objects-at-first-placement.md).
 - **Animate the camera in the renderer too.** Rejected, because the desktop needs the live camera
   for `Freeze`, hit testing and each submission.
 - **A change without a location transition snaps the subtree.** It matches today's non-animated
