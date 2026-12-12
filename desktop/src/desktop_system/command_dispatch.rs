@@ -18,19 +18,20 @@ use super::{
 };
 use crate::instance_manager::{InstanceManager, ViewPath};
 use crate::instance_presenter::{InstanceKind, InstanceRoot};
-use crate::policy::when::{self, TogglingFullScreen, Ungrouping};
+use crate::policy::when::{self, ResizingWindow, TogglingFullScreen, Ungrouping};
 use crate::projects::{
     DEFAULT_NEW_LAUNCHER_NAME, DEFAULT_NEW_PROJECT_NAME, LaunchProfile, LaunchProfileId,
     LauncherPresenter, NamedProject, ProjectId, ProjectPresenter, ProjectSlot, SlotAssignment,
     SlotContent, SlotPosition,
 };
-use crate::security::{self, ConfiguringMcp};
+use crate::security::{self, ConfiguringMcp, ResizingPanels};
 
 use massive_applications::prelude::*;
 use massive_applications::{
     ConfigurationRequest, ConfigurationTarget, CreationMode, InstanceChange, InstanceId,
     InstanceSubmission, SlotShift, ViewChange, ViewEvent, ViewRole,
 };
+use massive_geometry::SizePx;
 
 /// The outcome of applying a change: its follow-up changes. The effects a change makes necessary
 /// are marked while it is applied (ADR 0043).
@@ -473,6 +474,10 @@ impl DesktopSystem {
                 DesktopEffect::PersistConfiguration.mark();
             }
             DesktopChange::WindowResized(window_state) => {
+                match when::resizing_window(window_state.inner_size.is_empty()) {
+                    ResizingWindow::Resize => {}
+                    ResizingWindow::KeepLastSize => return Ok(ChangeOutput::default()),
+                }
                 self.window_state = window_state;
                 // In Full Screen Mode the view and the title bar are measured at window resolution
                 // (ADR 0014, ADR 0019). The measure pass keeps the cached sizes of measured
@@ -1071,9 +1076,17 @@ impl DesktopSystem {
                 }
             }
             ConfigurationRequest::Resize { size_px } => {
-                let changes = DesktopChange::ResizeAll((*size_px).into()).into();
-
-                return Ok(ChangeOutput::changes(changes));
+                let size_px: SizePx = (*size_px).into();
+                match security::resizing_panels(size_px.is_empty()) {
+                    ResizingPanels::Allow => {}
+                    refusal => {
+                        warn!("Refused to resize the panels: {refusal:?}");
+                        return Ok(ChangeOutput::default());
+                    }
+                }
+                return Ok(ChangeOutput::changes(
+                    DesktopChange::ResizeAll(size_px).into(),
+                ));
             }
             ConfigurationRequest::Undo => todo!(),
             ConfigurationRequest::Redo => todo!(),
