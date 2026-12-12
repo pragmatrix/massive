@@ -106,8 +106,11 @@ pub fn end_frame_cycle() -> (Instant, CycleEnd) {
     })
 }
 
-/// [`end_frame_cycle`] for instance teardown, which runs after the run loop returned and so has
-/// no frame.
+/// Ends the current animation cycle without a frame, for instance teardown.
+///
+/// Teardown runs after the run loop has returned, so normally no frame is live. It does not
+/// check for one, because during a panic unwind a frame can still be held, and teardown runs in a
+/// `Drop`, where a second panic would abort.
 pub fn end_frame_cycle_detached() -> CycleEnd {
     with_animation_state(AnimationState::flush_and_end_cycle)
 }
