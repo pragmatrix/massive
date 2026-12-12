@@ -16,8 +16,9 @@ use crate::{RenderPacing, RenderTarget};
 pub struct RenderSubmission {
     pub changes: SceneChangeSet,
     pub pacing: RenderPacing,
-    /// The camera presented at the submission's animation time. `None` when the camera did not
-    /// change, and the renderer then keeps the last one it received.
+    /// The camera presented at the submission's animation time. `None` when the submitter leaves the
+    /// camera alone, as the shell does for an instance's own window, and the renderer keeps its
+    /// current one.
     pub camera: Option<PixelCamera>,
     /// The animation time of the cycle that built this submission. The renderer evaluates the
     /// structural animations at it, so they show the same instant as the submission's camera.

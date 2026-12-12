@@ -431,8 +431,8 @@ presenters ([layout_effects.rs](../../desktop/src/desktop_system/layout_effects.
 location therefore starts with a creation transform that no layout chose. That is the only reason
 for the `Unplaced` stage. Layout places a new location in the transaction that creates it, so its
 creation transform is never shown, but its first placement must not animate out of it.
-[ADR 0052](0052-controls.md) proposes to create scene
-objects at their first placement, which removes the `Unplaced` stage.
+[ADR 0052](0052-controls.md) proposes to create scene objects at their first placement, which
+removes the `Unplaced` stage.
 
 ## Follow-up: one animation clock
 
@@ -502,9 +502,9 @@ step further, to the renderer.
   follow one screw on screen. But each animation holds a copy of the camera's path, which is wrong
   as soon as the camera does not move as assumed. Navigating down twice in quick succession made a
   collapsing visor leave its launcher's row by 358 px, and a press that froze the camera by 200 px.
-  Keeping it smooth needed a retarget at every new camera target, an end only once the camera had
-  settled, and extra animation time after a freeze. Rejected, because content that leaves its
-  surroundings is worse than a bent path, and world space needs none of these rules.
+  Keeping it smooth needed a retarget at every new target view of the camera, an end only once the
+  camera had settled, and extra animation time after a freeze. Rejected, because content that
+  leaves its surroundings is worse than a bent path, and world space needs none of these rules.
 - **Correct each camera-space animation by the camera view it expected.** It keeps a copy of the
   camera's motion in every animation and adds the correction on top. Rejected for the same reasons.
 - **Reduce the bent path inside world space.** Interpolating the camera's distance by ratio, or a

@@ -88,10 +88,15 @@ impl Scene {
     }
 
     /// Returns the space of the root that `id` hangs below.
-    pub fn root_space(&self, mut id: Id<Location>) -> LocationSpace {
+    pub fn root_space(&self, id: Id<Location>) -> LocationSpace {
+        self.root_space_of(self.location_unwrapped(id).parent)
+    }
+
+    /// Returns the space of the root that `parent` is or hangs below.
+    pub fn root_space_of(&self, mut parent: LocationParent) -> LocationSpace {
         loop {
-            match self.location_unwrapped(id).parent {
-                LocationParent::Location(parent) => id = parent,
+            match parent {
+                LocationParent::Location(id) => parent = self.location_unwrapped(id).parent,
                 LocationParent::Root(space) => return space,
             }
         }

@@ -432,6 +432,8 @@ async fn a_visor_stays_on_its_row_while_the_camera_is_retargeted() -> Result<()>
     use std::array;
     use std::time::Duration;
 
+    use massive_geometry::Matrix4;
+
     use super::rendered_scene::RenderedScene;
     use crate::policy::constants::structural_animation;
 
@@ -492,27 +494,36 @@ async fn a_visor_stays_on_its_row_while_the_camera_is_retargeted() -> Result<()>
                 system.aggregates.launchers[&launcher].location().id(),
             )
         });
-        // The instance's height within its launcher on screen, in the launcher's scale.
-        let offsets = |scene: &mut RenderedScene| -> [f64; 9] {
+        // Each instance's matrix relative to its launcher on screen. Its height is the instance's
+        // row, and the rest changes while its visor expands or collapses.
+        let relative_matrices = |scene: &mut RenderedScene| -> [Matrix4; 9] {
             let locations: [_; 18] =
                 array::from_fn(|n| if n < 9 { pairs[n].0 } else { pairs[n - 9].1 });
             let screens = scene.screens(locations);
-            array::from_fn(|n| {
-                let instance = screens[n];
-                let launcher = screens[n + 9];
-                let scale = launcher.x_axis.truncate().length();
-                (instance.w_axis.y - launcher.w_axis.y) / scale
-            })
+            array::from_fn(|n| screens[n + 9].inverse() * screens[n])
         };
-        let settled = offsets(&mut scene);
-        let assert_on_rows = |scene: &mut RenderedScene, phase: &str| {
-            for (n, offset) in offsets(scene).into_iter().enumerate() {
+        let settled = relative_matrices(&mut scene);
+        // The frames in which a visor moved an instance, so the test cannot pass with visors that
+        // never animate.
+        let mut moving_frames = 0;
+        let mut previous = settled;
+        let mut check_frame = |scene: &mut RenderedScene, phase: &str| {
+            let current = relative_matrices(scene);
+            for (n, matrix) in current.iter().enumerate() {
+                let row_offset = matrix.w_axis.y - settled[n].w_axis.y;
                 assert!(
-                    (offset - settled[n]).abs() < 1.0,
-                    "{phase}: instance {n} left its launcher's row by {:.1} px",
-                    offset - settled[n]
+                    row_offset.abs() < 1.0,
+                    "{phase}: instance {n} left its launcher's row by {row_offset:.1} px"
                 );
             }
+            if current
+                .iter()
+                .zip(&previous)
+                .any(|(matrix, previous)| !matrix.abs_diff_eq(*previous, 1e-6))
+            {
+                moving_frames += 1;
+            }
+            previous = current;
         };
 
         let navigate_down = |system: &mut DesktopSystem, instance_manager: &mut InstanceManager| {
@@ -534,7 +545,7 @@ async fn a_visor_stays_on_its_row_while_the_camera_is_retargeted() -> Result<()>
         for _ in 0..8 {
             time += Duration::from_millis(16);
             refresh(&mut scene, &mut system, time);
-            assert_on_rows(&mut scene, "from rest");
+            check_frame(&mut scene, "from rest");
         }
         let frame = massive_applications::begin_frame();
         navigate_down(&mut system, &mut instance_manager)?;
@@ -544,8 +555,9 @@ async fn a_visor_stays_on_its_row_while_the_camera_is_retargeted() -> Result<()>
         while time < end {
             time += Duration::from_millis(16);
             refresh(&mut scene, &mut system, time);
-            assert_on_rows(&mut scene, "retargeted");
+            check_frame(&mut scene, "retargeted");
         }
+        assert!(moving_frames > 1, "the visors must animate");
         Ok(())
     })
     .await

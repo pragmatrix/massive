@@ -295,6 +295,8 @@ impl InstancePresenter {
         self.full_screen = InstanceFullScreen::Assistant(mode.toggled());
     }
 
+    /// Returns the instance's structural location, so system tests can find where the renderer
+    /// shows it.
     #[cfg(test)]
     pub fn location(&self) -> &StructuralLocation {
         &self.location

@@ -47,6 +47,7 @@ impl StructuralAnimations {
 
         match kind {
             TransitionKind::Animate(timing) => {
+                assert_same_root_space(scene, id, location.parent);
                 match self.locations.get_mut(&id) {
                     Some(animated) => {
                         animated.transitioned_at = version;
@@ -80,6 +81,7 @@ impl StructuralAnimations {
                 // The leader may start animating or move below the location later in the scene
                 // changes. Until [`Self::advance`] derives the follower's presence from it, the
                 // follower stays where it is shown now.
+                assert_same_root_space(scene, id, location.parent);
                 let shown = shown_presence(scene, id);
                 scene.write_location_transition(id, location, transform, version);
                 self.insert(scene, id, shown, MovedBy::Leader(leader), version);
@@ -320,7 +322,17 @@ impl Animation {
     }
 }
 
-/// Where `id` is shown in the space of its root.
+/// Asserts that a transition keeps `id` below a root of the same space. An animation starts where
+/// the location is shown and ends at its target, both in the space of its root (ADR 0050).
+fn assert_same_root_space(scene: &Scene, id: Id<Location>, new_parent: LocationParent) {
+    assert_eq!(
+        scene.root_space(id),
+        scene.root_space_of(new_parent),
+        "a location transition must not move a location below a root of another space"
+    );
+}
+
+/// Returns where `id` is shown in the space of its root.
 fn shown_presence(scene: &Scene, id: Id<Location>) -> Presence {
     if let Some(presence) = scene.animated_presence(id) {
         return presence;
@@ -329,7 +341,7 @@ fn shown_presence(scene: &Scene, id: Id<Location>) -> Presence {
     shown_under(scene, location.parent, scene.local_presence(location))
 }
 
-/// Where a location at `local` under `parent` is shown in the space of its root.
+/// Returns where a location at `local` under `parent` is shown in the space of its root.
 ///
 /// An ancestor that is animating, or follows an animation, contributes its animation presence in
 /// place of its own values and those above it.
@@ -339,8 +351,8 @@ fn shown_under(scene: &Scene, parent: LocationParent, local: Presence) -> Presen
     })
 }
 
-/// Where `id` will be shown in the space of its root once every animation has ended, composed
-/// strictly from the values last written to the scene objects.
+/// Returns where `id` will be shown in the space of its root once every animation has ended,
+/// composed strictly from the values last written to the scene objects.
 fn settled_target_presence(scene: &Scene, id: Id<Location>) -> Presence {
     let location = scene.location_unwrapped(id);
     composed_under(

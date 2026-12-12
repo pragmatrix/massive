@@ -196,16 +196,17 @@ or snap lives outside `Control`:
   `group` to `Snap` mode for subsequent `Modify` actions in the FIFO inbox) and queues
   `EndSnap(group)` on drop. On a non-animating transaction (`!context.animates_placements()`), the
   desktop wraps `ApplyPlacement` in `MovementGroup::STRUCTURAL.snap_scope()` alongside
-  `root.snap_subtree()`. Because the scope governs `MovementRuntime` directly, every control—built-in
-  or custom—snaps its structural animations without `animate: bool` or `Control::snap()`.
+  `root.snap_subtree()`. Because the scope governs `MovementRuntime` directly, every
+  control—built-in or custom—snaps its structural animations without `animate: bool` or
+  `Control::snap()`.
 
 ### Unified 3D geometry (`RANK = 3`) with 2D as the `depth = 0` subspace
 
-- The stage and control boundary speaks 3D uniformly (`MeasuredLayout<3>`, `Placement<Transform, 3>`,
-  `Size3`, `Bounds3`, and `TransformedBox`). Planar 2D controls and 2D layouters are not a separate
-  tree type. They are the `depth = 0` subspace (`size.z == 0.0`, `expandable_axes[2] == false`), so
-  2D controls and 3D controls mix freely inside 2D, 2.5D visor, and 3D layouters with no lifting
-  adapters.
+- The stage and control boundary speaks 3D uniformly (`MeasuredLayout<3>`,
+  `Placement<Transform, 3>`, `Size3`, `Bounds3`, and `TransformedBox`). Planar 2D controls and 2D
+  layouters are not a separate tree type. They are the `depth = 0` subspace (`size.z == 0.0`,
+  `expandable_axes[2] == false`), so 2D controls and 3D controls mix freely inside 2D, 2.5D visor,
+  and 3D layouters with no lifting adapters.
 - Every control draws in local `(0, 0, 0)..size` coordinates:
   - `+x` points right, `+y` points down, and `+z` points toward the camera
     ([pixel_camera.rs](../../geometry/src/pixel_camera.rs)).
@@ -422,10 +423,10 @@ impl MovementGroup {
 }
 ```
 
-Inside a `Movement` modify or apply closure, `context.in_group(group)` and `progress.in_group(group)`
-route individual `Animated<T>` fields to their group (defaulting to `MovementGroup::DEFAULT`), so a
-single `Movement` can own both structural and custom/style animations while snapping only the
-requested group.
+Inside a `Movement` modify or apply closure, `context.in_group(group)` and
+`progress.in_group(group)` route individual `Animated<T>` fields to their group (defaulting to
+`MovementGroup::DEFAULT`), so a single `Movement` can own both structural and custom/style
+animations while snapping only the requested group.
 
 ### `Control` and `PlanarControl`
 
@@ -712,13 +713,13 @@ where needed, with animation control governed externally by `MovementGroup`):
   `TitleBarSpec::new` so `measure_spec` and `TitleBar::new` share it), and `fade_in: bool`.
   `TitleBar` holds `style`, `content`, `available_width: u32` (not `Option`),
   `placement_height: f64`, `measured_size`, `movement: Movement<TitleBarMovement>` (with
-  `size: Animated<RatioSize>` in `MovementGroup::STRUCTURAL`, and `background_color: Animated<Color>`
-  plus `alpha: Animated<f32>` in `MovementGroup::DEFAULT`), `text_transform: Handle<Transform>`, and
-  `text: Handle<Visual>`. `TitleBar::new` creates `background` directly at
-  `Rect::from_size(size.xy())` under `location` (owning no `scene_transform`), fits `text` directly,
-  and queues the `0 -> 1` alpha fade if `spec.fade_in`. `resize`, `set_text`,
-  `set_background_color`, and `fade_out` update `text` and `movement` directly with no `animate`
-  flag and no `snap()` method.
+  `size: Animated<RatioSize>` in `MovementGroup::STRUCTURAL`, and
+  `background_color: Animated<Color>` plus `alpha: Animated<f32>` in `MovementGroup::DEFAULT`),
+  `text_transform: Handle<Transform>`, and `text: Handle<Visual>`. `TitleBar::new` creates
+  `background` directly at `Rect::from_size(size.xy())` under `location` (owning no
+  `scene_transform`), fits `text` directly, and queues the `0 -> 1` alpha fade if `spec.fade_in`.
+  `resize`, `set_text`, `set_background_color`, and `fade_out` update `text` and `movement` directly
+  with no `animate` flag and no `snap()` method.
 - **`LauncherTile` (leaf control) + `Visor` (layout stage) replace `LauncherPresenter`.**
   `LauncherTileSpec` holds `id`, `name`, `params`, `mcp_activation`, and `slot_extent`.
   `LauncherTile` holds those fields plus `movement: Movement<LauncherMovement>` (`fader` and
@@ -770,8 +771,8 @@ Implementing this ADR changes six crates in one coherent sequence (natural to la
 - Every control (`TitleBar`, `LauncherTile`, `HostedView`, `Badge`, and future custom controls) is
   a single live leaf struct owning its handles and optional custom `Movement`s directly, with real
   initial geometry at construction. Per-control first-placement workarounds
-  (`placement: Option<Animated<_>>`, zero-sized initial rectangles, and `available_width: Option<u32>`)
-  go away.
+  (`placement: Option<Animated<_>>`, zero-sized initial rectangles, and
+  `available_width: Option<u32>`) go away.
 - Layout, controls, and animation control stay cleanly separated. Layouters remain pure 3D geometry
   without visuals or input, controls keep full freedom to define custom `Movement`s while shedding
   `animate: bool` and `Control::snap()`, and `MovementGroup` / `StructuralLocation` govern snapping
@@ -840,8 +841,8 @@ Implementing this ADR changes six crates in one coherent sequence (natural to la
   cross-branch attachments from sharing `PlacedNode` and ray hit testing.
 - **Mix layout (`place_children`) into `Control`.** Rejected. Giving `Control` child-placement
   methods complected spatial arrangement with visuals and input, created empty container "controls"
-  (`ProjectControl`, `ProjectMatrixControl`) with no visuals or events, forced dummy `place_children`
-  stubs onto every leaf control, and duplicated
+  (`ProjectControl`, `ProjectMatrixControl`) with no visuals or events, forced dummy
+  `place_children` stubs onto every leaf control, and duplicated
   [ADR 0046](0046-projects-and-launchers-are-layout-stages.md)'s pure `Layouter` split.
 - **Keep `PlacedNode<RANK>` / `Control<RANK>` generic over `RANK` (staying `RANK = 2` today).**
   Rejected. Splitting the tree into `RANK = 2` and `RANK = 3` types prevents mixing flat 2D
