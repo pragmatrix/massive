@@ -241,7 +241,7 @@ impl Desktop {
                 }
             };
 
-            let mut frame = begin_frame();
+            let frame = begin_frame();
             // Planning and the transaction decide fullscreen requests from the window's live
             // state.
             self.system
@@ -286,7 +286,6 @@ impl Desktop {
                                 self.renderer.resize_redraw(&view_event)?;
                             }
                             InstanceEvent::ApplyAnimations(tick) => {
-                                frame.upgrade_to_refresh_cycle(tick.vblank_time);
                                 let animating_instances =
                                     self.system.animating_instances().collect::<Vec<_>>();
                                 for instance in animating_instances {
