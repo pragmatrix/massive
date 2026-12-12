@@ -237,7 +237,7 @@ Any visor instance that is not the center instance and is transitioned to invisi
 _Avoid_: background card, side panel
 
 **Structural animation**:
-A location's animated move from the presence it is shown at toward its target presence, which the renderer runs in camera space for every placement change (ADR 0050). A location transition starts it. The location's children move with it without structural animations of their own. A structural animation ends, and the location is shown under its parent again, once it, the camera, and the structural animations of all its ancestors have settled.
+A location's animated move from the presence it is shown at toward its target presence, which the renderer runs in the space of the location's root for every placement change (ADR 0050). A location transition starts it. The location's children move with it without structural animations of their own. A structural animation ends, and the location is shown under its parent again, once it and the structural animations of all its ancestors have settled.
 _Avoid_: flight, fly, takeoff, land, ride, ride along, lift, lifted node, location animation, ad-hoc tween, per-feature animation
 
 **Structural location**:

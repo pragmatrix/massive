@@ -2,6 +2,8 @@
 
 ## Status: superseded by [ADR 0050](0050-structural-animations-run-in-the-renderer.md)
 
+ADR 0050 first kept this ADR's camera space and later dropped it as well.
+
 Refines [ADR 0048](0048-structural-animations-run-in-absolute-space.md). Keeps ADR 0048's local
 `StructuralLocation` interface, `Sim(3)` screw interpolation, `RatioSizedRect`, blended
 interruptions, and single-commit transaction batching. Replaces ADR 0048's always-animating
