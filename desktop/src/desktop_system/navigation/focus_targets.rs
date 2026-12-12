@@ -77,7 +77,7 @@ impl<'a> FocusTargets<'a> {
 
     fn last_focused_content(&self, project: ProjectId) -> Option<SlotContent> {
         let slot = self.projects.get(&project)?.last_focused_slot?;
-        self.configuration.content_at(project, slot)
+        self.configuration.content_at((project, slot))
     }
 
     fn focus_target_for_slot(&self, content: SlotContent) -> FocusableTarget {
@@ -88,7 +88,7 @@ impl<'a> FocusTargets<'a> {
     }
 
     fn first_launcher_depth_first(&self, project: ProjectId) -> Option<LaunchProfileId> {
-        for (_, content) in self.configuration.slots_ordered(project) {
+        for (_, content) in self.configuration.ordered_slots_of(project) {
             match content {
                 SlotContent::Launcher(launcher) => return Some(launcher),
                 SlotContent::Project(nested) => {

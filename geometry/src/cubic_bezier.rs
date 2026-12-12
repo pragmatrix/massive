@@ -347,8 +347,8 @@ mod algorithms {
     use crate::bezier_algorithms;
 
     use flo_curves::{
-        bezier::Curve, bezier::NormalCurve, BezierCurve, BezierCurveFactory, BoundingBox,
-        Coordinate,
+        BezierCurve, BezierCurveFactory, BoundingBox, Coordinate, bezier::Curve,
+        bezier::NormalCurve,
     };
 
     pub fn nearest_t_on_cubic_bezier(points: &[Point], p: Point) -> f64 {

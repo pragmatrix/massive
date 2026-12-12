@@ -13,9 +13,9 @@ columns its project shares with its sibling projects, not only within its assign
 ## Problem
 
 Rearranging a project's matrix from the keyboard is not possible. The configuration commands
-`MoveSlot`, `SwapSlots`, and `PushSlot` exist, but only the CLI (`mt move`, `mt push`) reaches
-them, and each acts on one slot. Moving a group of neighboring slots takes one CLI call per slot,
-in the right order.
+`MoveSlot`, `SwapSlots`, and `PushSlot` exist, but only the CLI's `move` and `push` commands
+reach them, and each acts on one slot. Moving a group of neighboring slots takes one CLI call per
+slot, in the right order.
 
 ## Decision
 
@@ -32,8 +32,8 @@ assigned content moves to the strip the block leaves behind, each to the slot in
 horizontal move or in the same column for a vertical one. A move is therefore never blocked by
 content, and no slot outside the strip in front changes. A move in one direction is undone by a
 move in the opposite one. For a single slot this is the swap with an assigned neighbor that
-`mt move` already does. Text editors move selected lines the same way (VS Code with Opt+↑/↓,
-JetBrains IDEs with Opt+Shift+↑/↓): the line in front jumps behind the block.
+the CLI's `move` already does. Text editors move selected lines the same way (VS Code with
+Opt+↑/↓, JetBrains IDEs with Opt+Shift+↑/↓): the line in front jumps behind the block.
 
 **The block stays inside the matrix as it is before the move.** The matrix spans from its
 top-left slot to the rightmost column and the lowest row that hold content. At any of its edges, a
@@ -53,11 +53,11 @@ selection keeps its offsets, so the next press moves the same block again.
 **Each kind of configuration change decides whether the selection survives it.** ADR 0025
 collapses the selection on every configuration change. Now only the changes that add, remove, or
 move slots collapse it: assigning, clearing, moving, swapping, grouping, and ungrouping. A swap
-collapses it, because the CLI's `mt move` may swap the focused launcher away, and the offsets
+collapses it, because the CLI's `move` may swap the focused launcher away, and the offsets
 around it could then reach past the matrix's edge. The block move keeps the selection, because the
 focused slot moves with the block. A change that leaves every matrix as it was, such as setting the
 startup launcher, keeps it too. The decision is made per kind of change and not per project,
-because the CLI runs in a terminal that need not have the focus, and the rule should stay as
+because the CLI runs in an instance that need not have the focus, and the rule should stay as
 simple as the list of changes.
 
 **A focused instance moves its launcher.** The instance keeps the focus. An instance never has an
@@ -76,7 +76,7 @@ and never passes through a half-moved state.
   moving.
 - Ctrl+Shift+Cmd+arrow is taken at the desktop level, before an instance sees it, like the other
   Cmd+arrow shortcuts.
-- The CLI's `mt move` does for one slot what the keyboard move does. Planning it through
+- The CLI's `move` does for one slot what the keyboard move does. Planning it through
   `MoveSlots` would make its relocation keep the selection although the moved slot need not be the
   focused one, so it would first need its own way to collapse the selection.
 

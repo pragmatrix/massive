@@ -2,7 +2,7 @@ use super::*;
 
 #[tokio::test]
 async fn navigation_escapes_to_the_parent_and_restores_focus_on_return() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
@@ -57,7 +57,7 @@ async fn navigation_escapes_to_the_parent_and_restores_focus_on_return() -> Resu
 
 #[tokio::test]
 async fn zooming_out_in_the_root_keeps_focus_on_the_root_slot() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let (mut system, receiver) = system();
         let mut instance_manager = instance_manager(&receiver);
@@ -100,7 +100,7 @@ async fn zooming_out_in_the_root_keeps_focus_on_the_root_slot() -> Result<()> {
 /// root, where it stops.
 #[tokio::test]
 async fn esc_escapes_from_an_instance_to_the_root_frame() -> Result<()> {
-    task_context::with_context(task_context(), async {
+    with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,

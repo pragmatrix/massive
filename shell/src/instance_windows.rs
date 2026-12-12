@@ -54,7 +54,8 @@ impl InstanceWindows for InstanceContext {
 #[derive(Debug, Clone)]
 pub struct ShellWindows {
     event_loop_proxy: EventLoopProxy<ShellCommand>,
-    /// The instance's event queue, which receives the animation ticks of every window's renderer.
+    /// The instance's event queue, which receives the `ApplyAnimations` messages of every window's
+    /// renderer.
     event_sender: WeakUnboundedSender<InstanceMessage>,
 }
 

@@ -152,8 +152,9 @@ mod tests {
     use super::*;
     use crate::desktop_system::change::ConfigurationChange;
     use crate::projects::{
-        FullScreenMode, LaunchProfile, LaunchProfileId, MatrixPoint, MatrixRect, Params,
-        ROOT_PROJECT_NAME, SlotAssignment, SlotContent, SlotPosition, matrix_bounds, move_landings,
+        FullScreenMode, LaunchProfile, LaunchProfileId, MatrixPoint, MatrixRect, NamedProject,
+        Params, ProjectSlot, ProjectSlots, ROOT_PROJECT_NAME, SlotAssignment, SlotContent,
+        SlotPosition, matrix_bounds, slots_after_block_move,
     };
 
     /// The counts are state derived from the configuration, so they must never drift from it.
@@ -207,7 +208,7 @@ mod tests {
         }
     }
 
-    /// One random change, or for an ungrouping the moves that clear its landing slots first, as
+    /// One random change, or for an ungrouping the moves that clear its destinations first, as
     /// the planner orders them.
     fn random_changes(
         random: &mut Random,
@@ -216,7 +217,7 @@ mod tests {
         let projects = projects_of(configuration);
         let parent = projects[random.below(projects.len())];
         let assigned: Vec<(SlotPosition, SlotContent)> =
-            configuration.slots_ordered(parent).collect();
+            configuration.ordered_slots_of(parent).collect();
         let free = random_free_slot(random, configuration, parent);
         let assigned_slot = |random: &mut Random| {
             (!assigned.is_empty()).then(|| assigned[random.below(assigned.len())])
@@ -242,15 +243,17 @@ mod tests {
                 .map(|slot| ConfigurationChange::AssignSlot {
                     parent: Some(parent),
                     slot,
-                    assignment: SlotAssignment::Project {
-                        id: ProjectId::new(),
-                        name: "project".into(),
-                    },
+                    assignment: SlotAssignment::Project(NamedProject::new(
+                        ProjectId::new(),
+                        "project",
+                    )),
                 })
                 .into_iter()
                 .collect(),
             3 => assigned_slot(random)
-                .map(|(slot, _)| ConfigurationChange::ClearSlot { parent, slot })
+                .map(|(slot, _)| ConfigurationChange::ClearSlot {
+                    slot: ProjectSlot::new(parent, slot),
+                })
                 .into_iter()
                 .collect(),
             4 => {
@@ -258,13 +261,14 @@ mod tests {
                 let source = assigned_slot(random);
                 let dest_slot = random_free_slot(random, configuration, dest);
                 match (source, dest_slot) {
-                    (Some((source, _)), Some(dest_slot))
-                        if configuration.can_move_slot((parent, source), (dest, dest_slot)) =>
-                    {
-                        vec![ConfigurationChange::MoveSlot {
-                            source: (parent, source),
-                            dest: (dest, dest_slot),
-                        }]
+                    (Some((source, _)), Some(dest_slot)) => {
+                        let source = ProjectSlot::new(parent, source);
+                        let dest = ProjectSlot::new(dest, dest_slot);
+                        if configuration.can_move_slot(source, dest) {
+                            vec![ConfigurationChange::MoveSlot { source, dest }]
+                        } else {
+                            Vec::new()
+                        }
                     }
                     _ => Vec::new(),
                 }
@@ -278,29 +282,36 @@ mod tests {
             // A single grouped slot keeps the new project in that slot, so no slot is in its way.
             6 => assigned_slot(random)
                 .map(|(slot, _)| ConfigurationChange::Group {
-                    parent,
-                    slots: vec![slot],
-                    project: ProjectId::new(),
-                    name: "group".into(),
+                    slots: ProjectSlots {
+                        project: parent,
+                        positions: vec![slot],
+                    },
+                    into_project: NamedProject::new(ProjectId::new(), "group"),
                 })
                 .into_iter()
                 .collect(),
             _ => match assigned_slot(random) {
-                Some((slot, SlotContent::Project(project))) => {
-                    let landings: Vec<SlotPosition> = configuration
-                        .ungroup_landings(project, slot)
+                // The test sends only what the planner sends. An empty project has no slots to
+                // move, so the planner clears its slot instead (`when::ungrouping_project`).
+                Some((slot, SlotContent::Project(project)))
+                    if !configuration[project].slots().is_empty() =>
+                {
+                    let destinations: Vec<SlotPosition> = configuration
+                        .slots_after_ungrouping(project, slot)
                         .into_iter()
-                        .map(|(_, landing)| landing)
+                        .map(|slot_move| slot_move.to)
                         .collect();
                     let mut changes: Vec<ConfigurationChange> = configuration
-                        .ungroup_pushes(parent, slot, &landings)
+                        .ungroup_pushes(parent, slot, &destinations)
                         .into_iter()
-                        .map(|(source, dest)| ConfigurationChange::MoveSlot {
-                            source: (parent, source),
-                            dest: (parent, dest),
+                        .map(|push| ConfigurationChange::MoveSlot {
+                            source: ProjectSlot::new(parent, push.from),
+                            dest: ProjectSlot::new(parent, push.to),
                         })
                         .collect();
-                    changes.push(ConfigurationChange::Ungroup { parent, slot });
+                    changes.push(ConfigurationChange::Ungroup {
+                        slot: ProjectSlot::new(parent, slot),
+                    });
                     changes
                 }
                 Some((slot, SlotContent::Launcher(_))) => {
@@ -315,13 +326,13 @@ mod tests {
                         Direction::Down,
                     ][random.below(4)];
                     let slots = assigned.iter().map(|(slot, _)| *slot);
-                    move_landings(block, direction, slots.clone(), matrix_bounds(slots))
-                        .filter(|landings| !landings.is_empty())
-                        .map(|landings| ConfigurationChange::RelocateSlots { parent, landings })
+                    slots_after_block_move(block, direction, slots.clone(), matrix_bounds(slots))
+                        .filter(|moves| !moves.is_empty())
+                        .map(|moves| ConfigurationChange::RelocateSlots { parent, moves })
                         .into_iter()
                         .collect()
                 }
-                None => Vec::new(),
+                Some((_, SlotContent::Project(_))) | None => Vec::new(),
             },
         }
     }
@@ -340,9 +351,9 @@ mod tests {
             } => {
                 configuration.assign_slot(parent, slot, assignment);
             }
-            ConfigurationChange::ClearSlot { parent, slot } => {
+            ConfigurationChange::ClearSlot { slot } => {
                 return configuration
-                    .clear_slot(parent, slot)
+                    .clear_slot(slot)
                     .content
                     .into_iter()
                     .filter_map(|content| match content {
@@ -355,19 +366,23 @@ mod tests {
                 assert!(configuration.move_slot(source, dest));
             }
             ConfigurationChange::Group {
-                parent,
                 slots,
-                project,
-                name,
-            } => configuration.group_slots(parent, &slots, project, &name),
-            ConfigurationChange::Ungroup { parent, slot } => {
-                return vec![configuration.ungroup_slot(parent, slot)];
+                into_project,
+            } => {
+                configuration.group_slots(&slots, &into_project);
+            }
+            ConfigurationChange::Ungroup { slot } => {
+                let project = configuration
+                    .child_project_at(slot.project, slot.position)
+                    .expect("an ungrouped slot holds a project");
+                configuration.ungroup_slot(slot);
+                return vec![project];
             }
             ConfigurationChange::SwapSlots { parent, a, b } => {
                 configuration.swap_slots(parent, a, b);
             }
-            ConfigurationChange::RelocateSlots { parent, landings } => {
-                configuration.relocate_slots(parent, &landings);
+            ConfigurationChange::RelocateSlots { parent, moves } => {
+                configuration.relocate_slots(parent, &moves);
             }
             ConfigurationChange::SetStartupPath(path) => configuration.set_startup_path(path),
             ConfigurationChange::ConfigureMcp { project, mcp } => {
@@ -401,12 +416,9 @@ mod tests {
         configuration: &RuntimeConfiguration,
         project: ProjectId,
     ) -> Option<SlotPosition> {
-        let slot = SlotPosition {
-            column: random.below(5) as u32,
-            row: random.below(3) as u32,
-        };
+        let slot = SlotPosition::new(random.below(5) as u32, random.below(3) as u32);
         configuration
-            .content_at(project, slot)
+            .content_at((project, slot))
             .is_none()
             .then_some(slot)
     }

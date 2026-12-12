@@ -40,7 +40,7 @@ lane counts it receives.
 - **The panels of the launcher's instances**, which `SyncChildren` gives the visor stage as its
   children, in the order of the instances, with the layout metadata of their views
   ([05](05-layout-stage.md)) and the views' sizes.
-- **The layout focus** and the animation ticks, from the parent side.
+- **The layout focus** and the `ApplyAnimations` messages, from the parent side.
 - **The connector lane counts** of every stack gap and panel margin, from the connector stage above
   ([07](07-connector-routing.md)).
 

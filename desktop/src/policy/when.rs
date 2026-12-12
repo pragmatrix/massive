@@ -155,6 +155,25 @@ pub fn toggling_full_screen(
     }
 }
 
+/// What the desktop does with a window size the window system reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizingWindow {
+    Resize,
+    /// A window without area, such as a minimized one, keeps the layout of its last size, because
+    /// a title bar cannot be laid out into no width.
+    KeepLastSize,
+}
+
+/// `empty` tells whether the reported size has no width or no height.
+#[must_use]
+pub fn resizing_window(empty: bool) -> ResizingWindow {
+    if empty {
+        ResizingWindow::KeepLastSize
+    } else {
+        ResizingWindow::Resize
+    }
+}
+
 /// What Cmd+Enter on an instance or a launcher does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PressingCommandEnter {

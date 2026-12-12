@@ -23,7 +23,11 @@ decodes and checks everything that arrives on a tool connection.
 Applications run inside the desktop's process and are trusted. Each instance owns the location its
 views hang under (ADR 0040). Once applications run in their own processes, the scene protocol has
 to check every parent id an instance sends, so an instance cannot hang its content under a location
-it does not own.
+it does not own. A location transition that follows a leader names a second location, but the
+renderer follows only a leader below the transitioning location, so the parent check covers it as
+well. A transition takes its location out of its ancestors' composition while it animates, so the
+protocol also has to bound a transition's start time and duration, or an instance could keep its
+content away from where the desktop places it.
 
 ## Surfaces
 
@@ -49,6 +53,7 @@ same change.
 | Coverage | Every slot, launcher and instance a tool call names lies inside its MCP root's subtree, as source and as destination. An instance outside is reported as unknown, and no reply names a project above the MCP root, not even through its target path. | Implemented: `security::naming_target` for projects, slots, launchers and instances, carried out in `desktop/src/tools/desktop_tools.rs`. The replies name nothing above the MCP root. |
 | Slot bounds | A slot a tool call names lies at most one column right of and one row below its matrix's assigned slots. The desktop lays out every column and row up to a slot, so a far slot would make it lay out a vast empty matrix. | Implemented: `security::naming_slot` |
 | Access scope | Every tool call needs an access scope the MCP root grants. Creating a launcher with params also needs `act`, because they decide what the user runs by starting an instance. A removal never stops running instances, so an agent stops them first, which needs `act`. Only the CLI's `remove` asks the planner to stop them. | Implemented: `security::calling_tool` for the tool's scope, `security::creating_launcher` for params, and the planner's refusal of removals while instances run |
+| Panel size | A CLI request to resize the panels of every instance names a size with width and height. A panel without area would make the desktop panic in layout. | Implemented: `security::resizing_panels` |
 | No MCP configuration from inside | `ConfigureMcp` is refused when it comes from an instance that any MCP root covers. | Implemented: `security::configuring_mcp` |
 | No nested MCP roots | No change may place an MCP root inside another MCP root's subtree, and the root project is never an MCP root. A loaded file's nested roots lose their `mcp` object. | Enabling is checked by `security::making_mcp_root`. A tool's move stays inside one MCP root, which holds no other, so it cannot nest one. No keyboard or CLI command moves content between projects. |
 | Nesting depth | No change nests a project more than 16 levels below the root project, so every configuration the desktop saves loads again. The limit holds for every issuer, so it is desktop policy, not a check of this module. | Implemented: `when::nesting_projects` in the configuration planner for every command, and when a configuration loads. A file past the limit fails to load with an error that names the depth. |

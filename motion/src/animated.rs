@@ -121,10 +121,10 @@ impl<T: Send + Interpolatable> Animated<T> {
     }
 
     fn proceed_animation(&mut self, instant: Instant) {
-        if self.animation.is_active() {
-            if let Some(new_value) = self.animation.proceed(instant) {
-                self.value = new_value;
-            }
+        if self.animation.is_active()
+            && let Some(new_value) = self.animation.proceed(instant)
+        {
+            self.value = new_value;
         }
     }
 

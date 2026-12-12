@@ -2,7 +2,7 @@ use std::mem;
 
 use crate::id_generator;
 use crate::object_kinds::{OBJECT_KINDS, RENDER_DELETES, References, TaggedId};
-use crate::{Change, Object, RenderChange, RenderSceneChange, SceneChange};
+use crate::{Change, Id, Object, RenderChange, RenderSceneChange, SceneChange};
 
 /// Decides when scene objects end (ADR 0040).
 ///
@@ -40,6 +40,10 @@ impl LifetimeStage {
                 SceneChange::Transform(change) => self.resolve_change(change, &mut resolution),
                 SceneChange::Location(change) => self.resolve_change(change, &mut resolution),
                 SceneChange::Visual(change) => self.resolve_change(change, &mut resolution),
+                SceneChange::LocationTransition(transition) => {
+                    self.update_references(transition.id, &transition.location, &mut resolution);
+                    resolution.emit(RenderSceneChange::LocationTransition(transition));
+                }
             }
         }
 
@@ -58,20 +62,26 @@ impl LifetimeStage {
                 resolution.emit(T::render_change(RenderChange::Create(id, value)));
             }
             Change::Update(id, value) => {
-                let references = value.references();
-                let table = &mut self.tables[T::INDEX];
-                debug_assert!(
-                    table.is_alive(id.index()),
-                    "Updated object {id:?} is not alive"
-                );
-                let previous = table.references.replace(id.index(), references);
-                if references != previous {
-                    self.retain_all(references);
-                    self.release_all(previous.iter(), resolution);
-                }
+                self.update_references(id, &value, resolution);
                 resolution.emit(T::render_change(RenderChange::Update(id, value)));
             }
             Change::Release(id) => self.release_all([id.into()], resolution),
+        }
+    }
+
+    /// Count the references of the live object `id`'s new value in place of those of its previous
+    /// value.
+    fn update_references<T: Object>(&mut self, id: Id<T>, value: &T, resolution: &mut Resolution) {
+        let references = value.references();
+        let table = &mut self.tables[T::INDEX];
+        debug_assert!(
+            table.is_alive(id.index()),
+            "Updated object {id:?} is not alive"
+        );
+        let previous = table.references.replace(id.index(), references);
+        if references != previous {
+            self.retain_all(references);
+            self.release_all(previous.iter(), resolution);
         }
     }
 
@@ -159,8 +169,8 @@ struct Resolution {
 }
 
 impl Resolution {
-    fn emit(&mut self, change: RenderSceneChange) {
-        self.render_changes.push(change);
+    fn emit(&mut self, change: impl Into<RenderSceneChange>) {
+        self.render_changes.push(change.into());
     }
 }
 
@@ -244,7 +254,7 @@ mod tests {
     use super::LifetimeStage;
     use crate::current_queue::test_queue::{take_changes, with_test_queue};
     use crate::prelude::{Submit, identity_location};
-    use crate::{RenderChange, RenderSceneChange, Visual};
+    use crate::{RenderChange, RenderObjectChange, RenderSceneChange, Visual};
 
     /// A location kept alive only by a visual that refers to it still needs its transform, so
     /// dropping both handles must not end the transform. The location and the transform end
@@ -302,9 +312,15 @@ mod tests {
         changes
             .into_iter()
             .filter_map(|change| match change {
-                RenderSceneChange::Transform(RenderChange::Delete(_)) => Some("transform"),
-                RenderSceneChange::Location(RenderChange::Delete(_)) => Some("location"),
-                RenderSceneChange::Visual(RenderChange::Delete(_)) => Some("visual"),
+                RenderSceneChange::Object(RenderObjectChange::Transform(RenderChange::Delete(
+                    _,
+                ))) => Some("transform"),
+                RenderSceneChange::Object(RenderObjectChange::Location(RenderChange::Delete(
+                    _,
+                ))) => Some("location"),
+                RenderSceneChange::Object(RenderObjectChange::Visual(RenderChange::Delete(_))) => {
+                    Some("visual")
+                }
                 _ => None,
             })
             .collect()

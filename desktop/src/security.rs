@@ -30,6 +30,24 @@ pub fn configuring_mcp(issued_by_covered_instance: bool) -> ConfiguringMcp {
     ConfiguringMcp::Allow
 }
 
+/// Whether a configuration request may resize the panels of every instance.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizingPanels {
+    Allow,
+    /// A panel without area would make the desktop panic, because a title bar cannot be laid out
+    /// into no width.
+    RefuseEmptySize,
+}
+
+/// `empty` tells whether the requested size has no width or no height.
+#[must_use]
+pub fn resizing_panels(empty: bool) -> ResizingPanels {
+    if empty {
+        return ResizingPanels::RefuseEmptySize;
+    }
+    ResizingPanels::Allow
+}
+
 /// Whether a project may be an MCP root.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MakingMcpRoot {
@@ -142,7 +160,7 @@ pub fn naming_slot(slot: MatrixPoint, matrix: MatrixRect) -> NamingSlot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CreatingLauncher {
     Allow,
-    /// A launcher's parameters decide what its instances run, such as a terminal's command. The
+    /// A launcher's parameters decide what its instances run, such as a command line. The
     /// user runs it by starting an instance, so setting them needs `act`, like running it does.
     RefuseParamsWithoutAct,
 }

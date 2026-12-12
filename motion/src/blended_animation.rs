@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use crate::{time::Instant, Ease, Interpolatable, Interpolation};
+use crate::{Ease, Interpolatable, Interpolation, interpolate, time::Instant};
 
 #[derive(Debug)]
 pub struct BlendedAnimation<T> {
@@ -82,7 +82,7 @@ impl<T> BlendedAnimation<T> {
 
             // Blend the current value (linearly) into the animations value and use it as the basis
             // for the next round.
-            blended = Interpolatable::interpolate(&blended, &value, blend_weight);
+            blended = interpolate(&blended, &value, blend_weight);
 
             // The previous animations can be removed if the weight of the current animation is >=
             // 1. They don't contribute to the final value anymore.
@@ -177,6 +177,8 @@ impl<T> Animation<T> {
         // Apply the easing function to `t`.
         let t = Ease::interpolate(t, self.interpolation);
 
+        // An eased `t` may leave `[0, 1]` for an easing that overshoots, which the free
+        // `interpolate` would cut off at the ends.
         Interpolatable::interpolate(&self.from, &self.to, t)
     }
 }

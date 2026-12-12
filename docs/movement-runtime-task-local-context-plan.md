@@ -178,7 +178,7 @@ and `examples/markdown/src/lib.rs`.
 
 At the instance task/lifecycle boundary, a close or shutdown signal may first
 initiate a fade-out. Keep that instance, its `TaskContext`, and its event
-receiver alive while its own animation ticks continue until movement/animation
+receiver alive while its own `ApplyAnimations` messages continue until movement/animation
 state is `Settled`; then submit final changes and terminate. This applies to
 shutdown as well as an ordinary instance return. Renderer/desktop-only ticking
 cannot advance an already-ended instance's independent runtime, so this is not

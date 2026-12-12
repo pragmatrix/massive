@@ -241,7 +241,7 @@ impl Desktop {
                 }
             };
 
-            let mut frame = begin_frame();
+            let frame = begin_frame();
             // Planning and the transaction decide fullscreen requests from the window's live
             // state.
             self.system
@@ -286,7 +286,6 @@ impl Desktop {
                                 self.renderer.resize_redraw(&view_event)?;
                             }
                             InstanceEvent::ApplyAnimations(tick) => {
-                                frame.upgrade_to_apply_animations_cycle(tick.vblank_time);
                                 let animating_instances =
                                     self.system.animating_instances().collect::<Vec<_>>();
                                 for instance in animating_instances {
@@ -522,8 +521,9 @@ fn finalize_desktop_frame(
 ) -> Result<()> {
     let window_context = WindowContext::new(window, presentation_state, renderer);
 
-    let camera = *system.camera();
-
+    // The camera is presented at the cycle's animation time, so it is read before the submission
+    // ends the cycle. The renderer evaluates the structural animations at the same time (ADR 0050).
+    let camera = system.present_camera();
     let mut submission = frame.render_submission().with_camera(camera);
     // If any instance runs on smooth pacing, we need to, too.
     if system.effective_pacing() == RenderPacing::Smooth {

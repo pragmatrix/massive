@@ -8,7 +8,7 @@ vocabulary it layers beneath.
 ## Problem
 
 The desktop's configuration can be changed in three ways. Keyboard shortcuts arrive as
-`DesktopCommand`s, the CLI (`mt`) sends `ConfigurationRequest`s from inside an instance, and the
+`DesktopCommand`s, the CLI sends `ConfigurationRequest`s from inside an instance, and the
 boot replay rebuilds the scene from `ConfigurationCommand`s. Each of them spells out its own set
 of operations, and each one reaches into a different level of the planning code.
 
@@ -50,7 +50,7 @@ intent `RunningInstances::Stop`, so the planner stops the instances below the co
 it in one plan, while every other removal carries `RunningInstances::Refuse`.
 
 The operation decides where the focus goes afterwards. A grouping therefore ends the same way
-whether it came from Cmd+G or from `mt`.
+whether it came from Cmd+G or from the CLI.
 
 ## Consequences
 

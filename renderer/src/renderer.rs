@@ -201,16 +201,18 @@ impl Renderer {
         renderer
     }
 
-    /// Apply changes to the renderer's [`SceneState`].
+    /// Apply changes to the renderer's [`SceneState`] and advance its structural animations to
+    /// `animation_time`.
     ///
     /// This touches CPU state only and is safe to call without rendering. The next
     /// [`Self::render_and_present`] prepares the changes for the GPU.
     #[tracing::instrument(skip_all)]
     pub fn apply_changes(
         &mut self,
-        changes: impl IntoIterator<Item = RenderSceneChange>,
+        changes: Vec<RenderSceneChange>,
+        animation_time: massive_motion::Instant,
     ) -> Result<()> {
-        self.scene_state.apply_changes(changes);
+        self.scene_state.apply_changes(changes, animation_time);
         Ok(())
     }
 

@@ -19,10 +19,11 @@ use termwiz::escape;
 use winit::dpi::LogicalSize;
 use winit::event::ElementState;
 
-use massive_animation::{Animated, Interpolation, Movement};
+use massive_animation::Movement;
 use massive_applications::prelude::*;
 use massive_applications::{Application, InstanceContext, InstanceEvent, KeyEvent, ViewEvent};
 use massive_geometry::{SizePx, Vector3};
+use massive_motion::{Animated, Interpolation};
 use massive_scene::prelude::*;
 use massive_scene::{Id, Location};
 use massive_shapes::{FontPolicy, Shape, ShapingContext, ShapingEngineKind};

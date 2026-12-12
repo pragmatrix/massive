@@ -4,20 +4,20 @@ use anyhow::Result;
 use uuid::Uuid;
 use winit::event::MouseButton;
 
-use massive_animation::{Animated, AnimationProgress, Movement};
+use massive_animation::Movement;
 use massive_applications::prelude::*;
-use massive_applications::{InstanceId, InstanceParameters, ViewEvent, task_context};
+use massive_applications::{InstanceId, InstanceParameters, ViewEvent};
 use massive_geometry::{Color, Quaternion, Rect, RectPx, Size, SizePx, TransformedRect, Vector3};
 use massive_input::EventManager;
 use massive_layout::{
     ChildPlacement, LayoutAxis, MeasuredLayout, Offset, Placement, Rect as LayoutRect,
     Size as LayoutSize,
 };
-use massive_scene::Id;
+use massive_motion::{Animated, AnimationProgress};
+use massive_scene::Presence;
 use massive_scene::prelude::*;
 use massive_shapes::{self as shapes, IntoShape, Shape, Size as SizeExt};
 
-use super::animated_placement::AnimatedPlacement;
 use super::visor_layout;
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
@@ -30,6 +30,7 @@ use crate::policy::colors;
 use crate::policy::constants::{launcher, mcp_indicator};
 use crate::policy::when::{self, PressingCommandEnter};
 use crate::projects::{LaunchProfileId, slot_extent};
+use crate::structural_location::StructuralLocation;
 
 use super::runtime_configuration::Params;
 
@@ -45,7 +46,8 @@ pub struct LauncherPresenter {
     id: LaunchProfileId,
     movement: Movement<LauncherMovement>,
 
-    location: Handle<Location>,
+    /// The launcher's structural location, which animates when it moves. Instances hang under it.
+    location: StructuralLocation,
     /// Held only because dropping the handle removes the name from the scene.
     _name: Handle<Visual>,
     presents_instance: bool,
@@ -62,7 +64,9 @@ pub struct LauncherPresenter {
 
 #[derive(Debug)]
 struct LauncherMovement {
-    placement: AnimatedPlacement,
+    /// The background's rectangle. It is one slot extent and changes only when the window resizes,
+    /// so it is set, not animated (ADR 0048).
+    rect: Rect,
     // Alpha fading of name / background.
     fader: Animated<f32>,
     /// Lives in the movement, because the movement redraws the background on every step.
@@ -73,7 +77,7 @@ impl LauncherPresenter {
     // Ergonomics: Scene can be imported from two locations, use just the shell one, or somehow
     // introduce something new that exports more ergonomic UI components.
     pub fn new(
-        parent_location: Id<Location>,
+        location: StructuralLocation,
         id: LaunchProfileId,
         name: String,
         mcp_activation: McpActivation,
@@ -83,12 +87,9 @@ impl LauncherPresenter {
         // Ergonomics: I want this to look like `rect.as_shape().with_color(Color::WHITE);`
         let background_shape = background_shape(size.to_rect(), background_color);
 
-        let (mut scene_transform, our_location) =
-            identity_location().relative_to(parent_location).submit();
-
-        // Instances are parented to `our_location`, so the fade needs its own child location;
+        // Instances are parented to `location`, so the fade needs its own child location;
         // the renderer skips it at alpha 0, keeping it out of the depth buffer under instances.
-        let (_, mut fade_location) = identity_location().relative_to(&our_location).submit();
+        let (_, mut fade_location) = identity_location().relative_to(location.id()).submit();
 
         let mut background = background_shape.at(&fade_location).submit();
 
@@ -110,14 +111,9 @@ impl LauncherPresenter {
             .submit();
 
         let movement = movement(
-            LauncherMovement::new(background_color),
+            LauncherMovement::new(size.to_rect(), background_color),
             move |movement, context| {
-                movement.apply_animations(
-                    context,
-                    &mut scene_transform,
-                    &mut background,
-                    &mut fade_location,
-                );
+                movement.apply_animations(context, &mut background, &mut fade_location);
             },
         )
         .mount();
@@ -125,7 +121,7 @@ impl LauncherPresenter {
         Self {
             id,
             movement,
-            location: our_location,
+            location,
             _name: name,
             presents_instance: false,
             focus_anchor_instance: None,
@@ -210,26 +206,12 @@ impl LauncherPresenter {
         .into()
     }
 
-    pub fn location(&self) -> Id<Location> {
-        self.location.id()
+    pub fn location(&self) -> &StructuralLocation {
+        &self.location
     }
 
-    /// The placement the launcher shows now, relative to its matrix. `None` before its first
-    /// placement is shown.
-    pub fn presented_placement(&self) -> Option<TransformedRect> {
-        task_context::with_animation_and_movement(|_, runtime| {
-            runtime.inspect(&self.movement, |movement| movement.placement.presented())
-        })
-    }
-
-    /// Attaches the launcher to the matrix at `location` and converts its shown placement with
-    /// `previous_to_current`, so that it stays where it is on screen. See
-    /// [`AnimatedPlacement::rebase`].
-    pub fn reparent(&mut self, location: Id<Location>, previous_to_current: Transform) {
-        self.location.set_parent(location);
-        self.movement.modify(move |movement, _context| {
-            movement.placement.rebase(previous_to_current);
-        });
+    pub fn location_mut(&mut self) -> &mut StructuralLocation {
+        &mut self.location
     }
 
     /// Shows a changed MCP activation (ADR 0036).
@@ -353,23 +335,24 @@ impl TargetLayout for LauncherPresenter {
         &mut self,
         (): (),
         placement: TransformedRect,
-        _visible: bool,
+        visible: bool,
         animate: bool,
     ) -> Result<AppliedPlacement> {
-        self.movement.modify(move |movement, context| {
-            movement.placement.set(context, placement);
-        });
-        if !animate {
-            self.movement.snap();
-        }
+        self.location.set_presence(
+            Presence::new(placement.pivoted_at_origin(), visible),
+            animate,
+        );
+        let rect = placement.rect();
+        self.movement
+            .modify(move |movement, _context| movement.rect = rect);
         Ok(AppliedPlacement::Applied)
     }
 }
 
 impl LauncherMovement {
-    fn new(background_color: Color) -> Self {
+    fn new(rect: Rect, background_color: Color) -> Self {
         Self {
-            placement: AnimatedPlacement::default(),
+            rect,
             fader: 1.0.into(),
             background_color: background_color.into(),
         }
@@ -378,7 +361,6 @@ impl LauncherMovement {
     fn apply_animations(
         &mut self,
         progress: AnimationProgress,
-        scene_transform_handle: &mut Handle<Transform>,
         background: &mut Handle<Visual>,
         fade_location: &mut Handle<Location>,
     ) {
@@ -386,14 +368,8 @@ impl LauncherMovement {
         let background_color = *self.background_color.proceed_with(progress);
         fade_location.set_alpha(alpha);
 
-        let Some(placement) = self.placement.proceed_with(progress) else {
-            return;
-        };
-        scene_transform_handle.update_if_changed(placement.pivoted_at_origin());
-
-        // Performance: How can we not call this if `self.size` is not animating. `is_animating()`
-        // is perhaps not reliable.
-        background.set_shapes([background_shape(placement.rect(), background_color)].into());
+        // Performance: How can we not call this if neither the rectangle nor the color changes.
+        background.set_shapes([background_shape(self.rect, background_color)].into());
     }
 }
 

@@ -48,13 +48,10 @@ use anyhow::Result;
 use derive_more::Debug;
 use log::warn;
 
-use massive_applications::prelude::*;
 use massive_applications::{InstanceId, ViewId};
 use massive_geometry::{PixelCamera, SizePx, Transform};
 use massive_layout::{LayoutTopology, Placement};
 use massive_renderer::RenderPacing;
-use massive_scene::prelude::identity_location;
-use massive_scene::{Id, Location};
 use massive_util::CollectingVec;
 
 use camera_presentation::{CameraPresentation, CameraPresentationMode};
@@ -94,8 +91,9 @@ use crate::instance_presenter::{
 };
 use crate::projects::{
     LaunchProfileId, LauncherPresenter, ProjectId, ProjectPresenter, RuntimeConfiguration,
-    SharedColumnCounts,
+    SharedColumnCounts, SlotContent,
 };
+use crate::structural_location::StructuralLocation;
 use crate::window_state::WindowState;
 use crate::{DesktopEnvironment, EventRouter, Map, OrderedHierarchy};
 
@@ -340,8 +338,7 @@ impl DesktopSystem {
     ) -> Result<Self> {
         // Architecture: This is a direct requirement from the desktop presenter. But where does our
         // root location actually come from, shouldn't it be provided by the caller.
-        let (_, location) = identity_location().submit();
-
+        let location = StructuralLocation::new_root();
         let desktop_presenter = DesktopPresenter::new(location);
         let zoom_level_indicator = ZoomLevelIndicatorPresenter::new();
 
@@ -456,6 +453,12 @@ impl DesktopSystem {
             self.handle_effect(effect, &mut context, instance_manager, &mut system_effects)
         })?;
 
+        // Placements that do not animate show at once, so every running animation ends here.
+        // `animates_placements` is final only once the effects ran.
+        if !context.animates_placements() {
+            self.desktop_presenter.location.snap_subtree();
+        }
+
         Ok(TransactionOutput {
             effects: system_effects,
         })
@@ -520,8 +523,16 @@ impl DesktopSystem {
             .expect("a running instance has a presenter")
     }
 
-    pub fn camera(&mut self) -> &PixelCamera {
-        self.camera.proceed()
+    /// The view presented at the latest [`Self::present_camera`].
+    #[cfg(test)]
+    pub fn camera_view(&self) -> Transform {
+        self.camera.presented_view()
+    }
+
+    /// Advance the camera's animation to the current cycle and return the presented camera.
+    /// Requires a live frame.
+    pub fn present_camera(&mut self) -> PixelCamera {
+        self.camera.present()
     }
 
     /// Records the window's live fullscreen state. Otherwise only a resize carries it, and a resize
@@ -654,12 +665,35 @@ impl Aggregates {
 
     // The parent project always has a presenter before it can host a slot, so
     // a missing one is an invariant violation.
-    pub fn project_matrix_location(&self, project: ProjectId) -> Id<Location> {
+    pub fn project_matrix_location(&self, project: ProjectId) -> &StructuralLocation {
         self.projects
             .get(&project)
             .unwrap_or_else(|| panic!("project {project:?} has no presenter"))
             .matrix
             .location()
+    }
+
+    /// The structural location of the presenter that shows `content`.
+    pub fn slot_content_location(&self, content: SlotContent) -> &StructuralLocation {
+        match content {
+            SlotContent::Launcher(launcher) => self.launchers[&launcher].location(),
+            SlotContent::Project(project) => self.projects[&project].location(),
+        }
+    }
+
+    pub fn slot_content_location_mut(&mut self, content: SlotContent) -> &mut StructuralLocation {
+        match content {
+            SlotContent::Launcher(launcher) => self
+                .launchers
+                .get_mut(&launcher)
+                .expect("slot content has a presenter")
+                .location_mut(),
+            SlotContent::Project(project) => self
+                .projects
+                .get_mut(&project)
+                .expect("slot content has a presenter")
+                .location_mut(),
+        }
     }
 }
 

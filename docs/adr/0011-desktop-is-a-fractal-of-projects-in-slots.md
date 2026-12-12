@@ -140,7 +140,7 @@ mirror both receive deterministic changes.
 
 The configuration document does not name the root. Its top-level `launcher` and
 `project` entries are the root project's slots, and nesting is expressed by
-nested `project` nodes; the terminal creates the root ([`ProjectId::ROOT`], named
+nested `project` nodes; the desktop creates the root ([`ProjectId::ROOT`], named
 `Projects`) when the document is loaded — the boot flow's first command
 re-applies it, and the parse pre-builds it in the aggregate because the slot
 assignments derive from it. (The document format is now JSON, derived from the
@@ -242,7 +242,7 @@ to it.
   `MoveLauncher` and `PushLauncher` within the current matrix, `SetStartup`,
   plus `Resize`, `Undo` and `Redo`. The dispatcher translates them into slot
   changes.
-- `mt` exposes `add project|launcher NAME COL ROW [--under PATH]`,
+- The CLI exposes `add project|launcher NAME COL ROW [--under PATH]`,
   `remove launcher|project [--name]`, directional `move`/`push`, and
   `startup [PATH]`. Moves across matrices
   are deferred.

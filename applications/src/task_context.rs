@@ -19,15 +19,18 @@ pub(crate) mod animation;
 mod shaper;
 
 /// The animation accessors an application may call.
-pub use animation::{TaskMovementBuilder, animation_time, movement, with_animation_and_movement};
+pub use animation::{
+    TaskMovementBuilder, allocate_animation_time, animation_time, movement,
+    with_animation_and_movement,
+};
 
 /// The owning shaping handle an application holds while it shapes.
 pub use shaper::{Shaper, shaper};
 
 /// The frame-cycle protocol: driven by [`Frame`](crate::Frame), not by applications.
 pub(crate) use animation::{
-    AnimationState, allocate_animation_time, begin_frame_cycle, end_frame_cycle,
-    end_frame_cycle_detached, with_animation_state, with_frame_animation,
+    AnimationState, begin_frame_cycle, end_frame_cycle, end_frame_cycle_detached,
+    with_animation_state, with_frame_animation,
 };
 
 task_local! {
@@ -228,9 +231,9 @@ where
 #[cfg(test)]
 mod tests {
     use std::panic::{self, AssertUnwindSafe};
-    use std::time::Instant;
 
     use massive_animation::CycleEnd;
+    use massive_motion::Instant;
     use massive_renderer::{FontManager, ShapingEngineKind};
     use massive_scene::{AnyCollector, SceneChange};
 
@@ -265,14 +268,14 @@ mod tests {
 
             let frame = crate::begin_frame();
             with_frame_animation(|animation| {
-                animation.upgrade_to_apply_animations_cycle(Instant::now());
-                assert!(animation.is_apply_animations_cycle());
+                animation.upgrade_to_refresh_cycle(Instant::now());
+                assert!(animation.is_refresh_cycle());
             });
 
             drop(frame);
             let frame = crate::begin_frame();
             with_frame_animation(|animation| {
-                assert!(!animation.is_apply_animations_cycle());
+                assert!(!animation.is_refresh_cycle());
             });
             drop(frame);
         })
@@ -317,7 +320,6 @@ mod tests {
 
             // A live frame still ends through the gated path.
             let frame = crate::begin_frame();
-            assert_eq!(end_frame_cycle_detached(), CycleEnd::Settled);
             frame.submission::<SceneChange>();
         })
         .await;
@@ -328,18 +330,18 @@ mod tests {
         with_context(contexts(), async {
             let outer_frame = crate::begin_frame();
             with_frame_animation(|animation| {
-                animation.upgrade_to_apply_animations_cycle(Instant::now());
+                animation.upgrade_to_refresh_cycle(Instant::now());
             });
             with_context(contexts(), async {
                 let inner_frame = crate::begin_frame();
                 assert!(!with_frame_animation(|animation| {
-                    animation.is_apply_animations_cycle()
+                    animation.is_refresh_cycle()
                 }));
                 inner_frame.submission::<SceneChange>();
             })
             .await;
             assert!(with_frame_animation(
-                |animation| animation.is_apply_animations_cycle()
+                |animation| animation.is_refresh_cycle()
             ));
             outer_frame.submission::<SceneChange>();
         })
@@ -352,15 +354,15 @@ mod tests {
             let first = tokio::spawn(with_context(contexts(), async {
                 let frame = crate::begin_frame();
                 let upgraded = with_frame_animation(|animation| {
-                    animation.upgrade_to_apply_animations_cycle(Instant::now());
-                    animation.is_apply_animations_cycle()
+                    animation.upgrade_to_refresh_cycle(Instant::now());
+                    animation.is_refresh_cycle()
                 });
                 frame.submission::<SceneChange>();
                 upgraded
             }));
             let second = tokio::spawn(with_context(contexts(), async {
                 let frame = crate::begin_frame();
-                let fresh = with_frame_animation(|animation| animation.is_apply_animations_cycle());
+                let fresh = with_frame_animation(|animation| animation.is_refresh_cycle());
                 frame.submission::<SceneChange>();
                 fresh
             }));

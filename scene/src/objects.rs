@@ -3,7 +3,7 @@ use std::sync::Arc;
 use massive_geometry::{Bounds, Transform};
 use massive_shapes::Shape;
 
-use crate::{Handle, Id};
+use crate::{Handle, Id, Presence};
 
 /// The coordinate space root a location hierarchy starts in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,12 +42,11 @@ impl From<&Handle<Location>> for LocationParent {
     }
 }
 
-/// The final, resolved state of a location: composed transform, inherited alpha sanitized into
-/// `[0, 1]`, and the space of its root.
+/// The final, resolved state of a location: its composed presence, whose alpha is in `[0, 1]`, and
+/// the space of its root.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResolvedLocation {
-    pub transform: Transform,
-    pub alpha: f32,
+    pub presence: Presence,
     pub space: LocationSpace,
 }
 
@@ -134,8 +133,9 @@ impl Handle<Visual> {
 pub struct Location {
     pub parent: LocationParent,
     pub transform: Id<Transform>,
-    /// Alpha as set; consumers sanitize it into `[0, 1]` because it is a plain writable field.
-    pub alpha: f32,
+    /// Sanitized when written, so equal alphas compare equal and an update that would not change
+    /// the shown alpha is not sent.
+    alpha: f32,
 }
 
 impl Location {
@@ -158,44 +158,42 @@ impl Location {
     }
 
     pub fn with_alpha(mut self, alpha: f32) -> Self {
-        self.alpha = alpha;
+        self.alpha = sanitize_alpha(alpha);
         self
-    }
-
-    /// Scene changes can be constructed directly, so the renderer must not trust their alpha.
-    pub fn sanitized_alpha(&self) -> f32 {
-        sanitize_alpha(self.alpha)
     }
 
     /// Resolve the location from the value of its transform and, unless it is a root, from its
     /// resolved parent, which `resolve_parent` provides.
     ///
-    /// This is the one rule for composing locations. A root's own transform and alpha are its
-    /// resolved state, in its own space. A child composes its transform and alpha with its
-    /// parent's and inherits the parent's space.
+    /// A root's own presence is its resolved state, in its own space. A child composes its presence
+    /// with its parent's and inherits the parent's space.
     pub fn resolve(
         &self,
         transform: Transform,
         resolve_parent: impl FnOnce(Id<Location>) -> ResolvedLocation,
     ) -> ResolvedLocation {
-        // Each factor is sanitized before composition, because clamping only the product would
-        // change its meaning.
-        let alpha = self.sanitized_alpha();
+        let local = Presence {
+            transform,
+            alpha: self.alpha,
+        };
         match self.parent {
             LocationParent::Root(space) => ResolvedLocation {
-                transform,
-                alpha,
+                presence: local,
                 space,
             },
             LocationParent::Location(parent) => {
                 let parent = resolve_parent(parent);
                 ResolvedLocation {
-                    transform: parent.transform * transform,
-                    alpha: parent.alpha * alpha,
+                    presence: parent.presence * local,
                     space: parent.space,
                 }
             }
         }
+    }
+
+    /// The location's alpha clamped into `[0, 1]`, with a non-finite value treated as opaque.
+    pub fn alpha(&self) -> f32 {
+        self.alpha
     }
 }
 
@@ -206,13 +204,11 @@ impl Handle<Location> {
     }
 
     pub fn set_alpha(&mut self, alpha: f32) {
-        self.set_if_changed(|location| &mut location.alpha, alpha);
+        self.set_if_changed(|location| &mut location.alpha, sanitize_alpha(alpha));
     }
 }
 
 /// Clamp an alpha into `[0, 1]`, treating a non-finite value as opaque.
-///
-/// A location's alpha is stored as set, so every consumer of it must sanitize.
 fn sanitize_alpha(alpha: f32) -> f32 {
     if alpha.is_finite() {
         alpha.clamp(0.0, 1.0)
@@ -233,17 +229,17 @@ mod tests {
             let transform = Transform::IDENTITY.submit();
             let location = Location::root(LocationSpace::World, &transform);
 
-            assert_eq!(location.alpha, 1.0);
+            assert_eq!(location.alpha(), 1.0);
         });
     }
 
     #[test]
-    fn location_alpha_is_stored_as_set() {
+    fn location_alpha_reads_clamped() {
         with_test_queue(|| {
             let transform = Transform::IDENTITY.submit();
             let location = Location::root(LocationSpace::World, &transform).with_alpha(2.0);
 
-            assert_eq!(location.alpha, 2.0);
+            assert_eq!(location.alpha(), 1.0);
         });
     }
 }

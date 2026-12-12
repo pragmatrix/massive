@@ -7,7 +7,7 @@
 use massive_geometry::Transform;
 
 use crate::{
-    Change, Id, Location, LocationParent, Object, RenderChange, RenderSceneChange, SceneChange,
+    Change, Id, Location, LocationParent, Object, RenderChange, RenderObjectChange, SceneChange,
     Visual,
 };
 
@@ -32,8 +32,8 @@ impl Object for Transform {
         SceneChange::Transform(change)
     }
 
-    fn render_change(change: RenderChange<Self>) -> RenderSceneChange {
-        RenderSceneChange::Transform(change)
+    fn render_change(change: RenderChange<Self>) -> RenderObjectChange {
+        RenderObjectChange::Transform(change)
     }
 }
 
@@ -54,8 +54,8 @@ impl Object for Location {
         SceneChange::Location(change)
     }
 
-    fn render_change(change: RenderChange<Self>) -> RenderSceneChange {
-        RenderSceneChange::Location(change)
+    fn render_change(change: RenderChange<Self>) -> RenderObjectChange {
+        RenderObjectChange::Location(change)
     }
 }
 
@@ -72,20 +72,20 @@ impl Object for Visual {
         SceneChange::Visual(change)
     }
 
-    fn render_change(change: RenderChange<Self>) -> RenderSceneChange {
-        RenderSceneChange::Visual(change)
+    fn render_change(change: RenderChange<Self>) -> RenderObjectChange {
+        RenderObjectChange::Visual(change)
     }
 }
 
 /// The delete the renderer receives for an ended object of each kind, indexed by [`Object::INDEX`].
 /// The order of the entries must match the indices above.
-pub const RENDER_DELETES: [fn(u32) -> RenderSceneChange; OBJECT_KINDS] = [
+pub const RENDER_DELETES: [fn(u32) -> RenderObjectChange; OBJECT_KINDS] = [
     render_delete::<Transform>,
     render_delete::<Location>,
     render_delete::<Visual>,
 ];
 
-fn render_delete<T: Object>(index: u32) -> RenderSceneChange {
+fn render_delete<T: Object>(index: u32) -> RenderObjectChange {
     T::render_change(RenderChange::Delete(Id::from_index(index)))
 }
 

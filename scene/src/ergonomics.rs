@@ -75,7 +75,8 @@ impl UnsubmittedLocation {
     }
 }
 
-/// Submit a scene value to the current task's change queue, making it active (ADR 0040).
+/// Submit a value as a new scene object to the current task's change queue, making it active
+/// (ADR 0040).
 ///
 /// The returned handle keeps the object alive and carries later updates. Objects the renderer
 /// draws, like [`Visual`], become visible this way. A location built by [`identity_location`]

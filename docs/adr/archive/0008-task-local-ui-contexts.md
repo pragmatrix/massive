@@ -4,9 +4,9 @@
 
 ## Problem
 
-The UI layer threads several contexts through presenters and call sites even though their ownership is already per task: the scene, animation coordinator, movement runtime, and shaping scratch contexts. This creates mechanical parameters across roughly 15 presenter constructors and 30 call sites in the examples, `mt`, and the desktop without adding useful ownership information.
+The UI layer threads several contexts through presenters and call sites even though their ownership is already per task: the scene, animation coordinator, movement runtime, and shaping scratch contexts. This creates mechanical parameters across roughly 15 presenter constructors and 30 call sites in the examples, the clients, and the desktop without adding useful ownership information.
 
-The renderer's font registry, the pty `Arc<Mutex<Terminal>>`, and the movement action inbox remain shared because their ownership is cross-thread by design. Domain state (`ViewState`, presenter state, and window or renderer handles) also remains explicit.
+The renderer's font registry, a client's terminal state, and the movement action inbox remain shared because their ownership is cross-thread by design. Domain state (`ViewState`, presenter state, and window or renderer handles) also remains explicit.
 
 ## Decision
 
@@ -71,9 +71,9 @@ The migration is additive at first and proceeds in these phases:
 3. Add ambient scene entry alongside the explicit scene APIs.
 4. Add the runtime-free `task_context::movement` builder and migrate movement consumers and desktop presenters.
 5. Split shaping scratch from the shared `FontManager` registry and migrate the four raw `contexts()` call sites.
-6. Migrate examples, `mt`, and desktop, then remove obsolete threaded parameters.
+6. Migrate examples, clients, and desktop, then remove obsolete threaded parameters.
 
-Each migration phase runs the `massive` workspace and `mt` checks, the examples suite, and a smoke test of scroll animation and hyperlink hover.
+Each migration phase runs the `massive` workspace and client checks, the examples suite, and a smoke test of scroll animation and hyperlink hover.
 
 ## Evidence
 
@@ -91,7 +91,7 @@ The design was compile-verified against Tokio 1.48, `parking_lot` 0.12.5, parley
 	context type; an instance still owns its scene and shaping scratch.)
 - [x] Install one `ShapingContext` per instance task. Font loading remains available through the
 	instance's shared `FontManager`, while shaping scratch is task-local.
-- [x] Remove font shaping state from `TerminalViewParams`; terminal line shaping uses the instance
+- [x] Remove font shaping state from a client's view parameters; its line shaping uses the instance
 	task's shaper context.
 - [x] Expose the shaping engine kind from the manager, shaper, and published registry.
 - [x] Keep `PublishedRegistry.kind`: the renderer compares it with each `GlyphRun`'s shaping kind
@@ -317,7 +317,7 @@ begins the cycle under one borrow.
   design removed. With no closure to fill, the step reads its two fields directly and the shell
   calls one operation instead of restating the coordinator/movement pairing.
 - Frame ends share one body, `AnimationState::flush_and_end_cycle`: queued movement actions are
-  flushed before the cycle closes, because completion events arrive during apply-animations cycles
+  flushed before the cycle closes, because completion events arrive during refresh cycles
   and may queue successor actions that must not wait for an unrelated event. It is reached through
   `end_frame_cycle` (gated, for `Frame::submission` and `Frame::drop` — the cycle that closes is
   the one that decides the next frame's pacing) or `end_frame_cycle_detached` (teardown).
@@ -361,7 +361,7 @@ context out of the task-local.
 - `ShapingContext` *is* the session: it owns the scratch and the registry snapshot, and shapes
   through `shape`/`glyph_run`/`font_data`/`metrics`/`engine_kind` on itself, so a second live
   shape on one context is a compile error. There is no separate session type and no trait: the
-  helpers (`SizedTextShaper::shape_with`, `TextShaper::layout`, `shape_text`, the terminal's
+  helpers (`SizedTextShaper::shape_with`, `TextShaper::layout`, `shape_text`, a client's
   `update_lines`/`create_line_shapes`/`cluster_to_run`) name `&mut ShapingContext` directly.
   A former design borrowed a short-lived `Shaper<'_>` out of the context per shape call
   (`ShapingContext::shaper`, unified with the owning handle by a `ShapingSession` trait); that
@@ -415,12 +415,12 @@ context out of the task-local.
   borrow that rejected a second session *and* the take/restore that rejected a second handle).
 - Per shape the context pays one snapshot load for the sync and one for the post-shape refresh;
   the pre-change guard path paid three (open, a dead post-shape refresh on the temporary, and the
-  guard's own refresh). Measured on the terminal benches, the change is within run-to-run noise:
+  guard's own refresh). Measured on a client's benches, the change is within run-to-run noise:
   an interleaved A/B showed the same old code moving ±7-10% between sessions while the new code
   landed inside that band, and the allocation bench is byte-identical for parley.
 - `shaping/full_screen` previously built a fresh context (with scratch seeding) per iteration,
-  which the terminal never does per frame; it now holds one context and refreshes per batch, so
+  which the client never does per frame; it now holds one context and refreshes per batch, so
   the bench measures the per-frame path (cosmic-text drops ~55% as the synthetic seeding goes).
-- The terminal keeps one context per task and opens a guard per frame batch, so the scratch's
+- The client keeps one context per task and opens a guard per frame batch, so the scratch's
   fallback-resolution caches persist across frames (ADR 0006).
 

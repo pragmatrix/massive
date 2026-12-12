@@ -32,24 +32,23 @@ impl DesktopSystem {
             parameters,
             kind,
         } = presentation;
-        let (launcher_location, launcher_name) = {
-            let launcher = self
-                .aggregates
-                .launchers
-                .get(&launcher_id)
-                .expect("Launcher not found");
-            let launcher_configuration = self
-                .aggregates
-                .configuration
-                .launcher(launcher_id)
-                .expect("Launcher not found");
-            (launcher.location(), launcher_configuration.name.clone())
-        };
         let mcp_activation = self.mcp_activation(
             self.aggregates
                 .hierarchy
                 .project_of_target(&DesktopTarget::Launcher(launcher_id)),
         );
+        let launcher = self
+            .aggregates
+            .launchers
+            .get(&launcher_id)
+            .expect("Launcher not found");
+        let launcher_name = self
+            .aggregates
+            .configuration
+            .launcher(launcher_id)
+            .expect("Launcher not found")
+            .name
+            .clone();
 
         // An assistant owns a temporary Full Screen Mode, starting regular; a
         // primary instance is `None` and follows its launcher's mode (ADR 0014).
@@ -58,7 +57,7 @@ impl DesktopSystem {
             initial_center_translation,
             root,
             parameters,
-            launcher_location,
+            launcher.location(),
             kind,
             &launcher_name,
             mcp_activation,

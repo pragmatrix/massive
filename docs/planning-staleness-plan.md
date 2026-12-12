@@ -63,12 +63,10 @@ A search of the planners finds no read of effect-derived state. `plan_zoom` and 
 only the topology queries of `ZoomGeometry` in `navigation/zoom_geometry.rs`. Placements are read to
 resolve the camera after the effects, and in one function during applying.
 
-That function is `reparenting::shown_placement` in `reparenting.rs`. It returns the placement that
-slot content, a project, or a matrix shows now. Before a target's first placement is shown, it
-returns the target's placement from layout, because the first placement is shown without an
-animation. Re-parenting converts with it, and `grouping::slot_bounds` in `grouping.rs` bounds the
-grouped slots' contents with it. The shown placements come first, because a parent that still
-animates is not at its placement yet.
+That function is `grouping::slot_bounds` in `grouping.rs`. It bounds the grouped slots' contents
+with their placements from layout, so that a new group animates in from there. Re-parenting reads
+no placements, because a re-parented location animates from where it is shown
+(ADR 0050).
 
 The convention is unprotected, though. `ZoomGeometry` offers topology queries and placement queries
 side by side, so a plan can start reading stale placements without anyone noticing.

@@ -37,7 +37,7 @@ it.
   level is `startup` plus the root project's `slots`; a slot is `at` (a
   `[column, row]` pair) plus exactly one of `launcher` or `project`; a project
   node is `name` plus `slots`, recursing. The document root is the one node
-  without a name — the terminal synthesizes the root project `Projects`.
+  without a name — the desktop synthesizes the root project `Projects`.
 - Ids are not serialized. Projects and launchers get fresh ids at load; the
   document identifies content by nesting and placement alone, and the `startup`
   target path resolves by name as before.
@@ -48,9 +48,8 @@ it.
 - The file is written atomically (temp file plus rename) and pretty-printed.
   Comments and formatting are not preserved, because the file carries none:
   every write is a fresh serialization.
-- The `kdl` dependency leaves the desktop crate. The terminal's own settings
-  (the `mt` crate) keep their KDL configuration; this ADR covers only the
-  desktop configuration document.
+- The `kdl` dependency leaves the desktop crate. A client's own settings
+  keep their KDL configuration; this ADR covers only the desktop configuration document.
 
 ## Consequences
 

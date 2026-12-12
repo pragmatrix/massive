@@ -3,7 +3,7 @@ use std::fmt;
 use crate::object_kinds::{References, Sealed};
 
 use crate::{
-    Change, Id, RenderChange, RenderSceneChange, SceneChange, current_queue, id_generator,
+    Change, Id, RenderChange, RenderObjectChange, SceneChange, current_queue, id_generator,
 };
 
 /// The single owner and writer of an object submitted to a queue.
@@ -41,6 +41,7 @@ impl<T: Object> Handle<T> {
         self.send_update();
     }
 
+    /// Update the value when it changed.
     pub fn update_if_changed(&mut self, value: T)
     where
         T: PartialEq,
@@ -55,7 +56,7 @@ impl<T: Object> Handle<T> {
         self.send_update();
     }
 
-    /// Set one field of the value, and send the update only when the field changes.
+    /// Set one field of the value, and send the update only when the field changed.
     ///
     /// `field` selects the field, so its current value and `value` can be compared directly.
     pub(crate) fn set_if_changed<F: PartialEq>(
@@ -64,11 +65,15 @@ impl<T: Object> Handle<T> {
         value: F,
     ) {
         let slot = field(&mut self.value);
-        if *slot == value {
-            return;
+        if *slot != value {
+            *slot = value;
+            self.send_update();
         }
-        *slot = value;
-        self.send_update();
+    }
+
+    /// Set the value without sending it, for a change that sends it in another form.
+    pub(crate) fn set_value(&mut self, value: T) {
+        self.value = value;
     }
 
     fn send_update(&self) {
@@ -98,5 +103,5 @@ pub trait Object: Sized + Clone + fmt::Debug + Sealed {
 
     fn scene_change(change: Change<Self>) -> SceneChange;
 
-    fn render_change(change: RenderChange<Self>) -> RenderSceneChange;
+    fn render_change(change: RenderChange<Self>) -> RenderObjectChange;
 }

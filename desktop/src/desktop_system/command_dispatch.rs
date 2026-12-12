@@ -14,22 +14,24 @@ use super::selection::Selection;
 use super::{
     ConfigurationCommand, DesktopCommand, DesktopSystem, DesktopTarget, FocusIntent,
     FocusableTarget, KeyboardFocusReason, Planned, RunningInstances, SelectionOperation,
-    StartInstance, ZoomLevel, grouping, reparenting, view_size,
+    StartInstance, ZoomLevel, reparenting, view_size,
 };
 use crate::instance_manager::{InstanceManager, ViewPath};
 use crate::instance_presenter::{InstanceKind, InstanceRoot};
-use crate::policy::when::{self, TogglingFullScreen, Ungrouping};
+use crate::policy::when::{self, ResizingWindow, TogglingFullScreen, Ungrouping};
 use crate::projects::{
     DEFAULT_NEW_LAUNCHER_NAME, DEFAULT_NEW_PROJECT_NAME, LaunchProfile, LaunchProfileId,
-    LauncherPresenter, ProjectId, ProjectPresenter, SlotAssignment, SlotContent, SlotPosition,
+    LauncherPresenter, NamedProject, ProjectId, ProjectPresenter, ProjectSlot, SlotAssignment,
+    SlotContent, SlotPosition,
 };
-use crate::security::{self, ConfiguringMcp};
+use crate::security::{self, ConfiguringMcp, ResizingPanels};
 
 use massive_applications::prelude::*;
 use massive_applications::{
     ConfigurationRequest, ConfigurationTarget, CreationMode, InstanceChange, InstanceId,
     InstanceSubmission, SlotShift, ViewChange, ViewEvent, ViewRole,
 };
+use massive_geometry::SizePx;
 
 /// The outcome of applying a change: its follow-up changes. The effects a change makes necessary
 /// are marked while it is applied (ADR 0043).
@@ -242,7 +244,7 @@ impl DesktopSystem {
             }
             SelectionOperation::Remove => self.removal_command_for_focus(),
             SelectionOperation::Group => {
-                let Some((parent, slots)) = self.keyboard_focus.focused().and_then(|focused| {
+                let Some(slots) = self.keyboard_focus.focused().and_then(|focused| {
                     self.selection
                         .selected_slots(focused, &self.selection_context())
                 }) else {
@@ -250,10 +252,8 @@ impl DesktopSystem {
                     return None;
                 };
                 Some(ConfigurationCommand::Group {
-                    parent,
                     slots,
-                    project: ProjectId::new(),
-                    name: DEFAULT_NEW_PROJECT_NAME.into(),
+                    into_project: NamedProject::new(ProjectId::new(), DEFAULT_NEW_PROJECT_NAME),
                     focus: FocusIntent::Follow,
                 })
             }
@@ -283,13 +283,12 @@ impl DesktopSystem {
             .aggregates
             .hierarchy
             .slot_content_of_target(&self.focused_target()?)?;
-        let (parent, slot) = self
+        let slot = self
             .aggregates
             .configuration
             .slot_of_content(content)
             .expect("slot content of a live target sits in a slot");
         Some(ConfigurationCommand::ClearSlot {
-            parent,
             slot,
             shift: SlotShift::default(),
             instances: RunningInstances::Refuse,
@@ -475,6 +474,10 @@ impl DesktopSystem {
                 DesktopEffect::PersistConfiguration.mark();
             }
             DesktopChange::WindowResized(window_state) => {
+                match when::resizing_window(window_state.inner_size.is_empty()) {
+                    ResizingWindow::Resize => {}
+                    ResizingWindow::KeepLastSize => return Ok(ChangeOutput::default()),
+                }
                 self.window_state = window_state;
                 // In Full Screen Mode the view and the title bar are measured at window resolution
                 // (ADR 0014, ADR 0019). The measure pass keeps the cached sizes of measured
@@ -507,7 +510,7 @@ impl DesktopSystem {
                     if let Err(error) = instance_manager
                         .send_view_event((*instance, view), ViewEvent::Resized(size_px))
                     {
-                        warn!("Failed to resize terminal instance {instance:?}: {error}");
+                        warn!("Failed to resize instance {instance:?}: {error}");
                     }
                 }
                 // Root measurement otherwise reuses descendant measurements made for the previous
@@ -540,8 +543,8 @@ impl DesktopSystem {
                 // working in another project does not take the user's selection away (ADR 0036).
                 // Ungrouping also moves the slots of the project it removes.
                 let ungrouped = match &project_change {
-                    ConfigurationChange::Ungroup { parent, slot } => {
-                        self.aggregates.configuration.content_at(*parent, *slot)
+                    ConfigurationChange::Ungroup { slot } => {
+                        self.aggregates.configuration.content_at(*slot)
                     }
                     _ => None,
                 };
@@ -591,7 +594,7 @@ impl DesktopSystem {
                 DesktopEffect::Measure(under).mark();
             }
             TopologyChange::Reparent { what, under } => {
-                reparenting::apply(what, under, &mut self.aggregates, &self.layout_state)?;
+                reparenting::apply(what, under, &mut self.aggregates)?;
             }
             TopologyChange::Remove(target) => {
                 // A removed subtree may still hold pointer and/or keyboard focus. Clear pointer
@@ -636,10 +639,10 @@ impl DesktopSystem {
                     .assign_slot(parent, slot, assignment);
                 self.insert_slot_presenter(parent, target)?;
             }
-            ConfigurationChange::ClearSlot { parent, slot } => {
+            ConfigurationChange::ClearSlot { slot } => {
                 // A cleared project takes its whole subtree along, so every presenter below it
                 // goes too. Its counts are dropped by the refresh, which finds it gone.
-                let removed = self.aggregates.configuration.clear_slot(parent, slot);
+                let removed = self.aggregates.configuration.clear_slot(slot);
                 for content in removed.content {
                     match content {
                         SlotContent::Launcher(launcher) => {
@@ -656,47 +659,49 @@ impl DesktopSystem {
                 }
             }
             ConfigurationChange::MoveSlot { source, dest } => {
-                let (source_parent, _) = source;
-                let (dest_parent, _) = dest;
                 if self.aggregates.configuration.move_slot(source, dest) {
-                    DesktopEffect::Measure(DesktopTarget::matrix(source_parent)).mark();
-                    DesktopEffect::Measure(DesktopTarget::matrix(dest_parent)).mark();
+                    DesktopEffect::Measure(DesktopTarget::matrix(source.project)).mark();
+                    DesktopEffect::Measure(DesktopTarget::matrix(dest.project)).mark();
                 }
             }
             ConfigurationChange::Group {
-                parent,
                 slots,
-                project,
-                name,
+                into_project,
             } => {
-                // The grouped slots leave the parent's configuration below, so their bounds are
-                // read first.
-                let bounds =
-                    grouping::slot_bounds(parent, &slots, &self.aggregates, &self.layout_state);
-                self.aggregates
-                    .configuration
-                    .group_slots(parent, &slots, project, &name);
-                self.insert_slot_presenter(Some(parent), project.into())?;
+                let configuration = &mut self.aggregates.configuration;
+                configuration.group_slots(&slots, &into_project);
+                let (_, followed_content) = configuration
+                    .first_slot(into_project.id)
+                    .expect("a grouping takes slots");
+                let content_location = self.aggregates.slot_content_location(followed_content).id();
+                self.insert_slot_presenter(Some(slots.project), into_project.id.into())?;
                 self.aggregates
                     .projects
-                    .get_mut(&project)
+                    .get_mut(&into_project.id)
                     .expect("the grouped project has a presenter")
-                    .animate_in_from(bounds.origin());
+                    .animate_in_with(content_location);
             }
-            ConfigurationChange::Ungroup { parent, slot } => {
-                let project = self.aggregates.configuration.ungroup_slot(parent, slot);
-                self.aggregates.projects.remove(&project)?.fade_out();
-                DesktopEffect::Measure(DesktopTarget::matrix(parent)).mark();
+            ConfigurationChange::Ungroup { slot } => {
+                let configuration = &mut self.aggregates.configuration;
+                let project = configuration
+                    .child_project_at(slot.project, slot.position)
+                    .expect("an ungrouped slot holds a project");
+                let (_, moved_content) = configuration
+                    .first_slot(project)
+                    .expect("an ungrouped project holds slots");
+                configuration.ungroup_slot(slot);
+                let presenter = self.aggregates.projects.remove(&project)?;
+                presenter
+                    .fade_out_attached_to(self.aggregates.slot_content_location(moved_content));
+                DesktopEffect::Measure(DesktopTarget::matrix(slot.project)).mark();
                 DesktopEffect::RefreshColumnCount(project).mark();
             }
             ConfigurationChange::SwapSlots { parent, a, b } => {
                 self.aggregates.configuration.swap_slots(parent, a, b);
                 DesktopEffect::Measure(DesktopTarget::matrix(parent)).mark();
             }
-            ConfigurationChange::RelocateSlots { parent, landings } => {
-                self.aggregates
-                    .configuration
-                    .relocate_slots(parent, &landings);
+            ConfigurationChange::RelocateSlots { parent, moves } => {
+                self.aggregates.configuration.relocate_slots(parent, &moves);
                 DesktopEffect::Measure(DesktopTarget::matrix(parent)).mark();
             }
             // The startup launcher is consumed at boot (`Setup`); the runtime model
@@ -740,10 +745,11 @@ impl DesktopSystem {
         // A nested project's scene node hangs under the matrix that hosts its slot:
         // its placement is relative to that matrix. The root project — with
         // no parent — is placed in the desktop's own space.
-        let location = match parent.map(|parent| self.aggregates.project_matrix_location(parent)) {
-            Some(location) => location,
-            None => self.desktop_presenter.location.id(),
+        let parent_location = match parent {
+            Some(parent) => self.aggregates.project_matrix_location(parent),
+            None => &self.desktop_presenter.location,
         };
+        let location = parent_location.insert_child();
         let presenter = ProjectPresenter::new(
             id,
             &self.project_header_text(id),
@@ -762,9 +768,12 @@ impl DesktopSystem {
         id: LaunchProfileId,
         name: String,
     ) -> Result<()> {
-        let matrix_location = self.aggregates.project_matrix_location(parent);
+        let location = self
+            .aggregates
+            .project_matrix_location(parent)
+            .insert_child();
         let presenter = LauncherPresenter::new(
-            matrix_location,
+            location,
             id,
             name,
             self.mcp_activation(parent),
@@ -906,10 +915,7 @@ impl DesktopSystem {
                 };
                 ConfigurationCommand::AssignSlot {
                     parent: Some(parent),
-                    slot: SlotPosition {
-                        column: *column,
-                        row: *row,
-                    },
+                    slot: SlotPosition::new(*column, *row),
                     content: new_slot_assignment(*target, Some(name.clone())),
                     shift: *shift,
                 }
@@ -957,12 +963,10 @@ impl DesktopSystem {
                         SlotContent::Launcher(launcher)
                     }
                 };
-                let Some((parent, slot)) = self.aggregates.configuration.slot_of_content(content)
-                else {
+                let Some(slot) = self.aggregates.configuration.slot_of_content(content) else {
                     return Ok(ChangeOutput::default());
                 };
                 ConfigurationCommand::ClearSlot {
-                    parent,
                     slot,
                     shift: SlotShift::default(),
                     instances: RunningInstances::Stop,
@@ -970,15 +974,16 @@ impl DesktopSystem {
             }
             ConfigurationRequest::MoveLauncher { direction } => {
                 let launcher = self.aggregates.hierarchy.launcher_of_instance(instance);
-                let Some((parent, slot)) = self.aggregates.configuration.slot_of_content(launcher)
+                let Some(launcher_slot) = self.aggregates.configuration.slot_of_content(launcher)
                 else {
                     warn!("The focused launcher has no slot");
                     return Ok(ChangeOutput::default());
                 };
-                let Some(next_slot) = slot.neighbor(*direction) else {
+                let position = launcher_slot.position;
+                let Some(next_position) = position.neighbor(*direction) else {
                     warn!(
                         "Ignoring {direction:?} launcher move from slot ({}, {})",
-                        slot.column, slot.row,
+                        position.column, position.row,
                     );
                     return Ok(ChangeOutput::default());
                 };
@@ -986,19 +991,17 @@ impl DesktopSystem {
                 // Onto an assigned neighbor, the move exchanges the two, so the launcher always
                 // moves by one slot.
                 ConfigurationCommand::MoveSlot {
-                    source: (parent, slot),
-                    dest: (parent, next_slot),
+                    source: launcher_slot,
+                    dest: ProjectSlot::new(launcher_slot.project, next_position),
                 }
             }
             ConfigurationRequest::PushLauncher { direction } => {
                 let launcher = self.aggregates.hierarchy.launcher_of_instance(instance);
-                let Some((parent, slot)) = self.aggregates.configuration.slot_of_content(launcher)
-                else {
+                let Some(slot) = self.aggregates.configuration.slot_of_content(launcher) else {
                     warn!("The focused launcher has no slot");
                     return Ok(ChangeOutput::default());
                 };
                 ConfigurationCommand::PushSlot {
-                    parent,
                     slot,
                     direction: *direction,
                 }
@@ -1049,9 +1052,17 @@ impl DesktopSystem {
                 }
             }
             ConfigurationRequest::Resize { size_px } => {
-                let changes = DesktopChange::ResizeAll((*size_px).into()).into();
-
-                return Ok(ChangeOutput::changes(changes));
+                let size_px: SizePx = (*size_px).into();
+                match security::resizing_panels(size_px.is_empty()) {
+                    ResizingPanels::Allow => {}
+                    refusal => {
+                        warn!("Refused to resize the panels: {refusal:?}");
+                        return Ok(ChangeOutput::default());
+                    }
+                }
+                return Ok(ChangeOutput::changes(
+                    DesktopChange::ResizeAll(size_px).into(),
+                ));
             }
             ConfigurationRequest::Undo => todo!(),
             ConfigurationRequest::Redo => todo!(),
@@ -1100,10 +1111,10 @@ impl DesktopSystem {
 /// New, empty slot content of the requested kind, named `name` or by the kind's default.
 fn new_slot_assignment(target: ConfigurationTarget, name: Option<String>) -> SlotAssignment {
     match target {
-        ConfigurationTarget::Project => SlotAssignment::Project {
-            id: ProjectId::new(),
-            name: name.unwrap_or(DEFAULT_NEW_PROJECT_NAME.to_string()),
-        },
+        ConfigurationTarget::Project => SlotAssignment::Project(NamedProject::new(
+            ProjectId::new(),
+            name.unwrap_or(DEFAULT_NEW_PROJECT_NAME.to_string()),
+        )),
         ConfigurationTarget::Launcher => SlotAssignment::Launcher {
             id: LaunchProfileId::new(),
             profile: LaunchProfile {

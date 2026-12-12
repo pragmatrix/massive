@@ -10,6 +10,7 @@ use tokio::sync::mpsc::WeakUnboundedSender;
 
 use massive_applications::{InstanceMessage, ViewEvent};
 use massive_geometry::{Color, SizePx};
+use massive_motion::Instant;
 use massive_renderer::{RenderGeometry, RenderSubmission, RenderTarget};
 
 use crate::platform;
@@ -42,7 +43,10 @@ impl AsyncWindowRenderer {
         // The RenderThreadSubmission is our connection to the renderer. The render thread empties
         // the submission as soon as it's rendering a frame. This way we can extend the
         // submission locally if the renderer is not fast enough to pick them up.
-        let submission = Arc::new(Mutex::new(RenderThreadSubmission::new(view_projections)));
+        let submission = Arc::new(Mutex::new(RenderThreadSubmission::new(
+            view_projections,
+            Instant::now(),
+        )));
         let renderer_submission = submission.clone();
 
         let thread_handle = thread::spawn(move || {
@@ -150,7 +154,7 @@ impl RenderTarget for AsyncWindowRenderer {
         // may asynchronously overtake the subsequent redraw / resize requests if a previous one is
         // currently on its way.
 
-        if let Some(camera) = render_submission.camera_update {
+        if let Some(camera) = render_submission.camera {
             self.geometry.set_camera(camera);
         }
 
@@ -158,6 +162,7 @@ impl RenderTarget for AsyncWindowRenderer {
             changes: render_submission.changes,
             pacing: render_submission.pacing,
             view_projections: self.geometry.view_projections(),
+            animation_time: render_submission.animation_time,
         };
 
         self.submission.lock().accumulate(submission);

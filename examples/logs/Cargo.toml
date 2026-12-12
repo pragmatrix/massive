@@ -17,6 +17,7 @@ massive-shapes = { workspace = true }
 massive-shell = { workspace = true }
 massive-scene = { workspace = true }
 massive-animation = { workspace = true }
+massive-motion = { workspace = true }
 
 anyhow = { workspace = true }
 log = { workspace = true }

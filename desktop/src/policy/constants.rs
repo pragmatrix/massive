@@ -9,7 +9,7 @@
 pub mod structural_animation {
     use std::time::Duration;
 
-    use massive_animation::Interpolation;
+    use massive_motion::Interpolation;
 
     pub const DURATION: Duration = Duration::from_millis(500);
     pub const INTERPOLATION: Interpolation = Interpolation::CubicOut;
@@ -20,7 +20,7 @@ pub mod structural_animation {
 pub mod mcp_indicator {
     use std::time::Duration;
 
-    use massive_animation::Interpolation;
+    use massive_motion::Interpolation;
 
     pub const COLOR_DURATION: Duration = Duration::from_millis(300);
     pub const COLOR_INTERPOLATION: Interpolation = Interpolation::CubicOut;
@@ -46,7 +46,7 @@ pub mod tools {
 pub mod hover_outline {
     use std::time::Duration;
 
-    use massive_animation::Interpolation;
+    use massive_motion::Interpolation;
 
     /// How long the outline takes to fade or follow a new target.
     pub const ANIMATION_DURATION: Duration = Duration::from_millis(250);
@@ -88,7 +88,7 @@ pub mod instance_title_bar {
 pub mod zoom_level_indicator {
     use std::time::Duration;
 
-    use massive_animation::Interpolation;
+    use massive_motion::Interpolation;
 
     /// How long the badge is shown, including its fades.
     pub const DURATION: Duration = Duration::from_millis(1375);
@@ -132,7 +132,7 @@ pub mod matrix {
 pub mod launcher {
     use std::time::Duration;
 
-    use massive_animation::Interpolation;
+    use massive_motion::Interpolation;
 
     /// How long the launcher's background and name take to fade when an instance appears or the
     /// last one disappears.

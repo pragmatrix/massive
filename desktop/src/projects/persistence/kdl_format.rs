@@ -703,7 +703,7 @@ mod tests {
         let configuration = PersistedConfiguration {
             startup: Some("/-.5\u{1b}".into()),
             slots: BTreeMap::from([(
-                SlotPosition { column: 0, row: 0 },
+                SlotPosition::new(0, 0),
                 PersistedSlot::Launcher {
                     name: "-.5".into(),
                     params,

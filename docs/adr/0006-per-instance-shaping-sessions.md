@@ -4,11 +4,11 @@ Supersedes the "Planned next — per-instance sessions" sketch in [ADR 0005](arc
 
 Terminology follows the glossary in [`GLOSSARY.md`](../../GLOSSARY.md): faces are **loaded** (client-directed) or **resolved** (picked up by the shaper at fallback time), the canonical engine behind the manager lock is the **face authority**, and per-session scratch alignment is **registry sync**.
 
-## Status: accepted; implementation phased (mt and desktop migrate together)
+## Status: accepted; implementation phased (clients and the desktop migrate together)
 
 ## Problem
 
-The ADR 0005 published-registry amendment made the *render* path lock-free, but instances still serialize all shaping on the manager mutex: `FontManager` owns one engine instance (`FontManagerInner { engine: Box<dyn ShapingEngine>, face_metrics }`), and every `shaper()` takes that one lock (the pre-0006 design) — even though shaping is per-task work whose inputs (the font database) are shareable and whose scratch contexts (parley's `FontContext`/`LayoutContext`, cosmic's `FontSystem` caches) are inherently per-thread state that the libraries themselves document as such. With several terminal instances shaping per frame, the mutex is the remaining shared resource in the shaping hot path.
+The ADR 0005 published-registry amendment made the *render* path lock-free, but instances still serialize all shaping on the manager mutex: `FontManager` owns one engine instance (`FontManagerInner { engine: Box<dyn ShapingEngine>, face_metrics }`), and every `shaper()` takes that one lock (the pre-0006 design) — even though shaping is per-task work whose inputs (the font database) are shareable and whose scratch contexts (parley's `FontContext`/`LayoutContext`, cosmic's `FontSystem` caches) are inherently per-thread state that the libraries themselves document as such. With several instances shaping per frame, the mutex is the remaining shared resource in the shaping hot path.
 
 ## Design
 
@@ -80,7 +80,7 @@ Fallback faces the shaper picks (unknown scripts, emoji, symbols) are not loadab
 
 ### Published metrics
 
-`FaceMetricsCache` is deleted from `FontManagerInner`. Metrics are computed **eagerly at registration time** (under the already-held manager lock, at `load_font`/resolution) and **published with the registry**: the snapshot carries `FaceId → (FontData, FaceMetrics)`. Per-shape consumers (the terminal's cluster-grid anchoring, ink checks) read metrics lock-free through `published()` exactly like the rasterizer reads font data. Values are instance-independent because faces are content-identical. Hot-path access drops from a manager-mutex acquisition to a snapshot `Arc` read.
+`FaceMetricsCache` is deleted from `FontManagerInner`. Metrics are computed **eagerly at registration time** (under the already-held manager lock, at `load_font`/resolution) and **published with the registry**: the snapshot carries `FaceId → (FontData, FaceMetrics)`. Per-shape consumers (a client's cluster-grid anchoring, ink checks) read metrics lock-free through `published()` exactly like the rasterizer reads font data. Values are instance-independent because faces are content-identical. Hot-path access drops from a manager-mutex acquisition to a snapshot `Arc` read.
 
 ### Renderer contract unchanged
 
@@ -99,7 +99,7 @@ The renderer's "registry miss is a real bug" stance stays absolute, and the debu
   `FontManager`). Rejected: shaping never holds the manager mutex, so the gate's only
   protection — two shapers aliasing one manager handle — is not a real sharing hazard,
   while the `&mut` plumbing forced `&mut self.fonts` through every presenter and a
-  clone-then-shaper dance in mt's `update_lines`. The same exclusivity is expressed where
+  clone-then-shaper dance in clients. The same exclusivity is expressed where
   it belongs, on the per-owner `ShapingContext` (`shaper(&mut self)`), leaving
   `FontManager` a shared `&self` handle.
 - **A non-reentrant scratch mutex with a `try_lock` guard** (`shaper()` panicking on a second session). Rejected: the scratch is exclusive to its context and never shared, so the lock only existed to hand out `&mut` from a `&self`, and `&mut self` on `shaper()` rejects the same misuse at compile time while dropping `Mutex`/`MutexGuard` and the panic path from `ShapingContext`.

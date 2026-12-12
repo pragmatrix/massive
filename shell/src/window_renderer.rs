@@ -1,6 +1,7 @@
 use std::mem;
 use std::sync::Arc;
 use std::sync::mpsc::{self, TryRecvError};
+#[cfg(feature = "metrics")]
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow};
@@ -86,7 +87,6 @@ impl WindowRenderer {
             // Detail: Because the previous event may take some time to process, there might be some
             // additional messages pending, but we don't pull them to avoid getting into a situation
             // in smooth rendering that we are never rendering.
-            let vblank_driven = self.renderer.is_vblank_driven();
             if messages.is_empty() {
                 // Detail: In all states we block until there is something to do before processing
                 // any message; the match below decides the work and whether to block on events.
@@ -103,7 +103,7 @@ impl WindowRenderer {
                 //   updated pacing); the re-entered render_frame blocks at the next VSync.
                 //   Otherwise park on events.
                 // - fast pacing: nothing to render, park on events.
-                let wait = match (self.surface_occluded, vblank_driven) {
+                let wait = match (self.surface_occluded, self.renderer.is_vblank_driven()) {
                     (true, _) => {
                         self.apply_submission_while_occluded(&submission)?;
                         true
@@ -137,7 +137,12 @@ impl WindowRenderer {
                 }
                 RendererMessage::Redraw => {
                     // In smooth mode, we ignore explicit redraw requests.
-                    if !vblank_driven {
+                    //
+                    // The present mode is read at this point, because the frame rendered above may
+                    // have switched the pacing from Smooth to Fast. A `Redraw` judged by the mode
+                    // from before that frame is dropped, and the submission it announced then
+                    // waits for a frame that nothing else requests.
+                    if !self.renderer.is_vblank_driven() {
                         let _ = self.render_frame(&application_messages, &submission)?;
                     } else {
                         // Architecture: Well, what to do with all the Redraw requests in smooth
@@ -182,7 +187,7 @@ impl WindowRenderer {
         // Detail: The vblank time is taken right after the surface texture was acquired (which
         // blocks until the vblank in VSync mode), so animation time does not depend on how long the
         // application needs to receive the tick.
-        let vblank_time = Instant::now();
+        let vblank_time = massive_motion::Instant::now();
 
         // Detail: Presentation timestamps are only sent when the presentation is currently in
         // animation mode (smooth pacing).
@@ -207,7 +212,7 @@ impl WindowRenderer {
         // take time, we want to wait until the last moment before pulling changes), even though the
         // time between retrieving the texture and final rendering takes longer. This reduces lag
         // noticeably (for example in the logs example while smooth rendering).
-        self.apply_scene_changes(submission.changes)?;
+        self.apply_scene_changes(submission.changes, submission.animation_time)?;
 
         self.render_and_present(&submission.view_projections, texture)?;
 
@@ -267,7 +272,7 @@ impl WindowRenderer {
         if submission.changes.is_empty() {
             return Ok(());
         }
-        self.apply_scene_changes(submission.changes)?;
+        self.apply_scene_changes(submission.changes, submission.animation_time)?;
         // Detail: Keep the pacing state current even though no frame is rendered; otherwise the
         // first frame after un-occlusion would still run with the stale pacing and send the
         // `ApplyAnimations` handshake one frame late.
@@ -275,19 +280,27 @@ impl WindowRenderer {
         Ok(())
     }
 
-    fn apply_scene_changes(&mut self, changes: SceneChangeSet) -> Result<()> {
+    /// Apply the scene changes and advance the structural animations to `animation_time`.
+    ///
+    /// Runs even without changes, so that animations keep moving on every frame (ADR 0050).
+    fn apply_scene_changes(
+        &mut self,
+        changes: SceneChangeSet,
+        animation_time: massive_motion::Instant,
+    ) -> Result<()> {
         #[cfg(feature = "metrics")]
         let time_of_oldest_change = changes.time_of_oldest_change();
 
-        if !changes.is_empty() {
-            let changes = self.lifetimes.resolve(changes.release());
-            self.renderer.apply_changes(changes)?;
+        let changes = if changes.is_empty() {
+            Vec::new()
+        } else {
             #[cfg(feature = "metrics")]
             {
                 self.oldest_change = time_of_oldest_change;
             }
-        }
-        Ok(())
+            self.lifetimes.resolve(changes.release())
+        };
+        self.renderer.apply_changes(changes, animation_time)
     }
 
     fn render_and_present(
@@ -363,14 +376,17 @@ pub struct RenderThreadSubmission {
     pub changes: SceneChangeSet,
     pub pacing: RenderPacing,
     pub view_projections: ViewProjections,
+    /// The animation time the structural animations are evaluated at.
+    pub animation_time: massive_motion::Instant,
 }
 
 impl RenderThreadSubmission {
-    pub fn new(view_projections: ViewProjections) -> Self {
+    pub fn new(view_projections: ViewProjections, animation_time: massive_motion::Instant) -> Self {
         Self {
             changes: SceneChangeSet::default(),
             view_projections,
             pacing: RenderPacing::Fast,
+            animation_time,
         }
     }
 
@@ -379,13 +395,17 @@ impl RenderThreadSubmission {
             changes: mem::take(&mut self.changes),
             pacing: self.pacing,
             view_projections: self.view_projections,
+            animation_time: self.animation_time,
         }
     }
 
+    /// Merge the next submission into this one. Its changes add to the pending ones, and it
+    /// replaces everything else, so the newest camera and animation time win.
     pub fn accumulate(&mut self, next_submission: Self) {
         self.changes.accumulate(next_submission.changes);
         self.pacing = next_submission.pacing;
         self.view_projections = next_submission.view_projections;
+        self.animation_time = next_submission.animation_time;
     }
 }
 
