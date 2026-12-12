@@ -26,10 +26,10 @@ impl Interpolatable for f64 {
 
 impl Interpolatable for Instant {
     fn interpolate(from: &Self, to: &Self, t: f64) -> Self {
-        if to >= from {
-            return *from + to.duration_since(*from).mul_f64(t);
+        if to < from {
+            return *from - from.duration_since(*to).mul_f64(t);
         }
-        *to + from.duration_since(*to).mul_f64(t)
+        *from + to.duration_since(*from).mul_f64(t)
     }
 }
 
@@ -205,10 +205,23 @@ pub fn assert_transforms_close(actual: Transform, expected: Transform, eps: f64,
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_3, FRAC_PI_4};
+    use std::time::Duration;
 
     use massive_geometry::Quaternion;
 
     use super::*;
+
+    /// An instant that interpolates backward still starts at `from`.
+    #[test]
+    fn a_backward_instant_runs_from_its_start() {
+        let base = Instant::now();
+        let from = base + Duration::from_secs(4);
+
+        assert_eq!(
+            Instant::interpolate(&from, &base, 0.25),
+            base + Duration::from_secs(3)
+        );
+    }
 
     /// When a group is dissolved, its slots grow from half size to full size while their parent
     /// shrinks from full size to half size. Their size on screen, the product of both scales, stays
