@@ -42,9 +42,10 @@ impl TitleBarPresenter {
             identity_location().relative_to(parent_location).submit();
         let (text_transform, text_location) = identity_location().relative_to(&location).submit();
 
-        let mut background = Option::<Shape>::None.at(&location).submit();
-        let text = Option::<Shape>::None
-            .at(&text_location)
+        // Both visuals start without shapes. The first placement draws the background, and the text
+        // is shaped once the bar knows its width.
+        let mut background = Visual::new(&location, []).submit();
+        let text = Visual::new(&text_location, [])
             .with_decal_order(TEXT_DECAL_ORDER)
             .submit();
 
