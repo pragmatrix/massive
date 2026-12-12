@@ -10,7 +10,9 @@ use derive_more::{Display, From};
 
 use massive_applications::{Direction, McpConfiguration, SlotShift};
 
-use super::change::{Changes, ConfigurationChange, DesktopChange, TopologyChange, set_focus};
+use super::change::{
+    Changes, ConfigurationChange, DesktopChange, TopologyChange, move_slots_within, set_focus,
+};
 use super::grouping;
 use super::navigation::{FocusTargets, MatrixNavigation};
 use super::reparenting;
@@ -492,15 +494,11 @@ impl ConfigurationPlanning<'_> {
         changes <<= ConfigurationChange::ClearSlot { slot };
 
         if shift == SlotShift::Shift {
-            let shifted = self
-                .configuration
-                .shifted_left_slots(slot.project, slot.position);
-            for (source, dest) in shifted {
-                changes <<= ConfigurationChange::MoveSlot {
-                    source: ProjectSlot::new(slot.project, source),
-                    dest: ProjectSlot::new(slot.project, dest),
-                };
-            }
+            changes += move_slots_within(
+                slot.project,
+                self.configuration
+                    .shifted_left_slots(slot.project, slot.position),
+            );
         }
 
         Ok(changes.into())
@@ -581,14 +579,10 @@ impl ConfigurationPlanning<'_> {
         slot: SlotPosition,
         direction: Direction,
     ) -> Result<Changes> {
-        let mut changes = Changes::Empty;
-        for (source, dest) in self.configuration.shifted_slots(project, slot, direction)? {
-            changes <<= ConfigurationChange::MoveSlot {
-                source: ProjectSlot::new(project, source),
-                dest: ProjectSlot::new(project, dest),
-            };
-        }
-        Ok(changes)
+        Ok(move_slots_within(
+            project,
+            self.configuration.shifted_slots(project, slot, direction)?,
+        ))
     }
 }
 

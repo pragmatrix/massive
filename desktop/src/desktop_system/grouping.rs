@@ -6,7 +6,9 @@
 
 use euclid::{point2, vec2};
 
-use super::change::{Changes, ConfigurationChange, DesktopChange, TopologyChange, set_focus};
+use super::change::{
+    Changes, ConfigurationChange, DesktopChange, TopologyChange, move_slots_within, set_focus,
+};
 use super::configuration_planning::plan_add_project_topology;
 use super::reparenting;
 use super::selection::Selection;
@@ -95,12 +97,10 @@ pub fn plan_ungroup(
         }
         UngroupingFocus::Keep => None,
     };
-    for push in configuration.ungroup_pushes(parent, slot, &destinations) {
-        changes <<= ConfigurationChange::MoveSlot {
-            source: ProjectSlot::new(parent, push.from),
-            dest: ProjectSlot::new(parent, push.to),
-        };
-    }
+    changes += move_slots_within(
+        parent,
+        configuration.ungroup_pushes(parent, slot, &destinations),
+    );
     for SlotMove { from, .. } in moves {
         changes += reparenting::plan(ProjectSlot::new(project, from), parent, configuration);
     }

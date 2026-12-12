@@ -264,6 +264,18 @@ pub fn set_focus(target: Option<FocusableTarget>, reason: KeyboardFocusReason) -
     changes
 }
 
+/// Returns the changes that move slots within `project`.
+pub fn move_slots_within(project: ProjectId, moves: impl IntoIterator<Item = SlotMove>) -> Changes {
+    let mut changes = Changes::Empty;
+    for SlotMove { from, to } in moves {
+        changes <<= ConfigurationChange::MoveSlot {
+            source: ProjectSlot::new(project, from),
+            dest: ProjectSlot::new(project, to),
+        };
+    }
+    changes
+}
+
 #[derive(Debug)]
 pub enum TopologyChange {
     // May combine this with Insert?

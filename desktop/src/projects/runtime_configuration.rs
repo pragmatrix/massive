@@ -831,7 +831,7 @@ impl RuntimeConfiguration {
         project: ProjectId,
         slot: SlotPosition,
         direction: Direction,
-    ) -> Result<Vec<(SlotPosition, SlotPosition)>> {
+    ) -> Result<Vec<SlotMove>> {
         let mut run = vec![slot];
         loop {
             let leading = *run.last().expect("run is never empty");
@@ -848,28 +848,22 @@ impl RuntimeConfiguration {
             .into_iter()
             .rev()
             .map(|moved| {
-                let next = moved
+                let to = moved
                     .neighbor(direction)
                     .expect("the run's slots were validated before shifting");
-                (moved, next)
+                SlotMove { from: moved, to }
             })
             .collect())
     }
 
     /// The assigned slots right of `slot` in the same row, each moved one
     /// column left — the shift emitted when a slot is unassigned.
-    pub fn shifted_left_slots(
-        &self,
-        project: ProjectId,
-        slot: SlotPosition,
-    ) -> Vec<(SlotPosition, SlotPosition)> {
+    pub fn shifted_left_slots(&self, project: ProjectId, slot: SlotPosition) -> Vec<SlotMove> {
         self.ordered_slots_of(project)
             .filter(|(candidate, _)| candidate.row == slot.row && candidate.column > slot.column)
-            .map(|(candidate, _)| {
-                (
-                    candidate,
-                    SlotPosition::new(candidate.column - 1, candidate.row),
-                )
+            .map(|(candidate, _)| SlotMove {
+                from: candidate,
+                to: SlotPosition::new(candidate.column - 1, candidate.row),
             })
             .collect()
     }
@@ -1776,9 +1770,18 @@ mod tests {
         assert_eq!(
             shifted,
             vec![
-                (SlotPosition::new(3, 0), SlotPosition::new(4, 0)),
-                (SlotPosition::new(2, 0), SlotPosition::new(3, 0)),
-                (SlotPosition::new(1, 0), SlotPosition::new(2, 0)),
+                SlotMove {
+                    from: SlotPosition::new(3, 0),
+                    to: SlotPosition::new(4, 0),
+                },
+                SlotMove {
+                    from: SlotPosition::new(2, 0),
+                    to: SlotPosition::new(3, 0),
+                },
+                SlotMove {
+                    from: SlotPosition::new(1, 0),
+                    to: SlotPosition::new(2, 0),
+                },
             ]
         );
     }
@@ -1800,7 +1803,10 @@ mod tests {
 
         assert_eq!(
             shifted,
-            vec![(SlotPosition::new(1, 0), SlotPosition::new(2, 0))]
+            vec![SlotMove {
+                from: SlotPosition::new(1, 0),
+                to: SlotPosition::new(2, 0),
+            }]
         );
     }
 
@@ -1840,8 +1846,14 @@ mod tests {
         assert_eq!(
             configuration.shifted_left_slots(root_id_of(&configuration), SlotPosition::new(0, 0)),
             vec![
-                (SlotPosition::new(1, 0), SlotPosition::new(0, 0)),
-                (SlotPosition::new(2, 0), SlotPosition::new(1, 0)),
+                SlotMove {
+                    from: SlotPosition::new(1, 0),
+                    to: SlotPosition::new(0, 0),
+                },
+                SlotMove {
+                    from: SlotPosition::new(2, 0),
+                    to: SlotPosition::new(1, 0),
+                },
             ]
         );
     }
