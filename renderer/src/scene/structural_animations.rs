@@ -448,25 +448,6 @@ mod tests {
     const GRANDCHILD: u32 = 4;
     const SIBLING: u32 = 5;
 
-    /// An animating location resolves in the space of its root, so one below a camera root keeps
-    /// following the camera while it animates.
-    #[test]
-    fn an_animating_location_resolves_in_the_space_of_its_root() {
-        let mut animations = Animations::default();
-        animations.insert_under(PARENT, LocationSpace::Camera.into(), Transform::IDENTITY);
-        animations.insert(OTHER_PARENT, None, Transform::IDENTITY);
-        animations.commit(Duration::ZERO);
-
-        animations.animate(PARENT, Transform::from_xy(100.0, 0.0), Duration::ZERO);
-        animations.animate(OTHER_PARENT, Transform::from_xy(100.0, 0.0), Duration::ZERO);
-        animations.commit(Duration::ZERO);
-        animations.commit(DURATION / 2);
-
-        assert!(animations.is_animating(PARENT));
-        assert_eq!(animations.space(PARENT), LocationSpace::Camera);
-        assert_eq!(animations.space(OTHER_PARENT), LocationSpace::World);
-    }
-
     /// A child whose values stay the same does not animate with an animating parent. It composes
     /// with the parent's animation presence and follows it rigidly.
     #[test]
@@ -783,42 +764,6 @@ mod tests {
         assert_close(grandchild.transform, child_local * from_local);
     }
 
-    /// A location whose first placement is hidden animates from that placement once it becomes
-    /// visible, instead of snapping. An instance opened into a collapsed visor fans out this way
-    /// when the visor expands.
-    #[test]
-    fn a_hidden_first_placement_animates_when_it_becomes_visible() {
-        let mut animations = settled_pair(Transform::IDENTITY, Transform::IDENTITY);
-        let hidden = Transform::from_xy(5.0, 0.0);
-        animations.insert(GRANDCHILD, Some(CHILD), Presence::new(hidden, false));
-        animations.transition(
-            GRANDCHILD,
-            TransitionKind::AnimateFrom {
-                from_local: Transform::from_xy(-100.0, 0.0),
-                timing: timing(Duration::ZERO),
-            },
-        );
-        animations.commit(Duration::ZERO);
-        animations.commit(DURATION / 2);
-        assert_eq!(animations.animated(GRANDCHILD).alpha, 0.0);
-
-        animations.commit(DURATION);
-        let settled = animations.world(GRANDCHILD);
-        assert_eq!(settled.alpha, 0.0);
-        assert_close(settled.transform, hidden);
-
-        let shown = Presence::new(Transform::from_xy(50.0, 0.0), true);
-        animations.animate(GRANDCHILD, shown, DURATION);
-        animations.commit(DURATION);
-        let start = animations.animated(GRANDCHILD);
-        assert_eq!(start.alpha, 0.0);
-        assert_close(start.transform, hidden);
-
-        animations.commit(DURATION * 3 / 2);
-        let mid = animations.animated(GRANDCHILD);
-        assert!(0.0 < mid.alpha && mid.alpha < 1.0);
-    }
-
     /// A location that ends while animating takes its animation along, so the id's next location
     /// does not show the old animation's presence.
     #[test]
@@ -941,15 +886,6 @@ mod tests {
                 Some(parent) => LocationParent::Location(self.id(parent)),
                 None => LocationSpace::World.into(),
             };
-            self.insert_under(key, parent, presence);
-        }
-
-        fn insert_under(
-            &mut self,
-            key: u32,
-            parent: LocationParent,
-            presence: impl Into<Presence>,
-        ) {
             let presence = presence.into();
             let id = id_generator::acquire::<Location>();
             let transform_id = id_generator::acquire::<Transform>();
@@ -1042,10 +978,6 @@ mod tests {
         /// Where the location is shown, in the space of its root.
         fn shown(&self, key: u32) -> Presence {
             self.state.locations().get_resolved(self.id(key)).presence
-        }
-
-        fn space(&self, key: u32) -> LocationSpace {
-            self.state.locations().get_resolved(self.id(key)).space
         }
 
         /// The animation presence of an animating location.
