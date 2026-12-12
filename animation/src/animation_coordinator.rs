@@ -109,7 +109,7 @@ impl AnimationCoordinator {
     /// Start the current event processing cycle, if it has not started yet.
     ///
     /// While animations run, the cycle keeps the previous cycle's time, so that values read in
-    /// every cycle never run ahead of values that only ticks advance.
+    /// every cycle never run ahead of values that only refresh cycles advance.
     pub fn begin_cycle(&mut self) {
         if self.cycle.is_none() {
             let requested = if self.animating {
@@ -257,8 +257,8 @@ mod tests {
         assert!(coordinator.animation_time() >= later);
     }
 
-    /// Only ticks advance animation time while animations run, so that a cycle that an input event
-    /// starts shows everything at the same time as the movements.
+    /// Only refresh cycles advance animation time while animations run, so that a cycle that an
+    /// input event starts shows everything at the same time as the movements.
     #[test]
     fn event_processing_cycle_keeps_the_previous_time_while_animating() {
         let mut coordinator = AnimationCoordinator::new();

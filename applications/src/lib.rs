@@ -69,7 +69,7 @@ impl PresentationId {
 /// A presentation clock tick: the presentation that became ready for the next frame, and the time
 /// the shell observed the vblank that released it.
 ///
-/// Refresh cycles start at `vblank_time`, so animated values do not depend on how long the tick
+/// Refresh cycles start at `vblank_time`, so animated values do not depend on how long the message
 /// took to reach the application.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub struct PresentationTick {
