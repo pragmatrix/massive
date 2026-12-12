@@ -299,22 +299,6 @@ fn deliver_view(
     instance_manager: &mut InstanceManager,
     instance: InstanceId,
 ) -> Result<()> {
-    deliver_view_in_mode(
-        system,
-        instance_manager,
-        instance,
-        TransactionEffectsMode::Setup,
-    )
-}
-
-/// Delivers the view in a transaction of `effects_mode`, such as one during a press, which keeps
-/// layout from catching up with the focus.
-fn deliver_view_in_mode(
-    system: &mut DesktopSystem,
-    instance_manager: &mut InstanceManager,
-    instance: InstanceId,
-    effects_mode: TransactionEffectsMode,
-) -> Result<()> {
     let creation = massive_applications::ViewCreationInfo {
         id: uuid::Uuid::new_v4().into(),
         role: ViewRole::Primary,
@@ -323,12 +307,11 @@ fn deliver_view_in_mode(
             massive_geometry::PointPx::new(800, 600),
         ),
     };
-    submit_in_mode(
+    submit(
         system,
         instance_manager,
         instance,
         InstanceChange::CreateView(creation),
-        effects_mode,
     )
 }
 
@@ -354,22 +337,6 @@ fn submit(
     instance: InstanceId,
     change: InstanceChange,
 ) -> Result<()> {
-    submit_in_mode(
-        system,
-        instance_manager,
-        instance,
-        change,
-        TransactionEffectsMode::Setup,
-    )
-}
-
-fn submit_in_mode(
-    system: &mut DesktopSystem,
-    instance_manager: &mut InstanceManager,
-    instance: InstanceId,
-    change: InstanceChange,
-    effects_mode: TransactionEffectsMode,
-) -> Result<()> {
     let mut submission = massive_util::ChangeSet::default();
     submission.push(change);
     system.transact(
@@ -378,7 +345,7 @@ fn submit_in_mode(
             InstanceSubmission::new(submission, massive_renderer::RenderPacing::default()),
         ),
         instance_manager,
-        effects_mode,
+        TransactionEffectsMode::Setup,
     )?;
     Ok(())
 }

@@ -295,6 +295,11 @@ impl InstancePresenter {
         self.full_screen = InstanceFullScreen::Assistant(mode.toggled());
     }
 
+    #[cfg(test)]
+    pub fn location(&self) -> &StructuralLocation {
+        &self.location
+    }
+
     /// The placement transform layout last gave the instance. The renderer may still animate
     /// toward it (ADR 0050).
     pub fn target_transform(&self) -> Transform {

@@ -329,19 +329,13 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
 async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands() -> Result<()> {
     use massive_applications::Frame;
     use massive_motion::Instant;
-    use massive_scene::LocationParent;
 
     use super::rendered_scene::RenderedScene;
     use crate::policy::constants::structural_animation;
 
-    /// Opens a frame on a refresh cycle at `time` and advances the desktop's movements to it, as
-    /// the desktop's task does on each tick, so the view fades in.
     fn refresh_cycle_at(time: Instant) -> Frame {
         let mut frame = massive_applications::begin_frame();
         frame.upgrade_to_refresh_cycle(time);
-        task_context::with_animation_and_movement(|animation, movement| {
-            movement.apply_animations(animation.animation_time())
-        });
         frame
     }
 
@@ -370,12 +364,7 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
         // collapsed and places the instance hidden.
         let frame = massive_applications::begin_frame();
         let instance: InstanceId = uuid::Uuid::new_v4().into();
-        let (root, view_location) = InstanceRoot::new();
-        // The content location hangs directly below the instance's placement location. Once the
-        // view has faded in, it is shown at the placement location's alpha and moves with it.
-        let LocationParent::Location(content) = view_location.value().parent else {
-            panic!("the view location hangs below the content location");
-        };
+        let (root, _view_location) = InstanceRoot::new();
         let start = system.plan(
             StartInstance {
                 launcher: launcher_a,
@@ -392,18 +381,13 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
             &mut instance_manager,
             TransactionEffectsMode::UserGestureActive,
         )?;
-        deliver_view_in_mode(
-            &mut system,
-            &mut instance_manager,
-            instance,
-            TransactionEffectsMode::UserGestureActive,
-        )?;
+        let location = system.aggregates.instances[&instance].location().id();
         let release = task_context::animation_time() + structural_animation::DURATION;
         scene.submit(&mut system, frame);
 
         scene.submit(&mut system, refresh_cycle_at(release));
-        let [(_, hidden_screen)] = scene.screens([content]);
-        assert_eq!(scene.alpha(content), 0.0, "the press must keep it hidden");
+        let [(_, hidden_screen)] = scene.screens([location]);
+        assert_eq!(scene.alpha(location), 0.0, "the press must keep it hidden");
 
         // The release lets layout catch up with the focus, which expands the visor.
         let frame = refresh_cycle_at(release);
@@ -413,8 +397,8 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
             TransactionEffectsMode::Normal,
         )?;
         scene.submit(&mut system, frame);
-        let [(_, released_screen)] = scene.screens([content]);
-        assert_eq!(scene.alpha(content), 0.0, "it must not pop up at the release");
+        let [(_, released_screen)] = scene.screens([location]);
+        assert_eq!(scene.alpha(location), 0.0, "it must not pop up at the release");
         assert!(
             released_screen.abs_diff_eq(hidden_screen, 1e-6),
             "it must start where it was hidden: hidden={hidden_screen:?}, released={released_screen:?}"
@@ -424,7 +408,7 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
             &mut system,
             refresh_cycle_at(release + structural_animation::DURATION / 2),
         );
-        let halfway_alpha = scene.alpha(content);
+        let halfway_alpha = scene.alpha(location);
         assert!(
             0.0 < halfway_alpha && halfway_alpha < 1.0,
             "it must fade in, but halfway its alpha is {halfway_alpha}"
@@ -434,13 +418,14 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
             &mut system,
             refresh_cycle_at(release + structural_animation::DURATION),
         );
-        let expanded = DesktopLayoutState::origin_transform(
+        let expanded = DesktopLayoutState::transformed_rect(
             &system.placement(&DesktopTarget::Instance(instance, InstancePart::Instance)),
-        );
-        assert_eq!(scene.alpha(content), 1.0);
+        )
+        .transform;
+        assert_eq!(scene.alpha(location), 1.0);
         assert!(
             scene
-                .world_matrix(content)
+                .world_matrix(location)
                 .abs_diff_eq(expanded.to_matrix4(), 1e-6)
         );
 
