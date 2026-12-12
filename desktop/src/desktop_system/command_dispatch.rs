@@ -668,25 +668,12 @@ impl DesktopSystem {
                 slots,
                 into_project,
             } => {
-                // The content of one of the grouped slots, which the group follows while it
-                // animates in. The grouped slots leave the parent's configuration below, so it is
-                // read first.
-                let first_content = self
-                    .aggregates
-                    .configuration
-                    .content_at((slots.project, slots.positions[0]))
-                    .expect("a grouped slot has content");
-                let content_location = match first_content {
-                    SlotContent::Launcher(launcher) => {
-                        self.aggregates.launchers[&launcher].location().id()
-                    }
-                    SlotContent::Project(nested_project) => {
-                        self.aggregates.projects[&nested_project].location().id()
-                    }
-                };
-                self.aggregates
-                    .configuration
-                    .group_slots(&slots, &into_project);
+                let configuration = &mut self.aggregates.configuration;
+                configuration.group_slots(&slots, &into_project);
+                let (_, followed_content) = configuration
+                    .first_slot(into_project.id)
+                    .expect("a grouping takes slots");
+                let content_location = self.aggregates.slot_content_location(followed_content).id();
                 self.insert_slot_presenter(Some(slots.project), into_project.id.into())?;
                 self.aggregates
                     .projects
@@ -695,28 +682,17 @@ impl DesktopSystem {
                     .animate_in_with(content_location);
             }
             ConfigurationChange::Ungroup { slot } => {
-                // The content of one of the project's slots, which the project is attached to
-                // while it fades out. The slots leave the project's configuration below, so it is
-                // read first.
-                let held = match self.aggregates.configuration.content_at(slot) {
-                    Some(SlotContent::Project(grouped)) => self.aggregates.configuration[grouped]
-                        .slot_contents()
-                        .next()
-                        .map(|(_, content)| content),
-                    _ => None,
-                };
-                let project = self.aggregates.configuration.ungroup_slot(slot);
+                let configuration = &mut self.aggregates.configuration;
+                let project = configuration
+                    .child_project_at(slot.project, slot.position)
+                    .expect("an ungrouped slot holds a project");
+                let (_, moved_content) = configuration
+                    .first_slot(project)
+                    .expect("an ungrouped project holds slots");
+                configuration.ungroup_slot(slot);
                 let presenter = self.aggregates.projects.remove(&project)?;
-                match held {
-                    Some(SlotContent::Launcher(launcher)) => {
-                        presenter
-                            .fade_out_attached_to(self.aggregates.launchers[&launcher].location());
-                    }
-                    Some(SlotContent::Project(held)) => {
-                        presenter.fade_out_attached_to(self.aggregates.projects[&held].location());
-                    }
-                    None => presenter.fade_out(),
-                }
+                presenter
+                    .fade_out_attached_to(self.aggregates.slot_content_location(moved_content));
                 DesktopEffect::Measure(DesktopTarget::matrix(slot.project)).mark();
                 DesktopEffect::RefreshColumnCount(project).mark();
             }

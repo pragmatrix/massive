@@ -69,10 +69,8 @@ impl EffectKind for DesktopEffectKind {
             // The camera frames the placed focus. Setting the selection marks it, because the camera
             // keeps the selection in view (ADR 0032).
             UpdateDesiredCamera => &[Measure, Place],
-            // The transaction context tells the camera presentation mode. A camera snap shows every
-            // location at once, so it comes after the placements, whose location transitions would
-            // otherwise start animations after it (ADR 0050).
-            SynchronizeCamera => &[UpdateDesiredCamera, SnapPresentation, ApplyPlacement],
+            // The transaction context tells the camera presentation mode.
+            SynchronizeCamera => &[UpdateDesiredCamera, SnapPresentation],
             LayoutZoomLevelIndicator => &[ShowZoomLevel],
             // The hover outline marks a placement, the selection, or the keyboard focus. Changes of the
             // selection and the focus mark it directly.

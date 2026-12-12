@@ -336,7 +336,7 @@ mod tests {
             Quaternion::from_rotation_y(-FRAC_PI_6 * 0.5),
             0.5,
         );
-        let lifted_model = camera.view_transform() * world_model;
+        let camera_space_model = camera.view_transform() * world_model;
 
         for local in [
             Vector3::new(0.0, 0.0, 0.0),
@@ -346,9 +346,10 @@ mod tests {
             let world_ndc = (projections.world * world_model.to_matrix4() * local.extend(1.0))
                 .perspective_divide()
                 .unwrap();
-            let camera_ndc = (projections.camera * lifted_model.to_matrix4() * local.extend(1.0))
-                .perspective_divide()
-                .unwrap();
+            let camera_ndc =
+                (projections.camera * camera_space_model.to_matrix4() * local.extend(1.0))
+                    .perspective_divide()
+                    .unwrap();
             assert!(
                 (world_ndc - camera_ndc).length() < 1e-9,
                 "NDC mismatch for {local:?}: world={world_ndc:?}, camera={camera_ndc:?}"

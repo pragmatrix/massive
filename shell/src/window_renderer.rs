@@ -13,7 +13,7 @@ use winit::window::WindowId;
 
 use massive_applications::{InstanceMessage, PresentationTick};
 use massive_geometry::{Color, SizePx};
-use massive_renderer::{AnimationFrame, PresentationMode, RenderPacing, Renderer, ViewProjections};
+use massive_renderer::{CameraUpdate, PresentationMode, RenderPacing, Renderer, ViewProjections};
 use massive_scene::{LifetimeStage, SceneChangeSet};
 use massive_util::message_filter;
 
@@ -212,7 +212,11 @@ impl WindowRenderer {
         // take time, we want to wait until the last moment before pulling changes), even though the
         // time between retrieving the texture and final rendering takes longer. This reduces lag
         // noticeably (for example in the logs example while smooth rendering).
-        self.apply_scene_changes(submission.changes, submission.animation_frame)?;
+        self.apply_scene_changes(
+            submission.changes,
+            submission.animation_time,
+            submission.camera,
+        )?;
 
         self.render_and_present(&submission.view_projections, texture)?;
 
@@ -272,7 +276,11 @@ impl WindowRenderer {
         if submission.changes.is_empty() {
             return Ok(());
         }
-        self.apply_scene_changes(submission.changes, submission.animation_frame)?;
+        self.apply_scene_changes(
+            submission.changes,
+            submission.animation_time,
+            submission.camera,
+        )?;
         // Detail: Keep the pacing state current even though no frame is rendered; otherwise the
         // first frame after un-occlusion would still run with the stale pacing and send the
         // `ApplyAnimations` handshake one frame late.
@@ -280,13 +288,15 @@ impl WindowRenderer {
         Ok(())
     }
 
-    /// Apply the scene changes and advance the structural animations to `animation_frame`.
+    /// Apply the scene changes and advance the structural animations to `animation_time` under
+    /// `camera`.
     ///
     /// Runs even without changes, so that animations keep moving on every frame (ADR 0050).
     fn apply_scene_changes(
         &mut self,
         changes: SceneChangeSet,
-        animation_frame: AnimationFrame,
+        animation_time: massive_motion::Instant,
+        camera: CameraUpdate,
     ) -> Result<()> {
         #[cfg(feature = "metrics")]
         let time_of_oldest_change = changes.time_of_oldest_change();
@@ -300,7 +310,7 @@ impl WindowRenderer {
             }
             self.lifetimes.resolve(changes.release())
         };
-        self.renderer.apply_changes(changes, animation_frame)
+        self.renderer.apply_changes(changes, animation_time, camera)
     }
 
     fn render_and_present(
@@ -376,19 +386,25 @@ pub struct RenderThreadSubmission {
     pub changes: SceneChangeSet,
     pub pacing: RenderPacing,
     pub view_projections: ViewProjections,
-    /// The animation time and camera views the structural animations are evaluated at. The
-    /// perspective in `view_projections` hides the camera's view transform, so it travels
-    /// separately (ADR 0050).
-    pub animation_frame: AnimationFrame,
+    /// The animation time the structural animations are evaluated at.
+    pub animation_time: massive_motion::Instant,
+    /// The camera views the structural animations are evaluated under. The perspective in
+    /// `view_projections` hides the camera's view transform, so it travels separately (ADR 0050).
+    pub camera: CameraUpdate,
 }
 
 impl RenderThreadSubmission {
-    pub fn new(view_projections: ViewProjections, animation_frame: AnimationFrame) -> Self {
+    pub fn new(
+        view_projections: ViewProjections,
+        animation_time: massive_motion::Instant,
+        camera: CameraUpdate,
+    ) -> Self {
         Self {
             changes: SceneChangeSet::default(),
             view_projections,
             pacing: RenderPacing::Fast,
-            animation_frame,
+            animation_time,
+            camera,
         }
     }
 
@@ -397,7 +413,8 @@ impl RenderThreadSubmission {
             changes: mem::take(&mut self.changes),
             pacing: self.pacing,
             view_projections: self.view_projections,
-            animation_frame: self.animation_frame,
+            animation_time: self.animation_time,
+            camera: self.camera,
         }
     }
 
@@ -407,7 +424,8 @@ impl RenderThreadSubmission {
         self.changes.accumulate(next_submission.changes);
         self.pacing = next_submission.pacing;
         self.view_projections = next_submission.view_projections;
-        self.animation_frame = next_submission.animation_frame;
+        self.animation_time = next_submission.animation_time;
+        self.camera = next_submission.camera;
     }
 }
 

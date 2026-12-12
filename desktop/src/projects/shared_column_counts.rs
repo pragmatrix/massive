@@ -291,7 +291,11 @@ mod tests {
                 .into_iter()
                 .collect(),
             _ => match assigned_slot(random) {
-                Some((slot, SlotContent::Project(project))) => {
+                // The test sends only what the planner sends. An empty project has no slots to
+                // move, so the planner clears its slot instead (`when::ungrouping_project`).
+                Some((slot, SlotContent::Project(project)))
+                    if !configuration[project].slots().is_empty() =>
+                {
                     let destinations: Vec<SlotPosition> = configuration
                         .slots_after_ungrouping(project, slot)
                         .into_iter()
@@ -328,7 +332,7 @@ mod tests {
                         .into_iter()
                         .collect()
                 }
-                None => Vec::new(),
+                Some((_, SlotContent::Project(_))) | None => Vec::new(),
             },
         }
     }
@@ -364,9 +368,15 @@ mod tests {
             ConfigurationChange::Group {
                 slots,
                 into_project,
-            } => configuration.group_slots(&slots, &into_project),
+            } => {
+                configuration.group_slots(&slots, &into_project);
+            }
             ConfigurationChange::Ungroup { slot } => {
-                return vec![configuration.ungroup_slot(slot)];
+                let project = configuration
+                    .child_project_at(slot.project, slot.position)
+                    .expect("an ungrouped slot holds a project");
+                configuration.ungroup_slot(slot);
+                return vec![project];
             }
             ConfigurationChange::SwapSlots { parent, a, b } => {
                 configuration.swap_slots(parent, a, b);

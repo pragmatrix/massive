@@ -144,7 +144,7 @@ pub enum ConfigurationChange {
     },
     /// Moves the slots of the project in `slot` into the project that holds `slot`, and
     /// removes the project, the inverse of `Group`. It needs its own change for the same reason:
-    /// the project's first slot usually lands on the project's own slot. Slots in the way are
+    /// the project's first slot usually moves to the project's own slot. Slots in the way are
     /// pushed aside by `MoveSlot`s planned before it.
     Ungroup {
         slot: ProjectSlot,

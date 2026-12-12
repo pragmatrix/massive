@@ -227,6 +227,23 @@ impl PixelCamera {
 mod tests {
     use super::*;
 
+    /// A settled camera at the pixel-perfect distance without rotation survives the round trip
+    /// through its view transform bit for bit. The renderer receives only the view and builds the
+    /// presented camera from it, so such a camera stays exactly where the desktop placed it.
+    #[test]
+    fn a_pixel_perfect_camera_round_trips_through_its_view_exactly() {
+        let camera = PixelCamera::look_at(
+            Transform::from_translation((1234.5, -678.25, 0.0)),
+            PixelCamera::pixel_perfect_distance(PixelCamera::DEFAULT_FOVY),
+            PixelCamera::DEFAULT_FOVY,
+        );
+
+        let round_tripped =
+            PixelCamera::from_view_transform(camera.view_transform(), PixelCamera::DEFAULT_FOVY);
+
+        assert_eq!(round_tripped, camera);
+    }
+
     #[test]
     fn edge_point_at_the_focal_plane_binds_at_pixel_perfect() {
         let camera = PixelCamera::default();

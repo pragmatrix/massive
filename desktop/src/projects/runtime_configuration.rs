@@ -105,7 +105,6 @@ impl RuntimeConfiguration {
     }
 
     /// The nested project in `project`'s `slot`, if any.
-    #[cfg(test)]
     pub fn child_project_at(&self, project: ProjectId, slot: SlotPosition) -> Option<ProjectId> {
         match self.project(project)?.content_at(slot)? {
             SlotContent::Project(child) => Some(child),
@@ -268,7 +267,7 @@ impl RuntimeConfiguration {
         if source == dest || self.project(dest_project).is_none() {
             return false;
         }
-        let Some(content) = self.content_at((source_project, source_position)) else {
+        let Some(content) = self.content_at(source) else {
             return false;
         };
         if let SlotContent::Project(moved) = content
@@ -324,7 +323,6 @@ impl RuntimeConfiguration {
                 slot
             })
             .collect();
-
         let name = self.new_project_name(project, DEFAULT_NEW_PROJECT_NAME, &into_project.name);
         self.add_project(project, name);
         let grouped = self
@@ -338,33 +336,24 @@ impl RuntimeConfiguration {
             .assign_slot(Slot::project(project_position, project));
     }
 
-    /// Moves the slots of the project in the `grouped` slot into the project that holds `grouped`,
-    /// and removes the project. Each slot moves where [`Self::slots_after_ungrouping`] says. The
-    /// slots it moves to must be unassigned, which the planned collision pushes
-    /// ([`Self::ungroup_pushes`]) make sure of.
+    /// Removes the project in the `grouped` slot and moves its slots up into the parent project.
     ///
     /// This is one step for the same reason as [`Self::group_slots`]. The project's first slot
-    /// usually lands on the project's own slot, so the project has to leave it at the same time.
-    ///
-    /// Returns the id of the removed project, whose presenter the caller removes.
-    pub fn ungroup_slot(&mut self, grouped: ProjectSlot) -> ProjectId {
-        let ProjectSlot {
-            project: parent,
-            position: grouped,
-        } = grouped;
-        let Some(SlotContent::Project(project)) = self.content_at((parent, grouped)) else {
+    /// moves to the project's own slot, so the project has to leave it at the same time.
+    pub fn ungroup_slot(&mut self, grouped: ProjectSlot) {
+        let Some(SlotContent::Project(project)) = self.content_at(grouped) else {
             panic!("an ungrouped slot holds a project");
         };
-        let moves = self.slots_after_ungrouping(project, grouped);
+        let moves = self.slots_after_ungrouping(project, grouped.position);
         let grouped_project = self
             .projects
             .shift_remove(&project)
             .expect("the ungrouped project exists");
 
         let parent_project = self
-            .project_mut(parent)
+            .project_mut(grouped.project)
             .expect("the parent of an ungrouped slot exists");
-        parent_project.remove_slot(grouped);
+        parent_project.remove_slot(grouped.position);
         for (mut slot, SlotMove { to, .. }) in grouped_project.slots.into_iter().zip(moves) {
             assert!(
                 parent_project.content_at(to).is_none(),
@@ -373,7 +362,6 @@ impl RuntimeConfiguration {
             slot.position = to;
             parent_project.assign_slot(slot);
         }
-        project
     }
 
     /// Where each slot of `project` moves in its parent when the project in the `grouped` slot is
@@ -1446,6 +1434,8 @@ pub struct ProjectSlot {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectSlots {
     pub project: ProjectId,
+    /// A command may name unassigned or repeated positions here. `plan_group` reduces them to the
+    /// assigned ones in the matrix's slot order, so grouping gets unique positions and at least one.
     pub positions: Vec<SlotPosition>,
 }
 

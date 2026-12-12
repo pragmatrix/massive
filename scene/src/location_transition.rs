@@ -3,7 +3,7 @@ use std::time::Duration;
 use massive_geometry::Transform;
 use massive_motion::{Instant, Interpolation};
 
-use crate::{Handle, Id, Location, SceneChange, current_queue};
+use crate::{Handle, Id, Location, LocationParent, Presence, SceneChange, current_queue};
 
 /// How the renderer shows the new values of a location transition (ADR 0050).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -20,8 +20,9 @@ pub enum TransitionKind {
     ///
     /// While the leader is animating, the location has no animation of its own. It is shown where
     /// the leader's animation and the local transforms between the two put it, so both stay
-    /// attached through every interruption. It shows its own presence once the leader's animation
-    /// has ended.
+    /// attached through every interruption.
+    ///
+    /// It shows its own presence once the leader's animation has ended.
     Follow { leader: Id<Location> },
     /// The location and every location below it show their presences at once, and their animations
     /// end.
@@ -42,9 +43,10 @@ pub struct TransitionTiming {
 /// values (ADR 0050).
 ///
 /// Values and kind travel together, so the renderer reads where the location is shown, writes the
-/// values and starts the animation in one step, in the order of the scene changes. A change without
-/// a location transition shows at once and affects only its own location, so writers that know
-/// nothing about animations never disturb them.
+/// values and starts the animation in one step, in the order of the scene changes.
+///
+/// A change without a location transition shows at once and affects only its own location, so
+/// writers that know nothing about animations never disturb them.
 #[derive(Debug)]
 pub struct LocationTransition {
     pub id: Id<Location>,
@@ -55,28 +57,22 @@ pub struct LocationTransition {
 }
 
 impl Handle<Location> {
-    /// Sets this location to `location` and its transform to `transform`, and sends both as one
-    /// location transition of `kind`.
-    ///
-    /// `transform_handle` must be the handle of the transform that `location` refers to.
+    /// Places this location under `parent` at `presence`, with its transform in `transform_handle`,
+    /// and sends both values as one location transition of `kind`.
     pub fn transition(
         &mut self,
         transform_handle: &mut Handle<Transform>,
-        location: Location,
-        transform: Transform,
+        parent: impl Into<LocationParent>,
+        presence: Presence,
         kind: TransitionKind,
     ) {
-        assert_eq!(
-            location.transform,
-            transform_handle.id(),
-            "A location transition must refer to the transform it writes"
-        );
+        let location = Location::new(parent, transform_handle.id()).with_alpha(presence.alpha);
         self.set_value(location);
-        transform_handle.set_value(transform);
+        transform_handle.set_value(presence.transform);
         current_queue::send(SceneChange::LocationTransition(LocationTransition {
             id: self.id(),
             location,
-            transform,
+            transform: presence.transform,
             kind,
         }));
     }

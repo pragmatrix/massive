@@ -3,7 +3,7 @@ use std::sync::Arc;
 use massive_geometry::{Bounds, Transform};
 use massive_shapes::Shape;
 
-use crate::{Handle, Id};
+use crate::{Handle, Id, Presence};
 
 /// The coordinate space root a location hierarchy starts in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,12 +42,11 @@ impl From<&Handle<Location>> for LocationParent {
     }
 }
 
-/// The final, resolved state of a location: composed transform, inherited alpha sanitized into
-/// `[0, 1]`, and the space of its root.
+/// The final, resolved state of a location: its composed presence, whose alpha is in `[0, 1]`, and
+/// the space of its root.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ResolvedLocation {
-    pub transform: Transform,
-    pub alpha: f32,
+    pub presence: Presence,
     pub space: LocationSpace,
 }
 
@@ -134,8 +133,8 @@ impl Handle<Visual> {
 pub struct Location {
     pub parent: LocationParent,
     pub transform: Id<Transform>,
-    /// The alpha as given to `with_alpha` or `set_alpha`. Read it through [`Self::alpha`], which
-    /// sanitizes it.
+    /// Sanitized when written, so equal alphas compare equal and an update that would not change
+    /// the shown alpha is not sent.
     alpha: f32,
 }
 
@@ -159,35 +158,33 @@ impl Location {
     }
 
     pub fn with_alpha(mut self, alpha: f32) -> Self {
-        self.alpha = alpha;
+        self.alpha = sanitize_alpha(alpha);
         self
     }
 
     /// Resolve the location from the value of its transform and, unless it is a root, from its
     /// resolved parent, which `resolve_parent` provides.
     ///
-    /// This is the one rule for composing locations. A root's own transform and alpha are its
-    /// resolved state, in its own space. A child composes its transform and alpha with its
-    /// parent's and inherits the parent's space.
+    /// A root's own presence is its resolved state, in its own space. A child composes its presence
+    /// with its parent's and inherits the parent's space.
     pub fn resolve(
         &self,
         transform: Transform,
         resolve_parent: impl FnOnce(Id<Location>) -> ResolvedLocation,
     ) -> ResolvedLocation {
-        // Each factor is sanitized before composition, because clamping only the product would
-        // change its meaning.
-        let alpha = self.alpha();
+        let local = Presence {
+            transform,
+            alpha: self.alpha,
+        };
         match self.parent {
             LocationParent::Root(space) => ResolvedLocation {
-                transform,
-                alpha,
+                presence: local,
                 space,
             },
             LocationParent::Location(parent) => {
                 let parent = resolve_parent(parent);
                 ResolvedLocation {
-                    transform: parent.transform * transform,
-                    alpha: parent.alpha * alpha,
+                    presence: parent.presence * local,
                     space: parent.space,
                 }
             }
@@ -195,23 +192,19 @@ impl Location {
     }
 
     /// The location's alpha clamped into `[0, 1]`, with a non-finite value treated as opaque.
-    ///
-    /// `with_alpha` and `set_alpha` store the alpha as given, so this method sanitizes it on every
-    /// read.
     pub fn alpha(&self) -> f32 {
-        sanitize_alpha(self.alpha)
+        self.alpha
     }
 }
 
-/// The setters of a submitted location. Each one sends the update only when the field changes and
-/// reports whether it changed.
+/// The setters of a submitted location. Each one sends the update only when the field changes.
 impl Handle<Location> {
-    pub fn set_parent(&mut self, parent: impl Into<LocationParent>) -> bool {
-        self.set_if_changed(|location| &mut location.parent, parent.into())
+    pub fn set_parent(&mut self, parent: impl Into<LocationParent>) {
+        self.set_if_changed(|location| &mut location.parent, parent.into());
     }
 
-    pub fn set_alpha(&mut self, alpha: f32) -> bool {
-        self.set_if_changed(|location| &mut location.alpha, alpha)
+    pub fn set_alpha(&mut self, alpha: f32) {
+        self.set_if_changed(|location| &mut location.alpha, sanitize_alpha(alpha));
     }
 }
 

@@ -13,7 +13,7 @@ use massive_geometry::{Quaternion, Rect, SizePx, Transform, TransformedRect, Vec
 use massive_layout::{
     ChildPlacement, LayoutAxis, MeasuredLayout, Offset, Placement, Size as LayoutSize,
 };
-use massive_motion::{Animated, AnimationProgress};
+use massive_motion::Animated;
 use massive_renderer::RenderPacing;
 use massive_scene::prelude::*;
 use massive_scene::{Id, Presence};
@@ -30,7 +30,7 @@ use crate::policy::colors;
 use crate::policy::constants::{instance_title_bar, structural_animation};
 use crate::policy::when::{self, PressingCommandEnter};
 use crate::projects::{FullScreenMode, TitleBarPresenter, TitleBarStyle};
-use crate::structural_location::StructuralLocation;
+use crate::structural_location::{Entry, StructuralLocation};
 use crate::view_presenter::ViewPresenter;
 
 /// What an instance was started as (ADR 0014). A `Primary` instance presents in
@@ -81,16 +81,19 @@ pub struct InstanceRoot {
     // handles over as its structural location at construction (ADR 0050).
     placement_transform: Handle<Transform>,
     placement_location: Handle<Location>,
-    // Holds the title bar, view, and background, and carries the view's fade-in alpha inside
-    // `InstanceMovement`. Placement visibility fades the placement location above it
-    // (ADR 0050).
+    // Holds the title bar, view, and background, and carries the view's fade-in alpha, which the
+    // presenter animates. Placement visibility fades the placement location above it (ADR 0050).
     content_location: Handle<Location>,
+    // Where the desktop draws behind the view. It shares the view transform with the view
+    // location, so it sits where the view sits, but it does not refer to the location the instance
+    // owns (ADR 0040). The presenter attaches the background to it, which keeps it alive.
+    background_location: Handle<Location>,
 
     locations: InstanceLocations,
 }
 
-/// The content transform, the view transform, and the background location of an instance. The
-/// instance presenter keeps and updates them itself.
+/// The content transform and the view transform of an instance. The instance presenter keeps and
+/// updates them itself.
 #[derive(Debug)]
 struct InstanceLocations {
     // The content origin: The top-left corner of the instance's extent (ADR 0019). The title bar
@@ -100,11 +103,6 @@ struct InstanceLocations {
     // The view's own placement inside the content: centered, scaled smaller in full-screen mode.
     // The view location itself belongs to the instance, which places its views relative to it.
     view_transform: Handle<Transform>,
-
-    // Where the desktop draws behind the view. It shares the view transform with the view
-    // location, so it sits where the view sits, but it does not refer to the location the instance
-    // owns (ADR 0040).
-    background_location: Handle<Location>,
 }
 
 impl InstanceRoot {
@@ -129,10 +127,10 @@ impl InstanceRoot {
             placement_transform,
             placement_location,
             content_location,
+            background_location,
             locations: InstanceLocations {
                 content_transform,
                 view_transform,
-                background_location,
             },
         };
         (root, view_location)
@@ -152,16 +150,11 @@ pub struct InstancePresenter {
     full_screen: InstanceFullScreen,
     /// The instance's placement location, which animates in the renderer when it moves (ADR 0050).
     location: StructuralLocation,
-    movement: Movement<InstanceMovement>,
+    /// Fades the view in once it appears, through the alpha of the content location.
+    view_alpha: Movement<Animated<f32>>,
     /// These hang under the placement location. Background and view move with that one location,
     /// so they cannot drift apart during an animation.
     locations: InstanceLocations,
-    /// Cached because origination details need the synchronous target while movement updates are
-    /// queued.
-    target_transform: Transform,
-    /// The originating instance's center translation for a newly opened sibling instance. Its
-    /// first placement animates in from there.
-    entering_from: Option<Vector3>,
     pub pacing: RenderPacing,
     background: InstanceBackground,
     /// ADR 0019: Exists from construction on, so the instance's extent includes it from its first
@@ -185,11 +178,6 @@ enum InstancePresenterState {
         view: ViewPresenter,
     },
     Disappearing,
-}
-
-#[derive(Debug)]
-struct InstanceMovement {
-    view_alpha: Animated<f32>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -217,15 +205,21 @@ impl InstancePresenter {
             placement_transform,
             placement_location,
             mut content_location,
+            background_location,
             locations,
         } = root;
 
-        let location = parent.insert_child_from(placement_location, placement_transform);
+        let mut location = parent.insert_child_from(placement_location, placement_transform);
+        // A sibling that another instance opened animates in from the originating instance's
+        // center.
+        if let Some(origin) = initial_center_translation {
+            location.set_entry(Entry::From(Transform::from_translation(origin)));
+        }
         content_location.set_alpha(0.0);
 
         let background = InstanceBackground {
             visual: InstanceBackground::shapes(Rect::ZERO)
-                .at(&locations.background_location)
+                .at(&background_location)
                 .submit(),
             local_rect: Rect::ZERO,
         };
@@ -239,8 +233,8 @@ impl InstancePresenter {
             content_location.id(),
         );
 
-        let movement = movement(InstanceMovement::new(), move |movement, context| {
-            movement.apply_animations(context, &mut content_location);
+        let view_alpha = movement(Animated::new(0.0), move |view_alpha, progress| {
+            content_location.set_alpha(*view_alpha.proceed_with(progress));
         })
         .mount();
 
@@ -249,18 +243,13 @@ impl InstancePresenter {
             InstanceKind::Assistant => InstanceFullScreen::Assistant(FullScreenMode::Regular),
         };
 
-        let target_transform =
-            Transform::from_translation(initial_center_translation.unwrap_or_default());
-
         Self {
             id,
             state: InstancePresenterState::WaitingForPrimaryView,
             parameters,
             location,
-            movement,
+            view_alpha,
             locations,
-            target_transform,
-            entering_from: initial_center_translation,
             pacing: RenderPacing::default(),
             background,
             title_bar,
@@ -306,12 +295,10 @@ impl InstancePresenter {
         self.full_screen = InstanceFullScreen::Assistant(mode.toggled());
     }
 
-    /// The placement transform the instance is moving to, or rests at.
-    ///
-    /// The movement owns the transform it draws, so the presenter answers with its target. Both
-    /// differ only while a placement animation runs (ADR 0040).
+    /// The placement transform layout last gave the instance. The renderer may still animate
+    /// toward it (ADR 0050).
     pub fn target_transform(&self) -> Transform {
-        self.target_transform
+        self.location.local_transform()
     }
 
     pub fn present_view(&mut self, view_creation_info: &ViewCreationInfo) -> Result<()> {
@@ -327,11 +314,9 @@ impl InstancePresenter {
         }
 
         // Blend in.
-        self.movement.modify(move |movement, context| {
-            // Architecture: Snapping and animating the placement location's alpha here looks weird,
-            // maybe nest another location below it?
-            movement.view_alpha.snap(0.0);
-            movement.view_alpha.animate_with(
+        self.view_alpha.modify(move |view_alpha, context| {
+            view_alpha.snap(0.0);
+            view_alpha.animate_with(
                 context,
                 1.0,
                 structural_animation::DURATION,
@@ -457,15 +442,8 @@ impl InstancePresenter {
             // Keep panel x/y pose but pull hidden instances back to baseline depth.
             placement.transform.with_z(0.0)
         };
-        self.target_transform = placement_transform;
-
-        let presence = Presence::new(placement_transform, visible);
-        match self.entering_from.take() {
-            Some(origin) if animate => self
-                .location
-                .animate_in_from(Transform::from_translation(origin), presence),
-            _ => self.location.set_presence(presence, animate),
-        }
+        self.location
+            .set_presence(Presence::new(placement_transform, visible), animate);
     }
 
     fn presented_view(&self, view_id: ViewId) -> Option<&ViewPresenter> {
@@ -655,18 +633,6 @@ impl InstancePresenter {
         // Architecture: Shouldn't this just end the current view, and let the
         // instance decide then?
         DesktopCommand::StopInstance(self.id)
-    }
-}
-
-impl InstanceMovement {
-    fn new() -> Self {
-        Self {
-            view_alpha: 0.0.into(),
-        }
-    }
-
-    fn apply_animations(&mut self, progress: AnimationProgress, location: &mut Handle<Location>) {
-        location.set_alpha(*self.view_alpha.proceed_with(progress));
     }
 }
 

@@ -1,4 +1,3 @@
-use std::any::Any;
 use std::iter;
 
 use massive_animation::Movement;
@@ -43,23 +42,24 @@ impl TitleBarPresenter {
             identity_location().relative_to(parent_location).submit();
         let (text_transform, text_location) = identity_location().relative_to(&location).submit();
 
-        let mut background = background_shape(Rect::default(), style.background_color)
-            .at(&location)
-            .submit();
+        let mut background = Option::<Shape>::None.at(&location).submit();
         let text = Option::<Shape>::None
             .at(&text_location)
             .with_decal_order(TEXT_DECAL_ORDER)
             .submit();
 
         let initial = TitleBarMovement {
-            placement: Animated::default(),
+            placement: None,
             background_color: style.background_color.into(),
             alpha: 1.0.into(),
         };
         let movement = movement(initial, move |movement, progress| {
-            let RatioSizedRect(placement) = *movement.placement.proceed_with(progress);
             let background_color = *movement.background_color.proceed_with(progress);
             location.set_alpha(*movement.alpha.proceed_with(progress));
+            let Some(placement) = &mut movement.placement else {
+                return;
+            };
+            let RatioSizedRect(placement) = *placement.proceed_with(progress);
             scene_transform.update_if_changed(placement.pivoted_at_origin());
             background.set_shapes([background_shape(placement.rect(), background_color)].into());
         })
@@ -121,10 +121,7 @@ impl TitleBarPresenter {
     }
 
     /// Fades the bar out where it is shown, and drops it once the fade has ended.
-    ///
-    /// `keep` stays alive until then as well. A project passes its own location, so that the bar
-    /// keeps moving with it during the fade.
-    pub fn fade_out(self, keep: impl Any + Send + Sync) {
+    pub fn fade_out(self) {
         self.movement.modify(|movement, context| {
             movement.alpha.animate_with(
                 context,
@@ -133,21 +130,19 @@ impl TitleBarPresenter {
                 structural_animation::INTERPOLATION,
             );
         });
-        // The movement owns the bar's other scene objects, so only the text is kept alive here.
-        self.movement
-            .release_when_settled((self.text_transform, self.text, keep));
+        // The movement owns the bar's other scene objects. Nothing refers to the text, so it has to
+        // be kept until the fade has ended.
+        self.movement.release_when_settled(self.text);
     }
 
     pub fn set_placement(&mut self, placement: TransformedRect, animate: bool) {
-        // The available width is known once a placement has been set.
-        let has_placement = self.available_width.is_some();
         self.movement.modify(move |movement, context| {
             // The first placement is set without snapping the movement, which would end a fade-in.
-            if !has_placement {
-                movement.placement = RatioSizedRect(placement).into();
+            let Some(current) = &mut movement.placement else {
+                movement.placement = Some(RatioSizedRect(placement).into());
                 return;
-            }
-            movement.placement.animate_if_changed_with(
+            };
+            current.animate_if_changed_with(
                 context,
                 RatioSizedRect(placement),
                 structural_animation::DURATION,
@@ -197,9 +192,9 @@ impl TitleBarPresenter {
 #[derive(Debug)]
 struct TitleBarMovement {
     /// The bar's size interpolates by ratio, because a project's header is as wide as its project,
-    /// whose scale interpolates by ratio in its animation (ADR 0048). A bar's first
-    /// placement is set without an animation, so it never animates from the empty default size.
-    placement: Animated<RatioSizedRect>,
+    /// whose scale interpolates by ratio in its animation (ADR 0048). It is `None` until layout
+    /// places the bar, so the first placement does not animate.
+    placement: Option<Animated<RatioSizedRect>>,
     /// Lives in the movement, because the movement redraws the background on every step.
     background_color: Animated<Color>,
     alpha: Animated<f32>,

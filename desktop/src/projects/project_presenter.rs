@@ -15,7 +15,7 @@ use crate::desktop_system::{
 };
 use crate::policy::constants::project;
 use crate::projects::{ProjectId, SlotPosition};
-use crate::structural_location::StructuralLocation;
+use crate::structural_location::{Entry, StructuralLocation};
 
 use super::matrix_layout::{measure_matrix, place_matrix_children};
 use super::title_bar_presenter::{TitleBarPresenter, TitleBarStyle};
@@ -29,10 +29,6 @@ pub struct ProjectPresenter {
     pub header: TitleBarPresenter,
     pub matrix: ProjectMatrixPresenter,
     pub last_focused_slot: Option<SlotPosition>,
-    /// The location of the content of one of a new group's slots, which the group follows while
-    /// it animates in. The group's first placement takes it. It is `None` from then on, and for
-    /// every other project.
-    entering_with: Option<Id<Location>>,
 }
 
 impl ProjectPresenter {
@@ -61,7 +57,6 @@ impl ProjectPresenter {
             header,
             matrix,
             last_focused_slot: None,
-            entering_with: None,
         }
     }
 
@@ -72,28 +67,21 @@ impl ProjectPresenter {
             .set_background_color(mcp_activation.project_header_background());
     }
 
-    /// The project's own structural location.
     pub fn location(&self) -> &StructuralLocation {
         &self.location
     }
 
-    /// Moves the project under `matrix`. It animates from where it is shown.
-    pub fn reparent(&mut self, matrix: Id<Location>) {
-        self.location.reparent(matrix);
-    }
-
-    /// Fades the project out where it is shown, and drops it once the fade has ended. Only its
-    /// header fades, and it moves along while the project still animates. The rest disappears at
-    /// once.
-    pub fn fade_out(self) {
-        self.header.fade_out(self.location);
+    pub fn location_mut(&mut self) -> &mut StructuralLocation {
+        &mut self.location
     }
 
     /// Fades the project out while it is attached to `ungrouped_content`, the location of the
-    /// launcher or project that one of its slots held until now.
+    /// launcher or project that one of its slots held until now, and drops it once the fade has
+    /// ended.
     ///
     /// The project moves with that content from the place layout last gave both, so its header
-    /// stays over the ungrouped slots while it fades.
+    /// stays over the ungrouped slots while it fades. Only the header fades, and the rest
+    /// disappears at once.
     pub fn fade_out_attached_to(mut self, ungrouped_content: &StructuralLocation) {
         let ungrouped_content_in_project =
             self.matrix.location.local_transform() * ungrouped_content.local_transform();
@@ -101,7 +89,7 @@ impl ProjectPresenter {
             ungrouped_content.id(),
             ungrouped_content_in_project.inverse(),
         );
-        self.fade_out();
+        self.header.fade_out();
     }
 
     /// Lets a new group animate into its own slot by following `content`, the location of the
@@ -111,7 +99,7 @@ impl ProjectPresenter {
     /// it, so the group needs no start of its own and stays over its slots. The slots re-parented
     /// into the group's matrix stay where they are shown (ADR 0048).
     pub fn animate_in_with(&mut self, content: Id<Location>) {
-        self.entering_with = Some(content);
+        self.location.set_entry(Entry::Following(content));
         self.header.fade_in();
     }
 }
@@ -234,13 +222,10 @@ impl TargetLayout for ProjectPresenter {
         animate: bool,
     ) -> Result<AppliedPlacement> {
         match part {
-            ProjectPart::Project => {
-                let presence = Presence::new(placement.pivoted_at_origin(), visible);
-                match self.entering_with.take() {
-                    Some(content) if animate => self.location.follow(content, presence),
-                    _ => self.location.set_presence(presence, animate),
-                }
-            }
+            ProjectPart::Project => self.location.set_presence(
+                Presence::new(placement.pivoted_at_origin(), visible),
+                animate,
+            ),
             ProjectPart::Header => self.header.set_placement(placement, animate),
             ProjectPart::Matrix => self.matrix.location.set_presence(
                 Presence::new(placement.pivoted_at_origin(), visible),

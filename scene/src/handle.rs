@@ -41,16 +41,14 @@ impl<T: Object> Handle<T> {
         self.send_update();
     }
 
-    /// Update the value when it changed, and return whether an update was sent.
-    pub fn update_if_changed(&mut self, value: T) -> bool
+    /// Update the value when it changed.
+    pub fn update_if_changed(&mut self, value: T)
     where
         T: PartialEq,
     {
-        if self.value == value {
-            return false;
+        if self.value != value {
+            self.update(value);
         }
-        self.update(value);
-        true
     }
 
     pub fn update_with(&mut self, f: impl FnOnce(&mut T)) {
@@ -58,22 +56,19 @@ impl<T: Object> Handle<T> {
         self.send_update();
     }
 
-    /// Set one field of the value, send the update only when the field changed, and return whether
-    /// it changed.
+    /// Set one field of the value, and send the update only when the field changed.
     ///
     /// `field` selects the field, so its current value and `value` can be compared directly.
     pub(crate) fn set_if_changed<F: PartialEq>(
         &mut self,
         field: impl FnOnce(&mut T) -> &mut F,
         value: F,
-    ) -> bool {
+    ) {
         let slot = field(&mut self.value);
-        if *slot == value {
-            return false;
+        if *slot != value {
+            *slot = value;
+            self.send_update();
         }
-        *slot = value;
-        self.send_update();
-        true
     }
 
     /// Set the value without sending it, for a change that sends it in another form.

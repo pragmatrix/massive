@@ -1,10 +1,8 @@
 use std::iter;
 
-use massive_scene::{
-    Id, Location, LocationParent, Presence, RenderChange, RenderSceneChange, Transform, Visual,
-};
+use massive_scene::{Id, Location, LocationParent, Presence, RenderChange, Transform, Visual};
 
-use crate::{Transaction, Version, tools::Versioned};
+use crate::{Version, tools::Versioned};
 
 mod dependency_resolver;
 mod id_table;
@@ -15,7 +13,6 @@ mod structural_animations;
 pub use id_table::IdTable;
 pub use location_matrices::LocationTransforms;
 pub use scene_state::SceneState;
-pub use structural_animations::AnimationFrame;
 
 #[derive(Debug, Default)]
 pub struct Scene {
@@ -32,25 +29,17 @@ pub struct Scene {
 }
 
 impl Scene {
-    /// Integrate one scene change into the scene.
-    ///
-    /// The transaction is given a new version number, which is then treated as the most recent
-    /// version and the current version of the whole scene.
-    pub fn apply(&mut self, change: RenderSceneChange, transaction: &Transaction) {
-        let current_version = transaction.current_version();
-        match change {
-            RenderSceneChange::Transform(change) => {
-                self.transforms.apply_versioned(change, current_version)
-            }
-            RenderSceneChange::Location(change) => {
-                self.locations.apply_versioned(change, current_version)
-            }
-            RenderSceneChange::Visual(change) => self.visuals.apply(change),
-            RenderSceneChange::LocationTransition(transition) => panic!(
-                "the location transition of {:?} belongs to the structural animations",
-                transition.id
-            ),
-        }
+    pub fn apply_transform(&mut self, change: RenderChange<Transform>, version: Version) {
+        self.transforms.apply_versioned(change, version);
+    }
+
+    pub fn apply_location(&mut self, change: RenderChange<Location>, version: Version) {
+        self.locations.apply_versioned(change, version);
+    }
+
+    /// Visuals carry no version, because nothing is derived from them.
+    pub fn apply_visual(&mut self, change: RenderChange<Visual>) {
+        self.visuals.apply(change);
     }
 
     /// Write the values of a location transition at `version`.
@@ -69,11 +58,6 @@ impl Scene {
 
     pub fn visuals(&self) -> &IdTable<Visual, Option<Visual>> {
         &self.visuals
-    }
-
-    /// The location at `id`, or `None` if it does not exist.
-    pub fn location(&self, id: Id<Location>) -> Option<&Location> {
-        self.locations.get(id)?.as_deref()
     }
 
     /// The location at `id`. Panics if it does not exist.
@@ -112,9 +96,12 @@ impl Scene {
         )
     }
 
-    /// The animation presence of the location at `id`, versioned by when it last changed.
-    pub fn animated_presence(&self, id: Id<Location>) -> Option<&Versioned<Option<Presence>>> {
-        self.animated_presences.get(id)
+    /// The presence the location at `id` is shown at while it is animating or follows an
+    /// animation. `None` when it composes its own values with its parent's.
+    pub fn animated_presence(&self, id: Id<Location>) -> Option<Presence> {
+        self.animated_presences
+            .get(id)
+            .and_then(|presence| **presence)
     }
 
     /// Update the animation presence of `id` when it changed, calling `version` only on an actual
@@ -135,6 +122,8 @@ impl Scene {
     }
 }
 
+/// The animation presences live in an `IdTable`, which fills its gaps with defaults. Version 0
+/// marks a location that never animated, which is older than every resolved state.
 impl Default for Versioned<Option<Presence>> {
     fn default() -> Self {
         Versioned::new(None, 0)

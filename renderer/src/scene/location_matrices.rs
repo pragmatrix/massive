@@ -1,5 +1,7 @@
 use massive_geometry::Matrix4;
-use massive_scene::{Id, Location, LocationParent, LocationSpace, ResolvedLocation, Transform};
+use massive_scene::{
+    Id, Location, LocationParent, LocationSpace, Presence, ResolvedLocation, Transform,
+};
 
 use crate::Transaction;
 use crate::Version;
@@ -47,7 +49,10 @@ impl LocationTransforms {
         self.location_matrices
             .mut_or_default(location_id)
             .resolve(updated_at, || {
-                self.location_properties[location_id].transform.to_matrix4()
+                self.location_properties[location_id]
+                    .presence
+                    .transform
+                    .to_matrix4()
             });
     }
 
@@ -56,7 +61,7 @@ impl LocationTransforms {
     }
 
     pub fn get_alpha(&self, location_id: Id<Location>) -> f32 {
-        self.location_properties[location_id].alpha
+        self.location_properties[location_id].presence.alpha
     }
 
     pub fn get_space(&self, location_id: Id<Location>) -> LocationSpace {
@@ -106,7 +111,7 @@ impl DependencyResolver for VisualLocation {
         // c) The location's animation presence version (ADR 0050).
         // d) The computed transform of the parent (representing all its dependencies), unless the
         //    location is animating, which makes it independent of its parent.
-        let animated_presence = scene.animated_presence(id);
+        let animated_presence = scene.animated_presences.get(id);
         let max_deps_version = source
             .updated_at
             .max(scene.transforms[source.transform].updated_at)
@@ -141,11 +146,14 @@ impl DependencyResolver for VisualLocation {
         id: Id<Location>,
         source: &Self::Source,
     ) -> Self::Computed {
-        // An animating location shows its animation's presence in camera space (ADR 0050).
-        if let Some(presence) = scene.animated_presence(id).and_then(|presence| **presence) {
+        // An animating location shows its animation's presence in camera space (ADR 0050). An
+        // interpolation that overshoots can carry the animation's alpha out of `[0, 1]`.
+        if let Some(presence) = scene.animated_presence(id) {
             return ResolvedLocation {
-                transform: presence.transform,
-                alpha: presence.alpha,
+                presence: Presence {
+                    alpha: presence.alpha.clamp(0.0, 1.0),
+                    ..presence
+                },
                 space: LocationSpace::Camera,
             };
         }
@@ -159,8 +167,7 @@ impl Default for Versioned<ResolvedLocation> {
     fn default() -> Self {
         Versioned::new(
             ResolvedLocation {
-                transform: Transform::default(),
-                alpha: 1.0,
+                presence: Transform::default().into(),
                 space: LocationSpace::World,
             },
             0,
@@ -177,7 +184,7 @@ impl Default for Versioned<Transform> {
 #[cfg(test)]
 mod tests {
     use massive_geometry::Vector3;
-    use massive_scene::{Location, RenderChange, RenderSceneChange, id_generator};
+    use massive_scene::{Location, RenderChange, id_generator};
 
     use super::*;
     use crate::TransactionManager;
@@ -212,37 +219,31 @@ mod tests {
         let child_location_id = new_location_id();
         let transaction = transaction_manager.new_transaction();
 
-        scene.apply(
-            RenderSceneChange::Transform(RenderChange::Create(
-                parent_transform_id,
-                Transform::IDENTITY,
-            )),
-            &transaction,
+        scene.apply_transform(
+            RenderChange::Create(parent_transform_id, Transform::IDENTITY),
+            transaction.current_version(),
         );
-        scene.apply(
-            RenderSceneChange::Transform(RenderChange::Create(
-                child_transform_id,
-                Transform::IDENTITY,
-            )),
-            &transaction,
+        scene.apply_transform(
+            RenderChange::Create(child_transform_id, Transform::IDENTITY),
+            transaction.current_version(),
         );
-        scene.apply(
-            RenderSceneChange::Location(RenderChange::Create(
+        scene.apply_location(
+            RenderChange::Create(
                 parent_location_id,
                 Location::new(LocationSpace::World, parent_transform_id).with_alpha(0.5),
-            )),
-            &transaction,
+            ),
+            transaction.current_version(),
         );
-        scene.apply(
-            RenderSceneChange::Location(RenderChange::Create(
+        scene.apply_location(
+            RenderChange::Create(
                 child_location_id,
                 Location::new(
                     LocationParent::Location(parent_location_id),
                     child_transform_id,
                 )
                 .with_alpha(0.25),
-            )),
-            &transaction,
+            ),
+            transaction.current_version(),
         );
 
         let mut locations = LocationTransforms::default();
@@ -265,37 +266,31 @@ mod tests {
         let child_location_id = new_location_id();
         let transaction = transaction_manager.new_transaction();
 
-        scene.apply(
-            RenderSceneChange::Transform(RenderChange::Create(
-                parent_transform_id,
-                Transform::IDENTITY,
-            )),
-            &transaction,
+        scene.apply_transform(
+            RenderChange::Create(parent_transform_id, Transform::IDENTITY),
+            transaction.current_version(),
         );
-        scene.apply(
-            RenderSceneChange::Transform(RenderChange::Create(
-                child_transform_id,
-                Transform::IDENTITY,
-            )),
-            &transaction,
+        scene.apply_transform(
+            RenderChange::Create(child_transform_id, Transform::IDENTITY),
+            transaction.current_version(),
         );
-        scene.apply(
-            RenderSceneChange::Location(RenderChange::Create(
+        scene.apply_location(
+            RenderChange::Create(
                 parent_location_id,
                 Location::new(LocationSpace::World, parent_transform_id).with_alpha(0.5),
-            )),
-            &transaction,
+            ),
+            transaction.current_version(),
         );
-        scene.apply(
-            RenderSceneChange::Location(RenderChange::Create(
+        scene.apply_location(
+            RenderChange::Create(
                 child_location_id,
                 Location::new(
                     LocationParent::Location(parent_location_id),
                     child_transform_id,
                 )
                 .with_alpha(2.0),
-            )),
-            &transaction,
+            ),
+            transaction.current_version(),
         );
 
         let mut locations = LocationTransforms::default();
@@ -318,16 +313,16 @@ mod tests {
         let moved_transform = Transform::from_translation(Vector3::new(7.0, 11.0, 0.0));
         let transaction = transaction_manager.new_transaction();
 
-        scene.apply(
-            RenderSceneChange::Transform(RenderChange::Create(transform_id, initial_transform)),
-            &transaction,
+        scene.apply_transform(
+            RenderChange::Create(transform_id, initial_transform),
+            transaction.current_version(),
         );
-        scene.apply(
-            RenderSceneChange::Location(RenderChange::Create(
+        scene.apply_location(
+            RenderChange::Create(
                 location_id,
                 Location::new(LocationSpace::World, transform_id).with_alpha(0.25),
-            )),
-            &transaction,
+            ),
+            transaction.current_version(),
         );
 
         let mut locations = LocationTransforms::default();
@@ -336,21 +331,21 @@ mod tests {
         assert_eq!(locations.get_alpha(location_id), 0.25);
 
         let transaction = transaction_manager.new_transaction();
-        scene.apply(
-            RenderSceneChange::Transform(RenderChange::Update(transform_id, moved_transform)),
-            &transaction,
+        scene.apply_transform(
+            RenderChange::Update(transform_id, moved_transform),
+            transaction.current_version(),
         );
         locations.resolve_locations_and_matrices(&scene, &transaction, [location_id].into_iter());
         assert_ne!(*locations.get_matrix(location_id), initial_matrix);
         assert_eq!(locations.get_alpha(location_id), 0.25);
 
         let transaction = transaction_manager.new_transaction();
-        scene.apply(
-            RenderSceneChange::Location(RenderChange::Update(
+        scene.apply_location(
+            RenderChange::Update(
                 location_id,
                 Location::new(LocationSpace::World, transform_id).with_alpha(0.75),
-            )),
-            &transaction,
+            ),
+            transaction.current_version(),
         );
         locations.resolve_locations_and_matrices(&scene, &transaction, [location_id].into_iter());
         assert_eq!(locations.get_alpha(location_id), 0.75);
@@ -360,7 +355,7 @@ mod tests {
     fn default_resolved_location_is_opaque() {
         let default = Versioned::<ResolvedLocation>::default();
 
-        assert_eq!(default.alpha, 1.0);
+        assert_eq!(default.presence.alpha, 1.0);
     }
 
     fn scene_with_root_location(alpha: f32) -> (Scene, Transaction, Id<Location>) {
@@ -370,16 +365,16 @@ mod tests {
         let location_id = new_location_id();
         let transaction = transaction_manager.new_transaction();
 
-        scene.apply(
-            RenderSceneChange::Transform(RenderChange::Create(transform_id, Transform::IDENTITY)),
-            &transaction,
+        scene.apply_transform(
+            RenderChange::Create(transform_id, Transform::IDENTITY),
+            transaction.current_version(),
         );
-        scene.apply(
-            RenderSceneChange::Location(RenderChange::Create(
+        scene.apply_location(
+            RenderChange::Create(
                 location_id,
                 Location::new(LocationSpace::World, transform_id).with_alpha(alpha),
-            )),
-            &transaction,
+            ),
+            transaction.current_version(),
         );
 
         (scene, transaction, location_id)

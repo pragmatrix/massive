@@ -210,9 +210,8 @@ impl LauncherPresenter {
         &self.location
     }
 
-    /// Moves the launcher under `matrix`. It animates from where it is shown.
-    pub fn reparent(&mut self, matrix: Id<Location>) {
-        self.location.reparent(matrix);
+    pub fn location_mut(&mut self) -> &mut StructuralLocation {
+        &mut self.location
     }
 
     /// Shows a changed MCP activation (ADR 0036).

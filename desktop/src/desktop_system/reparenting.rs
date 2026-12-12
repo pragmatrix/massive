@@ -46,18 +46,9 @@ pub fn apply(what: DesktopTarget, under: DesktopTarget, aggregates: &mut Aggrega
     aggregates.hierarchy.reparent(&what, under.clone())?;
 
     let matrix = aggregates.project_matrix_location(parent).id();
-    match slot_content(&what) {
-        SlotContent::Launcher(launcher) => aggregates
-            .launchers
-            .get_mut(&launcher)
-            .expect("re-parented slot content has a presenter")
-            .reparent(matrix),
-        SlotContent::Project(project) => aggregates
-            .projects
-            .get_mut(&project)
-            .expect("re-parented slot content has a presenter")
-            .reparent(matrix),
-    }
+    aggregates
+        .slot_content_location_mut(slot_content(&what))
+        .reparent(matrix);
 
     DesktopEffect::Measure(under).mark();
     Ok(())

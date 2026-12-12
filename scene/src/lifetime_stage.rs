@@ -2,7 +2,7 @@ use std::mem;
 
 use crate::id_generator;
 use crate::object_kinds::{OBJECT_KINDS, RENDER_DELETES, References, TaggedId};
-use crate::{Change, Id, Object, RenderChange, RenderSceneChange, SceneChange, Transform};
+use crate::{Change, Id, Object, RenderChange, RenderSceneChange, SceneChange};
 
 /// Decides when scene objects end (ADR 0040).
 ///
@@ -41,12 +41,6 @@ impl LifetimeStage {
                 SceneChange::Location(change) => self.resolve_change(change, &mut resolution),
                 SceneChange::Visual(change) => self.resolve_change(change, &mut resolution),
                 SceneChange::LocationTransition(transition) => {
-                    debug_assert!(
-                        self.tables[Transform::INDEX]
-                            .is_alive(transition.location.transform.index()),
-                        "The transform of a location transition {:?} is not alive",
-                        transition.location.transform
-                    );
                     self.update_references(transition.id, &transition.location, &mut resolution);
                     resolution.emit(RenderSceneChange::LocationTransition(transition));
                 }

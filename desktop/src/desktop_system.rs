@@ -91,7 +91,7 @@ use crate::instance_presenter::{
 };
 use crate::projects::{
     LaunchProfileId, LauncherPresenter, ProjectId, ProjectPresenter, RuntimeConfiguration,
-    SharedColumnCounts,
+    SharedColumnCounts, SlotContent,
 };
 use crate::structural_location::StructuralLocation;
 use crate::window_state::WindowState;
@@ -453,6 +453,12 @@ impl DesktopSystem {
             self.handle_effect(effect, &mut context, instance_manager, &mut system_effects)
         })?;
 
+        // Placements that do not animate show at once, so every running animation ends here.
+        // `animates_placements` is final only once the effects ran.
+        if !context.animates_placements() {
+            self.desktop_presenter.location.snap_subtree();
+        }
+
         Ok(TransactionOutput {
             effects: system_effects,
         })
@@ -517,14 +523,14 @@ impl DesktopSystem {
             .expect("a running instance has a presenter")
     }
 
-    /// The camera presented at the latest [`Self::present_camera`].
+    /// The view presented at the latest [`Self::present_camera`].
     #[cfg(test)]
-    pub fn camera(&self) -> PixelCamera {
-        self.camera.presented()
+    pub fn camera_view(&self) -> Transform {
+        self.camera.presented_view()
     }
 
-    /// Advance the camera's animation to the current cycle and return the presented camera with
-    /// its target. Requires a live frame.
+    /// Advance the camera's animation to the current cycle and return the presented view with the
+    /// target's view. Requires a live frame.
     pub fn present_camera(&mut self) -> CameraUpdate {
         self.camera.present()
     }
@@ -665,6 +671,29 @@ impl Aggregates {
             .unwrap_or_else(|| panic!("project {project:?} has no presenter"))
             .matrix
             .location()
+    }
+
+    /// The structural location of the presenter that shows `content`.
+    pub fn slot_content_location(&self, content: SlotContent) -> &StructuralLocation {
+        match content {
+            SlotContent::Launcher(launcher) => self.launchers[&launcher].location(),
+            SlotContent::Project(project) => self.projects[&project].location(),
+        }
+    }
+
+    pub fn slot_content_location_mut(&mut self, content: SlotContent) -> &mut StructuralLocation {
+        match content {
+            SlotContent::Launcher(launcher) => self
+                .launchers
+                .get_mut(&launcher)
+                .expect("slot content has a presenter")
+                .location_mut(),
+            SlotContent::Project(project) => self
+                .projects
+                .get_mut(&project)
+                .expect("slot content has a presenter")
+                .location_mut(),
+        }
     }
 }
 

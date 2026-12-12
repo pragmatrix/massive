@@ -24,12 +24,10 @@ use crate::structural_location::StructuralLocation;
 /// Presents desktop-level visuals and scene anchors.
 ///
 /// Responsibilities:
-/// - Provides the shared parent location for launcher and instance presenters.
+/// - Owns the root structural location, below which the root project hangs.
 /// - Presents the hover outline visual.
 #[derive(Debug)]
 pub struct DesktopPresenter {
-    /// The root structural location. The root project hangs below it, and a camera snap snaps
-    /// everything below it.
     pub location: StructuralLocation,
     hover_movement: Movement<HoverMovement>,
 }

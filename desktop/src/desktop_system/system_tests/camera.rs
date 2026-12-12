@@ -29,8 +29,8 @@ async fn startup_setup_snaps_camera_to_the_focused_instance() -> Result<()> {
             .expect("a focused target must have a camera");
         drop(frame.submission::<SceneChange>());
         assert_eq!(
-            system.camera(),
-            expected,
+            system.camera_view(),
+            expected.view_transform(),
             "setup should snap to the focused instance camera without an initial transition"
         );
         Ok(())
@@ -62,22 +62,21 @@ async fn nested_project_launcher_scene_transform_matches_its_placement() -> Resu
             .boot_launcher()
             .expect("the test configuration has a startup launcher");
         // Submitting the frame runs the queued movements that move the launcher's scene transform.
-        let (changes, _) = frame.submission::<SceneChange>().into_parts();
-        let changes = changes.release();
+        let mut scene = super::rendered_scene::RenderedScene::default();
+        scene.submit(&mut system, frame);
         let location = system.aggregates.launchers[&launcher].location().id();
-        let resolved = super::transform_resolver::TransformResolver::new(&changes)
-            .resolve(location)
-            .transform;
+        let resolved = scene.world_matrix(location);
 
         let placement = system.placement(&DesktopTarget::Launcher(launcher));
         let rect_px: RectPx = placement.rect.into();
         let local_center = Rect::from(rect_px).size().to_rect().center();
-        let expected = placement.transform.pivoted_at_origin(local_center);
+        let expected = placement
+            .transform
+            .pivoted_at_origin(local_center)
+            .to_matrix4();
 
-        assert_eq!(resolved.scale, expected.scale);
-        let offset = resolved.translate - expected.translate;
         assert!(
-            offset.x.abs() < 0.001 && offset.y.abs() < 0.001 && offset.z.abs() < 0.001,
+            resolved.abs_diff_eq(expected, 0.001),
             "the scene draws the launcher at {resolved:?}, but the model places it at {expected:?}"
         );
 
@@ -246,7 +245,7 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
         let [(x_space_0, x_screen_0), (a1_space_0, a1_screen_0)] = scene.screens([x_loc, a1_loc]);
         assert_eq!(x_space_0, LocationSpace::World);
         assert_eq!(a1_space_0, LocationSpace::World);
-        let a1_start_screen = camera_0.view_transform() * a1_start_world;
+        let a1_start_screen = camera_0 * a1_start_world;
         assert!(a1_screen_0.abs_diff_eq(a1_start_screen.to_matrix4(), 1e-6));
 
         // Group `a1` and `a2` while keeping focus on `x`'s instance, as `desktop_group` does.
@@ -310,11 +309,140 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
 
         let [(x_space_end, x_screen_end), (a1_space_end, a1_screen_actual_end)] =
             scene.screens([x_loc, a1_loc]);
-        assert_eq!(camera_end, desired_camera);
+        assert_eq!(camera_end, desired_camera.view_transform());
         assert_eq!(x_space_end, LocationSpace::World);
         assert_eq!(a1_space_end, LocationSpace::World);
         assert!(x_screen_end.abs_diff_eq(x_screen_0, 1e-6));
         assert!(a1_screen_actual_end.abs_diff_eq(a1_screen_end, 1e-6));
+
+        Ok(())
+    })
+    .await
+}
+
+/// An instance whose first placement is hidden fans out and fades in from where it was hidden once
+/// it becomes visible. A press holds the collapsed visor back while the instance opens into it, and
+/// the release expands the visor once the opening's animations have ended. If the renderer took
+/// the hidden placement for no placement at all, the instance would snap to its expanded placement
+/// (ADR 0052).
+#[tokio::test]
+async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands() -> Result<()> {
+    use massive_applications::Frame;
+    use massive_motion::Instant;
+    use massive_scene::LocationParent;
+
+    use super::rendered_scene::RenderedScene;
+    use crate::policy::constants::structural_animation;
+
+    /// Opens a frame on a refresh cycle at `time` and advances the desktop's movements to it, as
+    /// the desktop's task does on each tick, so the view fades in.
+    fn refresh_cycle_at(time: Instant) -> Frame {
+        let mut frame = massive_applications::begin_frame();
+        frame.upgrade_to_refresh_cycle(time);
+        task_context::with_animation_and_movement(|animation, movement| {
+            movement.apply_animations(animation.animation_time())
+        });
+        frame
+    }
+
+    with_desktop_context(async {
+        let mut scene = RenderedScene::default();
+        let frame = massive_applications::begin_frame();
+        let NestedSiblings {
+            mut system,
+            mut instance_manager,
+            instance_a,
+            instance_b,
+        } = nested_siblings()?;
+        // Focusing `instance_b` collapses the visor of `instance_a`'s launcher.
+        system.transact(
+            set_focus(
+                Some(FocusableTarget::Instance(instance_b)),
+                KeyboardFocusReason::InputTransition,
+            ),
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
+        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        scene.submit(&mut system, frame);
+
+        // The instance opens and takes the focus during the press, so layout keeps the visor
+        // collapsed and places the instance hidden.
+        let frame = massive_applications::begin_frame();
+        let instance: InstanceId = uuid::Uuid::new_v4().into();
+        let (root, view_location) = InstanceRoot::new();
+        // The content location hangs directly below the instance's placement location. Once the
+        // view has faded in, it is shown at the placement location's alpha and moves with it.
+        let LocationParent::Location(content) = view_location.value().parent else {
+            panic!("the view location hangs below the content location");
+        };
+        let start = system.plan(
+            StartInstance {
+                launcher: launcher_a,
+                instance,
+                root: Some(root),
+                parameters: Default::default(),
+                kind: InstanceKind::Primary,
+                focus: FocusIntent::Follow,
+            }
+            .into(),
+        )?;
+        system.transact(
+            start,
+            &mut instance_manager,
+            TransactionEffectsMode::UserGestureActive,
+        )?;
+        deliver_view_in_mode(
+            &mut system,
+            &mut instance_manager,
+            instance,
+            TransactionEffectsMode::UserGestureActive,
+        )?;
+        let release = task_context::animation_time() + structural_animation::DURATION;
+        scene.submit(&mut system, frame);
+
+        scene.submit(&mut system, refresh_cycle_at(release));
+        let [(_, hidden_screen)] = scene.screens([content]);
+        assert_eq!(scene.alpha(content), 0.0, "the press must keep it hidden");
+
+        // The release lets layout catch up with the focus, which expands the visor.
+        let frame = refresh_cycle_at(release);
+        system.transact(
+            Changes::Empty,
+            &mut instance_manager,
+            TransactionEffectsMode::Normal,
+        )?;
+        scene.submit(&mut system, frame);
+        let [(_, released_screen)] = scene.screens([content]);
+        assert_eq!(scene.alpha(content), 0.0, "it must not pop up at the release");
+        assert!(
+            released_screen.abs_diff_eq(hidden_screen, 1e-6),
+            "it must start where it was hidden: hidden={hidden_screen:?}, released={released_screen:?}"
+        );
+
+        scene.submit(
+            &mut system,
+            refresh_cycle_at(release + structural_animation::DURATION / 2),
+        );
+        let halfway_alpha = scene.alpha(content);
+        assert!(
+            0.0 < halfway_alpha && halfway_alpha < 1.0,
+            "it must fade in, but halfway its alpha is {halfway_alpha}"
+        );
+
+        scene.submit(
+            &mut system,
+            refresh_cycle_at(release + structural_animation::DURATION),
+        );
+        let expanded = DesktopLayoutState::origin_transform(
+            &system.placement(&DesktopTarget::Instance(instance, InstancePart::Instance)),
+        );
+        assert_eq!(scene.alpha(content), 1.0);
+        assert!(
+            scene
+                .world_matrix(content)
+                .abs_diff_eq(expanded.to_matrix4(), 1e-6)
+        );
 
         Ok(())
     })

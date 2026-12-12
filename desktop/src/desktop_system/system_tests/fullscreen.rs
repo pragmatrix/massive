@@ -275,8 +275,8 @@ async fn native_fullscreen_resize_keeps_the_presented_camera_on_the_focused_inst
                 .desired_camera()
                 .expect("the instance is focused");
             assert_eq!(
-                system.camera(),
-                desired,
+                system.camera_view(),
+                desired.view_transform(),
                 "native resize must present the focused camera without an intermediate zoom"
             );
         }

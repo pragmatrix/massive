@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use massive_geometry::PixelCamera;
+use massive_geometry::Transform;
 use massive_motion::Instant;
 use massive_scene::SceneChangeSet;
 
@@ -48,14 +48,23 @@ impl RenderSubmission {
     }
 }
 
-/// The camera a submission presents, together with the camera its animation heads for. The two
-/// travel together because structural animations read both at the submission's animation time
-/// (ADR 0050).
+/// The view transforms of the camera a submission presents and of the camera its animation heads
+/// for. The two travel together because structural animations read both at the submission's
+/// animation time (ADR 0050).
+///
+/// Views and not cameras travel, so the camera has settled exactly when the two are equal.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct CameraUpdate {
-    /// The camera shown at the submission's animation time.
-    pub presented: PixelCamera,
-    /// The camera the camera's animation ends at. Animations aim at where a location is shown once
-    /// the camera has settled there, and end only once `presented` equals it.
-    pub target: PixelCamera,
+    /// The view shown at the submission's animation time.
+    pub presented_view: Transform,
+    /// The view the camera's animation ends at. Animations aim at where a location is shown once
+    /// the camera has settled there, and end only once `presented_view` equals it.
+    pub target_view: Transform,
+}
+
+impl CameraUpdate {
+    /// Checks whether the camera has settled at its target.
+    pub fn is_settled(&self) -> bool {
+        self.presented_view == self.target_view
+    }
 }
