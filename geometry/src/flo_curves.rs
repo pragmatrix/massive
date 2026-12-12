@@ -1,5 +1,5 @@
 use super::Point;
-use flo_curves::{bezier::Normalize, Coordinate};
+use flo_curves::{Coordinate, bezier::Normalize};
 
 impl Coordinate for Point {
     fn from_components(components: &[f64]) -> Self {

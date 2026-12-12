@@ -124,10 +124,11 @@ impl AnimationCoordinator {
 
     /// Ends an update cycle and reports how it ended. This resets the current time.
     pub fn end_cycle(&mut self) -> CycleEnd {
-        if let Some(cycle) = self.cycle.take() {
-            if cycle.mode == CycleMode::Refresh && cycle.start_time >= self.ending_time {
-                self.animating = false;
-            }
+        if let Some(cycle) = self.cycle.take()
+            && cycle.mode == CycleMode::Refresh
+            && cycle.start_time >= self.ending_time
+        {
+            self.animating = false;
         }
 
         if self.animating {

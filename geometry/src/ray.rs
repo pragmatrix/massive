@@ -1,4 +1,4 @@
-use crate::{Plane, Vector3, EPSILON};
+use crate::{EPSILON, Plane, Vector3};
 
 // Ray in 3D space.
 #[derive(Debug, Clone)]

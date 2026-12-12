@@ -267,8 +267,10 @@ mod tests {
     #[test]
     fn empty_points_yield_none() {
         let camera = PixelCamera::default();
-        assert!(camera
-            .fit_distance_for_points(&[], SizePx::new(1920, 1080))
-            .is_none());
+        assert!(
+            camera
+                .fit_distance_for_points(&[], SizePx::new(1920, 1080))
+                .is_none()
+        );
     }
 }
