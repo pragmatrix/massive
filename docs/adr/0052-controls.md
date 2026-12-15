@@ -43,6 +43,23 @@ state rather than removing it (see "Considered options"). The root cause stays i
 construction. Creating scene objects before their first placement exists forces every owner of an
 animated scene value to invent placeholder defaults and handle its first placement separately.
 
+Presenters must also exist before layout runs because change handlers call them while a transaction
+applies its changes, and a transaction runs its effects, layout included, only after its last
+change ([ADR 0043](archive/0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md)):
+
+- Starting an instance fades its launcher out, and hiding its last one fades the launcher in
+  (`fade_out` and `fade_in` in [presentation.rs](../../desktop/src/desktop_system/presentation.rs)).
+- Integrating an instance's submission presents and hides its views and sets their titles
+  (`present_view`, `hide_view`, and `set_view_title` on `InstancePresenter`).
+- Refreshing the MCP indicators sets the colors of launchers and instances and the texts of project
+  headers (`set_mcp_activation` and `set_header` in
+  [mcp_indicator.rs](../../desktop/src/desktop_system/mcp_indicator.rs)).
+
+Each of these calls needs its presenter to exist when the change applies, and a presenter exists
+only together with its scene objects. Creating scene objects at first placement therefore needs a
+control to exist before its scene objects do. Otherwise these calls would reach nothing whenever
+one transaction adds a node and then acts on it.
+
 At the same time, massive is heading in three architectural directions that shape the solution:
 
 - **Reusable controls separated from layout and animation control.** Controls (such as title bars,
@@ -74,22 +91,27 @@ At the same time, massive is heading in three architectural directions that shap
 - A **control** is a self-contained leaf UI unit that bundles its own state, intrinsic 3D size,
   visuals, optional custom `Movement`s, ray hit refinement, and local input handling behind one
   interface. A control never arranges external children and never implements `snap()` or branches
-  on `animate: bool`. A live control exists only once placed.
-- A **control spec** (`Control::Spec`) is the plain creation data that describes an unplaced
-  control before its first placement exists, so layout can measure its intrinsic 3D size without
-  creating scene objects and then consume the spec by value to construct the live control.
-- An **unplaced control** (`UnplacedControl<C>`) pairs a control spec with its optional animated
-  first-placement `Entry`. It exists only until a placement pass consumes it into a placed node.
-- A **placed node** keeps its meaning from
-  [ADR 0046](0046-projects-and-launchers-are-layout-stages.md) as the umbrella term for any live,
-  placed member of the scene: either a **placed control** (`PlacedControl<C>`, a leaf) or a
-  **placed stage** (`PlacedStage<L>`, an interior layout stage). Both share `PlacedLocation`
-  (`StructuralLocation`, current 3D size, and placement visibility).
+  on `animate: bool`. It exists from the change that adds its target, before it shows anything.
+- A **control scene** (`Control::Scene`) is the part of a control that lives in the scene: its scene
+  handles and its `Movement`s. It exists only while the control is mounted.
+- **Mounting** keeps its meaning from the [glossary](../../GLOSSARY.md), widened from movements to
+  nodes. Mounting a node creates its `StructuralLocation` at its first placement. Mounting a control
+  also creates its control scene from the control's state at that moment, which mounts the scene's
+  `Movement`s.
+- **Updating** a mounted control makes its control scene follow the control's state and size at
+  every later placement.
+- **Unmounting** a node drops its location and, for a control, its control scene, which hands their
+  scene objects to their lifetime stage.
+- A **node** is the placed node of [ADR 0046](0046-projects-and-launchers-are-layout-stages.md):
+  either a **control node** (`ControlNode<C>`, a leaf) or a **stage node** (`StageNode<L>`, an
+  interior layout stage). It exists with its target, holds the optional `Entry` of its first
+  placement, and once mounted its `PlacedLocation` (`StructuralLocation`, current 3D size, and
+  placement visibility). A node is placed once it is mounted.
 - A **layout stage** (`LayoutStage<L>`) keeps its meaning from
-  [ADR 0046](0046-projects-and-launchers-are-layout-stages.md). It arranges child stages and placed
-  controls in 3D via a pure `Layouter`, and owns no visuals or pointer handling of its own.
+  [ADR 0046](0046-projects-and-launchers-are-layout-stages.md). It arranges child nodes in 3D via a
+  pure `Layouter`, and owns no visuals or pointer handling of its own.
 - A **placement source** is any mechanism that supplies `(LocationParent, TransformedBox, visible)`
-  for one or more placed nodes. A layout stage tree is one placement source. Direct 3D
+  for one or more nodes. A layout stage tree is one placement source. Direct 3D
   or camera-space positioning and cross-branch attachments are others.
 - A **snap scope** (`SnapScope`) keeps its meaning from the [glossary](../../GLOSSARY.md). While
   one is open, every allocation of animation time in its task snaps, so whether animations run
@@ -100,18 +122,17 @@ At the same time, massive is heading in three architectural directions that shap
 - Spatial arrangement of children (`Stack`, `Matrix`, `Visor`, `Layered`, `ScaleToFit`, `Overlay`)
   lives exclusively in `Layouter`s and `LayoutStage`s. A `Control` never implements
   `place_children` and never receives a slice of child measurements.
-- Controls may still mount any custom `Movement`s they need (such as `TitleBar`'s `RatioSize`,
+- Controls may still define any custom `Movement`s they need (such as `TitleBar`'s `RatioSize`,
   color fades, alpha fades, or future custom 3D springs, ripples, and spinners), while **animation
   control** (snapping, suppressing animations during `Setup` or window resize, and separating
   structural from style animations) lives exclusively in snap scopes and `StructuralLocation`.
   `Control` takes no `animate: bool` and has no `snap()` method.
-- Controls are strictly leaf nodes. A `Control` reports only its own intrinsic 3D size
-  (`measure_spec` / `measure`), writes visuals into its local 3D box under `location`, refines ray
-  hits inside that box, and handles local events to emit typed `Action`s.
-- Both layout stages (`UnplacedStage<L>` -> `PlacedStage<L>`) and controls (`UnplacedControl<C>` ->
-  `PlacedControl<C>`) follow the same first-placement rule through a shared `PlacedLocation`. A
-  newly added stage or control holds no `StructuralLocation` until the top-down `ApplyPlacement`
-  pass creates it at its real parent and presence.
+- Controls are strictly leaf nodes. A `Control` reports only its own intrinsic 3D size (`measure`,
+  from its state), writes visuals into its local 3D box under `location`, refines ray hits inside
+  that box, and handles local events to emit typed `Action`s.
+- Stage nodes and control nodes are mounted by the same rule through a shared `PlacedLocation`. A
+  newly added node holds no `StructuralLocation` until the top-down `ApplyPlacement` pass mounts it
+  at its real parent and presence.
 - Where a single presenter today mixes arrangement with visuals or input, it decomposes into a
   layout stage and one or more leaf controls aligned with
   [ADR 0046](0046-projects-and-launchers-are-layout-stages.md):
@@ -127,21 +148,49 @@ At the same time, massive is heading in three architectural directions that shap
   - A camera-space indicator (`ZoomLevelIndicator`) is a `Badge` / `Toast` leaf control placed in
     `LocationSpace::Camera`.
 
-### Controls are constructed at first placement with no synchronization step
+### A control exists before it is mounted
 
-- Before first placement, a layout-placed control exists only as an `UnplacedControl<C>` holding
-  its plain `Control::Spec` and optional `Entry`, and a layout stage exists only as an
-  `UnplacedStage<L>` holding its `LayoutStage<L>` and optional `Entry`. No scene handles, no
-  `StructuralLocation`, and no `Movement`s exist yet.
-- Layout measures an unplaced control through `C::measure_spec(&spec)` without constructing any
-  scene objects.
+A control's existence and its scene objects are separate. The control is created with its target,
+so a change can call it in the same transaction that adds it, in any order. Its scene objects are
+created only when it is mounted, from its state at that point, so no scene object starts at a
+placeholder and no call waits for a placement.
+
+- The change that adds a target creates its control: a configuration change creates a launcher's
+  tile and a project's header, `StartInstance` creates an instance's title bar, and presenting a
+  view creates its `HostedView`. From then on the control has its state, its methods, and its
+  measurement, but no scene handles, no `StructuralLocation`, and no `Movement`s.
+- A control's methods change only its state. They cannot reach the control scene, which only
+  mounting and updating write, so each method has one form whether the control is mounted or not.
+- A change reaches a control only through `modify`, which marks `Measure` and `ApplyPlacement` of
+  the control's target. `Measure` covers a change of the control's size, and `ApplyPlacement`
+  brings the change to the control scene even when the placement stays the same. An effect that
+  modifies controls, such as `RefreshMcpIndicators`, is therefore read by both
+  ([ADR 0043](archive/0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md)).
+  Delivering an event to a control is a change too (`ForwardEvents`), so `handle_event` marks the
+  same way when it changes the control's state.
+- Layout measures a control through `measure(&self)`, mounted or not. A control that shows text
+  shapes it when the text is set, so measuring and mounting share the shaped text.
+- A request that only means something once the control shows, such as a new group header's fade-in,
+  is state the control keeps until mounting or the next update uses it up.
+
+Each call that change handlers make on a presenter today keeps its shape:
+
+| Call while a change applies | Under this decision |
+|---|---|
+| `LauncherPresenter::fade_out` / `fade_in` | `LauncherTile::set_presents_instance` through `modify`. Updating fades the tile. |
+| `InstancePresenter::present_view` / `hide_view` | Presenting a view adds its target and creates its `HostedView`. Hiding it removes the target, which unmounts the `HostedView`. |
+| `InstancePresenter::set_view_title` | `TitleBar::set_text` on the panel's title bar through `modify`. |
+| `set_mcp_activation`, `ProjectPresenter::set_header` | The same calls through `modify`, from `RefreshMcpIndicators`. |
+| `ProjectPresenter::animate_in_with` | Sets the group's `Entry::Follow` and its header's fade-in request before the group is mounted. |
+
+### Nodes are mounted at their first placement and updated afterwards
+
 - Scene placement runs top-down (parent before child) after all `Place` passes have finished, so
   every node's final 3D placement and visibility are known before any scene object is created.
   Whether the transaction animates is decided before its first change (see "External animation
   control").
-- On first placement, `UnplacedControl::place` consumes `self` by value and produces a live
-  `PlacedControl<C>` (and `UnplacedStage::place` produces a live `PlacedStage<L>` via the same
-  `Entry::place_location`):
+- At its first placement, `ControlNode::place` and `StageNode::place` mount the node through
+  `Entry::place_location`:
   - It creates `StructuralLocation` directly under `parent: LocationParent` at the real presence,
     with no placeholder `identity_location()`.
   - For an animated `From(origin)` entry, it creates `StructuralLocation` at
@@ -154,24 +203,30 @@ At the same time, massive is heading in three architectural directions that shap
     `TransitionKind::Follow { leader }`.
   - For a plain first placement, or any first placement inside a snap scope, it submits only
     `Create`, sending no location transition and allocating no animation time.
-  - For controls, it calls `C::new(location.id(), size, spec)` to construct the live control with
-    real initial geometry, moving `spec` in by value. Every `Visual` and custom `Movement` starts
-    at a real size and transform.
-- When a control's placement is already known at creation (such as a camera-space indicator or a
-  directly placed overlay), callers can construct `PlacedControl::new` directly without passing
-  through `UnplacedControl`.
-- Once constructed, the control is a single live struct inside `PlacedControl<C>` that owns its
-  `Handle`s and optional custom `Movement`s directly. Methods such as `set_text`,
-  `set_background_color`, `fade_out`, and `resize` write directly to those handles and movements
-  immediately. There is no dirty flag, no mirrored scene struct, and no `sync_scene` pass.
-- On every later placement, `PlacedControl::place` updates `PlacedLocation` (combining a parent
-  change and a presence change into one `TransitionKind::Animate` transition when animating within
-  the same root space) and calls `control.resize(size)` only when `size` changed. There is no
-  `control.snap()`.
-- Every `UnplacedControl` and `UnplacedStage` created during a transaction is consumed into a live
-  placed node during that same transaction's `ApplyPlacement` pass (`debug_assert!(pending.is_empty())`
-  at transaction end). No unplaced node survives between transactions, and hit testing sees only
-  placed controls, matching [ADR 0046](0046-projects-and-launchers-are-layout-stages.md).
+  - For a control, it calls `control.mount(location.id(), size)`, which creates the control scene
+    from the control's current state. Every `Visual` and custom `Movement` starts at a real size and
+    transform and at the state that the transaction's changes left.
+- A placement source that knows a placement without layout, such as the camera-space zoom level
+  badge or a directly placed overlay, places its node through the same `place`.
+- At every later placement, `place` updates `PlacedLocation` (combining a parent change and a
+  presence change into one `TransitionKind::Animate` transition when animating within the same root
+  space) and calls `control.update(&mut scene, size)`, which compares the control's state and size
+  with what the control scene shows and writes only the difference. There is no mirrored scene
+  struct, no per-control dirty flag, and no `control.snap()`. The marks that `modify` sets say which
+  controls to update.
+- Only the node knows whether it is mounted. Control code never branches on it, and
+  `StructuralLocation` has no first-placement case.
+- Removing a target drops its node, which unmounts it and hands its scene objects to their lifetime
+  stage
+  ([ADR 0040](0040-a-lifetime-stage-before-the-renderer-decides-when-scene-objects-end.md)).
+  `Control` has no unmount step, because an exit animation belongs to one flow, not to every
+  control. The flow that wants one takes the node apart with `ControlNode::into_parts` and plays it
+  on the parts, as ungrouping fades out the removed project's header.
+- Every node whose target is placed is mounted by the end of its transaction, which `transact()`
+  checks in debug builds. Hit testing sees only mounted controls, matching
+  [ADR 0046](0046-projects-and-launchers-are-layout-stages.md). A control could later be unmounted
+  while its target stays, for example far outside the view, and keep its state. Nothing needs that
+  yet.
 
 ### External animation control (`StructuralLocation` and snap scopes)
 
@@ -269,13 +324,13 @@ or snap lives outside `Control`:
 
 ### Multiple placement sources and three orthogonal graphs
 
-- `Control` and `PlacedControl<C>` are agnostic to what places them. A layout hierarchy is one
+- `Control` and `ControlNode<C>` are agnostic to what places them. A layout hierarchy is one
   placement source among several, not a global constraint on every control in the scene:
   - **Layout stages** (`Stack`, `Matrix`, `Visor`, `Layered`, `ScaleToFit`, `DepthStack`) measure
-    controls and drive them through `UnplacedControl::place` and `PlacedControl::place`.
+    controls and drive them through `ControlNode::place`.
   - **Direct 3D or camera-space placement** (camera-space HUD indicators, command palettes, dragged
-    items, free 3D spatial canvases, gizmos) constructs controls directly with `PlacedControl::new`
-    and updates them via `PlacedControl::place` without running a layout pass.
+    items, free 3D spatial canvases, gizmos) places control nodes itself through
+    `ControlNode::place` without running a layout pass.
   - **Cross-branch attachments and constraints** (popovers attached next to a target without
     reflowing its parent, floating hover handles, and hover/selection outlines) derive their
     placement from one or more target transforms rather than sitting inside a single parent's
@@ -288,7 +343,7 @@ or snap lives outside `Control`:
     [ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md),
     `Esc`, MCP, and configuration — the target tree of
     [ADR 0046](0046-projects-and-launchers-are-layout-stages.md)).
-  - **Placement sources** driving placed nodes (`PlacedStage` and `PlacedControl`) wherever
+  - **Placement sources** driving nodes (`StageNode` and `ControlNode`) wherever
     structured layout, direct placement, or attachments fit best.
 
 ### Non-hierarchical 3D ray hit testing
@@ -304,15 +359,15 @@ or snap lives outside `Control`:
 - Because `StructuralLocation::parent()` yields `LocationParent::Location(Id<Location>)` rather
   than a direct reference to the parent struct, the desktop maintains a lightweight settled
   target-transform index (`Id<Location> -> LocationTarget { parent, local_transform, visible, clip }`)
-  updated whenever a `PlacedLocation` is created, placed, or dropped. This table holds settled
+  updated whenever a node is mounted, placed, or unmounted. This table holds settled
   target values only—never animated renderer presences, matching both ADR 0046 and ADR 0050's rule
   that clicks during a move land on target placements, and never re-introducing ADR 0049's
-  `Structure` animator. Each hit-testable `PlacedControl` resolves its coordinate space (`World` or
-  `Camera`), composed target transform, effective visibility, clip ancestors, and scene depth from
-  that index, and carries its owner target (such as `DesktopTarget`) so winning hits route focus
-  and pointer events back to the target tree. Invisible nodes (or nodes under an invisible scene
-  ancestor) are skipped immediately, preserving visibility-gated hit testing (see the
-  [glossary](../../GLOSSARY.md)).
+  `Structure` animator. Each hit-testable mounted `ControlNode` resolves its coordinate space
+  (`World` or `Camera`), composed target transform, effective visibility, clip ancestors, and scene
+  depth from that index, and carries its owner target (such as `DesktopTarget`) so winning hits
+  route focus and pointer events back to the target tree. Invisible nodes (or nodes under an
+  invisible scene ancestor) are skipped immediately, preserving visibility-gated hit testing (see
+  the [glossary](../../GLOSSARY.md)).
 - `Transform::transform_ray` transforms the space's `screen_ray` by `resolved_transform.inverse()`
   without re-normalizing `ray.dir` (`origin_l = T^-1(origin_w)`,
   `dir_l = (1 / scale) * (rotate^-1 * dir_w)`). Because
@@ -322,7 +377,7 @@ or snap lives outside `Control`:
 - `Ray::intersect_box(bounds: Bounds3) -> Option<RayHit>` performs a 3D slab test in local space.
   When a box is planar (`bounds.min.z == bounds.max.z`), it collapses to plane intersection at
   `z = bounds.min.z` clipped to `x` and `y`.
-- `PlacedControl::hit_test(&self, local_ray: &Ray) -> Option<RayHit>` tests the control's coarse
+- `ControlNode::hit_test(&self, local_ray: &Ray) -> Option<RayHit>` tests the control's coarse
   local box `(0, 0, 0)..self.size()` first and only on a hit calls
   `self.control.hit_test(local_ray, box_hit)`. Controls whose hit shape matches their box or
   rectangle inherit the default implementation (`Some(box_hit)`). Non-box 3D controls (such as
@@ -335,10 +390,10 @@ or snap lives outside `Control`:
   so the nearest hit along the ray wins, and coplanar controls with equal `t` break ties
   deterministically by an explicit `hit_layer` (matching the renderer's `decal_order`) and then by
   deeper scene nesting.
-- At current desktop scale (dozens to hundreds of placed nodes), hit testing scans visible placed
+- At current desktop scale (dozens to hundreds of nodes), hit testing scans visible mounted
   nodes linearly. Because hit testing queries nodes solely by their resolved 3D boxes and scene
   transforms, a spatial index such as a Bounding Volume Hierarchy (BVH) can replace the linear scan
-  later with no change to `Control`, `PlacedControl`, or any placement source.
+  later with no change to `Control`, `ControlNode`, or any placement source.
 - Camera framing via `PixelCamera::fit_distance_for_points` uses the 8 corners of `(0, 0, 0)..size`
   (4 corners when `size.z == 0.0`).
 
@@ -352,38 +407,39 @@ or snap lives outside `Control`:
   `view_transform`, `view_location` (relative to `view_parent_location`), and `background_location`
   (using `view_transform`, relative to `view_parent_location`). It no longer creates
   `placement_location`, `placement_transform`, or `content_transform`.
-- `HostedViewSpec` owns `InstanceRoot` by value. When `UnplacedControl::place` consumes
-  `HostedViewSpec` into `HostedView::new(location, size, spec)`, it re-parents
-  `view_parent_location` under `location`, sets `view_parent_location`'s alpha to 1 (its enclosing
-  panel stage owns `content_location` for `view_alpha`), sets `view_transform` to
-  `Transform::from_translation(size.center())` so the application's centered view coordinates sit
-  inside `(0, 0, 0)..size`, and submits `InstanceBackground` at `Rect::from_size(size.xy())`.
+- `StartInstance` keeps `InstanceRoot` with the instance until its view is presented. Presenting the
+  view creates the `HostedView` control, which takes the root over by value. The root's handles are
+  the one kind of scene object a control owns before it is mounted, because the spawned instance
+  needs its `view_location` before layout runs.
+- `HostedView::mount(location, size)` re-parents `view_parent_location` under `location`, sets
+  `view_parent_location`'s alpha to 1 (its enclosing panel stage owns `content_location` for
+  `view_alpha`), sets `view_transform` to `Transform::from_translation(size.center())` so the
+  application's centered view coordinates sit inside `(0, 0, 0)..size`, and submits
+  `InstanceBackground` at `Rect::from_size(size.xy())`. `HostedView::update` re-centers
+  `view_transform` and resizes the background when `size` changed.
 - `HostedView` is therefore an ordinary leaf `Control` with no custom placement hooks, and scales
   naturally to multi-view panels in
   [ADR 0046](0046-projects-and-launchers-are-layout-stages.md).
 
-### Startup transaction ordering
+### Startup stays one transaction
 
 - During startup in [desktop.rs](../../desktop/src/desktop.rs), the boot configuration, the primary
-  instance's `StartInstance`, and the primary instance's `initial_submission` currently run in one
-  `transact` call. Under this decision, they run as three sequential `Setup` transactions inside
-  the same startup `begin_frame()` before the first `finalize_desktop_frame()`.
-- The boot launcher's `LauncherTile` is therefore already a live `PlacedControl` when
-  `StartInstance` calls `fade_out`, and the primary instance's panel, `TitleBar`, and `HostedView`
-  are already live when `initial_submission` calls `present_view` and `set_text`. A `Setup`
-  transaction runs inside a snap scope, so startup movements (including `LauncherTile`'s `fader`)
-  settle immediately with zero animation time allocated. One initial frame is still submitted to the renderer, and no control method ever runs
-  on an unplaced control.
+  instance's `StartInstance`, and the primary instance's `initial_submission` stay in one `Setup`
+  transaction. Its changes create the boot launcher's `LauncherTile` and the primary instance's
+  panel, `TitleBar`, and `HostedView`, and call them as before: `StartInstance` fades the tile out,
+  and `initial_submission` presents the view and sets the title. Its placement pass mounts them
+  showing that state. A `Setup` transaction runs inside a snap scope, so they show at once with zero
+  animation time allocated.
 
 ### Re-parenting and fading out
 
-- Moving a placed stage or control to another parent (grouping, ungrouping, `MoveSlot`) no longer
-  needs a pre-layout scene reparent step. The top-down `ApplyPlacement` pass detects that the node's
+- Moving a mounted node to another parent (grouping, ungrouping, `MoveSlot`) no longer needs a
+  pre-layout scene reparent step. The top-down `ApplyPlacement` pass detects that the node's
   `LocationParent` changed and sends one `TransitionKind::Animate` carrying both the new parent and
   the new presence.
-- In grouping, the top-down pass creates the new group stage's `StructuralLocation` (with
-  `Entry::Follow`) and its matrix stage's `StructuralLocation` before placing the moved slots,
-  which then re-parent under the new matrix and animate from their old shown presences.
+- In grouping, the top-down pass mounts the new group's stage node (with `Entry::Follow`) and its
+  matrix stage node before placing the moved slots, which then re-parent under the new matrix and
+  animate from their old shown presences.
 - In ungrouping, the removed project's offset relative to the slot it fades out with is captured
   before the top-down pass updates that slot's local transform. Attaching the removed project via
   `reparent_at_once` runs right after the top-down pass moves the ungrouped slots out of the
@@ -516,44 +572,41 @@ trait while letting any control define its own custom `Movement`s.
 /// custom `Movement`s, ray hit refinement, and local input handling.
 ///
 /// Spatial arrangement of children belongs in `Layouter` / `LayoutStage`, and animation control
-/// (snapping, suppressing animations) belongs in snap scopes and `StructuralLocation`. Before
-/// first placement a layout-placed control exists only as [`Self::Spec`]. Once placed,
-/// [`Self::new`] constructs the live control with its real `location` and 3D `size`, and later
-/// mutations update its handles and movements directly.
-pub trait Control: fmt::Debug + Sized {
-    /// Plain creation data measured before first placement and consumed by [`Self::new`].
-    type Spec: fmt::Debug;
+/// (snapping, suppressing animations) belongs in snap scopes and `StructuralLocation`. The control
+/// holds only state, so it exists and can be called before it is placed. Its scene objects live in
+/// [`Self::Scene`], which exists only while the control is mounted.
+pub trait Control: fmt::Debug {
+    /// The control's scene handles and movements.
+    type Scene: fmt::Debug;
     /// Typed actions emitted in response to input. `()` for display-only controls.
     type Action;
 
-    /// Intrinsic 3D measurement of an unplaced control from its spec.
-    fn measure_spec(spec: &Self::Spec) -> MeasuredLayout<3>;
-
-    /// Constructs the live control at its first placement, with a real `location` and 3D `size`.
-    ///
-    /// The control draws in local `(0, 0, 0)..size` coordinates, where `z = 0` is the base plane
-    /// and `+z` extends toward the camera. Planar controls receive `size.z == 0.0`.
-    fn new(location: Id<Location>, size: Size3, spec: Self::Spec) -> Self;
-
-    /// Intrinsic 3D measurement of the live control from its current state.
+    /// Returns the intrinsic 3D measurement of the control, mounted or not.
     fn measure(&self) -> MeasuredLayout<3>;
 
-    /// Updates local visuals and movements when placement changes this control's 3D `size`.
+    /// Creates the control's scene at its first placement, with a real `location` and 3D `size`.
+    ///
+    /// The control draws in local `(0, 0, 0)..size` coordinates, where `z = 0` is the base plane
+    /// and `+z` extends toward the camera. Planar controls receive `size.z == 0.0`. Mounting may
+    /// use up a request that only means something once the control shows, such as a fade-in.
+    fn mount(&mut self, location: Id<Location>, size: Size3) -> Self::Scene;
+
+    /// Makes `scene` show the control's current state at `size`, writing only what differs.
     ///
     /// Position, rotation, uniform scale, and visibility alpha are handled by the owning
-    /// [`PlacedControl`]'s [`StructuralLocation`]. Whether size movements animate or snap is decided
+    /// [`ControlNode`]'s [`StructuralLocation`]. Whether the changes animate or snap is decided
     /// outside the control, by the transaction's snap scope.
-    fn resize(&mut self, _size: Size3) {}
+    fn update(&mut self, scene: &mut Self::Scene, size: Size3);
 
     /// Refines a 3D ray hit inside this control's local `(0, 0, 0)..size` box.
     ///
-    /// Called only after the owning [`PlacedControl`]'s coarse box (or `z = 0` plane for planar
+    /// Called only after the owning [`ControlNode`]'s coarse box (or `z = 0` plane for planar
     /// controls) intersects `local_ray`. Rectangular and box-shaped controls inherit this default.
     fn hit_test(&self, _local_ray: &Ray, box_hit: RayHit) -> Option<RayHit> {
         Some(box_hit)
     }
 
-    /// Handles a pointer or focus event delivered to this live control.
+    /// Handles a pointer or focus event delivered to this mounted control.
     fn handle_event(&mut self, _event: ViewEvent) -> CollectingVec<Self::Action> {
         CollectingVec::Empty
     }
@@ -565,18 +618,18 @@ Planar 2D controls (such as `TitleBar`, `LauncherTile`, `Badge`, or future `Labe
 `MeasuredLayout<2>`, with one blanket `Planar<C>` wrapper implementing `Control` by mapping
 `(w, h) <-> (w, h, 0)` and `[ex, ey] <-> [ex, ey, false]`.
 
-### `PlacedLocation`, `UnplacedControl` / `PlacedControl`, and `UnplacedStage` / `PlacedStage`
+### `PlacedLocation`, `ControlNode`, and `StageNode`
 
-Splitting the unplaced phase into `UnplacedControl<C>` and `UnplacedStage<L>` lets `place(self, ...)`
-consume creation state by value and makes every live placed node unconditionally placed. Both share
-`PlacedLocation`, realizing [ADR 0046](0046-projects-and-launchers-are-layout-stages.md)'s placed
-node cleanly for interior layout stages and leaf controls alike. Concrete owners hold
-`PlacedControl<C>` or `PlacedStage<L>` inline without boxing. Heterogeneous collections hold either
-a closed enum of nodes or an object-safe `AnyPlacedControl<Action>` trait object implemented once
-for every `PlacedControl<C>`.
+A node holds its control or stage from the change that adds its target, so a change can call it at
+once. Whether the node is mounted is decided only in its `place`, so control code never branches on
+it, and `StructuralLocation` needs no first-placement case. Both node types share `PlacedLocation`,
+realizing [ADR 0046](0046-projects-and-launchers-are-layout-stages.md)'s placed node for interior
+layout stages and leaf controls alike. Concrete owners hold `ControlNode<C>` or `StageNode<L>`
+inline without boxing. Heterogeneous collections hold either a closed enum of nodes or an
+object-safe `AnyControlNode<Action>` trait object implemented once for every `ControlNode<C>`.
 
 ```rust
-/// How a placed node (stage or control) enters on its first animated placement.
+/// How a node (stage or control) enters on its first animated placement.
 ///
 /// Ignored inside a snap scope, where the first placement shows at once.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -591,7 +644,7 @@ pub enum Entry {
 }
 
 impl Entry {
-    /// Creates the [`PlacedLocation`] for a stage or control at its first placement.
+    /// Creates the [`PlacedLocation`] that mounts a stage or control at its first placement.
     pub fn place_location(
         self,
         parent: impl Into<LocationParent>,
@@ -621,7 +674,7 @@ impl Entry {
     }
 }
 
-/// Shared placed-node state owned by both [`PlacedStage<L>`] and [`PlacedControl<C>`].
+/// Shared state of a mounted node, owned by both [`StageNode<L>`] and [`ControlNode<C>`].
 #[derive(Debug)]
 pub struct PlacedLocation {
     location: StructuralLocation,
@@ -642,7 +695,7 @@ impl PlacedLocation {
         self.visible
     }
 
-    /// Updates parent, visibility, and presence, returning whether `size` changed.
+    /// Updates parent, visibility, presence, and size.
     ///
     /// Moving across `LocationSpace::World` and `LocationSpace::Camera` requires a snap scope
     /// (ADR 0050).
@@ -651,13 +704,11 @@ impl PlacedLocation {
         parent: impl Into<LocationParent>,
         placement: TransformedBox,
         visible: bool,
-    ) -> bool {
+    ) {
         self.visible = visible;
         let presence = Presence::new(placement.pivoted_at_origin(), visible);
         self.location.set(parent.into(), presence);
-        let size_changed = self.size != placement.size;
         self.size = placement.size;
-        size_changed
     }
 }
 
@@ -671,100 +722,73 @@ pub struct LocationTarget {
     pub clip: Option<Bounds3>,
 }
 
-/// A layout stage waiting for its first placement. Holds no scene handles.
+/// A layout stage and, once mounted, its location.
 #[derive(Debug)]
-pub struct UnplacedStage<L> {
+pub struct StageNode<L> {
     stage: LayoutStage<L>,
+    /// How the node enters at its first placement. Mounting uses it up.
     entry: Entry,
+    placed: Option<PlacedLocation>,
 }
 
-impl<L> UnplacedStage<L> {
+impl<L> StageNode<L> {
     pub fn new(stage: LayoutStage<L>) -> Self {
         Self::with_entry(stage, Entry::AtOnce)
     }
 
     pub fn with_entry(stage: LayoutStage<L>, entry: Entry) -> Self {
-        Self { stage, entry }
+        Self {
+            stage,
+            entry,
+            placed: None,
+        }
     }
 
+    /// Mounts the stage at its first placement and moves it at every later one.
     pub fn place(
-        self,
+        &mut self,
         parent: impl Into<LocationParent>,
         placement: TransformedBox,
         visible: bool,
-    ) -> PlacedStage<L> {
-        PlacedStage {
-            placed: self.entry.place_location(parent, placement, visible),
-            stage: self.stage,
+    ) {
+        match &mut self.placed {
+            Some(placed) => placed.place(parent, placement, visible),
+            None => {
+                let entry = mem::take(&mut self.entry);
+                self.placed = Some(entry.place_location(parent, placement, visible));
+            }
         }
     }
 }
 
-/// A live interior layout stage, always placed at a real 3D location and box size.
+/// A leaf control and, once mounted, its location and control scene.
 #[derive(Debug)]
-pub struct PlacedStage<L> {
-    placed: PlacedLocation,
-    stage: LayoutStage<L>,
-}
-
-/// A leaf control waiting for its first placement.
-///
-/// Holds no scene handles. Consumed by value in [`Self::place`] to construct a live
-/// [`PlacedControl<C>`].
-#[derive(Debug)]
-pub struct UnplacedControl<C: Control> {
-    spec: C::Spec,
-    entry: Entry,
-}
-
-impl<C: Control> UnplacedControl<C> {
-    pub fn new(spec: C::Spec) -> Self {
-        Self::with_entry(spec, Entry::AtOnce)
-    }
-
-    pub fn with_entry(spec: C::Spec, entry: Entry) -> Self {
-        Self { spec, entry }
-    }
-
-    pub fn measure(&self) -> MeasuredLayout<3> {
-        C::measure_spec(&self.spec)
-    }
-
-    /// Creates the [`PlacedLocation`] and constructs the live control at `placement` and
-    /// `visible`.
-    pub fn place(
-        self,
-        parent: impl Into<LocationParent>,
-        placement: TransformedBox,
-        visible: bool,
-    ) -> PlacedControl<C> {
-        let placed = self.entry.place_location(parent, placement, visible);
-        let control = C::new(placed.location().id(), placed.size(), self.spec);
-        PlacedControl {
-            placed,
-            hit_layer: 0,
-            control,
-        }
-    }
-}
-
-/// A live leaf control, always placed at a real 3D location and box size.
-#[derive(Debug)]
-pub struct PlacedControl<C: Control> {
-    placed: PlacedLocation,
-    hit_layer: usize,
+pub struct ControlNode<C: Control> {
     control: C,
+    /// How the node enters at its first placement. Mounting uses it up.
+    entry: Entry,
+    mounted: Option<MountedControl<C>>,
+    hit_layer: usize,
 }
 
-impl<C: Control> PlacedControl<C> {
-    /// Constructs a live placed control directly when its initial placement is already known.
-    pub fn new(
-        parent: impl Into<LocationParent>,
-        placement: TransformedBox,
-        visible: bool,
-        spec: C::Spec,
-    ) -> Self {
-        UnplacedControl::new(spec).place(parent, placement, visible, false)
+#[derive(Debug)]
+struct MountedControl<C: Control> {
+    placed: PlacedLocation,
+    scene: C::Scene,
+}
+
+impl<C: Control> ControlNode<C> {
+    pub fn new(control: C) -> Self {
+        Self::with_entry(control, Entry::AtOnce)
+    }
+
+    pub fn with_entry(control: C, entry: Entry) -> Self {
+        Self {
+            control,
+            entry,
+            mounted: None,
+            hit_layer: 0,
+        }
     }
 
     pub fn with_hit_layer(mut self, hit_layer: usize) -> Self {
@@ -772,49 +796,33 @@ impl<C: Control> PlacedControl<C> {
         self
     }
 
-    pub fn location(&self) -> &StructuralLocation {
-        self.placed.location()
-    }
-
-    pub fn size(&self) -> Size3 {
-        self.placed.size()
-    }
-
-    pub fn is_visible(&self) -> bool {
-        self.placed.is_visible()
-    }
-
-    pub fn hit_layer(&self) -> usize {
-        self.hit_layer
-    }
-
     pub fn control(&self) -> &C {
         &self.control
     }
 
-    pub fn control_mut(&mut self) -> &mut C {
-        &mut self.control
+    /// Lends the control to `modify`, the only way to change it.
+    ///
+    /// The desktop calls this through its own `modify`, which marks `Measure` and `ApplyPlacement`
+    /// of the node's target, so the change reaches the control scene.
+    pub fn modify<R>(&mut self, modify: impl FnOnce(&mut C) -> R) -> R {
+        modify(&mut self.control)
     }
 
     pub fn measure(&self) -> MeasuredLayout<3> {
         self.control.measure()
     }
 
-    /// Tests a ray in this node's local `(0, 0, 0)..size` space against the coarse 3D box (or
-    /// `z = 0` plane when `size.z == 0.0`) and delegates to [`Control::hit_test`] on a hit.
-    pub fn hit_test(&self, local_ray: &Ray) -> Option<RayHit> {
-        let box_hit = local_ray.intersect_box(Bounds3::new(Vector3::ZERO, self.size()))?;
-        self.control.hit_test(local_ray, box_hit)
+    pub fn location(&self) -> Option<&StructuralLocation> {
+        Some(self.mounted.as_ref()?.placed.location())
     }
 
-    pub fn handle_event(&mut self, event: ViewEvent) -> CollectingVec<C::Action> {
-        self.control.handle_event(event)
+    pub fn hit_layer(&self) -> usize {
+        self.hit_layer
     }
 
-    /// Updates parent, visibility, and presence on [`PlacedLocation`] and calls
-    /// [`Control::resize`] only when `size` changed.
+    /// Mounts the control at its first placement and updates it at every later one.
     ///
-    /// A transaction that does not animate places inside a snap scope, so `PlacedControl` never
+    /// A transaction that does not animate places inside a snap scope, so `ControlNode` never
     /// calls a `snap()` method on `Control`.
     pub fn place(
         &mut self,
@@ -822,14 +830,42 @@ impl<C: Control> PlacedControl<C> {
         placement: TransformedBox,
         visible: bool,
     ) {
-        if self.placed.place(parent, placement, visible) {
-            self.control.resize(placement.size);
+        match &mut self.mounted {
+            Some(mounted) => {
+                mounted.placed.place(parent, placement, visible);
+                self.control.update(&mut mounted.scene, placement.size);
+            }
+            None => {
+                let entry = mem::take(&mut self.entry);
+                let placed = entry.place_location(parent, placement, visible);
+                let scene = self.control.mount(placed.location().id(), placed.size());
+                self.mounted = Some(MountedControl { placed, scene });
+            }
         }
     }
 
-    /// Consumes the placed control for an exit animation (such as a fading project header).
-    pub fn into_parts(self) -> (StructuralLocation, C) {
-        (self.placed.location, self.control)
+    /// Tests a ray in this node's local `(0, 0, 0)..size` space against the coarse 3D box (or
+    /// `z = 0` plane when `size.z == 0.0`) and delegates to [`Control::hit_test`] on a hit. An
+    /// unmounted control is never hit.
+    pub fn hit_test(&self, local_ray: &Ray) -> Option<RayHit> {
+        let mounted = self.mounted.as_ref()?;
+        let bounds = Bounds3::new(Vector3::ZERO, mounted.placed.size());
+        let box_hit = local_ray.intersect_box(bounds)?;
+        self.control.hit_test(local_ray, box_hit)
+    }
+
+    pub fn handle_event(&mut self, event: ViewEvent) -> CollectingVec<C::Action> {
+        self.control.handle_event(event)
+    }
+
+    /// Takes the node apart for an exit animation, such as an ungrouped project's header fading
+    /// out while it moves with the ungrouped slot. The location and scene are `None` while the node
+    /// is unmounted.
+    pub fn into_parts(self) -> (C, Option<(StructuralLocation, C::Scene)>) {
+        let mounted = self
+            .mounted
+            .map(|mounted| (mounted.placed.location, mounted.scene));
+        (self.control, mounted)
     }
 }
 ```
@@ -877,43 +913,48 @@ pub enum TransitionKind {
 Each existing presenter separates into layout stages and leaf controls (keeping custom `Movement`s
 where needed, with animation control governed externally by snap scopes):
 
-- **`TitleBar` (leaf control, replaces `TitleBarPresenter`).** `TitleBarSpec` holds
-  `style: TitleBarStyle`, `text: String`, `measured_size: SizePx` (shaped once in
-  `TitleBarSpec::new` so `measure_spec` and `TitleBar::new` share it), and `fade_in: bool`.
-  `TitleBar` holds `style`, `content`, `available_width: u32` (not `Option`),
-  `placement_height: f64`, `measured_size`, `movement: Movement<TitleBarMovement>` (with
+- **`TitleBar` (leaf control, replaces `TitleBarPresenter`).** Its state holds
+  `style: TitleBarStyle` (with its background color), `text: String`, `measured_size: SizePx`
+  (shaped by `set_text`, so `measure` and `mount` share it), and a fade-in request that grouping
+  sets and `mount` uses up. Its control scene holds `available_width: u32` (not `Option`),
+  `placement_height: f64`, `movement: Movement<TitleBarMovement>` (with
   `size: Animated<RatioSize>`, `background_color: Animated<Color>`, and `alpha: Animated<f32>`),
-  `text_transform: Handle<Transform>`, and `text: Handle<Visual>`. `TitleBar::new` creates
-  `background` directly at `Rect::from_size(size.xy())` under `location` (owning no
-  `scene_transform`), fits `text` directly, and queues the `0 -> 1` alpha fade if `spec.fade_in`.
-  `resize`, `set_text`, `set_background_color`, and `fade_out` update `text` and `movement` directly
-  with no `animate` flag and no `snap()` method.
-- **`LauncherTile` (leaf control) + `Visor` (layout stage) replace `LauncherPresenter`.**
-  `LauncherTileSpec` holds `id`, `name`, `params`, `mcp_activation`, and `slot_extent`.
-  `LauncherTile` holds those fields plus `movement: Movement<LauncherMovement>` (`fader` and
-  `background_color`), `_name: Handle<Visual>`, `presents_instance`, and
-  `event_manager: EventManager<ViewEvent>`, with `type Action = LauncherAction`.
-  `LauncherTile::new` creates `fade_location`, builds `background` directly at
-  `Rect::from_size(size.xy())` (dropping `Size::default()`), and mounts `LauncherMovement` with that
-  real rectangle. A `Layered` stage places `LauncherTile` behind the `Visor` layout stage
-  (`visor_layout`), which applies the hidden depth baseline (`transform.with_z(0.0)`) to invisible
-  visor children directly.
+  `text_transform: Handle<Transform>`, and `text: Handle<Visual>`. `mount` creates `background`
+  directly at `Rect::from_size(size.xy())` under `location` (owning no `scene_transform`), fits
+  `text` directly, and queues the `0 -> 1` alpha fade if requested. `set_text` and
+  `set_background_color` change the state, and `update` brings the size, text, and color to the
+  scene, with no `animate` flag and no `snap()` method. `TitleBarScene::fade_out` fades a bar that
+  `into_parts` took out for its exit.
+- **`LauncherTile` (leaf control) + `Visor` (layout stage) replace `LauncherPresenter`.** Its state
+  holds `id`, `name`, `params`, `mcp_activation`, `slot_extent`, `presents_instance`, and
+  `event_manager: EventManager<ViewEvent>`, with `type Action = LauncherAction`. Its control scene
+  holds `fade_location`, `background`, `_name: Handle<Visual>`, and
+  `movement: Movement<LauncherMovement>` (`fader` and `background_color`). `mount` creates
+  `fade_location`, builds `background` directly at `Rect::from_size(size.xy())` (dropping
+  `Size::default()`), and mounts `LauncherMovement` with that real rectangle and the fader that
+  `presents_instance` implies. `set_presents_instance` and `set_mcp_activation` change the state,
+  and `update` fades the tile and its color. A `Layered` stage places `LauncherTile` behind the
+  `Visor` layout stage (`visor_layout`), which applies the hidden depth baseline
+  (`transform.with_z(0.0)`) to invisible visor children directly.
 - **`HostedView` (leaf control) + `Panel` (`VStack` stage) replace `InstancePresenter`.**
   `InstanceRoot` holds `view_parent_location`, `background_location`, and `view_transform` (while
-  returning `view_location` to the spawned instance). `HostedViewSpec` holds `view_id`, `root`,
-  `view_size`, and `ViewPresenter` state. `HostedView::new` re-parents `view_parent_location` under
-  `location`, sets `view_transform` to `Transform::from_translation(size.center())`, and creates
-  `InstanceBackground` at `Rect::from_size(size.xy())`. Each **Panel** on the `Visor` stage stacks
-  its `TitleBar` above its `HostedView`(s) under a panel `content_location` (`view_alpha`
-  movement), matching [ADR 0046](0046-projects-and-launchers-are-layout-stages.md)'s decision that
-  visor children are panels (with the `Visor` layouter applying instance scale) rather than a
-  per-instance stage.
+  returning `view_location` to the spawned instance). The `HostedView` state holds `view_id`, the
+  `root` it took over when its view was presented, `view_size`, and `ViewPresenter` state, and its
+  control scene holds the `InstanceBackground`. `HostedView::mount` re-parents
+  `view_parent_location` under `location`, sets `view_transform` to
+  `Transform::from_translation(size.center())`, and creates `InstanceBackground` at
+  `Rect::from_size(size.xy())`. Each **Panel** on the `Visor` stage stacks its `TitleBar` above its
+  `HostedView`(s) under a panel `content_location` (`view_alpha` movement), matching
+  [ADR 0046](0046-projects-and-launchers-are-layout-stages.md)'s decision that visor children are
+  panels (with the `Visor` layouter applying instance scale) rather than a per-instance stage.
 - **`Project` (`VStack` + `Matrix` stages) replaces `ProjectPresenter` and
   `ProjectMatrixPresenter`.** Neither is a control: the project stage stacks its `TitleBar` header
   control above its `Matrix` layout stage.
-- **`Badge` / `Toast` (leaf control, replaces `ZoomLevelIndicatorPresenter`).** Placed directly in
-  `LocationSpace::Camera` via `PlacedControl::new`, keeping its fade-in/hold/fade-out `Movement`
-  while dropping its custom camera-space transform plumbing and `presentation: Option<SizePx>`.
+- **`Badge` / `Toast` (leaf control, replaces `ZoomLevelIndicatorPresenter`).** `show` sets the
+  zoom level and project depth in its state, and its control scene keeps the
+  fade-in/hold/fade-out `Movement`. The `LayoutZoomLevelIndicator` effect places it directly in
+  `LocationSpace::Camera` through `ControlNode::place`, dropping its custom camera-space transform
+  plumbing and `presentation: Option<SizePx>`.
 
 ## Implementation plan (joint rollout with ADR 0046)
 
@@ -968,9 +1009,6 @@ existing system tests green.
      `RayHit::t` comparisons via `Transform::transform_ray`, and `screen_ray` parity with
      `unproject_to_model_z0`.
 3. **Transaction ordering preparation (`massive-desktop`).**
-   - Split startup in [desktop.rs](../../desktop/src/desktop.rs) into three sequential `Setup`
-     transactions inside the single startup `begin_frame()` (boot configuration, primary
-     `StartInstance`, `initial_submission`), still submitting one initial frame.
    - Depth-order `ApplyPlacement` top-down (parent before child) in
      [effects.rs](../../desktop/src/desktop_system/effects.rs) and
      [effect_handling.rs](../../desktop/src/desktop_system/effect_handling.rs).
@@ -988,9 +1026,8 @@ already using `Panel` rather than a throwaway `Instance` stage.
    - Introduce `SyncChildren` and `LayoutStage<L>` ([ADR 0046](0046-projects-and-launchers-are-layout-stages.md))
      at `RANK = 3` (`MeasuredLayout<3>`, `Placement<Transform, 3>`, `TransformedBox`) with a
      temporary `LayoutContext` shim.
-   - Introduce `PlacedLocation`, `Entry`, `UnplacedStage<L>` / `PlacedStage<L>`, `Control`,
-     `PlanarControl`, `UnplacedControl<C>` / `PlacedControl<C>`, and the desktop's
-     `Id<Location> -> LocationTarget` index.
+   - Introduce `PlacedLocation`, `Entry`, `StageNode<L>`, `Control`, `PlanarControl`,
+     `ControlNode<C>`, and the desktop's `Id<Location> -> LocationTarget` index.
 2. **Convert presenters into stages and leaf controls (`massive-desktop`, `massive-motion`,
    `massive-scene`, `massive-renderer`).**
    - Convert projects to `VStack` + `Matrix` stages + `TitleBar` leaf control.
@@ -999,16 +1036,20 @@ already using `Panel` rather than a throwaway `Instance` stage.
    - Convert instances to single-view `Panel` stages (`VStack` over `TitleBar` + `HostedView` leaf
      controls, shrinking `InstanceRoot` to `view_parent_location`, `background_location`, and
      `view_transform`).
-   - Convert `ZoomLevelIndicatorPresenter` to a camera-space `Badge` via `PlacedControl::new`.
+   - Convert `ZoomLevelIndicatorPresenter` to a camera-space `Badge` that its effect places
+     through `ControlNode::place`.
    - Shrink `StructuralLocation` (remove `PlacementStage`, `Entry`, `set_entry`, unplaced
      `reparent` branch), remove `TransitionKind::AnimateFrom` from `massive-scene` and
      `massive-renderer` (updating `animate_from_starts_at_the_alpha_of_the_new_presence`), and
      switch `TitleBar` to `RatioSize`.
-   - Enforce `debug_assert!(pending.is_empty())` at the end of `transact()`.
+   - Split each presenter into control state and control scene. Changes reach controls through
+     the desktop's `modify`, which marks `Measure` and `ApplyPlacement` of their target.
+   - Check at the end of `transact()`, in debug builds, that every node whose target is placed is
+     mounted.
 3. **Switch hit testing and coordinate mapping to 3D ray casting (`massive-desktop`).**
    - Replace layout-tree hit testing in [hit_tester.rs](../../desktop/src/hit_tester.rs) and
      [coordinate_mapper.rs](../../desktop/src/coordinate_mapper.rs) with one `screen_ray` per
-     space, `LocationTarget` transform/visibility/clip resolution, `PlacedControl::hit_test`, and
+     space, `LocationTarget` transform/visibility/clip resolution, `ControlNode::hit_test`, and
      `(space, t, Reverse(hit_layer), Reverse(scene_depth))` ordering.
    - Remove `DesktopTarget::children_may_overflow()` and
      `HitTester::hit_test_overflow_overlays_with_depth()`.
@@ -1049,18 +1090,18 @@ Summary of the six crates touched across Phases 1 and 2:
 | `massive-scene` ([location_transition.rs](../../scene/src/location_transition.rs)) | Four `TransitionKind` variants, including `AnimateFrom` and `SnapSubtree`. | Phase 1: remove `SnapSubtree`. Phase 2: remove `AnimateFrom`. |
 | `massive-renderer` ([structural_animations.rs](../../renderer/src/scene/structural_animations.rs), [render_geometry.rs](../../renderer/src/render_geometry.rs)) | Handles `TransitionKind::AnimateFrom` in `apply_transition`. `unproject_to_model_z0` builds a ray internally and discards it. | Phase 1: place `AnimateFrom` starts after the scene change batch and remove the subtree snap. Phase 2: remove the `AnimateFrom` arm (update `animate_from_starts_at_the_alpha_of_the_new_presence` to create at `(from_local, alpha)` and send `Animate`). Expose `RenderGeometry::screen_ray(pos_px, space)`. |
 | `massive-desktop` ([structural_location.rs](../../desktop/src/structural_location.rs)) | Holds `stage: PlacementStage`, `Entry`, `set_entry`, `insert_child`, `insert_child_from`, and unplaced branch in `reparent`. | Shrink to `(Handle<Location>, Handle<Transform>)` taking `LocationParent` with `new`, `parent`, `set`, `follow`, and `reparent_at_once`, which allocate their timing through the task context. |
-| `massive-desktop` (new control module, or shared UI crate) | Presenters mix `TargetLayout` with visuals, take `animate: bool`, call `self.movement.snap()`, and own `StructuralLocation` directly. | Introduce `PlacedLocation`, `Entry`, `UnplacedStage<L>` / `PlacedStage<L>`, leaf `Control`, `PlanarControl`, `UnplacedControl<C>` / `PlacedControl<C>`, and `LocationTarget` (3D `RANK = 3`, placement-source-agnostic, no `animate` or `snap()`). Keep child arrangement in `LayoutStage` / `Layouter` ([ADR 0046](0046-projects-and-launchers-are-layout-stages.md)). |
-| `massive-desktop` ([hit_tester.rs](../../desktop/src/hit_tester.rs), [coordinate_mapper.rs](../../desktop/src/coordinate_mapper.rs), [target.rs](../../desktop/src/desktop_system/target.rs)) | Walks `OrderedHierarchy`, unprojects per target onto `z = 0`, tests 2D `Rect` containment, and relies on `children_may_overflow()` and `hit_test_overflow_overlays_with_depth()`. | Remove `children_may_overflow()` and `hit_test_overflow_overlays_with_depth()`. Resolve settled transforms, visibility, and clip volumes from the `Id<Location> -> LocationTarget` index, cast one `screen_ray` per space across visible `PlacedControl`s, call `PlacedControl::hit_test`, and pick the best hit by `(space, t, Reverse(hit_layer), Reverse(scene_depth))`. |
-| `massive-desktop` ([desktop.rs](../../desktop/src/desktop.rs)) | Boot config, primary `StartInstance`, and `initial_submission` run in one `Setup` transaction. | Run those three as sequential `Setup` transactions inside the same startup `begin_frame()`, each in its snap scope, so every target is already a live placed node before the next step acts on it and startup movements snap with zero time allocated. |
-| `massive-desktop` ([effects.rs](../../desktop/src/desktop_system/effects.rs), [layout_effects.rs](../../desktop/src/desktop_system/layout_effects.rs), [effect_handling.rs](../../desktop/src/desktop_system/effect_handling.rs), [reparenting.rs](../../desktop/src/desktop_system/reparenting.rs)) | `ApplyPlacement` runs in mark order, layout uses `RANK = 2`, and `reparenting::apply` re-parents scene handles before layout. | Move layout stages to `RANK = 3`, update only `hierarchy` in `reparenting::apply`, and run `ApplyPlacement` top-down after `Place`, consuming pending `UnplacedControl`s and `UnplacedStage`s (`debug_assert!(pending.is_empty())` at transaction end). A transaction that does not animate runs inside one snap scope, and `SnapPresentation` is removed. |
+| `massive-desktop` (new control module, or shared UI crate) | Presenters mix `TargetLayout` with visuals, take `animate: bool`, call `self.movement.snap()`, and own `StructuralLocation` directly. | Introduce `PlacedLocation`, `Entry`, `StageNode<L>`, leaf `Control` with its `Control::Scene`, `PlanarControl`, `ControlNode<C>`, and `LocationTarget` (3D `RANK = 3`, placement-source-agnostic, no `animate` or `snap()`). Keep child arrangement in `LayoutStage` / `Layouter` ([ADR 0046](0046-projects-and-launchers-are-layout-stages.md)). |
+| `massive-desktop` ([hit_tester.rs](../../desktop/src/hit_tester.rs), [coordinate_mapper.rs](../../desktop/src/coordinate_mapper.rs), [target.rs](../../desktop/src/desktop_system/target.rs)) | Walks `OrderedHierarchy`, unprojects per target onto `z = 0`, tests 2D `Rect` containment, and relies on `children_may_overflow()` and `hit_test_overflow_overlays_with_depth()`. | Remove `children_may_overflow()` and `hit_test_overflow_overlays_with_depth()`. Resolve settled transforms, visibility, and clip volumes from the `Id<Location> -> LocationTarget` index, cast one `screen_ray` per space across visible mounted `ControlNode`s, call `ControlNode::hit_test`, and pick the best hit by `(space, t, Reverse(hit_layer), Reverse(scene_depth))`. |
+| `massive-desktop` ([presentation.rs](../../desktop/src/desktop_system/presentation.rs), [mcp_indicator.rs](../../desktop/src/desktop_system/mcp_indicator.rs), [command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs)) | Change handlers call presenters (`fade_out`, `fade_in`, `present_view`, `hide_view`, `set_view_title`, `set_mcp_activation`, `set_header`), which exist with placeholder scene objects. | The calls keep their shape and change only control state, through `modify`, which marks `Measure` and `ApplyPlacement`. Startup stays one `Setup` transaction. |
+| `massive-desktop` ([effects.rs](../../desktop/src/desktop_system/effects.rs), [layout_effects.rs](../../desktop/src/desktop_system/layout_effects.rs), [effect_handling.rs](../../desktop/src/desktop_system/effect_handling.rs), [reparenting.rs](../../desktop/src/desktop_system/reparenting.rs)) | `ApplyPlacement` runs in mark order, layout uses `RANK = 2`, and `reparenting::apply` re-parents scene handles before layout. | Move layout stages to `RANK = 3`, update only `hierarchy` in `reparenting::apply`, and run `ApplyPlacement` top-down after `Place`, mounting every node at its first placement (checked at transaction end in debug builds). A transaction that does not animate runs inside one snap scope, and `SnapPresentation` is removed. |
 | `massive-desktop` ([grouping.rs](../../desktop/src/desktop_system/grouping.rs), [command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs), [title_bar_presenter.rs](../../desktop/src/projects/title_bar_presenter.rs), [launcher_presenter.rs](../../desktop/src/projects/launcher_presenter.rs), [instance_presenter.rs](../../desktop/src/instance_presenter.rs), [project_presenter.rs](../../desktop/src/projects/project_presenter.rs), [zoom_level_indicator.rs](../../desktop/src/desktop_system/zoom_level_indicator.rs)) | Presenters submit placeholder handles at construction (`identity_location`, empty `Visual`, `Size::default`, `placement: Option<Animated<RatioSizedRect>>`), mix layout with visuals, and call `self.movement.snap()`. | Convert to leaf controls (`TitleBar`, `LauncherTile`, `HostedView`, `Badge`) plus layout stages (`VStack`, `Matrix`, `Layered`, `Visor`, `Panel`). Delete `placement: Option<Animated<_>>`, `available_width: Option<u32>`, `Size::default()`, `InstanceRoot`'s `placement_location` and `content_transform`, `TitleBarPresenter`'s `scene_transform`, and per-control `snap()` calls. |
 | `massive-desktop` ([desktop_presenter.rs](../../desktop/src/desktop_presenter.rs)) | Creates root location via `StructuralLocation::new_root()`. | Construct root via `StructuralLocation::new(LocationSpace::World, Presence::from(Transform::IDENTITY))`. Keep `HoverMovement` separate (its snap when `alpha == 0.0` applies on every reappearance, not only first placement). |
 
 ## Consequences
 
 - Every control (`TitleBar`, `LauncherTile`, `HostedView`, `Badge`, and future custom controls) is
-  a single live leaf struct owning its handles and optional custom `Movement`s directly, with real
-  initial geometry at construction. Per-control first-placement workarounds
+  a leaf whose state exists from the change that adds its target and whose control scene starts at
+  real geometry when it is mounted. Per-control first-placement workarounds
   (`placement: Option<Animated<_>>`, zero-sized initial rectangles, and
   `available_width: Option<u32>`) go away.
 - Layout, controls, and animation control stay cleanly separated. Layouters remain pure 3D geometry
@@ -1078,13 +1119,21 @@ Summary of the six crates touched across Phases 1 and 2:
   ([ADR 0050](0050-structural-animations-run-in-the-renderer.md)). If ADR 0050's independent
   renderer clock follow-up is ever adopted, `RatioSize` will need to move to the renderer as well
   to stay in step.
-- There is no dirty-flag machinery, no mirrored scene struct, and no `sync_scene` reconciliation
-  pass. Setters and event handlers mutate scene handles and movements directly.
+- There is no mirrored scene struct, no per-control dirty flag, and no `sync_scene` pass. The marks
+  that `modify` sets say which controls to update, and `update` writes only what differs.
+- A change may call a control in the same transaction that adds it, in any order, because the
+  control exists from that change and its scene follows when it is mounted. Startup stays one
+  transaction, and no sequence of changes needs an order of its own.
+- Controls keep their own state, also state that something outside writes, such as a text field's
+  text or a scroll offset. Nothing has to move into desktop state for a control to show it.
+- Each control has two parts, its state and its control scene. A fact that desktop state already
+  holds, such as a view's title, is also kept by the control that shows it, so the change that edits
+  the fact also calls the control.
 - Planar 2D controls and volumetric 3D controls share one 3D model (`RANK = 3`) and one
   non-hierarchical 3D ray hit testing pipeline from the start, with no lifting adapters and no
   later breaking rewrite when 3D controls or 3D layouters arrive.
 - Layout-placed controls, camera-space HUD controls, floating popovers, cross-branch attachments,
-  and free-positioned 3D controls all use the same `PlacedControl` lifecycle and ray hit testing,
+  and free-positioned 3D controls all use the same `ControlNode` lifecycle and ray hit testing,
   removing `children_may_overflow()` and `hit_test_overflow_overlays_with_depth()`. The desktop
   keeps a small settled `Id<Location> -> LocationTarget` index for target-space hit testing, never
   duplicating animated renderer state.
@@ -1107,8 +1156,7 @@ Summary of the six crates touched across Phases 1 and 2:
 - The renderer keeps its one-way dependency from locations to visuals
   ([scene.rs](../../renderer/src/scene.rs)), with no visual feedback into `StructuralAnimations`
   and no dependence on scene change batch boundaries.
-- Each control defines a small `Spec` type and static `measure_spec` helper alongside its live
-  struct. Callers do not mutate a newly added layout-placed control until placement runs.
+- Each control defines its state struct and a `Scene` type beside it.
 - Existing `massive-desktop` layout code migrates from `RANK = 2` (`TransformedRect`) to `RANK = 3`
   (`TransformedBox`) as part of adopting the stage tree. Until that tree lands,
   `StructuralLocation` keeps `PlacementStage` isolated on the desktop side as
@@ -1116,6 +1164,24 @@ Summary of the six crates touched across Phases 1 and 2:
 
 ## Considered options
 
+- **Run startup as one transaction per step.** The boot configuration, the primary instance's
+  `StartInstance`, and its `initial_submission` would run as three `Setup` transactions, so that
+  each step finds the controls of the step before already placed. Rejected. It avoids one sequence
+  of a general problem, because any transaction that adds a node and then acts on it fails the same
+  way, such as a configuration change that adds a launcher and starts its instance. The cause is
+  that a control's existence was tied to its scene objects, which "A control exists before it is
+  mounted" separates.
+- **Derive what a control shows from desktop state at every placement (`Control::Spec`).**
+  Rejected. Controls could not exist before their first placement, so changes could not call them,
+  and everything a control shows would have to live in desktop state: a text field's text, a scroll
+  offset, and one-off events such as a bell flash, which would become timestamps. Controls would
+  lose the state they are meant to bundle, and unmounting would destroy it.
+- **Run an effect phase where a change needs a placed node, or split transactions automatically.**
+  Rejected. Neither reaches a control inside a single change, such as grouping, which creates the
+  project and fades its header in within one handler, nor inside the effect phase, where
+  `RefreshMcpIndicators` runs before `Measure` and so before any placement. Both also run layout
+  several times per transaction, mount new nodes at intermediate layouts that then animate toward
+  the final one, and need every change to declare the targets it acts on.
 - **Forbid `Movement`s inside controls and drive all property animations from a central host
   `Animator`.** Rejected. Keeping controls strictly animation-free prevented reusable custom
   controls from encapsulating bespoke animations (such as 3D springs, ripples, progress spinners,
@@ -1153,23 +1219,22 @@ Summary of the six crates touched across Phases 1 and 2:
   tree as the sole home for controls and hit testing required `children_may_overflow()` and
   `hit_test_overflow_overlays_with_depth()` for visor panels, forced camera-space indicators and
   floating overlays outside the control model, and prevented free-positioned 3D objects and
-  cross-branch attachments from sharing `PlacedControl` and ray hit testing.
+  cross-branch attachments from sharing `ControlNode` and ray hit testing.
 - **Mix layout (`place_children`) into `Control`.** Rejected. Giving `Control` child-placement
   methods complected spatial arrangement with visuals and input, created empty container "controls"
   (`ProjectControl`, `ProjectMatrixControl`) with no visuals or events, forced dummy
   `place_children` stubs onto every leaf control, and duplicated
   [ADR 0046](0046-projects-and-launchers-are-layout-stages.md)'s pure `Layouter` split.
-- **Keep `PlacedControl<RANK>` / `Control<RANK>` generic over `RANK` (staying `RANK = 2` today).**
+- **Keep `ControlNode<RANK>` / `Control<RANK>` generic over `RANK` (staying `RANK = 2` today).**
   Rejected. Splitting the tree into `RANK = 2` and `RANK = 3` types prevents mixing flat 2D
   controls (`TitleBar`, `HostedView`) with 3D layouters or 3D controls without explicit lifting
   adapters at every boundary. Using `RANK = 3` with `depth = 0` for planar controls and a thin
   `PlanarControl` adapter avoids that wall upfront.
-- **Split every control into logical state plus `Control::Scene` with dirty flags and a `sync_scene`
-  pass.** Rejected. That design let setters mutate a control before first placement by recording
-  shadow state and marking `dirty.scene = true`, then diffing logical state against `Control::Scene`
-  in `sync_scene`. That paid a permanent two-struct, dirty-flag, and diff-pass cost on every
-  mutation for the control's entire life solely to cover the brief window before first placement,
-  even though massive's retained `Handle`s and `Movement`s are designed for direct writes.
+- **Dirty flags per control and a `sync_scene` pass.** Rejected. This decision splits a control into
+  state and control scene, but the marks that `modify` sets already say which controls changed, and
+  `update` runs within `ApplyPlacement`, so neither per-control flags nor a pass of its own is
+  needed. A split that only shadowed the state for the time before first placement would not pay
+  for itself. This one lets changes call a control before it is placed, in any order.
 - **Track in the renderer whether a visible visual was ever drawn below a location.** Rejected.
   This predicate conflates an unplaced location with a location that layout placed hidden at
   visibility alpha 0. An instance opened into a collapsed visor (via MCP `StartInstance` with
@@ -1214,5 +1279,4 @@ Summary of the six crates touched across Phases 1 and 2:
   own state, visuals, and input handling for independent reuse.
 - **Hold an `Option<StructuralLocation>` inside each presenter.** Rejected, as in
   [ADR 0050](0050-structural-animations-run-in-the-renderer.md). It spreads placement checks across
-  every presenter and control instead of isolating the unplaced-to-placed lifecycle once in the
-  placed node.
+  every presenter and control. `ControlNode` and `StageNode` hold the mounted part once instead.

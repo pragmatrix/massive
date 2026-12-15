@@ -505,8 +505,12 @@ _Avoid_: animation loop, scheduler
 A span of a task in which the values it sets do not animate. A value set inside it shows its target at once and allocates no animation time, and a motion already running on that value ends, unless that motion already heads for the same target. A movement modification belongs to the scope it was queued in, whenever it runs. Motions that nothing inside the scope sets keep running (ADR 0052).
 _Avoid_: snap mode
 
+**Control**:
+A self-contained leaf of the desktop's interface, such as a title bar or a launcher tile, with its own state, visuals, and input handling. It exists from the change that adds its target and shows once it is mounted (ADR 0052).
+_Avoid_: widget
+
 **Mounting**:
-Wiring a movement's value and apply-animations callback into a task's movement runtime, done once at presenter construction, before any frame exists. Mounting only enqueues the movement's actions; it does not animate or read the animation clock.
+Connecting something to the live desktop. A movement is mounted into its task's movement runtime, which only enqueues its actions and neither animates nor reads the animation clock. A control is mounted into the scene at its first placement, which creates its scene objects from its state and mounts their movements (ADR 0052).
 
 **Exclusive animation-cycle lease**:
 The live `Frame` value that owns one animation cycle and prevents another cycle from using the same mutable animation contexts concurrently.
