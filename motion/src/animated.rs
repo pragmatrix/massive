@@ -171,6 +171,19 @@ mod tests {
         assert!(!value.is_animating());
     }
 
+    /// A snap toward the target a running motion already heads for leaves that motion running, so
+    /// a snap scope does not cut off an animation the scope merely repeats.
+    #[test]
+    fn a_snap_to_the_target_already_headed_for_keeps_the_motion_running() {
+        let duration = Duration::from_secs(1);
+        let mut value = Animated::new(0.0);
+        value.animate_at(Instant::now(), 1.0, duration, Interpolation::Linear);
+
+        value.animate_with(&mut SnappingAllocator, 1.0, duration, Interpolation::Linear);
+
+        assert!(value.is_animating());
+    }
+
     /// A caller that re-issues the target its value heads for on every frame still arrives on
     /// time, because each new animation toward that target would move the arrival later.
     #[test]
