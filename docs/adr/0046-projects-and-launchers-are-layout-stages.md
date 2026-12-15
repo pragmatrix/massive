@@ -9,6 +9,17 @@ kinds, size and scale, navigation and focus, the layout stage, and its consequen
 [ADR 0014](archive/0014-fullscreen-mode-is-per-launcher-content-scaling.md), because Full Screen Mode now
 changes the visor layout.
 
+Affected by [ADR 0050](0050-structural-animations-run-in-the-renderer.md) (accepted, implemented)
+and amended by [ADR 0052](0052-controls.md) (proposed). Because ADR 0050 moved structural
+animations into the renderer, placed nodes no longer hold per-node movements or report live
+per-frame animated positions to the desktop core. The connector stage's per-frame route geometry
+(Step 5) must therefore settle how it tracks moving panels—such as evaluating routes in the renderer
+or mirroring `SceneState`—before Step 5 is built. ADR 0052 further amends this ADR to create scene
+objects at first placement, separate leaf controls (including a clickable `LauncherTile`, rather
+than un-hittable visor decoration) from 3D (`RANK = 3`) layout stages, replace stage-tree hit
+testing with non-hierarchical 3D ray hit testing, and fold Steps 1–2 into a unified 3D rollout
+plan.
+
 ## Context
 
 [ADR 0045](0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md) puts a layout stage between a

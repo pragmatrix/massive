@@ -501,6 +501,10 @@ _Avoid_: animation, animator, tween
 A task's owner of all its mounted movements. It runs their queued modifications and advances every running movement once per refresh cycle.
 _Avoid_: animation loop, scheduler
 
+**Snap scope**:
+A span of a task's queued movement modifications in which the motions they start do not run. A value set inside it shows its target at once and allocates no animation time, and a motion already running on that value ends. Motions that nothing inside the scope sets keep running (ADR 0052).
+_Avoid_: snap mode
+
 **Mounting**:
 Wiring a movement's value and apply-animations callback into a task's movement runtime, done once at presenter construction, before any frame exists. Mounting only enqueues the movement's actions; it does not animate or read the animation clock.
 
