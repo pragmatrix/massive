@@ -3,12 +3,12 @@
 //! The task's animation world lives in the crate-only [`animation`] module; the re-exports below
 //! are the consumer-facing part of it.
 //!
-//! Each trait named `Task` plus the type it extends, such as [`TaskAnimated`], gives that type
-//! methods that read the task's contexts, so the call site names no shaper or clock (ADR 0008).
-//! They mirror the type's explicit `*_with` methods, which serve code that holds its own context.
+//! Each trait named `Task` plus the type or capability it extends, such as [`TaskAnimated`], gives
+//! that type methods that read the task's contexts, so the call site names no shaper or clock
+//! (ADR 0008). They mirror methods that take the context explicitly, such as `animate_with`.
 //!
-//! These traits live here rather than next to their types in `massive-shapes` or
-//! `massive-animation`, because the task-locals they read are installed above those crates.
+//! These traits live here rather than next to their types in `massive-shapes`, `massive-motion`
+//! or `massive-animation`, because the task-locals they read are installed above those crates.
 
 use std::cell::RefCell;
 use std::fmt;

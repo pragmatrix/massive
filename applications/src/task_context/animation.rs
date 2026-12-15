@@ -41,7 +41,7 @@ impl AnimationState {
     pub fn assert_frame_live(&self) {
         if self.witness.is_none() {
             panic!(
-                "animation  is only accessible inside a frame: no frame is live, \
+                "animation state is only accessible inside a frame: no frame is live, \
                  call begin_frame() first"
             );
         }
