@@ -42,19 +42,21 @@ impl StructuralAnimations {
 /// Applies one scene change batch to the scene and the structural animations, and advances the
 /// animations once the whole batch has arrived.
 ///
-/// Every write of the batch goes through it, so it knows whether the batch changed a location.
+/// It is the batch's single writer to the scene. Every write goes through it, visuals included, so
+/// it knows whether the batch changed a location.
 #[derive(Debug)]
 pub struct StructuralUpdate<'a> {
     animations: &'a mut StructuralAnimations,
     scene: &'a mut Scene,
-    /// Whether the batch wrote a location or its transform, which can change the target of an
+    /// Whether the scene change batch wrote a location or its transform, which can change the target of an
     /// animation.
     locations_changed: bool,
     /// The start of each `AnimateFrom` transition, given relative to the location's parent.
     ///
     /// `advance` places it under the parent where the parent is shown, so that the order of
-    /// changes within the batch does not matter. If a parent is moved later in the same batch and
-    /// the start were placed right away, the location would fly in from the parent's old position.
+    /// changes within the scene change batch does not matter. If a parent is moved later in the
+    /// same batch and the start were placed right away, the location would animate in from the
+    /// parent's old position.
     local_starts: Vec<(Id<Location>, Presence)>,
 }
 
@@ -186,7 +188,7 @@ impl StructuralUpdate<'_> {
     }
 
     /// Moves the animation of each location in `local_starts` to its start, composed with the
-    /// values the batch left above the location.
+    /// values the scene change batch left above the location.
     ///
     /// Runs after `end_overwritten`, so a start whose location the batch deleted or wrote again
     /// finds no animation and is dropped. It reads only the scene, so an ancestor whose own start
