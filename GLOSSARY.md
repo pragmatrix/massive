@@ -241,7 +241,7 @@ A location's animated move from the presence it is shown at toward its target pr
 _Avoid_: flight, fly, takeoff, land, ride, ride along, lift, lifted node, location animation, ad-hoc tween, per-feature animation
 
 **Structural location**:
-A scene location that layout places, owned by its presenter together with its transform. It writes its presence to its handles, and sends each change that animates or snaps as a location transition, so the renderer shows the change as a structural animation or at once (ADR 0050). Until its first placement it holds its entry, which its presenter sets: an animated first placement shows the location at once, animates it in from a given start, or lets it follow a leader. A first placement that does not animate always shows the location at once. The desktop keeps no other model of the location tree.
+A scene location that layout places, owned by its presenter together with its transform. It sends each change that animates as a location transition, and writes a change inside a snap scope to its handles directly, so the renderer shows the change as a structural animation or at once (ADR 0050). Until its first placement it holds its entry, which its presenter sets: an animated first placement shows the location at once, animates it in from a given start, or lets it follow a leader. A first placement that does not animate always shows the location at once. The desktop keeps no other model of the location tree.
 _Avoid_: structural animator, managed location
 
 **Presence**:
@@ -502,7 +502,7 @@ A task's owner of all its mounted movements. It runs their queued modifications 
 _Avoid_: animation loop, scheduler
 
 **Snap scope**:
-A span of a task's queued movement modifications in which the motions they start do not run. A value set inside it shows its target at once and allocates no animation time, and a motion already running on that value ends. Motions that nothing inside the scope sets keep running (ADR 0052).
+A span of a task in which the values it sets do not animate. A value set inside it shows its target at once and allocates no animation time, and a motion already running on that value ends, unless that motion already heads for the same target. A movement modification belongs to the scope it was queued in, whenever it runs. Motions that nothing inside the scope sets keep running (ADR 0052).
 _Avoid_: snap mode
 
 **Mounting**:

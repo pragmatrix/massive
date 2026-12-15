@@ -5,9 +5,9 @@
 Amends [ADR 0046](0046-projects-and-launchers-are-layout-stages.md), where it defines when a placed
 node creates its scene objects, how leaf controls separate from layout stages and animation
 control, and how both expand into 3D with non-hierarchical ray hit testing. Amends
-[ADR 0050](0050-structural-animations-run-in-the-renderer.md), resolving its known limitation and
-removing placement state from `StructuralLocation` and `TransitionKind::AnimateFrom` from the scene
-protocol.
+[ADR 0050](0050-structural-animations-run-in-the-renderer.md), resolving its known limitation,
+replacing its root snap and its `SnapPresentation` effect with snap scopes, and removing placement
+state from `StructuralLocation` and `TransitionKind::AnimateFrom` from the scene protocol.
 
 ## Context
 
@@ -50,7 +50,7 @@ At the same time, massive is heading in three architectural directions that shap
   state, visuals, custom `Movement`s, and local input handling behind one interface so they can be
   built and reused independently. Spatial arrangement of children belongs in pure layouters and
   layout stages ([ADR 0046](0046-projects-and-launchers-are-layout-stages.md)). Controlling whether
-  animations run or snap belongs in the animation runtime (`MovementGroup`), not in per-control
+  animations run or snap belongs in the animation runtime (snap scopes), not in per-control
   `animate: bool` flags or `Control::snap()`.
 - **Native 3D space.** Massive's scene (`Transform` in `Sim(3)`, `Presence`, `StructuralLocation`),
   camera ([pixel_camera.rs](../../geometry/src/pixel_camera.rs)), ray geometry
@@ -88,12 +88,12 @@ At the same time, massive is heading in three architectural directions that shap
 - A **layout stage** (`LayoutStage<L>`) keeps its meaning from
   [ADR 0046](0046-projects-and-launchers-are-layout-stages.md). It arranges child stages and placed
   controls in 3D via a pure `Layouter`, and owns no visuals or pointer handling of its own.
-- A **placement source** is any mechanism that supplies `(LocationParent, TransformedBox, visible,
-  animate)` for one or more placed nodes. A layout stage tree is one placement source. Direct 3D
+- A **placement source** is any mechanism that supplies `(LocationParent, TransformedBox, visible)`
+  for one or more placed nodes. A layout stage tree is one placement source. Direct 3D
   or camera-space positioning and cross-branch attachments are others.
-- A **movement group** (`MovementGroup`) is an external control handle in `massive-animation` that
-  governs whether animations assigned to that group animate or snap (and, later, pause or scale in
-  speed) without threading control flags through `Control`.
+- A **snap scope** (`SnapScope`) keeps its meaning from the [glossary](../../GLOSSARY.md). While
+  one is open, every allocation of animation time in its task snaps, so whether animations run
+  needs no flag threaded through `Control`.
 
 ### Layout and animation control stay separate from leaf controls
 
@@ -103,7 +103,7 @@ At the same time, massive is heading in three architectural directions that shap
 - Controls may still mount any custom `Movement`s they need (such as `TitleBar`'s `RatioSize`,
   color fades, alpha fades, or future custom 3D springs, ripples, and spinners), while **animation
   control** (snapping, suppressing animations during `Setup` or window resize, and separating
-  structural from style animations) lives exclusively in `MovementGroup` and `StructuralLocation`.
+  structural from style animations) lives exclusively in snap scopes and `StructuralLocation`.
   `Control` takes no `animate: bool` and has no `snap()` method.
 - Controls are strictly leaf nodes. A `Control` reports only its own intrinsic 3D size
   (`measure_spec` / `measure`), writes visuals into its local 3D box under `location`, refines ray
@@ -135,9 +135,10 @@ At the same time, massive is heading in three architectural directions that shap
   `StructuralLocation`, and no `Movement`s exist yet.
 - Layout measures an unplaced control through `C::measure_spec(&spec)` without constructing any
   scene objects.
-- Scene placement runs top-down (parent before child) after all `Place` passes and
-  `SnapPresentation` have finished, so every node's final 3D placement, visibility, and `animate`
-  flag are known before any scene object is created.
+- Scene placement runs top-down (parent before child) after all `Place` passes have finished, so
+  every node's final 3D placement and visibility are known before any scene object is created.
+  Whether the transaction animates is decided before its first change (see "External animation
+  control").
 - On first placement, `UnplacedControl::place` consumes `self` by value and produces a live
   `PlacedControl<C>` (and `UnplacedStage::place` produces a live `PlacedStage<L>` via the same
   `Entry::place_location`):
@@ -151,8 +152,8 @@ At the same time, massive is heading in three architectural directions that shap
   - For an animated `Follow(leader)` entry, it creates `StructuralLocation` at
     `Presence::new(placement_transform, visible)` and immediately sends
     `TransitionKind::Follow { leader }`.
-  - For a plain or non-animating first placement, it submits only `Create`, sending no location
-    transition and allocating no animation time.
+  - For a plain first placement, or any first placement inside a snap scope, it submits only
+    `Create`, sending no location transition and allocating no animation time.
   - For controls, it calls `C::new(location.id(), size, spec)` to construct the live control with
     real initial geometry, moving `spec` in by value. Every `Visual` and custom `Movement` starts
     at a real size and transform.
@@ -172,7 +173,7 @@ At the same time, massive is heading in three architectural directions that shap
   at transaction end). No unplaced node survives between transactions, and hit testing sees only
   placed controls, matching [ADR 0046](0046-projects-and-launchers-are-layout-stages.md).
 
-### External animation control (`StructuralLocation` and `MovementGroup`)
+### External animation control (`StructuralLocation` and snap scopes)
 
 Controls remain free to mount custom `Movement`s, while the **control** over whether animations run
 or snap lives outside `Control`:
@@ -185,39 +186,63 @@ or snap lives outside `Control`:
   (`assert_same_root_space` in
   [structural_animations.rs](../../renderer/src/scene/structural_animations.rs)), a transition
   cannot animate a location across `LocationSpace::World` and `LocationSpace::Camera`. Moving a
-  node between spaces uses `reparent_at_once` (or `animate = false`). On a non-animating
-  transaction, `root.snap_subtree()` ends every running structural location animation in one call.
-- **Client-side custom `Movement`s controlled via `MovementGroup`.** Local animations (such as
-  `TitleBar`'s `RatioSize`, `fade_in`, `fade_out`, `LauncherTile`'s fade and MCP color, a panel's
-  `view_alpha`, `Badge`'s timeline, and any future custom 3D control animations) stay in `Movement`s
-  so they can animate custom state and ride rigidly along a moving or `Follow`ing parent location
-  without detaching into the root's space.
+  node between spaces uses `reparent_at_once`, or happens in a transaction that does not animate.
+- **Client-side custom `Movement`s.** Local animations (such as `TitleBar`'s `RatioSize`,
+  `fade_in`, `fade_out`, `LauncherTile`'s fade and MCP color, a panel's `view_alpha`, `Badge`'s
+  timeline, and any future custom 3D control animations) stay in `Movement`s so they can animate
+  custom state and ride rigidly along a moving or `Follow`ing parent location without detaching
+  into the root's space.
 - **`AnimationAllocation` suppresses time allocation on snap.**
   `AnimationAllocator::allocate_animation_time` ([animated.rs](../../motion/src/animated.rs))
-  returns `AnimationAllocation::Animate(Instant)` or `AnimationAllocation::Snap`. When a group is
-  snapped, `Animated::animate_with` receives `Snap` and calls `self.snap(target)` directly without
-  extending `AnimationCoordinator`'s ending time (eliminating spurious `RenderPacing::Smooth`
-  refresh cycles during window resize and `Setup`).
-- **Per-group channels inside `MovementRuntime`
-  ([movement_runtime.rs](../../animation/src/movement_runtime.rs)).** Each `Animated<T>` call inside
-  a `Movement` can target a `MovementGroup` via `context.in_group(group)` and
-  `progress.in_group(group)` (defaulting to `MovementGroup::DEFAULT`, with
-  `MovementGroup::STRUCTURAL` for layout-driven animations such as `TitleBar`'s `RatioSize`, plus
-  host-created custom groups). `MountedMovement` tracks active ending times per group so snapping
-  one group finishes only that group's animations without disturbing other fields on the same
-  `Movement` (for example, snapping `TitleBar`'s `RatioSize` leaves its `fade_in` and MCP
-  `background_color` fade running). If snapping finishes the last active group on a `Settling`
-  movement (`release_when_settled`), the runtime drops it and its kept handles immediately.
-- **Scoped snapping replaces `Control::snap()`.** `MovementGroup::snap_scope()` returns a guard
-  that queues `BeginSnap(group)` on creation (snapping active animations in `group` and switching
-  `group` to `Snap` mode for subsequent `Modify` actions in the FIFO inbox) and queues
-  `EndSnap(group)` on drop. `MovementGroup::snap_all_scope()` applies the same guard across every
-  group. On a window resize (`SnapPresentation`), the desktop wraps `ApplyPlacement` in
-  `MovementGroup::STRUCTURAL.snap_scope()` alongside `root.snap_subtree()`. On `Setup` startup
-  transactions, the desktop wraps placement and boot mutations in `MovementGroup::snap_all_scope()`
-  so startup fades (such as `LauncherTile::fader`) settle immediately with zero time allocated.
-  Because scopes govern `MovementRuntime` directly, every control—built-in or custom—snaps without
-  `animate: bool` or `Control::snap()`.
+  returns `AnimationAllocation::Animate(Instant)` or `AnimationAllocation::Snap`. On `Snap`,
+  `Animated::animate_with` shows the target at once and ends a motion still running on the value,
+  without extending `AnimationCoordinator`'s ending time. This removes spurious
+  `RenderPacing::Smooth` refresh cycles during window resize and `Setup`.
+- **A target the value already heads for is skipped.** `Animated::animate_with` does nothing when
+  the value already heads for the target, before it allocates, because a new motion toward the same
+  target would move the arrival later, and one repeated every frame would never arrive. So inside a
+  snap scope, setting the target that a running motion heads for leaves that motion running.
+- **A snap scope belongs to the allocation of animation time, not to movements.** The task's
+  `AnimationCoordinator` counts the open snap scopes
+  ([animation_coordinator.rs](../../animation/src/animation_coordinator.rs)), so scopes can overlap
+  and values snap until the last one ends. While one is open, its `allocate_animation_time` returns
+  `Snap`, whoever allocates, a movement or a structural location. A scope opens through
+  `task_context::snap_scope()`, whose guard `SnapScope` ends it on drop and cannot leave its task
+  (`!Send`), so another task's changes never snap
+  ([animation.rs](../../applications/src/task_context/animation.rs)).
+- **A movement's modification snaps when it is queued inside a scope.** The movement runtime runs a
+  queued modification later, at the task's next flush, often after the scope has closed. So the
+  decision travels with the modification: `Movement::queue_modification(mode, modifier)` stores an
+  `AnimationMode` (`Animate` or `Snap`) with the queued action
+  ([movement_runtime.rs](../../animation/src/movement_runtime.rs)). A scope therefore covers
+  exactly the modifications queued inside it. A motion that nothing inside the scope sets keeps
+  running, also one of the same movement, so a resize that sets `TitleBar`'s size leaves its
+  `fade_in` and its MCP `background_color` fade running. Presenters queue modifications through
+  `TaskMovement::modify` from `massive-applications`'s prelude, which picks the mode from the
+  task's open scopes.
+- **Snap scopes replace `Movement::snap()`, `Control::snap()` and every `animate` parameter.**
+  Every control, built-in or custom, and every structural location snaps without `animate: bool`
+  or `snap()`.
+- **One decision per transaction.** `TransactionContext` decides before the transaction's first
+  change, from its effects mode and from whether it resizes the window, whether it animates. A
+  transaction that does not animate opens one snap scope for its whole run, which closes when the
+  transaction ends. The decision is made before the first change, because a re-parent allocates
+  its timing at its change. This replaces ADR 0050's `SnapPresentation` effect and the root snap at
+  the end of a transaction that does not animate.
+- **A structural location learns through the snap scope that its transaction does not animate.**
+  `StructuralLocation` allocates the timing of a transition through the task context
+  ([structural_location.rs](../../desktop/src/structural_location.rs)). On `Snap`, `set_presence`
+  and `reparent` write the new values without a transition, which ends only that location's own
+  animation (ADR 0050). Nothing snaps a subtree, so `StructuralLocation::snap_subtree` and
+  `TransitionKind::SnapSubtree` are removed, and the animations below a snapped location retarget
+  and keep running.
+- **`AnimateFrom` starts after the scene change batch.** Until Phase 2 removes it, the renderer
+  records an `AnimateFrom` transition's start relative to the location's parent and places it under
+  the parent where the parent is shown once the whole batch is applied
+  ([structural_animations.rs](../../renderer/src/scene/structural_animations.rs)). The order of
+  changes within the batch therefore does not matter. When a parent and its child both enter with
+  `AnimateFrom` in the same batch, the child starts where its parent was shown at the child's own
+  transition.
 
 ### Unified 3D geometry (`RANK = 3`) with 2D as the `depth = 0` subspace
 
@@ -345,10 +370,9 @@ or snap lives outside `Control`:
   the same startup `begin_frame()` before the first `finalize_desktop_frame()`.
 - The boot launcher's `LauncherTile` is therefore already a live `PlacedControl` when
   `StartInstance` calls `fade_out`, and the primary instance's panel, `TitleBar`, and `HostedView`
-  are already live when `initial_submission` calls `present_view` and `set_text`. Wrapping startup
-  in `MovementGroup::snap_all_scope()` ensures startup movements across every group (including
-  `LauncherTile`'s `fader` in `MovementGroup::DEFAULT`) settle immediately with zero animation time
-  allocated. One initial frame is still submitted to the renderer, and no control method ever runs
+  are already live when `initial_submission` calls `present_view` and `set_text`. A `Setup`
+  transaction runs inside a snap scope, so startup movements (including `LauncherTile`'s `fader`)
+  settle immediately with zero animation time allocated. One initial frame is still submitted to the renderer, and no control method ever runs
   on an unplaced control.
 
 ### Re-parenting and fading out
@@ -371,12 +395,12 @@ or snap lives outside `Control`:
   `LocationParent` and `Presence`. `PlacementStage`, `Entry` on `StructuralLocation`, `set_entry`,
   and the unplaced branch of `reparent` are removed.
 - `TransitionKind::AnimateFrom` is removed from `massive-scene` and `massive-renderer`, leaving
-  `Animate`, `Follow`, and `SnapSubtree`.
+  `Animate` and `Follow`. Phase 1 already removed `SnapSubtree`.
 - `RatioSizedRect` in `massive-motion` ([interpolatable.rs](../../motion/src/interpolatable.rs))
   becomes `RatioSize(pub Size)`. `RatioSizedRect` already interpolated `pivoted_at_origin()` and
   ratio-scaled `Size` independently, and `TitleBarPresenter` was its only user. Once the placed
   node's `StructuralLocation` animates `pivoted_at_origin()`, `TitleBar`'s movement animates only
-  its local `RatioSize` in `MovementGroup::STRUCTURAL`.
+  its local `RatioSize`.
 
 ## Structures and API
 
@@ -423,47 +447,68 @@ pub struct RayHit {
 }
 ```
 
-### Animation control (`MovementGroup` in `massive-motion` and `massive-animation`)
+### Animation control (`massive-motion`, `massive-animation`, and the task context)
 
 ```rust
-/// Result of requesting animation time from an [`AnimationAllocator`].
+/// What an [`AnimationAllocator`] grants a motion that asks it for animation time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnimationAllocation {
-    /// Animations are active; start interpolating at `Instant`.
+    /// The motion runs, starting at the instant.
     Animate(Instant),
-    /// The target group is currently snapped; jump straight to the target without allocating time.
+    /// The motion does not run, and its value shows the target at once. The allocator reserves
+    /// no animation time for it.
     Snap,
 }
 
-/// Identifies a controllable group of movement animations (such as structural vs style/custom).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct MovementGroup(u64);
+/// Whether the motions started now animate or snap.
+pub enum AnimationMode {
+    Animate,
+    Snap,
+}
 
-impl MovementGroup {
-    /// Default group for control-local style, fade, or custom animations.
-    pub const DEFAULT: Self = Self(0);
-    /// Group for layout-driven animations (such as `TitleBar`'s `RatioSize`) snapped with
-    /// non-animating placements.
-    pub const STRUCTURAL: Self = Self(1);
+impl AnimationCoordinator {
+    pub fn begin_snap_scope(&mut self);
+    pub fn end_snap_scope(&mut self);
+    /// Returns `Snap` while a snap scope is open.
+    pub fn animation_mode(&self) -> AnimationMode;
+    /// Allocates a duration on the cycle's clock, or returns `Snap` inside a snap scope.
+    pub fn allocate_animation_time(&mut self, duration: Duration) -> AnimationAllocation;
+}
 
-    /// Snaps active animations in this group and suppresses new allocations in it until dropped.
-    pub fn snap_scope(self) -> SnapScope { /* queues BeginSnap(self) / EndSnap(self) */ }
+impl<T> Movement<T> {
+    /// Queues a closure that mutates the movement's value and may start motions in `mode`.
+    pub fn queue_modification(
+        &self,
+        mode: AnimationMode,
+        modifier: impl FnOnce(&mut T, &mut dyn AnimationAllocator) + Send + Sync + 'static,
+    );
+}
 
-    /// Snaps active animations across all groups and suppresses new allocations until dropped.
-    /// Used by `Setup` startup transactions so initial fades settle without allocating time.
-    pub fn snap_all_scope() -> SnapScope { /* queues BeginSnapAll / EndSnapAll */ }
+// In `task_context` (`massive-applications`):
+
+/// Opens a snap scope of the current task, which lasts until the guard drops.
+pub fn snap_scope() -> SnapScope;
+
+/// Returns `Snap` while the current task has a snap scope open.
+pub fn animation_mode() -> AnimationMode;
+
+#[must_use]
+pub struct SnapScope { /* `!Send`. Ends the scope through the task context on drop. */ }
+
+/// Queues a movement's modifications in the current task, so that a snap scope of the task covers
+/// those queued inside it. Exported in the prelude.
+pub trait TaskMovement<T> {
+    fn modify(
+        &self,
+        modifier: impl FnOnce(&mut T, &mut dyn AnimationAllocator) + Send + Sync + 'static,
+    );
 }
 ```
-
-Inside a `Movement` modify or apply closure, `context.in_group(group)` and
-`progress.in_group(group)` route individual `Animated<T>` fields to their group (defaulting to
-`MovementGroup::DEFAULT`), so a single `Movement` can own both structural and custom/style
-animations while snapping only the requested group.
 
 ### `Control` and `PlanarControl`
 
 A control is strictly a leaf. Its `Action` type keeps controls independent of `DesktopCommand`, and
-factoring animation control into `MovementGroup` removes `animate: bool` and `snap()` from the
+factoring animation control into snap scopes removes `animate: bool` and `snap()` from the
 trait while letting any control define its own custom `Movement`s.
 
 ```rust
@@ -471,7 +516,7 @@ trait while letting any control define its own custom `Movement`s.
 /// custom `Movement`s, ray hit refinement, and local input handling.
 ///
 /// Spatial arrangement of children belongs in `Layouter` / `LayoutStage`, and animation control
-/// (snapping, suppressing animations) belongs in `MovementGroup` and `StructuralLocation`. Before
+/// (snapping, suppressing animations) belongs in snap scopes and `StructuralLocation`. Before
 /// first placement a layout-placed control exists only as [`Self::Spec`]. Once placed,
 /// [`Self::new`] constructs the live control with its real `location` and 3D `size`, and later
 /// mutations update its handles and movements directly.
@@ -496,8 +541,8 @@ pub trait Control: fmt::Debug + Sized {
     /// Updates local visuals and movements when placement changes this control's 3D `size`.
     ///
     /// Position, rotation, uniform scale, and visibility alpha are handled by the owning
-    /// [`PlacedControl`]'s [`StructuralLocation`]. Whether size movements animate or snap is governed
-    /// externally by [`MovementGroup::STRUCTURAL`].
+    /// [`PlacedControl`]'s [`StructuralLocation`]. Whether size movements animate or snap is decided
+    /// outside the control, by the transaction's snap scope.
     fn resize(&mut self, _size: Size3) {}
 
     /// Refines a 3D ray hit inside this control's local `(0, 0, 0)..size` box.
@@ -533,7 +578,7 @@ for every `PlacedControl<C>`.
 ```rust
 /// How a placed node (stage or control) enters on its first animated placement.
 ///
-/// Ignored when the first placement does not animate.
+/// Ignored inside a snap scope, where the first placement shows at once.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Entry {
     #[default]
@@ -552,22 +597,21 @@ impl Entry {
         parent: impl Into<LocationParent>,
         placement: TransformedBox,
         visible: bool,
-        animate: bool,
     ) -> PlacedLocation {
         let parent = parent.into();
         let presence = Presence::new(placement.pivoted_at_origin(), visible);
-        let location = match (self, animate) {
-            (Self::From(origin), true) => {
+        let location = match self {
+            Self::From(origin) => {
                 let mut loc = StructuralLocation::new(parent, Presence::new(origin, visible));
-                loc.set(parent, presence, true);
+                loc.set(parent, presence);
                 loc
             }
-            (Self::Follow(leader), true) => {
+            Self::Follow(leader) => {
                 let mut loc = StructuralLocation::new(parent, presence);
                 loc.follow(leader);
                 loc
             }
-            _ => StructuralLocation::new(parent, presence),
+            Self::AtOnce => StructuralLocation::new(parent, presence),
         };
         PlacedLocation {
             location,
@@ -600,18 +644,17 @@ impl PlacedLocation {
 
     /// Updates parent, visibility, and presence, returning whether `size` changed.
     ///
-    /// Moving across `LocationSpace::World` and `LocationSpace::Camera` requires `animate == false`
+    /// Moving across `LocationSpace::World` and `LocationSpace::Camera` requires a snap scope
     /// (ADR 0050).
     pub fn place(
         &mut self,
         parent: impl Into<LocationParent>,
         placement: TransformedBox,
         visible: bool,
-        animate: bool,
     ) -> bool {
         self.visible = visible;
         let presence = Presence::new(placement.pivoted_at_origin(), visible);
-        self.location.set(parent.into(), presence, animate);
+        self.location.set(parent.into(), presence);
         let size_changed = self.size != placement.size;
         self.size = placement.size;
         size_changed
@@ -649,10 +692,9 @@ impl<L> UnplacedStage<L> {
         parent: impl Into<LocationParent>,
         placement: TransformedBox,
         visible: bool,
-        animate: bool,
     ) -> PlacedStage<L> {
         PlacedStage {
-            placed: self.entry.place_location(parent, placement, visible, animate),
+            placed: self.entry.place_location(parent, placement, visible),
             stage: self.stage,
         }
     }
@@ -695,9 +737,8 @@ impl<C: Control> UnplacedControl<C> {
         parent: impl Into<LocationParent>,
         placement: TransformedBox,
         visible: bool,
-        animate: bool,
     ) -> PlacedControl<C> {
-        let placed = self.entry.place_location(parent, placement, visible, animate);
+        let placed = self.entry.place_location(parent, placement, visible);
         let control = C::new(placed.location().id(), placed.size(), self.spec);
         PlacedControl {
             placed,
@@ -773,17 +814,15 @@ impl<C: Control> PlacedControl<C> {
     /// Updates parent, visibility, and presence on [`PlacedLocation`] and calls
     /// [`Control::resize`] only when `size` changed.
     ///
-    /// On a non-animating transaction, the host wraps placement in
-    /// `MovementGroup::STRUCTURAL.snap_scope()` and calls `root.snap_subtree()`, so
-    /// `PlacedControl` never calls a `snap()` method on `Control`.
+    /// A transaction that does not animate places inside a snap scope, so `PlacedControl` never
+    /// calls a `snap()` method on `Control`.
     pub fn place(
         &mut self,
         parent: impl Into<LocationParent>,
         placement: TransformedBox,
         visible: bool,
-        animate: bool,
     ) {
-        if self.placed.place(parent, placement, visible, animate) {
+        if self.placed.place(parent, placement, visible) {
             self.control.resize(placement.size);
         }
     }
@@ -815,38 +854,35 @@ impl StructuralLocation {
     pub fn parent(&self) -> LocationParent;
     pub fn local_transform(&self) -> Transform;
     pub fn presence(&self) -> Presence;
-    /// Updates parent and presence together. Sends one `TransitionKind::Animate` when `animate` is
-    /// true and either changed, otherwise writes the handles directly.
-    pub fn set(&mut self, parent: LocationParent, presence: Presence, animate: bool);
+    /// Updates parent and presence together. Sends one `TransitionKind::Animate` when either
+    /// changed, and writes the handles directly inside a snap scope.
+    pub fn set(&mut self, parent: LocationParent, presence: Presence);
     pub fn follow(&mut self, leader: Id<Location>);
     pub fn reparent_at_once(&mut self, new_parent: LocationParent, local: Transform);
-    pub fn snap_subtree(&mut self);
 }
 ```
 
-In `massive-scene`, `TransitionKind` drops `AnimateFrom`:
+In `massive-scene`, `TransitionKind` drops `AnimateFrom`, after Phase 1 dropped `SnapSubtree`:
 
 ```rust
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TransitionKind {
     Animate(TransitionTiming),
     Follow { leader: Id<Location> },
-    SnapSubtree,
 }
 ```
 
 ### Concrete desktop controls and stages
 
 Each existing presenter separates into layout stages and leaf controls (keeping custom `Movement`s
-where needed, with animation control governed externally by `MovementGroup`):
+where needed, with animation control governed externally by snap scopes):
 
 - **`TitleBar` (leaf control, replaces `TitleBarPresenter`).** `TitleBarSpec` holds
   `style: TitleBarStyle`, `text: String`, `measured_size: SizePx` (shaped once in
   `TitleBarSpec::new` so `measure_spec` and `TitleBar::new` share it), and `fade_in: bool`.
   `TitleBar` holds `style`, `content`, `available_width: u32` (not `Option`),
   `placement_height: f64`, `measured_size`, `movement: Movement<TitleBarMovement>` (with
-  `size: Animated<RatioSize>` in `MovementGroup::STRUCTURAL`, and
-  `background_color: Animated<Color>` plus `alpha: Animated<f32>` in `MovementGroup::DEFAULT`),
+  `size: Animated<RatioSize>`, `background_color: Animated<Color>`, and `alpha: Animated<f32>`),
   `text_transform: Handle<Transform>`, and `text: Handle<Visual>`. `TitleBar::new` creates
   `background` directly at `Rect::from_size(size.xy())` under `location` (owning no
   `scene_transform`), fits `text` directly, and queues the `0 -> 1` alpha fade if `spec.fade_in`.
@@ -892,24 +928,35 @@ work therefore proceeds in four ordered, independently verifiable phases:
 Each step lands on the existing desktop codebase and delivers immediate value while keeping all
 existing system tests green.
 
-1. **`MovementGroup` and `AnimationAllocation::Snap` (`massive-motion`, `massive-animation`,
-   `massive-desktop`).**
-   - Change `AnimationAllocator::allocate_animation_time` ([animated.rs](../../motion/src/animated.rs))
-     to return `AnimationAllocation` (`Animate(Instant)` or `Snap`) so `Animated::animate_with`
-     snaps without extending `AnimationCoordinator::ending_time`.
-   - Add `MovementGroup` (`DEFAULT`, `STRUCTURAL`, plus host-created groups), `context.in_group` /
-     `progress.in_group`, per-group `Activity` tracking in
-     [movement_runtime.rs](../../animation/src/movement_runtime.rs) (dropping `Settling` movements
-     immediately when their last active group snaps), `snap_scope()`, and `snap_all_scope()`.
-   - Replace `RatioSizedRect` with `RatioSize` in [interpolatable.rs](../../motion/src/interpolatable.rs)
-     (or keep `RatioSizedRect` until Phase 2 switches `TitleBarPresenter` over).
-   - Route `TitleBarPresenter`'s placement animation to `MovementGroup::STRUCTURAL`, wrap
-     non-animating transactions in `MovementGroup::STRUCTURAL.snap_scope()` and `Setup` in
-     `MovementGroup::snap_all_scope()`, and delete `self.movement.snap()`.
-   - *Verification:* unit tests in `massive-motion` and `massive-animation` (snapping one group
-     leaves sibling fields on the same movement running, `Snap` allocates zero coordinator time,
-     settling movements drop when snapped) plus a desktop test confirming window resize triggers no
-     500 ms `RenderPacing::Smooth` cycle.
+1. **Snap scopes and `AnimationAllocation::Snap` (`massive-motion`, `massive-animation`,
+   `massive-applications`, `massive-scene`, `massive-renderer`, `massive-desktop`).**
+   - `AnimationAllocator::allocate_animation_time` ([animated.rs](../../motion/src/animated.rs))
+     returns `AnimationAllocation` (`Animate(Instant)` or `Snap`), so `Animated::animate_with`
+     snaps without extending `AnimationCoordinator`'s ending time. `Animated::animate_with` skips a
+     target the value already heads for, and `animate_if_changed` is merged into `animate`.
+   - The `AnimationCoordinator` counts the open snap scopes and returns `Snap` from its
+     `allocate_animation_time` while one is open. `task_context::snap_scope()` opens one, and its
+     `!Send` guard `SnapScope` replaces `Movement::snap()`.
+   - `Movement::queue_modification` takes an `AnimationMode`, and `run_actions` keeps it even
+     after the scope has closed ([movement_runtime.rs](../../animation/src/movement_runtime.rs)).
+     Every presenter queues its modifications through `TaskMovement::modify`.
+   - `TransactionContext` decides before the first change whether the transaction animates, and a
+     transaction that does not animate runs inside one snap scope. The `SnapPresentation` effect,
+     the root snap, `StructuralLocation::snap_subtree`, `TransitionKind::SnapSubtree`, and the
+     `animate` parameters that only carried the transaction's decision are removed.
+     `StructuralLocation` allocates its timing through the task context.
+   - The renderer places an `AnimateFrom` start after the whole scene change batch, so the order of
+     changes within the batch does not matter
+     ([structural_animations.rs](../../renderer/src/scene/structural_animations.rs)).
+   - `RatioSizedRect` stays until Phase 2 switches `TitleBarPresenter` over to `RatioSize`.
+   - *Verification:* unit tests in `massive-motion`, `massive-animation` and
+     `massive-applications`'s [task_context.rs](../../applications/src/task_context.rs) (a snapped
+     motion ends a running one at its own target, a snap to the target a motion already heads for
+     keeps it running, overlapping scopes snap until the last one ends, a modification snaps by
+     where it was queued), renderer tests for `AnimateFrom` starts, and the desktop system tests in
+     [snap_scopes.rs](../../desktop/src/desktop_system/system_tests/snap_scopes.rs) (a window
+     resize or a `Setup` transaction allocates no animation time, and a resize leaves fades and
+     structural animations it does not set running).
 2. **3D box and ray geometry (`massive-geometry`, `massive-renderer`).**
    - Add `Size3::planar` / `.xy()` / `.center()` / `.is_planar()`, `TransformedBox`,
      `Transform::pivoted_at_origin(Vector3)`, `Transform::transform_ray`, `RayHit`, and
@@ -997,16 +1044,16 @@ Summary of the six crates touched across Phases 1 and 2:
 | Crate / module | Current behavior | Change |
 |---|---|---|
 | `massive-geometry` ([size3.rs](../../geometry/src/size3.rs), [transformed_rect.rs](../../geometry/src/transformed_rect.rs), [transform.rs](../../geometry/src/transform.rs), [ray.rs](../../geometry/src/ray.rs)) | `TransformedRect` is 2D, `Transform::pivoted_at_origin` takes `Point` and hardcodes `z = 0`, and `Ray` supports only `intersect_plane`. | Add `Size3::planar` / `.xy()` / `.center()`, `TransformedBox`, `Transform::pivoted_at_origin(Vector3)`, `Transform::transform_ray`, `RayHit`, and `Ray::intersect_box` (handling both 3D AABBs and planar `z = 0` boxes). |
-| `massive-motion` ([animated.rs](../../motion/src/animated.rs), [interpolatable.rs](../../motion/src/interpolatable.rs)) | `AnimationAllocator::allocate_animation_time` always returns `Instant`. Exports `RatioSizedRect(TransformedRect)` solely for `TitleBarPresenter`. | Return `AnimationAllocation` (`Animate(Instant)` or `Snap`) so `Animated::animate_with` snaps without allocating time when suppressed. Replace `RatioSizedRect` with `RatioSize(pub Size)`. |
-| `massive-animation` ([movement_runtime.rs](../../animation/src/movement_runtime.rs)) | Movements have no group concept and `Movement::snap()` snaps an entire movement after `Modify` already allocated time. | Add `MovementGroup` (`DEFAULT`, `STRUCTURAL`, plus custom groups), `context.in_group` / `progress.in_group`, per-group `Activity` tracking on `MountedMovement`, `snap_scope()`, and `snap_all_scope()`. |
-| `massive-scene` ([location_transition.rs](../../scene/src/location_transition.rs)) | Four `TransitionKind` variants, including `AnimateFrom`. | Remove `TransitionKind::AnimateFrom`. |
-| `massive-renderer` ([structural_animations.rs](../../renderer/src/scene/structural_animations.rs), [render_geometry.rs](../../renderer/src/render_geometry.rs)) | Handles `TransitionKind::AnimateFrom` in `apply_transition`. `unproject_to_model_z0` builds a ray internally and discards it. | Remove the `AnimateFrom` arm (update `animate_from_starts_at_the_alpha_of_the_new_presence` to create at `(from_local, alpha)` and send `Animate`). Expose `RenderGeometry::screen_ray(pos_px, space)`. |
-| `massive-desktop` ([structural_location.rs](../../desktop/src/structural_location.rs)) | Holds `stage: PlacementStage`, `Entry`, `set_entry`, `insert_child`, `insert_child_from`, and unplaced branch in `reparent`. | Shrink to `(Handle<Location>, Handle<Transform>)` taking `LocationParent` with `new`, `parent`, `set`, `follow`, `reparent_at_once`, and `snap_subtree`. |
+| `massive-motion` ([animated.rs](../../motion/src/animated.rs), [interpolatable.rs](../../motion/src/interpolatable.rs)) | `AnimationAllocator::allocate_animation_time` always returns `Instant`. Exports `RatioSizedRect(TransformedRect)` solely for `TitleBarPresenter`. | Return `AnimationAllocation` (`Animate(Instant)` or `Snap`) so `Animated::animate_with` snaps without allocating time inside a snap scope, and skip a target the value already heads for. Replace `RatioSizedRect` with `RatioSize(pub Size)`. |
+| `massive-animation` ([movement_runtime.rs](../../animation/src/movement_runtime.rs)) | `Movement::snap()` snaps an entire movement after `Modify` already allocated time. | `AnimationCoordinator` counts the open snap scopes and returns `Snap` inside one. `Movement::queue_modification` takes an `AnimationMode`, and `Movement::snap()` is removed. |
+| `massive-scene` ([location_transition.rs](../../scene/src/location_transition.rs)) | Four `TransitionKind` variants, including `AnimateFrom` and `SnapSubtree`. | Phase 1: remove `SnapSubtree`. Phase 2: remove `AnimateFrom`. |
+| `massive-renderer` ([structural_animations.rs](../../renderer/src/scene/structural_animations.rs), [render_geometry.rs](../../renderer/src/render_geometry.rs)) | Handles `TransitionKind::AnimateFrom` in `apply_transition`. `unproject_to_model_z0` builds a ray internally and discards it. | Phase 1: place `AnimateFrom` starts after the scene change batch and remove the subtree snap. Phase 2: remove the `AnimateFrom` arm (update `animate_from_starts_at_the_alpha_of_the_new_presence` to create at `(from_local, alpha)` and send `Animate`). Expose `RenderGeometry::screen_ray(pos_px, space)`. |
+| `massive-desktop` ([structural_location.rs](../../desktop/src/structural_location.rs)) | Holds `stage: PlacementStage`, `Entry`, `set_entry`, `insert_child`, `insert_child_from`, and unplaced branch in `reparent`. | Shrink to `(Handle<Location>, Handle<Transform>)` taking `LocationParent` with `new`, `parent`, `set`, `follow`, and `reparent_at_once`, which allocate their timing through the task context. |
 | `massive-desktop` (new control module, or shared UI crate) | Presenters mix `TargetLayout` with visuals, take `animate: bool`, call `self.movement.snap()`, and own `StructuralLocation` directly. | Introduce `PlacedLocation`, `Entry`, `UnplacedStage<L>` / `PlacedStage<L>`, leaf `Control`, `PlanarControl`, `UnplacedControl<C>` / `PlacedControl<C>`, and `LocationTarget` (3D `RANK = 3`, placement-source-agnostic, no `animate` or `snap()`). Keep child arrangement in `LayoutStage` / `Layouter` ([ADR 0046](0046-projects-and-launchers-are-layout-stages.md)). |
 | `massive-desktop` ([hit_tester.rs](../../desktop/src/hit_tester.rs), [coordinate_mapper.rs](../../desktop/src/coordinate_mapper.rs), [target.rs](../../desktop/src/desktop_system/target.rs)) | Walks `OrderedHierarchy`, unprojects per target onto `z = 0`, tests 2D `Rect` containment, and relies on `children_may_overflow()` and `hit_test_overflow_overlays_with_depth()`. | Remove `children_may_overflow()` and `hit_test_overflow_overlays_with_depth()`. Resolve settled transforms, visibility, and clip volumes from the `Id<Location> -> LocationTarget` index, cast one `screen_ray` per space across visible `PlacedControl`s, call `PlacedControl::hit_test`, and pick the best hit by `(space, t, Reverse(hit_layer), Reverse(scene_depth))`. |
-| `massive-desktop` ([desktop.rs](../../desktop/src/desktop.rs)) | Boot config, primary `StartInstance`, and `initial_submission` run in one `Setup` transaction. | Run those three as sequential `Setup` transactions inside the same startup `begin_frame()` under `MovementGroup::snap_all_scope()`, so every target is already a live placed node before the next step acts on it and startup movements snap with zero time allocated. |
-| `massive-desktop` ([effects.rs](../../desktop/src/desktop_system/effects.rs), [layout_effects.rs](../../desktop/src/desktop_system/layout_effects.rs), [effect_handling.rs](../../desktop/src/desktop_system/effect_handling.rs), [reparenting.rs](../../desktop/src/desktop_system/reparenting.rs)) | `ApplyPlacement` runs in mark order, layout uses `RANK = 2`, and `reparenting::apply` re-parents scene handles before layout. | Move layout stages to `RANK = 3`, update only `hierarchy` in `reparenting::apply`, and run `ApplyPlacement` top-down after `Place` and `SnapPresentation`, consuming pending `UnplacedControl`s and `UnplacedStage`s (`debug_assert!(pending.is_empty())` at transaction end). On `!animate`, wrap placement in `MovementGroup::STRUCTURAL.snap_scope()` and call `root.snap_subtree()`. |
-| `massive-desktop` ([grouping.rs](../../desktop/src/desktop_system/grouping.rs), [command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs), [title_bar_presenter.rs](../../desktop/src/projects/title_bar_presenter.rs), [launcher_presenter.rs](../../desktop/src/projects/launcher_presenter.rs), [instance_presenter.rs](../../desktop/src/instance_presenter.rs), [project_presenter.rs](../../desktop/src/projects/project_presenter.rs), [zoom_level_indicator.rs](../../desktop/src/desktop_system/zoom_level_indicator.rs)) | Presenters submit placeholder handles at construction (`identity_location`, empty `Visual`, `Size::default`, `placement: Option<Animated<RatioSizedRect>>`), mix layout with visuals, and call `self.movement.snap()`. | Convert to leaf controls (`TitleBar`, `LauncherTile`, `HostedView`, `Badge`) plus layout stages (`VStack`, `Matrix`, `Layered`, `Visor`, `Panel`). Route `TitleBar`'s `RatioSize` to `MovementGroup::STRUCTURAL` and delete `placement: Option<Animated<_>>`, `available_width: Option<u32>`, `Size::default()`, `InstanceRoot`'s `placement_location` and `content_transform`, `TitleBarPresenter`'s `scene_transform`, and per-control `snap()` calls. |
+| `massive-desktop` ([desktop.rs](../../desktop/src/desktop.rs)) | Boot config, primary `StartInstance`, and `initial_submission` run in one `Setup` transaction. | Run those three as sequential `Setup` transactions inside the same startup `begin_frame()`, each in its snap scope, so every target is already a live placed node before the next step acts on it and startup movements snap with zero time allocated. |
+| `massive-desktop` ([effects.rs](../../desktop/src/desktop_system/effects.rs), [layout_effects.rs](../../desktop/src/desktop_system/layout_effects.rs), [effect_handling.rs](../../desktop/src/desktop_system/effect_handling.rs), [reparenting.rs](../../desktop/src/desktop_system/reparenting.rs)) | `ApplyPlacement` runs in mark order, layout uses `RANK = 2`, and `reparenting::apply` re-parents scene handles before layout. | Move layout stages to `RANK = 3`, update only `hierarchy` in `reparenting::apply`, and run `ApplyPlacement` top-down after `Place`, consuming pending `UnplacedControl`s and `UnplacedStage`s (`debug_assert!(pending.is_empty())` at transaction end). A transaction that does not animate runs inside one snap scope, and `SnapPresentation` is removed. |
+| `massive-desktop` ([grouping.rs](../../desktop/src/desktop_system/grouping.rs), [command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs), [title_bar_presenter.rs](../../desktop/src/projects/title_bar_presenter.rs), [launcher_presenter.rs](../../desktop/src/projects/launcher_presenter.rs), [instance_presenter.rs](../../desktop/src/instance_presenter.rs), [project_presenter.rs](../../desktop/src/projects/project_presenter.rs), [zoom_level_indicator.rs](../../desktop/src/desktop_system/zoom_level_indicator.rs)) | Presenters submit placeholder handles at construction (`identity_location`, empty `Visual`, `Size::default`, `placement: Option<Animated<RatioSizedRect>>`), mix layout with visuals, and call `self.movement.snap()`. | Convert to leaf controls (`TitleBar`, `LauncherTile`, `HostedView`, `Badge`) plus layout stages (`VStack`, `Matrix`, `Layered`, `Visor`, `Panel`). Delete `placement: Option<Animated<_>>`, `available_width: Option<u32>`, `Size::default()`, `InstanceRoot`'s `placement_location` and `content_transform`, `TitleBarPresenter`'s `scene_transform`, and per-control `snap()` calls. |
 | `massive-desktop` ([desktop_presenter.rs](../../desktop/src/desktop_presenter.rs)) | Creates root location via `StructuralLocation::new_root()`. | Construct root via `StructuralLocation::new(LocationSpace::World, Presence::from(Transform::IDENTITY))`. Keep `HoverMovement` separate (its snap when `alpha == 0.0` applies on every reappearance, not only first placement). |
 
 ## Consequences
@@ -1018,14 +1065,14 @@ Summary of the six crates touched across Phases 1 and 2:
   `available_width: Option<u32>`) go away.
 - Layout, controls, and animation control stay cleanly separated. Layouters remain pure 3D geometry
   without visuals or input, controls keep full freedom to define custom `Movement`s while shedding
-  `animate: bool` and `Control::snap()`, and `MovementGroup` / `StructuralLocation` govern snapping
+  `animate: bool` and `Control::snap()`, and snap scopes and `StructuralLocation` govern snapping
   and suppression externally.
-- Snapping a `MovementGroup` via `snap_scope()` snaps only that group's animations (so window
-  resize no longer snaps `TitleBar`'s `fade_in` or MCP `background_color` fade) and suppresses time
-  allocation on `AnimationCoordinator`, avoiding 500 ms of spurious `RenderPacing::Smooth` frames on
-  window resize. `Setup` uses `snap_all_scope()` so boot fades settle immediately too. The same
-  `MovementGroup` abstraction leaves room for pausing, time-scaling, or reduced-motion policies
-  later with no changes to `Control`.
+- A snap scope snaps only the values its task sets inside it (so window resize no longer snaps
+  `TitleBar`'s `fade_in` or MCP `background_color` fade) and allocates no time on
+  `AnimationCoordinator`, avoiding 500 ms of spurious `RenderPacing::Smooth` frames on window
+  resize. `Setup` runs in a snap scope, so boot fades settle immediately too. Pausing,
+  time-scaling, or reduced-motion policies can later hook into the same allocation with no changes
+  to `Control`.
 - `TitleBar`'s client-side `RatioSize` movement stays frame-locked with renderer structural
   animations because both evaluate at `RenderSubmission::animation_time`
   ([ADR 0050](0050-structural-animations-run-in-the-renderer.md)). If ADR 0050's independent
@@ -1042,8 +1089,8 @@ Summary of the six crates touched across Phases 1 and 2:
   keeps a small settled `Id<Location> -> LocationTarget` index for target-space hit testing, never
   duplicating animated renderer state.
 - Moving a placed node between `LocationSpace::World` and `LocationSpace::Camera` cannot animate
-  across spaces (`assert_same_root_space` in ADR 0050) and must use `reparent_at_once` or
-  `animate = false`.
+  across spaces (`assert_same_root_space` in ADR 0050) and must use `reparent_at_once` or happen
+  inside a snap scope.
 - Coplanar hit ordering (`hit_layer`) and clipping (optional clip volumes on scene ancestors) are
   explicit instead of accidental side effects of layout-tree traversal order. Keyboard focus and
   top-down key delivery remain explicitly on the target tree
@@ -1074,9 +1121,23 @@ Summary of the six crates touched across Phases 1 and 2:
   controls from encapsulating bespoke animations (such as 3D springs, ripples, progress spinners,
   or blinking cursors) and forced decomposing self-contained controls like `TitleBar` into separate
   `ColorRect` and `Label` nodes solely to isolate size interpolation. Factoring out only animation
-  *control* (`MovementGroup` + `snap_scope()`) removes `animate: bool` and `Control::snap()` while
+  *control* (snap scopes) removes `animate: bool` and `Control::snap()` while
   keeping custom `Movement`s first-class.
-- **Keep `animate: bool` and `Control::snap()` on `Control` without `MovementGroup`.** Rejected.
+- **Movement groups (`MovementGroup`) with a channel per group in `MovementRuntime`.** A resize
+  would snap the `STRUCTURAL` group and leave the `DEFAULT` group running. Rejected. A snap scope
+  that makes only the values set inside it jump already leaves a fade that the resize does not set
+  running (`a_window_resize_leaves_a_fade_it_does_not_set_running`), with no group per value and no
+  per-group activity tracking.
+- **A movement that asks the task context itself whether a snap scope is open.** The task layer
+  would register a function in `massive-animation` that answers this, and queueing a modification
+  would call it. Rejected. The caller already knows its task, so it passes the mode to
+  `Movement::queue_modification` as data, and `massive-animation` needs no hook into the task
+  context.
+- **An effect that decides whether the transaction animates (`SnapPresentation`).** Rejected. It
+  runs after the changes, which already act on that decision, so a re-parent in the same
+  transaction as a window resize still animated. `ApplyPlacement` and `SynchronizeCamera` also had
+  to depend on it.
+- **Keep `animate: bool` and `Control::snap()` on `Control` without snap scopes.** Rejected.
   Threading `animate: bool` and `snap()` through `Control` leaked transaction-level snap policy into
   every control, caused `Movement::snap()` on window resize to snap unrelated `fade_in` and MCP
   color fades on the same movement, and still allocated 500 ms of spurious `RenderPacing::Smooth`
