@@ -404,8 +404,6 @@ impl DesktopSystem {
         let effects_mode = effects_mode
             .into()
             .unwrap_or_else(|| self.live_effects_mode());
-        // A resize that turns out to change nothing still counts. It arrives in a transaction of its
-        // own, which then sets nothing that could animate.
         let resizes_window = changes
             .iter()
             .any(|change| matches!(change, DesktopChange::WindowResized(_)));
