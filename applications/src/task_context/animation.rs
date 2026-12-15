@@ -10,7 +10,8 @@ use std::panic::Location;
 use std::time::Duration;
 
 use massive_animation::{
-    AnimationCoordinator, CycleEnd, Movement, MovementInstance, MovementRuntime, TimeScale,
+    AnimationCoordinator, AnimationMode, CycleEnd, Movement, MovementInstance, MovementRuntime,
+    TimeScale,
 };
 use massive_motion::{
     Animated, AnimationAllocation, AnimationAllocator, AnimationProgress, Instant, Interpolatable,
@@ -76,16 +77,16 @@ pub fn animation_time() -> Instant {
     with_frame_animation(|animation| animation.animation_time())
 }
 
-/// Allocates an animation duration on the current frame's clock, or snaps inside a snap scope.
-///
-/// A snap reads no clock, so it needs no live frame. Only tests snap outside a frame.
+/// Allocates an animation duration on the current frame's clock, or returns
+/// [`AnimationAllocation::Snap`] inside a snap scope.
 pub fn allocate_animation_time(duration: Duration) -> AnimationAllocation {
     with_animation_state(|state| {
-        if state.coordinator.snaps() {
-            return AnimationAllocation::Snap;
+        match state.coordinator.animation_mode() {
+            AnimationMode::Animate => state.assert_frame_live(),
+            // A snap reads no clock, so it needs no live frame. Only tests snap outside a frame.
+            AnimationMode::Snap => {}
         }
-        state.assert_frame_live();
-        AnimationAllocation::Animate(state.coordinator.allocate_animation_time(duration))
+        state.coordinator.allocate_animation_time(duration)
     })
 }
 
@@ -98,10 +99,10 @@ pub fn snap_scope() -> SnapScope {
     }
 }
 
-/// Checks whether the current task has a snap scope open, so that what it sets shows at once. It
-/// needs no live frame.
-pub fn snaps() -> bool {
-    with_animation_state(|state| state.coordinator.snaps())
+/// Returns whether what the current task sets now animates, or snaps because a snap scope is
+/// open. It needs no live frame.
+pub fn animation_mode() -> AnimationMode {
+    with_animation_state(|state| state.coordinator.animation_mode())
 }
 
 /// Snaps every allocation of animation time in the task that opened it until it is dropped
@@ -110,8 +111,8 @@ pub fn snaps() -> bool {
 /// While the scope is open, a motion that allocates its time shows its target at once and
 /// allocates none, so the task runs no refresh cycles for it.
 ///
-/// A motion already running on the value ends there, unless it heads for the same target. The scope
-/// ends no other running motion, also not one of the same movement.
+/// A motion already running on a value the scope sets ends, unless it already heads for the new
+/// target. Other running motions keep running, even those of the same movement.
 ///
 /// A movement's modification snaps when the task queues it while the scope is open, whenever the
 /// runtime runs it. A movement whose motions all start inside the scope emits no completion event,
@@ -154,13 +155,12 @@ where
         &self,
         modifier: impl FnOnce(&mut T, &mut dyn AnimationAllocator) + Send + Sync + 'static,
     ) {
-        self.queue_modification(snaps(), modifier);
+        self.queue_modification(animation_mode(), modifier);
     }
 }
 
-/// Advance animations on the current task's animation clock: the timestamp comes from the task's
-/// frame instead of an allocator. Use the inherent `*_with` methods with code that holds its own
-/// allocator or timestamp.
+/// Animates and reads a value on the current task's animation clock, so the call site names no
+/// allocator. Inside a snap scope, `animate` shows the target at once.
 pub trait TaskAnimated<T> {
     /// Animate the value to `target` over `duration`, allocating the start time from the task's
     /// frame. Inside a snap scope, the value shows `target` at once. A target the value already

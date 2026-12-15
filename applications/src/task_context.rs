@@ -28,7 +28,7 @@ mod shaper;
 /// The animation accessors an application may call.
 pub use animation::{
     SnapScope, TaskAnimated, TaskMovement, TaskMovementBuilder, TaskTimeScale,
-    allocate_animation_time, animation_time, movement, snap_scope, snaps,
+    allocate_animation_time, animation_mode, animation_time, movement, snap_scope,
     with_animation_and_movement,
 };
 

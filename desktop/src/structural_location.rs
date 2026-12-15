@@ -7,6 +7,7 @@
 
 use std::mem;
 
+use massive_animation::AnimationMode;
 use massive_applications::task_context;
 use massive_geometry::Transform;
 use massive_motion::AnimationAllocation;
@@ -118,7 +119,10 @@ impl StructuralLocation {
             }
             // A follow has no timing of its own, because it moves with its leader's animation.
             PlacementStage::Unplaced(Entry::Following(leader)) => {
-                (!task_context::snaps()).then_some(TransitionKind::Follow { leader })
+                match task_context::animation_mode() {
+                    AnimationMode::Animate => Some(TransitionKind::Follow { leader }),
+                    AnimationMode::Snap => None,
+                }
             }
             PlacementStage::Placed if presence != self.presence() => {
                 allocate_timing().map(TransitionKind::Animate)
