@@ -36,7 +36,7 @@
 use std::cmp::max;
 use std::time::Duration;
 
-use massive_motion::{AnimationAllocator, Instant};
+use massive_motion::Instant;
 
 /// How an animation cycle ended, and so whether the next frame still has work to animate.
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -60,6 +60,10 @@ pub struct AnimationCoordinator {
 
     /// The start time of the most recent cycle. Animation time never runs backwards past it.
     last_start_time: Instant,
+
+    /// The number of snap scopes open in the task. Scopes can overlap, so the task snaps until the
+    /// last of them has ended (`overlapping_snap_scopes_snap_until_the_last_one_ends`).
+    open_snap_scopes: usize,
 }
 
 impl Default for AnimationCoordinator {
@@ -75,6 +79,7 @@ impl AnimationCoordinator {
             cycle: None,
             ending_time: Instant::now(),
             last_start_time: Instant::now(),
+            open_snap_scopes: 0,
         }
     }
 
@@ -149,7 +154,28 @@ impl AnimationCoordinator {
         self.cycle().start_time
     }
 
-    /// Allocate an animation range for the given duration and return its starting time.
+    /// Opens a snap scope, which lasts until [`Self::end_snap_scope`].
+    pub fn begin_snap_scope(&mut self) {
+        self.open_snap_scopes += 1;
+    }
+
+    /// Ends a snap scope that [`Self::begin_snap_scope`] opened.
+    pub fn end_snap_scope(&mut self) {
+        assert!(
+            self.open_snap_scopes > 0,
+            "a snap scope ends after it began"
+        );
+        self.open_snap_scopes -= 1;
+    }
+
+    /// Checks whether a snap scope is open, so that what the task sets now snaps instead of
+    /// allocating animation time.
+    pub fn snaps(&self) -> bool {
+        self.open_snap_scopes > 0
+    }
+
+    /// Allocates an animation range for the given duration and returns its starting time, the
+    /// cycle's animation time.
     pub fn allocate_animation_time(&mut self, duration: Duration) -> Instant {
         let current = self.cycle().start_time;
         self.notify_ending_time(current + duration);
@@ -179,12 +205,6 @@ impl AnimationCoordinator {
     fn notify_ending_time(&mut self, ending_time: Instant) {
         self.ending_time = max(self.ending_time, ending_time);
         self.animating = true;
-    }
-}
-
-impl AnimationAllocator for AnimationCoordinator {
-    fn allocate_animation_time(&mut self, duration: Duration) -> Instant {
-        AnimationCoordinator::allocate_animation_time(self, duration)
     }
 }
 
@@ -283,5 +303,19 @@ mod tests {
         thread::sleep(Duration::from_millis(1));
         coordinator.begin_cycle();
         assert!(coordinator.animation_time() > previous);
+    }
+
+    /// Snap scopes can overlap, and the task snaps until the last of them has ended, not only
+    /// until the first.
+    #[test]
+    fn overlapping_snap_scopes_snap_until_the_last_one_ends() {
+        let mut coordinator = AnimationCoordinator::new();
+        coordinator.begin_snap_scope();
+        coordinator.begin_snap_scope();
+        coordinator.end_snap_scope();
+        assert!(coordinator.snaps());
+
+        coordinator.end_snap_scope();
+        assert!(!coordinator.snaps());
     }
 }

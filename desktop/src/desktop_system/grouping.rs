@@ -63,7 +63,9 @@ pub fn plan(
 ///    project.
 /// 2. Slots of the parent that are in the way are pushed aside.
 /// 3. Each of the project's slots is re-parented under the parent's matrix. This happens while the
-///    project is still placed, so the slots animate from where they are.
+///    project is still placed, so the slots animate from where they are. It also comes before the
+///    `Ungroup` change attaches the project to the content of one of its slots, which would
+///    otherwise make the project and that content each other's parent in the scene.
 /// 4. The project's topology node is removed. Its slots are no longer below it.
 /// 5. The `Ungroup` change moves the slots into the parent's configuration and removes the
 ///    project there.

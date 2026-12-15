@@ -9,6 +9,7 @@
 //!
 //! Only shaping opens a guard. A pure manager read goes through
 //! [`fonts()`](crate::task_context::fonts), which reads the installed [`ShapingContext`] in place.
+//! [`TaskShaper`] shapes a single text through a guard it opens and drops itself.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -16,7 +17,7 @@ use std::ops::{Deref, DerefMut};
 use std::rc::Rc;
 use std::thread;
 
-use massive_shapes::ShapingContext;
+use massive_shapes::{GlyphRun, ShapingContext, SizedTextShaper};
 
 use super::SHAPER;
 
@@ -85,6 +86,18 @@ impl Drop for Shaper {
                 }
             });
         }
+    }
+}
+
+/// Shape the first line of the text at its font size with the current task's shaper.
+pub trait TaskShaper {
+    fn shape(self) -> Option<GlyphRun>;
+}
+
+impl TaskShaper for SizedTextShaper<'_> {
+    fn shape(self) -> Option<GlyphRun> {
+        let mut shaper = shaper();
+        SizedTextShaper::shape_with(self, &mut shaper)
     }
 }
 

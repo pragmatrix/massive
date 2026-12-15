@@ -147,7 +147,6 @@ impl TargetLayout for DesktopPresenter {
         (): (),
         _placement: TransformedRect,
         _visible: bool,
-        _animate: bool,
     ) -> Result<AppliedPlacement> {
         Ok(AppliedPlacement::Applied)
     }
@@ -185,7 +184,7 @@ impl HoverMovement {
                 let size = placement.rect.size;
                 let outline =
                     TransformedRect::new(placement.transform, SizePx::new(size[0], size[1]));
-                self.alpha.animate_if_changed_with(
+                self.alpha.animate_with(
                     context,
                     1.0,
                     hover_outline::ANIMATION_DURATION,
@@ -194,7 +193,7 @@ impl HoverMovement {
                 if *self.alpha.latest() == 0.0 {
                     self.outline.snap(outline);
                 } else {
-                    self.outline.animate_if_changed_with(
+                    self.outline.animate_with(
                         context,
                         outline,
                         hover_outline::ANIMATION_DURATION,
@@ -202,7 +201,7 @@ impl HoverMovement {
                     );
                 }
             }
-            None => self.alpha.animate_if_changed_with(
+            None => self.alpha.animate_with(
                 context,
                 0.0,
                 hover_outline::ANIMATION_DURATION,

@@ -2,6 +2,13 @@
 //!
 //! The task's animation world lives in the crate-only [`animation`] module; the re-exports below
 //! are the consumer-facing part of it.
+//!
+//! Each trait named `Task` plus the type it extends, such as [`TaskAnimated`], gives that type
+//! methods that read the task's contexts, so the call site names no shaper or clock (ADR 0008).
+//! They mirror the type's explicit `*_with` methods, which serve code that holds its own context.
+//!
+//! These traits live here rather than next to their types in `massive-shapes` or
+//! `massive-animation`, because the task-locals they read are installed above those crates.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -20,12 +27,14 @@ mod shaper;
 
 /// The animation accessors an application may call.
 pub use animation::{
-    TaskMovementBuilder, allocate_animation_time, animation_time, movement,
+    SnapScope, TaskAnimated, TaskMovement, TaskMovementBuilder, TaskTimeScale,
+    allocate_animation_time, animation_time, movement, snap_scope, snaps,
     with_animation_and_movement,
 };
 
-/// The owning shaping handle an application holds while it shapes.
-pub use shaper::{Shaper, shaper};
+/// The owning shaping handle an application holds while it shapes, and the trait that shapes one
+/// text through it.
+pub use shaper::{Shaper, TaskShaper, shaper};
 
 /// The frame-cycle protocol: driven by [`Frame`](crate::Frame), not by applications.
 pub(crate) use animation::{
@@ -231,10 +240,11 @@ where
 #[cfg(test)]
 mod tests {
     use std::panic::{self, AssertUnwindSafe};
+    use std::time::Duration;
 
-    use massive_animation::CycleEnd;
-    use massive_motion::Instant;
-    use massive_renderer::{FontManager, ShapingEngineKind};
+    use massive_animation::{CycleEnd, Movement};
+    use massive_motion::{Animated, AnimationAllocator, Instant, Interpolation};
+    use massive_renderer::{FontManager, RenderPacing, ShapingEngineKind};
     use massive_scene::{AnyCollector, SceneChange};
 
     use super::*;
@@ -383,6 +393,54 @@ mod tests {
             frame.submission::<SceneChange>();
         })
         .await;
+    }
+
+    /// A modification queued before a snap scope opens animates, even when the runtime runs it
+    /// while the scope is open, because a scope covers only what is queued inside it.
+    #[tokio::test]
+    async fn a_modification_queued_before_a_snap_scope_animates() {
+        with_context(contexts(), async {
+            let movement = mount_animated();
+            let frame = crate::begin_frame();
+            movement.modify(animate_to_one);
+            let scope = snap_scope();
+            let (_, pacing) = frame.submission::<SceneChange>().into_parts();
+            drop(scope);
+            assert_eq!(pacing, RenderPacing::Smooth);
+        })
+        .await;
+    }
+
+    /// A modification queued inside a snap scope snaps, even when the runtime runs it after the
+    /// scope has ended.
+    #[tokio::test]
+    async fn a_modification_queued_in_a_snap_scope_snaps_after_the_scope_ended() {
+        with_context(contexts(), async {
+            let movement = mount_animated();
+            let frame = crate::begin_frame();
+            let scope = snap_scope();
+            movement.modify(animate_to_one);
+            drop(scope);
+            let (_, pacing) = frame.submission::<SceneChange>().into_parts();
+            assert_eq!(pacing, RenderPacing::Fast);
+        })
+        .await;
+    }
+
+    fn mount_animated() -> Movement<Animated<f64>> {
+        movement(Animated::new(0.0), |value: &mut Animated<f64>, progress| {
+            value.proceed_with(progress);
+        })
+        .mount()
+    }
+
+    fn animate_to_one(value: &mut Animated<f64>, allocator: &mut dyn AnimationAllocator) {
+        value.animate_with(
+            allocator,
+            1.0,
+            Duration::from_secs(1),
+            Interpolation::Linear,
+        );
     }
 
     fn assert_send<T: Send>() {}

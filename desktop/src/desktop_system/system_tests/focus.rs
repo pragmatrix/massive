@@ -239,8 +239,6 @@ async fn adding_content_with_a_kept_focus_leaves_the_focus_alone() -> Result<()>
 #[tokio::test]
 async fn ungrouping_with_a_kept_focus_moves_it_only_off_the_removed_project() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting animates the slot content, which allocates animation time from a frame.
-        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -283,7 +281,6 @@ async fn ungrouping_with_a_kept_focus_moves_it_only_off_the_removed_project() ->
             system.keyboard_focus.focused(),
             Some(FocusableTarget::Launcher(shell_a))
         );
-        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await

@@ -218,7 +218,7 @@ impl LauncherPresenter {
     pub fn set_mcp_activation(&mut self, mcp_activation: McpActivation) {
         let color = mcp_activation.launcher_background();
         self.movement.modify(move |movement, context| {
-            movement.background_color.animate_if_changed_with(
+            movement.background_color.animate_with(
                 context,
                 color,
                 mcp_indicator::COLOR_DURATION,
@@ -336,12 +336,9 @@ impl TargetLayout for LauncherPresenter {
         (): (),
         placement: TransformedRect,
         visible: bool,
-        animate: bool,
     ) -> Result<AppliedPlacement> {
-        self.location.set_presence(
-            Presence::new(placement.pivoted_at_origin(), visible),
-            animate,
-        );
+        self.location
+            .set_presence(Presence::new(placement.pivoted_at_origin(), visible));
         let rect = placement.rect();
         self.movement
             .modify(move |movement, _context| movement.rect = rect);

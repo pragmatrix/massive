@@ -1,4 +1,4 @@
-use massive_applications::AmbientAnimation;
+use massive_applications::TaskAnimated;
 use massive_geometry::{PixelCamera, Transform};
 use massive_motion::Animated;
 
@@ -59,7 +59,7 @@ impl CameraPresentation {
         match (mode, self.desired) {
             (CameraPresentationMode::Animate, Some(desired)) => {
                 self.target = desired;
-                self.view.animate_if_changed(
+                self.view.animate(
                     desired.view_transform(),
                     structural_animation::DURATION,
                     structural_animation::INTERPOLATION,

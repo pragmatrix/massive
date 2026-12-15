@@ -42,6 +42,7 @@ mod layout;
 mod navigation;
 mod rendered_scene;
 mod selection;
+mod snap_scopes;
 mod tools;
 
 /// Tests run at the scale factor of a standard display.

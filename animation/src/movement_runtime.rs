@@ -8,14 +8,18 @@
 //!
 //! - **Mount**: [`MovementInstance`] stores a value, apply closure, and optional completion event;
 //!   [`MovementRuntime::mount`] registers it and returns a [`Movement`] handle.
-//! - **Modify**: [`Movement::modify`] queues a closure that mutates the value and may start
-//!   animations. The closure receives an [`AnimationAllocator`] that records the movement's
+//! - **Modify**: [`Movement::queue_modification`] queues a closure that mutates the value and may
+//!   start animations. The closure receives an [`AnimationAllocator`] that records the movement's
 //!   ending time (the latest end across all its animations). Right after the closure ran, the
 //!   runtime applies the movement once more, at the cycle's animation time. This puts the new
 //!   value on screen in the same frame (see [`MovementRuntime::run_actions`]).
 //! - **Animate**: [`MovementRuntime::apply_animations`] advances every movement with a pending
 //!   ending time each cycle, until the first cycle at or past that time. It then clears the
 //!   ending time and emits the movement's completion event, if any.
+//! - **Snap**: A modification that a snap scope covers snaps the motions it starts. Such a motion
+//!   shows its target at once and allocates no animation time. A running motion whose value
+//!   nothing inside the scope sets keeps running. The caller tells when it queues the modification
+//!   whether a scope covers it, because the runtime may run it after the scope has ended.
 //! - **Drop**: Dropping the [`Movement`] handle queues a `Drop` action that unregisters it.
 //!   [`Movement::release_when_settled`] defers that until the movement's animations have ended.
 //!
@@ -43,7 +47,7 @@ use std::mem;
 use std::sync::Arc;
 use std::time::Duration;
 
-use massive_motion::{AnimationAllocator, AnimationProgress, Instant};
+use massive_motion::{AnimationAllocation, AnimationAllocator, AnimationProgress, Instant};
 use parking_lot::Mutex;
 
 use crate::AnimationCoordinator;
@@ -105,7 +109,7 @@ impl MovementRuntime {
         reference
     }
 
-    /// Drain the action inbox and apply each queued action to its movement.
+    /// Drain the action inbox and run each queued action.
     ///
     /// Call this once per cycle, after animations have been applied, so that actions queued by
     /// completion events take effect in the same cycle.
@@ -118,9 +122,10 @@ impl MovementRuntime {
     /// refresh cycle.
     ///
     /// Showing a modify one frame late becomes visible when the same transaction also changes the
-    /// scene directly. Re-parenting is such a case. It switches the parent of a scene location at
-    /// once, and the location's transform has to change in the same frame to keep the content in
-    /// place.
+    /// scene directly. A placement that does not animate is such a case. It writes a scene
+    /// location's transform at once, and a movement that places content on that location, such as
+    /// a title bar, has to show its new value in the same frame, or the content lags one frame
+    /// behind.
     ///
     /// The extra apply does not move running animations forward, because an event processing
     /// cycle keeps the animation time of the cycle before it while animations run
@@ -138,25 +143,23 @@ impl MovementRuntime {
 
         for action in self.actions.drain(..) {
             match action {
-                MovementAction::Modify(reference, apply) => {
-                    if let Some(instance) = self.movements.get_mut(&reference) {
-                        let mut intermediate = MovementAnimationAllocator {
-                            inner: coordinator,
+                MovementAction::Modify {
+                    movement,
+                    modifier,
+                    snaps,
+                } => {
+                    if let Some(instance) = self.movements.get_mut(&movement) {
+                        let mut allocator = MovementAnimationAllocator {
+                            coordinator,
                             activity: &mut instance.activity,
+                            snaps,
                         };
-                        apply(instance.movement.as_any_mut(), &mut intermediate);
+                        modifier(instance.movement.as_any_mut(), &mut allocator);
                         if let Some(time) = cycle_time {
                             instance
                                 .movement
                                 .apply_animations(AnimationProgress::Proceed(time));
                         }
-                    }
-                }
-                MovementAction::Snap(reference) => {
-                    if let Some(instance) = self.movements.get_mut(&reference) {
-                        // Snapping is deliberately local and does not emit completion events yet.
-                        instance.movement.apply_animations(AnimationProgress::Snap);
-                        instance.activity = Activity::Idle;
                     }
                 }
                 MovementAction::Release(reference, kept) => {
@@ -243,29 +246,25 @@ impl<T> Movement<T> {
     /// Queue a closure that mutates the movement's value and may start animations.
     ///
     /// The closure runs on the runtime's thread during the next [`MovementRuntime::run_actions`].
-    /// Animations started here are tracked against the movement's ending time.
-    pub fn modify(
+    /// Animations started here are tracked against the movement's ending time. They snap if
+    /// `snaps` tells that a snap scope covers this modification.
+    pub fn queue_modification(
         &self,
+        snaps: bool,
         modifier: impl FnOnce(&mut T, &mut dyn AnimationAllocator) + Send + Sync + 'static,
     ) where
         T: Any + Send + Sync,
     {
-        self.actions_inbox.lock().push(MovementAction::Modify(
-            self.instance,
-            Box::new(move |value, context| {
+        self.actions_inbox.lock().push(MovementAction::Modify {
+            movement: self.instance,
+            modifier: Box::new(move |value, context| {
                 let value = value
                     .downcast_mut::<T>()
                     .expect("movement reference has the wrong value type");
                 modifier(value, context);
             }),
-        ));
-    }
-
-    /// Queue a snap that completes the movement's animations without emitting a completion event.
-    pub fn snap(&self) {
-        self.actions_inbox
-            .lock()
-            .push(MovementAction::Snap(self.instance));
+            snaps,
+        });
     }
 
     /// Drops the handle, but keeps the movement and `keep` until its running animations have
@@ -371,17 +370,24 @@ where
     }
 }
 
-/// Forwards animation allocations to the real context while tracking this movement's ending time.
+/// Allocates the animation time of one modification at the coordinator and tracks the
+/// movement's ending time.
 struct MovementAnimationAllocator<'a> {
-    inner: &'a mut dyn AnimationAllocator,
+    coordinator: &'a mut AnimationCoordinator,
     activity: &'a mut Activity,
+    /// Whether a snap scope covers the modification, so that every motion snaps.
+    snaps: bool,
 }
 
 impl AnimationAllocator for MovementAnimationAllocator<'_> {
-    fn allocate_animation_time(&mut self, duration: Duration) -> Instant {
-        let start = self.inner.allocate_animation_time(duration);
+    fn allocate_animation_time(&mut self, duration: Duration) -> AnimationAllocation {
+        if self.snaps {
+            return AnimationAllocation::Snap;
+        }
+
+        let start = self.coordinator.allocate_animation_time(duration);
         self.activity.animate_until(start + duration);
-        start
+        AnimationAllocation::Animate(start)
     }
 }
 
@@ -389,8 +395,12 @@ type ModifyMovement =
     Box<dyn FnOnce(&mut (dyn Any + Send), &mut dyn AnimationAllocator) + Send + Sync>;
 
 enum MovementAction {
-    Modify(MovementReference, ModifyMovement),
-    Snap(MovementReference),
+    Modify {
+        movement: MovementReference,
+        modifier: ModifyMovement,
+        /// Whether a snap scope covers the modification.
+        snaps: bool,
+    },
     /// Keeps the movement and the boxed value until its animations have ended, even though the
     /// handle drops.
     Release(MovementReference, Box<dyn Any + Send + Sync>),
@@ -400,8 +410,7 @@ enum MovementAction {
 impl fmt::Debug for MovementAction {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Modify(_, _) => formatter.write_str("Modify"),
-            Self::Snap(_) => formatter.write_str("Snap"),
+            Self::Modify { .. } => formatter.write_str("Modify"),
             Self::Release(_, _) => formatter.write_str("Release"),
             Self::Drop(_) => formatter.write_str("Drop"),
         }
@@ -411,7 +420,10 @@ impl fmt::Debug for MovementAction {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::CycleEnd;
     use massive_motion::{Animated, Interpolation};
+
+    const SECOND: Duration = Duration::from_secs(1);
 
     /// A modify reaches the scene in the same flush that runs it. A value change without an
     /// animation is shown, although no animation would ever apply it. A newly started animation
@@ -433,11 +445,11 @@ mod tests {
         ));
         coordinator.begin_cycle();
 
-        movement.modify(|value, _| value.snap(1.0));
+        movement.queue_modification(false, |value, _| value.snap(1.0));
         runtime.run_actions(&mut coordinator);
         assert_eq!(*drawn.lock(), Some(1.0));
 
-        movement.modify(|value, context| {
+        movement.queue_modification(false, |value, context| {
             value.animate_with(context, 2.0, Duration::from_secs(1), Interpolation::Linear)
         });
         runtime.run_actions(&mut coordinator);
@@ -458,7 +470,7 @@ mod tests {
         coordinator.end_cycle();
 
         coordinator.begin_cycle();
-        movement.modify(|value, context| {
+        movement.queue_modification(false, |value, context| {
             value.animate_with(context, 3.0, Duration::from_secs(1), Interpolation::Linear)
         });
         runtime.run_actions(&mut coordinator);
@@ -481,7 +493,7 @@ mod tests {
         ));
         coordinator.begin_cycle();
 
-        movement.modify(|value, context| {
+        movement.queue_modification(false, |value, context| {
             value.animate_with(context, 0.0, Duration::from_secs(1), Interpolation::Linear)
         });
         movement.release_when_settled(held.clone());
@@ -502,5 +514,51 @@ mod tests {
             1,
             "the settled movement is dropped"
         );
+    }
+
+    /// A motion that a snap scope covers allocates no time at the coordinator, so the cycle ends
+    /// settled and the task runs no refresh cycles for it. The scope covers only its own
+    /// modification, so a later one of the same movement animates.
+    #[test]
+    fn a_motion_started_in_a_snap_scope_allocates_no_coordinator_time() {
+        let mut coordinator = AnimationCoordinator::new();
+        let mut runtime = MovementRuntime::new();
+        let drawn = Arc::new(Mutex::new(0.0));
+        let movement = mount_drawn(&mut runtime, drawn.clone());
+        coordinator.begin_cycle();
+
+        movement.queue_modification(true, animate_to_one);
+        runtime.run_actions(&mut coordinator);
+        assert_eq!(*drawn.lock(), 1.0);
+        assert_eq!(coordinator.end_cycle(), CycleEnd::Settled);
+
+        coordinator.begin_cycle();
+        movement.queue_modification(false, |value, context| {
+            value.animate_with(context, 2.0, SECOND, Interpolation::Linear)
+        });
+        runtime.run_actions(&mut coordinator);
+        assert_eq!(
+            coordinator.end_cycle(),
+            CycleEnd::Animating,
+            "the scope covers no later modification"
+        );
+    }
+
+    /// Mounts a movement that draws its value into `drawn`.
+    fn mount_drawn(
+        runtime: &mut MovementRuntime,
+        drawn: Arc<Mutex<f64>>,
+    ) -> Movement<Animated<f64>> {
+        runtime.mount(MovementInstance::new(
+            Animated::new(0.0),
+            move |value: &mut Animated<f64>, progress| {
+                *drawn.lock() = *value.proceed_with(progress);
+            },
+            None,
+        ))
+    }
+
+    fn animate_to_one(value: &mut Animated<f64>, context: &mut dyn AnimationAllocator) {
+        value.animate_with(context, 1.0, SECOND, Interpolation::Linear);
     }
 }

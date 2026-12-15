@@ -1,15 +1,17 @@
 //! The desktop's interface to a location that layout places (ADR 0050).
 //!
 //! A structural location owns its scene handles and writes its final values to them. It sends each
-//! change that animates or snaps as a location transition, whose kind tells the renderer how to
-//! show it. The renderer runs the animations. The desktop keeps no model of the location tree.
+//! change that animates as a location transition, whose kind tells the renderer how to show it,
+//! and writes every other change to its handles. The renderer runs the animations. The desktop
+//! keeps no model of the location tree.
 
 use std::mem;
 
 use massive_applications::task_context;
 use massive_geometry::Transform;
+use massive_motion::AnimationAllocation;
 use massive_scene::prelude::*;
-use massive_scene::{Id, Presence, TransitionKind, TransitionTiming};
+use massive_scene::{Id, LocationParent, Presence, TransitionKind, TransitionTiming};
 
 use crate::policy::constants::structural_animation;
 
@@ -37,8 +39,8 @@ enum PlacementStage {
 /// How an animated first placement shows a location (ADR 0050).
 ///
 /// The presenter sets the entry, because only the presenter knows where its content comes from,
-/// such as the instance that opened another one. A first placement that does not animate ignores
-/// the entry and shows the location at once.
+/// such as the instance that opened another one. A first placement inside a snap scope ignores the
+/// entry and shows the location at once.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Entry {
     /// The location appears at its first presence.
@@ -61,6 +63,11 @@ impl StructuralLocation {
 
     pub fn id(&self) -> Id<Location> {
         self.location.id()
+    }
+
+    /// The parent the location was last written with.
+    pub fn parent(&self) -> LocationParent {
+        self.location.value().parent
     }
 
     /// Creates a location under this one, so that a presenter needs only its parent's location.
@@ -95,26 +102,32 @@ impl StructuralLocation {
     /// Sets the location's presence relative to its parent.
     ///
     /// The first placement shows the location at once and leaves the animations below it alone,
-    /// unless it animates and the location's `Entry` says otherwise. A later animated change moves
-    /// the location from where it is shown. A change that does not animate shows the location at
-    /// once, and the transaction's root snap ends the animations below it (ADR 0050).
-    pub fn set_presence(&mut self, presence: Presence, animate: bool) {
+    /// unless the location's `Entry` says otherwise. A later change animates the location from
+    /// where it is shown. Inside a snap scope, every change shows the location at once and ends
+    /// only its own animation, so the animations below it retarget and keep running (ADR 0052,
+    /// `a_write_without_a_transition_ends_only_its_own_animation`).
+    pub fn set_presence(&mut self, presence: Presence) {
         let stage = mem::replace(&mut self.stage, PlacementStage::Placed);
-        match (stage, animate) {
-            (PlacementStage::Unplaced(Entry::From(start)), true) => self.transition(
-                presence,
-                TransitionKind::AnimateFrom {
+        let transition = match stage {
+            PlacementStage::Unplaced(Entry::AtOnce) => None,
+            PlacementStage::Unplaced(Entry::From(start)) => {
+                allocate_timing().map(|timing| TransitionKind::AnimateFrom {
                     from_local: start,
-                    timing: allocate_timing(),
-                },
-            ),
-            (PlacementStage::Unplaced(Entry::Following(leader)), true) => {
-                self.transition(presence, TransitionKind::Follow { leader })
+                    timing,
+                })
             }
-            (PlacementStage::Placed, true) if presence != self.presence() => {
-                self.transition(presence, TransitionKind::Animate(allocate_timing()))
+            // A follow has no timing of its own, because it moves with its leader's animation.
+            PlacementStage::Unplaced(Entry::Following(leader)) => {
+                (!task_context::snaps()).then_some(TransitionKind::Follow { leader })
             }
-            _ => {
+            PlacementStage::Placed if presence != self.presence() => {
+                allocate_timing().map(TransitionKind::Animate)
+            }
+            PlacementStage::Placed => None,
+        };
+        match transition {
+            Some(kind) => self.transition(presence, kind),
+            None => {
                 self.transform.update_if_changed(presence.transform);
                 self.location.set_alpha(presence.alpha);
             }
@@ -138,29 +151,27 @@ impl StructuralLocation {
     }
 
     /// Moves the location under the structural location `new_parent`. A placed location animates
-    /// from where it was shown under its old parent.
+    /// from where it was shown under its old parent. An unplaced location, and any location inside
+    /// a snap scope, keeps its transform relative to its parent.
     ///
     /// The parent is named by id, because the presenters of a location and of its new parent can
     /// live in the same map, which cannot lend one mutably and the other at once.
     pub fn reparent(&mut self, new_parent: Id<Location>) {
-        if let PlacementStage::Unplaced(_) = self.stage {
+        let timing = match self.stage {
+            PlacementStage::Unplaced(_) => None,
+            PlacementStage::Placed => allocate_timing(),
+        };
+        let Some(timing) = timing else {
             self.location.set_parent(new_parent);
             return;
-        }
+        };
         let presence = self.presence();
         self.location.transition(
             &mut self.transform,
             new_parent,
             presence,
-            TransitionKind::Animate(allocate_timing()),
+            TransitionKind::Animate(timing),
         );
-    }
-
-    /// Shows the location and every location below it at their presences at once. The desktop
-    /// snaps its root this way in a transaction whose placements do not animate.
-    pub fn snap_subtree(&mut self) {
-        let presence = self.presence();
-        self.transition(presence, TransitionKind::SnapSubtree);
     }
 
     fn new(location: Handle<Location>, transform: Handle<Transform>) -> Self {
@@ -187,12 +198,16 @@ impl StructuralLocation {
     }
 }
 
-/// The timing of a structural animation that starts in the current animation cycle. Allocating it
-/// keeps the desktop's animation cycles running until the animation ends.
-fn allocate_timing() -> TransitionTiming {
-    TransitionTiming {
-        start_time: task_context::allocate_animation_time(structural_animation::DURATION),
-        duration: structural_animation::DURATION,
-        interpolation: structural_animation::INTERPOLATION,
+/// Allocates the timing of a structural animation that starts in the current animation cycle, or
+/// returns `None` inside a snap scope, where the change shows at once. Allocating it keeps the
+/// desktop's animation cycles running until the animation ends.
+fn allocate_timing() -> Option<TransitionTiming> {
+    match task_context::allocate_animation_time(structural_animation::DURATION) {
+        AnimationAllocation::Animate(start_time) => Some(TransitionTiming {
+            start_time,
+            duration: structural_animation::DURATION,
+            interpolation: structural_animation::INTERPOLATION,
+        }),
+        AnimationAllocation::Snap => None,
     }
 }

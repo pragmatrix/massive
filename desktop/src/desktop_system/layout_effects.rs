@@ -137,7 +137,6 @@ impl LayoutPass<'_> {
     pub fn apply(
         &mut self,
         target: DesktopTarget,
-        animate: bool,
         instance_manager: &InstanceManager,
     ) -> Result<()> {
         let layout_placement = self.layout_state.local_placement(&target);
@@ -146,7 +145,6 @@ impl LayoutPass<'_> {
             target,
             placement,
             layout_placement.visible,
-            animate,
             instance_manager,
         )
     }
@@ -156,14 +154,13 @@ impl LayoutPass<'_> {
         target: DesktopTarget,
         placement: TransformedRect,
         visible: bool,
-        animate: bool,
         instance_manager: &InstanceManager,
     ) -> Result<()> {
         match target {
             DesktopTarget::Desktop => {
-                let applied =
-                    self.desktop_presenter
-                        .set_placement((), placement, visible, animate)?;
+                let applied = self
+                    .desktop_presenter
+                    .set_placement((), placement, visible)?;
                 assert_eq!(applied, AppliedPlacement::Applied);
             }
             DesktopTarget::Instance(instance_id, part) => {
@@ -174,7 +171,7 @@ impl LayoutPass<'_> {
                     return Ok(());
                 };
                 if let AppliedPlacement::ViewResized { view, size } =
-                    instance.set_placement(part, placement, visible, animate)?
+                    instance.set_placement(part, placement, visible)?
                     && let Err(e) = instance_manager
                         .send_view_event((instance_id, view), ViewEvent::Resized(size))
                 {
@@ -187,7 +184,7 @@ impl LayoutPass<'_> {
                     .projects
                     .get_mut(&project_id)
                     .expect("Missing project")
-                    .set_placement(part, placement, visible, animate)?;
+                    .set_placement(part, placement, visible)?;
                 assert_eq!(applied, AppliedPlacement::Applied);
             }
             DesktopTarget::Launcher(launcher_id) => {
@@ -196,7 +193,7 @@ impl LayoutPass<'_> {
                     .launchers
                     .get_mut(&launcher_id)
                     .expect("Launcher missing")
-                    .set_placement((), placement, visible, animate)?;
+                    .set_placement((), placement, visible)?;
                 assert_eq!(applied, AppliedPlacement::Applied);
             }
         }

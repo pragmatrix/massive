@@ -48,6 +48,7 @@ use anyhow::Result;
 use derive_more::Debug;
 use log::warn;
 
+use massive_applications::task_context::{self, SnapScope};
 use massive_applications::{InstanceId, ViewId};
 use massive_geometry::{PixelCamera, SizePx, Transform};
 use massive_layout::{LayoutTopology, Placement};
@@ -148,22 +149,32 @@ impl ZoomLevel {
     }
 }
 
-/// What the effects of a transaction read about the transaction itself. `transact` sets it up from
-/// the effects mode. Effects that the changes marked adjust it before the effects that read it
-/// run, because those effects declare the adjusting effects as read (ADR 0043).
+/// What the effects of a transaction read about it, and the snap scope of a transaction that does
+/// not animate. `transact` fixes it before the first change, because a re-parent decides at its
+/// change whether it animates (ADR 0052).
 #[derive(Debug)]
 struct TransactionContext {
     effects_mode: TransactionEffectsMode,
-    /// Set by `SnapPresentation`, which a window resize marks. Read through `camera_mode` and
-    /// `animates_placements`.
-    snap_presentation: bool,
+    /// The snap scope that stays open for the whole transaction, so that every re-parent,
+    /// placement and movement it sets shows at once. `None` when the transaction animates.
+    presentation_snap: Option<SnapScope>,
 }
 
 impl TransactionContext {
-    fn new(effects_mode: TransactionEffectsMode) -> Self {
+    /// Creates the context of a transaction and decides whether the transaction animates.
+    ///
+    /// It does not when its effects mode permits no animation, or when it resizes the window,
+    /// because each resize step would otherwise restart an animation toward a size the next step
+    /// already replaces.
+    ///
+    /// A transaction that does not animate snaps the locations and movements it sets, so they
+    /// allocate no animation time (`a_window_resize_allocates_no_animation_time`). Animations it
+    /// does not set keep running (`a_window_resize_leaves_a_fade_it_does_not_set_running`).
+    fn new(effects_mode: TransactionEffectsMode, resizes_window: bool) -> Self {
+        let animates = effects_mode.permit_animations() && !resizes_window;
         Self {
             effects_mode,
-            snap_presentation: false,
+            presentation_snap: (!animates).then(task_context::snap_scope),
         }
     }
 
@@ -171,17 +182,11 @@ impl TransactionContext {
     /// because fullscreen transitions expose intermediate sizes, and animating toward them makes
     /// the camera visibly leave the focused content.
     fn camera_mode(&self) -> CameraPresentationMode {
-        if self.snap_presentation && self.effects_mode == TransactionEffectsMode::Normal {
+        if self.presentation_snap.is_some() && self.effects_mode == TransactionEffectsMode::Normal {
             CameraPresentationMode::Snap
         } else {
             self.effects_mode.camera_presentation_mode()
         }
-    }
-
-    /// Whether placements animate. A resize snaps them, because each resize step would
-    /// otherwise restart an animation toward a size the next step already replaces.
-    fn animates_placements(&self) -> bool {
-        self.effects_mode.permit_animations() && !self.snap_presentation
     }
 }
 
@@ -399,22 +404,35 @@ impl DesktopSystem {
         let effects_mode = effects_mode
             .into()
             .unwrap_or_else(|| self.live_effects_mode());
+        // A resize that turns out to change nothing still counts. It arrives in a transaction of its
+        // own, which then sets nothing that could animate.
+        let resizes_window = changes
+            .iter()
+            .any(|change| matches!(change, DesktopChange::WindowResized(_)));
+        let context = TransactionContext::new(effects_mode, resizes_window);
 
-        effects::scope(|| {
-            self.apply_changes_and_handle_effects(changes, instance_manager, effects_mode)
-        })
+        effects::scope(|| self.apply_changes_and_handle_effects(changes, context, instance_manager))
     }
 
     /// Runs the changes to completion, then the effects they marked (ADR 0043).
     fn apply_changes_and_handle_effects(
         &mut self,
         changes: Changes,
+        context: TransactionContext,
         instance_manager: &mut InstanceManager,
-        effects_mode: TransactionEffectsMode,
     ) -> Result<TransactionOutput> {
         let mut changes: VecDeque<DesktopChange> = changes.into_iter().collect();
         while let Some(change) = changes.pop_front() {
             let output = self.apply_change(change, instance_manager)?;
+            // A follow-up resize would come too late to stop the transaction from animating,
+            // because the context decided that from the changes before the first one ran.
+            assert!(
+                !output
+                    .changes
+                    .iter()
+                    .any(|change| matches!(change, DesktopChange::WindowResized(_))),
+                "a change never follows up with a window resize"
+            );
             // Pushing the follow-up changes to the front in reverse keeps their order and runs
             // them before the remaining changes.
             for new_change in output.changes.into_iter().rev() {
@@ -422,10 +440,6 @@ impl DesktopSystem {
             }
         }
 
-        let mut context = TransactionContext::new(effects_mode);
-        // No effect has run yet, so the camera mode here does not include a resize's
-        // `SnapPresentation`. That does not change the outcome. A snapped camera may move as well,
-        // and a resize marks `SynchronizeCamera` through `UpdateDesiredCamera` anyway.
         let camera_mode = context.camera_mode();
         // When the camera may not move, large visual changes such as a visor that expands or
         // re-centers are held back as well. So layout catches up with the focus only here
@@ -450,14 +464,8 @@ impl DesktopSystem {
 
         let mut system_effects = Vec::new();
         effects::run(|effect| {
-            self.handle_effect(effect, &mut context, instance_manager, &mut system_effects)
+            self.handle_effect(effect, &context, instance_manager, &mut system_effects)
         })?;
-
-        // Placements that do not animate show at once, so every running animation ends here.
-        // `animates_placements` is final only once the effects ran.
-        if !context.animates_placements() {
-            self.desktop_presenter.location.snap_subtree();
-        }
 
         Ok(TransactionOutput {
             effects: system_effects,
