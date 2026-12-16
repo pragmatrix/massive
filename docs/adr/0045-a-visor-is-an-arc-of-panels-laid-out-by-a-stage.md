@@ -10,6 +10,10 @@ no longer multi-instance or multi-panel, every instance shares one instance scal
 and the layout stage's work moves into the desktop. The visor stage stacks and slides the panels,
 and a connector stage routes and draws the connectors.
 
+## Problems this ADR should solve
+
+P1 of the [roadmap](../../ROADMAP.md).
+
 ## Context
 
 Every launcher presents its instances as a visor

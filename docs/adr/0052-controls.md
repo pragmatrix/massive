@@ -13,6 +13,14 @@ control, and how both expand into 3D with non-hierarchical ray hit testing. Amen
 replacing its root snap and its `SnapPresentation` effect with snap scopes, and removing placement
 state from `StructuralLocation` and `TransitionKind::AnimateFrom` from the scene protocol.
 
+## Problems this ADR should solve
+
+P6 to P10 and P12 of the [roadmap](../../ROADMAP.md). Phase 1 has solved P12 and, partly, P9. The
+decision below is under revision. It relies on an order among effects (P8), and its controls are
+leaves that cannot define arrangements (P6). It also builds on the stage tree of
+[ADR 0046](0046-projects-and-launchers-are-layout-stages.md), which is under revision too (P3,
+P11).
+
 ## Context
 
 In [ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md), presenters are created when a

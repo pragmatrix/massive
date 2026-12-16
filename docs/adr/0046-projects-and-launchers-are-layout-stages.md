@@ -24,6 +24,12 @@ than un-hittable visor decoration) from 3D (`RANK = 3`) layout stages, replace s
 testing with non-hierarchical 3D ray hit testing, and fold Steps 1–2 into a unified 3D rollout
 plan.
 
+## Problems this ADR should solve
+
+P1 to P4 of the [roadmap](../../ROADMAP.md). The decision below is under revision. Its stage tree
+is a copy of the target tree that `SyncChildren` keeps up to date (P3), and it calls a member of a
+tree a stage (P11).
+
 ## Context
 
 [ADR 0045](0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md) puts a layout stage between a
