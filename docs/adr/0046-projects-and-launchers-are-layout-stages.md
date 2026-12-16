@@ -1,5 +1,9 @@
 # Projects and launchers are layout stages, and instances may start nested instances
 
+**Solves:** Every arrangement on the desktop, from the projects down to an instance's views, is laid
+out the same way with an exchangeable layouter, so the rest of the desktop no longer knows what a
+matrix or a visor is, and an instance can start nested instances.
+
 ## Status: proposed
 
 Amends [ADR 0022](archive/0022-presenters-own-the-layout-of-their-targets.md), where it describes how the

@@ -1,5 +1,9 @@
 # Effects are ordered by what they read and marked through the transaction
 
+**Solves:** The work that follows from a transaction's changes runs in an order derived from what
+each step reads, where the order was written by hand in three places and nothing said what a step
+depended on.
+
 ## Status: accepted, implemented
 
 ## Context

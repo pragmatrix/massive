@@ -1,5 +1,8 @@
 # Slots can be selected beside the keyboard focus
 
+**Solves:** The user can select several neighboring slots and act on them at once, where every
+configuration operation acted on the focused slot alone.
+
 ## Status: accepted, implemented
 
 Amended by [ADR 0030](./0030-the-selection-surrounds-the-focused-slot.md): the selection is two offsets

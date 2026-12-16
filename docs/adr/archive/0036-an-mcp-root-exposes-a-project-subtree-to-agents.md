@@ -1,5 +1,8 @@
 # An MCP root exposes a project's subtree to agents
 
+**Solves:** A coding agent that runs on the desktop can see, organize and use the instances of a
+project the user opened to it, where a process could only send one-way requests and got no answer.
+
 ## Status: accepted, implemented
 
 Builds on [ADR 0011](../0011-desktop-is-a-fractal-of-projects-in-slots.md) (projects and slots),

@@ -1,5 +1,8 @@
 # Ctrl+Shift+Cmd+arrow moves the selected slots
 
+**Solves:** The selected slots can be moved through their project's matrix from the keyboard, where
+rearranging a matrix took one CLI call per slot.
+
 ## Status: accepted, implemented
 
 Builds on [ADR 0025](./0025-slots-can-be-selected-beside-the-keyboard-focus.md) and

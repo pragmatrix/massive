@@ -1,5 +1,9 @@
 # Task-local UI contexts
 
+**Solves:** Presenters and their callers no longer hand the scene, the animation state and the text
+shaping state through every constructor and call, where these parameters ran through dozens of call
+sites without saying anything about who owns them.
+
 ## Status: implemented
 
 ## Problem

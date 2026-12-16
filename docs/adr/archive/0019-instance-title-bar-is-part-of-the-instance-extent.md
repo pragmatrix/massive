@@ -1,5 +1,8 @@
 # The instance title bar is part of the instance extent and stays regular-sized in Full Screen Mode
 
+**Solves:** Every instance shows its title and its launcher's name in a bar above its panel that
+never overlaps a neighbor and stays readable in Full Screen Mode.
+
 ## Status: accepted, implemented
 
 The desktop draws an **instance title bar** above every instance that has a primary view. It shows the launcher's name and the view title the application already reports through `View::set_title`, so no new application-facing channel exists and no description is persisted.

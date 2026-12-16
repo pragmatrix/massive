@@ -1,5 +1,8 @@
 # Structural animations lift into camera space while moving
 
+**Solves:** Layout and camera move as one motion when a transaction changes both, where two
+independent animations made content swing sideways on screen.
+
 ## Status: superseded by [ADR 0050](0050-structural-animations-run-in-the-renderer.md)
 
 ADR 0050 first kept this ADR's camera space and later dropped it as well.

@@ -1,5 +1,8 @@
 # Presenters own the layout of their targets
 
+**Solves:** Everything about how one kind of target is laid out lives in one place, where measuring
+and placing were spread over matches on every kind of target across the layout code.
+
 ## Status: accepted, implemented
 
 Amended by [ADR 0044](./0044-launchers-present-only-as-visors.md): launchers present only as

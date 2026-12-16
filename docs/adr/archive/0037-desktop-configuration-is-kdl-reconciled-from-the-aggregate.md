@@ -1,5 +1,8 @@
 # The desktop configuration is KDL, reconciled from the aggregate
 
+**Solves:** The desktop configuration file is short to read, and comments written into it by hand
+survive the desktop's own writes, where the JSON file was long and could hold no comments.
+
 ## Status: accepted, implemented
 
 Amended by [ADR 0047](../0047-a-watcher-applies-desktop-configuration-edits-at-once.md) (proposed):

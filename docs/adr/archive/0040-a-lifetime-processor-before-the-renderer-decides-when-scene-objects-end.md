@@ -1,5 +1,8 @@
 # A lifetime processor before the renderer decides when scene objects end
 
+**Solves:** A scene object has one owner and needs no lock or reference count, because one step in
+front of the renderer keeps it alive for as long as anything still refers to it.
+
 ## Status: accepted, implemented
 
 One point differs in the code. `TransformResolver` no longer exists.

@@ -1,5 +1,8 @@
 # The desktop is a fractal of projects in slots
 
+**Solves:** A project can hold other projects to any depth, where the desktop had exactly two
+levels.
+
 ## Status: accepted
 
 Amended by [ADR 0044](./archive/0044-launchers-present-only-as-visors.md): a launcher has no mode and

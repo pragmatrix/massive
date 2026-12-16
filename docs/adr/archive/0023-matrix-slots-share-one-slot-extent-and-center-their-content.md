@@ -1,5 +1,8 @@
 # Matrix slots share one slot extent and center their content
 
+**Solves:** The columns of a project's matrix line up across its rows, where a tall nested project
+made its row several slots tall and a wide one made its column wider than the others.
+
 ## Status: accepted, implemented
 
 Supersedes [ADR 0015](./0015-nested-projects-share-a-width-derived-presentation-scale.md).

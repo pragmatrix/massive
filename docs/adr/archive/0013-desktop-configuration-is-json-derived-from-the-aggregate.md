@@ -1,5 +1,9 @@
 # The desktop configuration is a JSON document derived from the aggregate
 
+**Solves:** The desktop configuration file always matches the configuration the desktop holds in
+memory, where every change was edited into the file separately by code that could let the two drift
+apart.
+
 ## Status: accepted, implemented
 
 > The JSON format is superseded by

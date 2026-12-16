@@ -16,7 +16,9 @@ type, function or concept in code or an ADR, and add the term there when you int
 ## ADRs
 
 `docs/adr/` holds the decisions still being built. ADRs that are fully implemented or superseded
-move to `docs/adr/archive/`. An implemented ADR there still applies.
+move to `docs/adr/archive/`. An implemented ADR there still applies. Every ADR opens with one
+`**Solves:**` sentence under its title, which says in plain words what the decision solves and
+leaves out how.
 
 ## Exceptional behaviors
 

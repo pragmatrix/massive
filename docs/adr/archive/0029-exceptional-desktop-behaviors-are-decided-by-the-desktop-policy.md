@@ -1,5 +1,9 @@
 # Exceptional desktop behaviors are decided by the desktop policy
 
+**Solves:** Every desktop behavior that could reasonably have been decided differently is decided in
+one place and names its reason when it refuses, where such choices were scattered through the code
+and a refusal gave no reason.
+
 ## Status: accepted, implemented
 
 Builds on [ADR 0012](./0012-a-configuration-without-a-launcher-is-given-one-at-load.md) and

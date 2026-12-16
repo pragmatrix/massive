@@ -1,5 +1,9 @@
 # Controls
 
+**Solves:** What the desktop draws itself, such as a title bar or a launcher's background, becomes a
+reusable control that shows up only where layout puts it, in one 3D space, with no code of its own
+for its first appearance or for switching animations off.
+
 ## Status: proposed
 
 Amends [ADR 0046](0046-projects-and-launchers-are-layout-stages.md), where it defines when a placed

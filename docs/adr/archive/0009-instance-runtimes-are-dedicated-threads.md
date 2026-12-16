@@ -1,5 +1,8 @@
 # Instance runtimes are dedicated threads, not shared-pool tasks
 
+**Solves:** An instance busy with a burst of output no longer freezes the desktop, where all
+instances shared the desktop's thread pool and one long instance step stalled the rest.
+
 ## Status: accepted, implemented
 
 ## Problem

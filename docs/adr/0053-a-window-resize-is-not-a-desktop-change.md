@@ -1,5 +1,8 @@
 # A window resize is not a desktop change
 
+**Solves:** A window resize is handled on its own and never animates, where a transaction had to
+search its changes for a resize before it ran them.
+
 ## Status: proposed
 
 ## Context

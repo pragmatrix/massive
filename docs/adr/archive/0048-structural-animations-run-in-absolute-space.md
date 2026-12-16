@@ -1,5 +1,8 @@
 # Structural animations run in absolute space
 
+**Solves:** Whatever layout moves travels along one path on screen, where every level of nesting ran
+its own animation and their product made it swell, swing and drift.
+
 ## Status: superseded by [ADR 0050](0050-structural-animations-run-in-the-renderer.md)
 
 The code follows ADR 0050, which adopted and revised this ADR's considered option of running the

@@ -1,5 +1,8 @@
 # The desktop serves MCP on the desktop socket
 
+**Solves:** The desktop speaks MCP itself, so the second protocol that repeated MCP message by
+message, with translation code on both sides, goes away.
+
 ## Status: proposed
 
 Replaces the tool protocol of

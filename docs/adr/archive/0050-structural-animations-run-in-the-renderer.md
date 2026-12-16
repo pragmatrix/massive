@@ -1,5 +1,8 @@
 # Structural animations run in the renderer
 
+**Solves:** Structural animations run in the renderer, which already holds the scene, so the desktop
+only says where things end up and keeps no copy of the location tree.
+
 ## Status: accepted, implemented
 
 Supersedes [ADR 0049](0049-structural-animations-lift-into-camera-space-while-moving.md). Revises

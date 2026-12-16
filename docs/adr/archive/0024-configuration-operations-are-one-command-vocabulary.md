@@ -1,5 +1,9 @@
 # Configuration operations are one command vocabulary
 
+**Solves:** The keyboard, the CLI and the replay at startup each reach every configuration
+operation, and an operation behaves the same whichever of them asks, where each had its own subset
+and their rules drifted apart.
+
 ## Status: accepted, implemented
 
 Builds on [ADR 0011](../0011-desktop-is-a-fractal-of-projects-in-slots.md), whose change

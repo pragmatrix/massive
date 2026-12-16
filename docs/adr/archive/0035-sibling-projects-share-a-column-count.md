@@ -1,5 +1,8 @@
 # Sibling projects share a column count
 
+**Solves:** Sibling projects show the same whole number of columns, where stretching a project to
+its slot left empty space that was no whole column and that a selected block could not move into.
+
 ## Status: accepted, implemented
 
 Builds on [ADR 0023](0023-matrix-slots-share-one-slot-extent-and-center-their-content.md), whose
