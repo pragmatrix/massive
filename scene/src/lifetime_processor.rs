@@ -6,26 +6,27 @@ use crate::{Change, Id, Object, RenderChange, RenderSceneChange, SceneChange};
 
 /// Decides when scene objects end (ADR 0040).
 ///
-/// The stage sits between the queues that collect scene changes and the renderer. It keeps a count
-/// for each object: one for its handle, and one for every live object whose value refers to it.
+/// The processor sits between the queues that collect scene changes and the renderer. It keeps
+/// a count for each object: one for its handle, and one for every live object whose value
+/// refers to it.
 ///
-/// The stage resolves one scene change batch at a time. A scene change batch is the set of scene
-/// changes a window renderer takes at once. An object whose count reaches zero ends at the end of
-/// the scene change batch, and only if its count is still zero then. A later change in the same
-/// scene change batch may refer to it again, so a value can take an id from a handle that is
+/// The processor resolves one scene change batch at a time. A scene change batch is the set of
+/// scene changes a window renderer takes at once. An object whose count reaches zero ends at the
+/// end of the scene change batch, and only if its count is still zero then. A later change in the
+/// same scene change batch may refer to it again, so a value can take an id from a handle that is
 /// dropped before the value is submitted, as long as both happen before the task's next submission.
-/// When an object ends, the stage emits its delete, returns its id to the id generator, and
+/// When an object ends, the processor emits its delete, returns its id to the id generator, and
 /// releases what the object referred to, which may end those objects in turn.
 ///
 /// Each scene change batch stays whole, its deletes included. The renderer relies on that, because
 /// it resolves references only between scene change batches.
 #[derive(Debug, Default)]
-pub struct LifetimeStage {
+pub struct LifetimeProcessor {
     /// One table per object kind, indexed by [`Object::INDEX`].
     tables: [Table; OBJECT_KINDS],
 }
 
-impl LifetimeStage {
+impl LifetimeProcessor {
     /// Resolve one scene change batch into the changes the renderer applies.
     pub fn resolve(&mut self, changes: Vec<SceneChange>) -> Vec<RenderSceneChange> {
         // Most changes resolve into one render change, so the scene change batch's length is a good
@@ -251,7 +252,7 @@ impl<T> Slots<T> {
 
 #[cfg(test)]
 mod tests {
-    use super::LifetimeStage;
+    use super::LifetimeProcessor;
     use crate::current_queue::test_queue::{take_changes, with_test_queue};
     use crate::prelude::{Submit, identity_location};
     use crate::{RenderChange, RenderObjectChange, RenderSceneChange, Visual};
@@ -262,16 +263,16 @@ mod tests {
     #[test]
     fn a_live_object_keeps_what_it_refers_to_until_it_ends() {
         with_test_queue(|| {
-            let mut stage = LifetimeStage::default();
+            let mut processor = LifetimeProcessor::default();
             let (transform, location) = identity_location().submit();
             let visual = Visual::new(&location, Vec::new()).submit();
             drop((transform, location));
 
-            let deleted = deletes(stage.resolve(take_changes()));
+            let deleted = deletes(processor.resolve(take_changes()));
             assert!(deleted.is_empty(), "a live location lost: {deleted:?}");
 
             drop(visual);
-            let mut deleted = deletes(stage.resolve(take_changes()));
+            let mut deleted = deletes(processor.resolve(take_changes()));
             deleted.sort();
             assert_eq!(deleted, ["location", "transform", "visual"]);
         });
@@ -283,27 +284,27 @@ mod tests {
     #[test]
     fn a_handle_dropped_before_its_referrer_is_submitted_keeps_the_object() {
         with_test_queue(|| {
-            let mut stage = LifetimeStage::default();
+            let mut processor = LifetimeProcessor::default();
             let (_parent_transform, parent) = identity_location().submit();
-            stage.resolve(take_changes());
+            processor.resolve(take_changes());
 
             let child = identity_location().relative_to(&parent);
             drop(parent);
             let (_transform, _location) = child.submit();
-            let deleted = deletes(stage.resolve(take_changes()));
+            let deleted = deletes(processor.resolve(take_changes()));
             assert!(deleted.is_empty(), "the parent ended: {deleted:?}");
         });
     }
 
     /// Submitting a location also references its transform. The transform's create must reach the
-    /// queue before the location's, because the stage counts the reference when it sees the
+    /// queue before the location's, because the processor counts the reference when it sees the
     /// location's create. The test fails through the alive check in `Table::retain`, a
     /// `debug_assert!`, so it cannot fail in release builds.
     #[test]
     fn a_submitted_location_creates_its_transform_before_referencing_it() {
         with_test_queue(|| {
             let (_transform, _location) = identity_location().submit();
-            LifetimeStage::default().resolve(take_changes());
+            LifetimeProcessor::default().resolve(take_changes());
         });
     }
 

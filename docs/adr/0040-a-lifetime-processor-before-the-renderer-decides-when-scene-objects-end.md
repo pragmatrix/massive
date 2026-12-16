@@ -1,4 +1,4 @@
-# A lifetime stage before the renderer decides when scene objects end
+# A lifetime processor before the renderer decides when scene objects end
 
 ## Status: proposed
 
@@ -48,10 +48,10 @@ the instance root had two writers. The instance presenter and its movement closu
   desktop's system tests.
 - Ids are typed. `Id<T>` names an object of type `T`, because every object type has its own id
   space. Handles, changes, values and the renderer's tables all use it, so the
-  compiler keeps one type's ids out of another type's table. Only the lifetime stage, whose
+  compiler keeps one type's ids out of another type's table. Only the lifetime processor, whose
   worklist mixes kinds, and the id generator keep a raw index, privately.
 - A value refers to other objects by `Id<T>`, which does not count. A visual names its location,
-  and a location its transform and its parent, this way. The lifetime stage counts
+  and a location its transform and its parent, this way. The lifetime processor counts
   these references itself, for as long as the referring object lives. A counted reference inside a
   value would not do. The value lives in the handle, so dropping the handle would release the
   value's references while other referrers still kept the object alive. The object would then
@@ -61,12 +61,12 @@ the instance root had two writers. The instance presenter and its movement closu
   they are, and `VisualRenderObj`, `LocationRenderObj` and `LocationParentId` go away. The `Object`
   trait loses its associated change type. It is sealed, and it names the kind's index, the
   objects its value refers to, and the conversions of its changes into `SceneChange` and the
-  renderer's change type. The lifetime stage resolves the three kinds through it with one generic
-  function.
+  renderer's change type. The lifetime processor resolves the three kinds through it with one
+  generic function.
 - The kinds' indices and their number, `OBJECT_KINDS`, are defined together, in one module of
-  `massive-scene` that is not part of its API. The id generator and the lifetime stage keep one
+  `massive-scene` that is not part of its API. The id generator and the lifetime processor keep one
   entry per kind in arrays of that length, instead of a map keyed by `TypeId`. Where objects of
-  every kind are handled together, such as in the stage's worklist, they are named by a
+  every kind are handled together, such as in the processor's worklist, they are named by a
   `TaggedId`, the index of an id tagged with its kind's index. The one step that needs the type
   back, the renderer's typed delete, looks it up in a table of one function per kind, defined next
   to the indices.
@@ -91,12 +91,12 @@ Handles never send `Delete`. The renderer receives a separate type with the thre
 each side, so the compiler enforces both rules. Both kinds of change travel in the same queue.
 `SceneChange::destructive_change` goes away together with `gc`.
 
-### The lifetime stage
+### The lifetime processor
 
-The lifetime stage decides when scene objects end. It runs in the shell, at the boundary between
+The lifetime processor decides when scene objects end. It runs in the shell, at the boundary between
 the hosted instance's submission and the renderer, in place of `id_generator::gc`. Everything above
-the shell only transports `Change<T>`. The stage takes each scene change batch, the scene changes a
-window renderer takes at once, and does the following.
+the shell only transports `Change<T>`. The processor takes each scene change batch, the scene
+changes a window renderer takes at once, and does the following.
 
 - It passes `Create` and `Update` on.
 - It counts each object's `Release`.
@@ -110,9 +110,9 @@ window renderer takes at once, and does the following.
   that a later change in the same scene change batch refers to again stays alive, so a value may
   take an id from a handle that is dropped before the value is submitted.
 
-The stage keeps its counts, and the references of live locations and visuals, in one plain vector
-per object kind, indexed by id, because ids are dense per kind. Its code lives in `massive-scene`,
-next to the id generator it takes over. Each window renderer has its own stage.
+The processor keeps its counts, and the references of live locations and visuals, in one plain
+vector per object kind, indexed by id, because ids are dense per kind. Its code lives in
+`massive-scene`, next to the id generator it takes over. Each window renderer has its own processor.
 
 ### Where a handle sends its changes
 
@@ -225,23 +225,23 @@ enforced.
 
 - **Tasks form a tree.** Changes travel up only through submissions, and siblings do not
   communicate. A handle crosses tasks only from a task to a task it starts, as the view parent
-  does. Under this condition, the stage always sees a handle's `Create` before its `Release`. The
-  desktop, and the shell's host, push an instance's scene changes into their own queue in the order
-  of the instance's output (`apply_instance_change` in `command_dispatch.rs`, `apply_change` in
-  `instance_host.rs`). So the instance's earlier changes are queued before the desktop acts on a
+  does. Under this condition, the processor always sees a handle's `Create` before its `Release`.
+  The desktop, and the shell's host, push an instance's scene changes into their own queue in the
+  order of the instance's output (`apply_instance_change` in `command_dispatch.rs`, `apply_change`
+  in `instance_host.rs`). So the instance's earlier changes are queued before the desktop acts on a
   message from it. If a handle ever reaches another task by any other path, its `Release` can
   overtake its `Create`.
-- **A scene change batch stays whole.** The stage ends objects at the end of the scene change batch
-  that holds their last `Release`, together with what they referred to, so all their deletes land
-  in that batch. Each task drains its queue only in its own frame submission, so the changes
-  between two submissions of a task land in the same scene change batch, too. The stage must
+- **A scene change batch stays whole.** The processor ends objects at the end of the scene change
+  batch that holds their last `Release`, together with what they referred to, so all their deletes
+  land in that batch. Each task drains its queue only in its own frame submission, so the changes
+  between two submissions of a task land in the same scene change batch, too. The processor must
   neither split a scene change batch nor carry a `Delete` into the next one.
 - **An id is valid until the task's next submission.** An `Id` does not keep its object alive. The
-  handle it was taken from may drop before the value holding the id is submitted, because the stage
-  ends objects only at the end of a scene change batch. The value has to be submitted no later than
-  the submission that carries the handle's release. An id kept across a submission can refer to an
-  object that has already ended. If the id was reused meanwhile, it refers to another object, and no
-  error reports it. Today every value is built shortly before it is submitted.
+  handle it was taken from may drop before the value holding the id is submitted, because the
+  processor ends objects only at the end of a scene change batch. The value has to be submitted no
+  later than the submission that carries the handle's release. An id kept across a submission can
+  refer to an object that has already ended. If the id was reused meanwhile, it refers to another
+  object, and no error reports it. Today every value is built shortly before it is submitted.
 - **The renderer resolves references only between scene change batches.**
   `SceneState::apply_changes` only writes table rows, and locations are resolved later, in
   `prepare`. So the order of changes inside a scene change batch does not matter, only the state at
@@ -267,10 +267,10 @@ ways.
   after release. `Release` belongs in the scene protocol, and adding it later would need a
   `scene::v2`.
 
-One gap remains. The lifetime stage returns ids to the id generator, and it runs only in front of a
-renderer. An application process has no renderer, so the ids of its own objects would never be
+One gap remains. The lifetime processor returns ids to the id generator, and it runs only in front
+of a renderer. An application process has no renderer, so the ids of its own objects would never be
 released. The plan records this as an open question, together with its candidate answers and the
-prior art. To keep every answer possible, the lifetime stage stays self-contained. It turns one
+prior art. To keep every answer possible, the lifetime processor stays self-contained. It turns one
 scene change batch into render changes and depends on neither the shell nor the renderer, so an
 application process can run it at its own edge.
 
@@ -278,19 +278,19 @@ application process can run it at its own edge.
 
 - **Counted `Ref`s inside values.** This was the first version of this decision. It broke as soon as
   a `Ref` outlived the handle of the object holding it, as described for ids in values above.
-- **A dropped handle hands its value's `Ref`s over to the stage.** `Handle::drop` would suppress the
-  releases of the `Ref`s in its value through a thread-local flag, and the stage would release them
-  when the object ends. That keeps `Ref` in the values, but a hidden flag would change what
-  dropping a `Ref` means, and the stage would need the same record of references anyway.
+- **A dropped handle hands its value's `Ref`s over to the processor.** `Handle::drop` would suppress
+  the releases of the `Ref`s in its value through a thread-local flag, and the processor would
+  release them when the object ends. That keeps `Ref` in the values, but a hidden flag would change
+  what dropping a `Ref` means, and the processor would need the same record of references anyway.
 - **The value lives as long as the object.** That needs shared ownership of the value, which is an
   `Arc` per object again.
 - **Arena handles.** The renderer side already is an arena. `Id` is a dense, recycled `u32`, and
   `IdTable` is a vector indexed by it. Arena handles would count nothing, so an object could end
-  while a live object still refers to it. Ids are copyable under this decision too, but the stage
-  counts the references of every live object.
-- **Counts in the renderer.** The renderer would decide lifetimes while it applies changes. A stage
-  in front of it stays self-contained, so an application process can run it at its own edge (see
-  Out-of-process).
+  while a live object still refers to it. Ids are copyable under this decision too, but the
+  processor counts the references of every live object.
+- **Counts in the renderer.** The renderer would decide lifetimes while it applies changes. A
+  processor in front of it stays self-contained, so an application process can run it at its own
+  edge (see Out-of-process).
 - **Counts in each change queue.** This works, but every queue would carry a count table. The user
   preferred one place that decides lifetimes for all queues.
 - **A stored sink in every handle.** Every change of an object would go to the queue it was
@@ -314,10 +314,10 @@ application process can run it at its own edge.
   a referring object already provides. The one reference that crossed tasks, an instance's view
   parent, became a handle the instance owns. Removing them leaves one way to keep an object alive
   and one change fewer in the protocol.
-- **A check for stale ids.** In debug builds, `Id` could carry a generation that the stage compares
-  with the live object's, so a reused id would fail loudly. Alternatively, an id passed between
-  functions could be a token that panics when it is dropped without being placed in a value. The
-  token checks the wrong thing, because dropping an id is harmless while dropping its source too
+- **A check for stale ids.** In debug builds, `Id` could carry a generation that the processor
+  compares with the live object's, so a reused id would fail loudly. Alternatively, an id passed
+  between functions could be a token that panics when it is dropped without being placed in a value.
+  The token checks the wrong thing, because dropping an id is harmless while dropping its source too
   early is not. The user kept the documented rule without a check.
 - **Builders that borrow the sources of their ids.** A value under construction would borrow the
   handle each id was taken from, so the compiler would prove that the sources live until the value
@@ -340,5 +340,5 @@ application process can run it at its own edge.
   current-thread runtime. Today the shell's runtime and instances with `RuntimeKind::MultiThread`
   move tasks between threads.
 - Creating an object still takes a process-wide lock, the one `Mutex` of the id generator, which
-  every task that creates objects and every lifetime stage share. A follow-up could give each task
-  its own range of ids, if that lock ever shows up in a profile.
+  every task that creates objects and every lifetime processor share. A follow-up could give each
+  task its own range of ids, if that lock ever shows up in a profile.

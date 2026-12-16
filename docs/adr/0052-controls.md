@@ -101,7 +101,7 @@ At the same time, massive is heading in three architectural directions that shap
 - **Updating** a mounted control makes its control scene follow the control's state and size at
   every later placement.
 - **Unmounting** a node drops its location and, for a control, its control scene, which hands their
-  scene objects to their lifetime stage.
+  scene objects to their lifetime processor.
 - A **node** is the placed node of [ADR 0046](0046-projects-and-launchers-are-layout-stages.md):
   either a **control node** (`ControlNode<C>`, a leaf) or a **stage node** (`StageNode<L>`, an
   interior layout stage). It exists with its target, holds the optional `Entry` of its first
@@ -218,7 +218,7 @@ Each call that change handlers make on a presenter today keeps its shape:
   `StructuralLocation` has no first-placement case.
 - Removing a target drops its node, which unmounts it and hands its scene objects to their lifetime
   stage
-  ([ADR 0040](0040-a-lifetime-stage-before-the-renderer-decides-when-scene-objects-end.md)).
+  ([ADR 0040](0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md)).
   `Control` has no unmount step, because an exit animation belongs to one flow, not to every
   control. The flow that wants one takes the node apart with `ControlNode::into_parts` and plays it
   on the parts, as ungrouping fades out the removed project's header.
@@ -400,8 +400,8 @@ or snap lives outside `Control`:
 ### External scene roots (`InstanceRoot` and `HostedView`)
 
 - A spawned instance still requires its `view_location` at spawn time
-  ([ADR 0040](0040-a-lifetime-stage-before-the-renderer-decides-when-scene-objects-end.md)), before
-  layout runs, and the spawned instance owns that `Handle<Location>`.
+  ([ADR 0040](0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md)),
+  before layout runs, and the spawned instance owns that `Handle<Location>`.
 - `InstanceRoot::new` returns `(InstanceRoot, view_location)` and creates `view_parent_location`
   (in `LocationSpace::World` at `Transform::IDENTITY` and alpha 0, owned by the desktop),
   `view_transform`, `view_location` (relative to `view_parent_location`), and `background_location`
@@ -443,7 +443,7 @@ or snap lives outside `Control`:
 - In ungrouping, the removed project's offset relative to the slot it fades out with is captured
   before the top-down pass updates that slot's local transform. Attaching the removed project via
   `reparent_at_once` runs right after the top-down pass moves the ungrouped slots out of the
-  project's matrix, so no parent cycle can form in the lifetime stage.
+  project's matrix, so no parent cycle can form in the lifetime processor.
 
 ### `StructuralLocation`, `TransitionKind`, and `RatioSize` shrink
 

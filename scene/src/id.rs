@@ -10,10 +10,10 @@ use crate::{Handle, Object};
 /// them optimal as storage indices and allows them to be small (`u32`).
 ///
 /// An object's value refers to other objects by their ids. An id does not keep its object alive by
-/// itself. Once the referring object is submitted, the lifetime stage counts the reference for as
-/// long as that object lives (ADR 0040). Until then, the id is valid only until the task's next
-/// submission. Its handle may drop earlier, because the stage ends an object only if its count is
-/// still zero at the end of a scene change batch.
+/// itself. Once the referring object is submitted, the lifetime processor counts the reference for
+/// as long as that object lives (ADR 0040). Until then, the id is valid only until the task's next
+/// submission. Its handle may drop earlier, because the processor ends an object only if its count
+/// is still zero at the end of a scene change batch.
 pub struct Id<T> {
     index: u32,
     object: PhantomData<fn() -> T>,

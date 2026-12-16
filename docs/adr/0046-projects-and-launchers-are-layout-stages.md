@@ -477,11 +477,9 @@ the arc, and only the desktop knows the arc.
   stage, visor stage, connector stage, placed node, layout metadata, panel structure, stack gap,
   panel margin, connector lane, connector route, route topology, route geometry, parent instance,
   nested instance and instance scale, in the changes that introduce them. Layout focus is redefined
-  to name a view. Stage is never used for the lifetime stage
-  ([ADR 0040](0040-a-lifetime-stage-before-the-renderer-decides-when-scene-objects-end.md)), which
-  keeps its full name. The glossary avoids "gap" and "lane" for other meanings, so the qualified
-  terms are used. The terms multi-instance application and multi-panel application of ADR 0045 are
-  not introduced.
+  to name a view. The glossary avoids "gap" and "lane" for other meanings, so the qualified terms
+  are used. The terms multi-instance application and multi-panel application of ADR 0045 are not
+  introduced.
 - The channel from an instance to the desktop stays as it is, with scene changes, view changes and
   requests interleaved in one ordered submission. A later change could structure each submission
   into a scene part and a part for the desktop, and send requests as messages of their own on the

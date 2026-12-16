@@ -92,8 +92,8 @@ fn render_delete<T: Object>(index: u32) -> RenderObjectChange {
 /// The id of an object of any kind: the index of its id, tagged with the [`Object::INDEX`] of its
 /// kind.
 ///
-/// Code that handles objects of every kind together, such as the lifetime stage's worklist, holds
-/// these instead of typed ids.
+/// Code that handles objects of every kind together, such as the lifetime processor's worklist,
+/// holds these instead of typed ids.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TaggedId {
     pub kind: usize,

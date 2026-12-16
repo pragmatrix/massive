@@ -1,7 +1,7 @@
 use massive_applications::{Frame, task_context};
 use massive_geometry::{Matrix4, Transform};
 use massive_renderer::SceneState;
-use massive_scene::{Id, LifetimeStage, Location, LocationSpace, SceneChange};
+use massive_scene::{Id, LifetimeProcessor, Location, LocationSpace, SceneChange};
 
 use crate::desktop_system::DesktopSystem;
 
@@ -9,7 +9,7 @@ use crate::desktop_system::DesktopSystem;
 /// the renderer shows a location while animations run (ADR 0050).
 #[derive(Debug, Default)]
 pub struct RenderedScene {
-    lifetimes: LifetimeStage,
+    lifetimes: LifetimeProcessor,
     state: SceneState,
     /// The presented camera view of the latest submission.
     camera_view: Transform,

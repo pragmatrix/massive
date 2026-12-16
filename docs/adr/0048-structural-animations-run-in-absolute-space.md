@@ -96,9 +96,9 @@ relative to their parents.
 - **Lifetime follows `Drop`, with no separate release mode.** Dropping a `StructuralLocation`
   removes its node from the animator. A project whose header fades out drops its
   `StructuralLocation` at once. The header's location refers to the project's location, so the
-  lifetime stage of
-  [ADR 0040](0040-a-lifetime-stage-before-the-renderer-decides-when-scene-objects-end.md) keeps it
-  alive until the fade completes.
+  lifetime processor of
+  [ADR 0040](0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md) keeps
+  it alive until the fade completes.
 
 The structural animator is one movement in the desktop's movement runtime. It owns the scene
 location and transform handles of every location it manages. On every animating frame, it advances
@@ -383,9 +383,9 @@ animator is a movement, the animation clock, frame requests, and snapping need n
   its own placement movement. Re-parenting calls `set_parent` on that handle.
 - **Fading out a project.** [`TitleBarPresenter::fade_out`](../../desktop/src/projects/title_bar_presenter.rs)
   keeps only the header's text alive until the fade ends, because nothing else refers to a visual.
-  The header's location refers to the project's location, so the lifetime stage of
-  [ADR 0040](0040-a-lifetime-stage-before-the-renderer-decides-when-scene-objects-end.md) keeps the
-  project's location alive for the fade without a handle.
+  The header's location refers to the project's location, so the lifetime processor of
+  [ADR 0040](0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md) keeps
+  the project's location alive for the fade without a handle.
 - **Sizes.** `LauncherPresenter` updates its background rectangle directly when `set_placement` runs
   instead of animating its size, because a launcher's logical size is fixed to one slot extent and
   changes only on window resize when placements snap. Its existing movement keeps only its fade and

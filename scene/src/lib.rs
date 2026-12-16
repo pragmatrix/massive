@@ -5,17 +5,17 @@
 //! [`Handle`] is its single owner and writer.
 //!
 //! A handle sends each change of its object to the current task's change queue. The queues forward
-//! the changes to the lifetime stage, which turns them into the changes the renderer applies. The
-//! renderer keeps its own tables of the values it receives.
+//! the changes to the lifetime processor, which turns them into the changes the renderer applies.
+//! The renderer keeps its own tables of the values it receives.
 //!
 //! The changes a task collects are its [`AnyCollector`] change queue: one per task, its change
 //! type fixed at install time (ADR 0008). The word "scene" here names the content the renderer
 //! materializes, not a client-side collector.
 //!
 //! What's unique about this design is:
-//! - The objects' lifetime is decided before the renderer, by the [`LifetimeStage`]. It counts each
-//!   object's handle and the live objects that refer to it, which guarantees referential integrity,
-//!   so the renderer does not need to care about it (ADR 0040).
+//! - The objects' lifetime is decided before the renderer, by the [`LifetimeProcessor`]. It counts
+//!   each object's handle and the live objects that refer to it, which guarantees referential
+//!   integrity, so the renderer does not need to care about it (ADR 0040).
 //! - A handle keeps its object's value, and the renderer receives a snapshot of it with each change.
 //!   Shapes are shared through an `Arc`, so a snapshot does not copy them.
 //! - All changes are pooled and transferred manually at once, so that intermediate states are not
@@ -35,7 +35,7 @@ mod ergonomics;
 mod handle;
 mod id;
 pub mod id_generator;
-mod lifetime_stage;
+mod lifetime_processor;
 mod location_transition;
 mod object_kinds;
 mod objects;
@@ -48,7 +48,7 @@ pub use change_surface::*;
 pub use current_queue::{CollectChange, register_current_queue};
 pub use handle::*;
 pub use id::Id;
-pub use lifetime_stage::LifetimeStage;
+pub use lifetime_processor::LifetimeProcessor;
 pub use location_transition::*;
 pub use objects::*;
 pub use presence::Presence;

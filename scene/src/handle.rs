@@ -91,14 +91,14 @@ impl<T: Object> Drop for Handle<T> {
 ///
 /// The renderer receives the value itself with every change, which is why a value refers to other
 /// objects by [`Id`] (ADR 0040). The trait is sealed, because the
-/// lifetime stage and the renderer handle exactly these three kinds.
+/// lifetime processor and the renderer handle exactly these three kinds.
 pub trait Object: Sized + Clone + fmt::Debug + Sealed {
     /// The kind's position in arrays with one entry per kind, whose length is the number of kinds
     /// defined next to the object types.
     const INDEX: usize;
 
-    /// The objects this value refers to. The lifetime stage counts them for as long as the object
-    /// lives.
+    /// The objects this value refers to. The lifetime processor counts them for as long as the
+    /// object lives.
     fn references(&self) -> References;
 
     fn scene_change(change: Change<Self>) -> SceneChange;

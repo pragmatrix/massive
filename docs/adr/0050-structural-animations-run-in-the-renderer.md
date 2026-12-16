@@ -150,7 +150,7 @@ location and its transform, and its kind says how the renderer shows the new val
 `Handle<Location>::transition(transform_handle, parent, presence, kind)` builds the `Location` from
 the parent, the transform handle's id and the presence's alpha. It stores both values in the
 location's and the transform's handles and sends the change into the task's change queue. The
-lifetime stage counts the location's references as it does for an update of the location. If the
+lifetime processor counts the location's references as it does for an update of the location. If the
 location ends at the end of the batch, the renderer drops its animation.
 
 ```rust
