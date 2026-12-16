@@ -9,7 +9,7 @@ kinds, size and scale, navigation and focus, the layout stage, and its consequen
 [ADR 0014](archive/0014-fullscreen-mode-is-per-launcher-content-scaling.md), because Full Screen Mode now
 changes the visor layout.
 
-Affected by [ADR 0050](0050-structural-animations-run-in-the-renderer.md) (accepted, implemented)
+Affected by [ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md) (accepted, implemented)
 and amended by [ADR 0052](0052-controls.md) (proposed). Because ADR 0050 moved structural
 animations into the renderer, placed nodes no longer hold per-node movements or report live
 per-frame animated positions to the desktop core. The connector stage's per-frame route geometry
@@ -160,7 +160,7 @@ the arc, and only the desktop knows the arc.
 - From its child side, a stage receives the children's sizes and, in a visor, the layout metadata of
   the views. To its child side, it sends one placement per child.
 - A value that siblings share is settled by their parent stage. The shared column count
-  ([ADR 0035](0035-sibling-projects-share-a-column-count.md)) and the shared project scale
+  ([ADR 0035](archive/0035-sibling-projects-share-a-column-count.md)) and the shared project scale
   ([ADR 0015](archive/0015-nested-projects-share-a-width-derived-presentation-scale.md)) are examples. Each
   child reports what it needs, and the parent sends the shared value down. Siblings never read each
   other.

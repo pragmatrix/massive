@@ -7,7 +7,7 @@ Supersedes [ADR 0015](./0015-nested-projects-share-a-width-derived-presentation-
 Amended by [ADR 0034](./0034-a-project-header-does-not-widen-its-project.md): the header measures
 no width, and the horizontal alignment of a stretched project's columns is a policy, leading for now.
 
-Amended by [ADR 0035](../0035-sibling-projects-share-a-column-count.md): a nested project lays out the
+Amended by [ADR 0035](0035-sibling-projects-share-a-column-count.md): a nested project lays out the
 columns of its widest sibling project and stretches only vertically.
 
 Amended by [ADR 0044](./0044-launchers-present-only-as-visors.md): launchers present only as

@@ -20,7 +20,7 @@ view.
 
 ADR 0048 animates managed locations in world space while `CameraPresentation` animates a separate
 `Animated<PixelCamera>`
-([camera_presentation.rs](../../desktop/src/desktop_system/camera_presentation.rs)) that the
+([camera_presentation.rs](../../../desktop/src/desktop_system/camera_presentation.rs)) that the
 renderer applies to the whole scene. What the user sees on screen is therefore the product of two
 independent animations, the camera's view and each location's world transform. A measurement on a
 scratch desktop with a project holding the launchers `x`, `a1`, and `a2` showed this directly.
@@ -40,7 +40,7 @@ problems.
   hold content still under the cursor without snapping unrelated layout animations. Stopping the
   camera node without snapping its descendants retargets stationary nodes while their running
   animations still move toward the old camera target.
-  [`BlendedAnimation`](../../animation/src/blended_animation.rs) then carries the entire desktop
+  [`BlendedAnimation`](../../../animation/src/blended_animation.rs) then carries the entire desktop
   past the frozen point and slides it back. Snapping all descendants instead would snap concurrent
   structural animations. Retargeting every node on a pure camera pan or zoom also runs `Sim(3)`
   powers and parent inversions for the whole tree on every vblank frame, and floating-point
@@ -52,7 +52,7 @@ problems.
   container visuals, clipping, group opacity, out-of-process subtrees, multi-camera viewports,
   world-space shaders, and continuous trackpad pan or orbit gestures compose cleanly.
 
-In addition, [`InstancePresenter`](../../desktop/src/instance_presenter.rs) still animates its
+In addition, [`InstancePresenter`](../../../desktop/src/instance_presenter.rs) still animates its
 visor transform locally outside `StructuralAnimator`, so visor expand and collapse transitions
 still swing when the camera moves at the same time. `CameraPresentation` also advances outside
 `MovementRuntime`, ticking on irregular input and output cycles rather than only on vblank ticks.
@@ -61,7 +61,7 @@ Two existing properties of `massive-scene` and `massive-renderer` let us keep th
 world-space tree while eliminating every swing and every per-frame inversion.
 
 1. **Camera-space projective equivalence.** In
-   [`RenderGeometry`](../../renderer/src/render_geometry.rs), `world_clip_range` scales
+   [`RenderGeometry`](../../../renderer/src/render_geometry.rs), `world_clip_range` scales
    `(near, far)` proportionally to `camera.distance / d0`, where
    `d0 = PixelCamera::pixel_perfect_distance(camera.fovy)`. Multiplying world coordinates by the
    similarity transform
@@ -76,7 +76,7 @@ world-space tree while eliminating every swing and every per-frame inversion.
    identically to `W` in `LocationSpace::World` viewed through `PixelCamera`, including 3D
    foreshortening, depth buffer values, clip planes, and decal depth bias.
 2. **Space inheritance along scene locations.** In
-   [`Location::resolve`](../../scene/src/objects.rs), a child location inherits `space` from its
+   [`Location::resolve`](../../../scene/src/objects.rs), a child location inherits `space` from its
    parent (`space: parent.space`). When a parent temporarily switches its scene parent to
    `LocationSpace::Camera`, every unchanged child below it automatically enters
    `LocationSpace::Camera` and follows its parent rigidly without detaching, animating, or losing
@@ -92,22 +92,22 @@ their real parent in `LocationSpace::World` once settled.
 
 ### Local component model stays intact
 
-- Presenters and future [ADR 0046](0046-projects-and-launchers-are-layout-stages.md) stages keep
+- Presenters and future [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) stages keep
   using `StructuralLocation` locally (`insert_child`, `set_target`, `set_parent`, `show_at`). They
   know nothing about the camera, world coordinates, or `LocationSpace::Camera`.
 - `StructuralLocation` adds `insert_child_from(&self, location, transform)` so
-  [`InstancePresenter`](../../desktop/src/instance_presenter.rs) hands its
+  [`InstancePresenter`](../../../desktop/src/instance_presenter.rs) hands its
   `InstanceRoot::placement_location` to `StructuralAnimator` and keeps only its `view_alpha`
   on its existing child `content_location`. Visor transitions then join the exact same mechanism
   as projects, matrices, and launchers.
 - `set_target` also takes the placement visibility. The animator is the only writer of a managed
   location's transform and alpha, so a presenter fades its own content on a child location, as
   the launcher's background and the instance's view do.
-- [`TitleBarPresenter`](../../desktop/src/projects/title_bar_presenter.rs) needs no structural
+- [`TitleBarPresenter`](../../../desktop/src/projects/title_bar_presenter.rs) needs no structural
   change. A project header hangs under its project's `StructuralLocation` at a fixed local offset,
   so it stays attached to the project, inherits `LocationSpace::Camera` when the project lifts, and
   scales its `RatioSizedRect` width evenly against the project's screen-space `Sim(3)` scale.
-- [`DesktopPresenter`](../../desktop/src/desktop_presenter.rs) keeps its `hover_location` in
+- [`DesktopPresenter`](../../../desktop/src/desktop_presenter.rs) keeps its `hover_location` in
   `LocationSpace::World`, preserving its 250 ms target hop so the outline ends on the next target
   and follows it into view during a 500 ms camera pan.
 
@@ -119,12 +119,12 @@ their real parent in `LocationSpace::World` once settled.
 - `PixelCamera` adds lossless conversions to and from `Transform` for `PixelCamera::DEFAULT_FOVY`
   (`view_transform` and `from_view_transform`).
 - `CameraPresentation` keeps the desired `PixelCamera` and committed target (for IME placement in
-  [`window_presentation.rs`](../../desktop/src/desktop_system/window_presentation.rs) and
+  [`window_presentation.rs`](../../../desktop/src/desktop_system/window_presentation.rs) and
   synchronization checks), and sends camera updates (`Animate`, `Snap`, `Freeze`) into
   `StructuralAnimator`'s pending queue so layout edits and camera updates commit together in one
   pass.
 - Every `apply` step updates a shared presented `PixelCamera` slot from `*camera.latest()`. In
-  [`finalize_desktop_frame`](../../desktop/src/desktop.rs), `frame.render_submission()` runs first
+  [`finalize_desktop_frame`](../../../desktop/src/desktop.rs), `frame.render_submission()` runs first
   to run `MovementRuntime::run_actions`, and `.with_camera(system.presented_camera())` attaches
   the freshly applied `PixelCamera` atomically to the same `RenderSubmission`. `HitTester` keeps
   reading `self.renderer.geometry()` unchanged.

@@ -5,13 +5,13 @@
 Amends [ADR 0046](0046-projects-and-launchers-are-layout-stages.md), where it defines when a placed
 node creates its scene objects, how leaf controls separate from layout stages and animation
 control, and how both expand into 3D with non-hierarchical ray hit testing. Amends
-[ADR 0050](0050-structural-animations-run-in-the-renderer.md), resolving its known limitation,
+[ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md), resolving its known limitation,
 replacing its root snap and its `SnapPresentation` effect with snap scopes, and removing placement
 state from `StructuralLocation` and `TransitionKind::AnimateFrom` from the scene protocol.
 
 ## Context
 
-In [ADR 0050](0050-structural-animations-run-in-the-renderer.md), presenters are created when a
+In [ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md), presenters are created when a
 transaction applies its changes, before layout runs. Each presenter submits its scene handles at
 construction with placeholder values that no layout chose.
 
@@ -218,7 +218,7 @@ Each call that change handlers make on a presenter today keeps its shape:
   `StructuralLocation` has no first-placement case.
 - Removing a target drops its node, which unmounts it and hands its scene objects to their lifetime
   stage
-  ([ADR 0040](0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md)).
+  ([ADR 0040](archive/0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md)).
   `Control` has no unmount step, because an exit animation belongs to one flow, not to every
   control. The flow that wants one takes the node apart with `ControlNode::into_parts` and plays it
   on the parts, as ungrouping fades out the removed project's header.
@@ -234,7 +234,7 @@ Controls remain free to mount custom `Movement`s, while the **control** over whe
 or snap lives outside `Control`:
 
 - **Structural location animations in the renderer
-  ([ADR 0050](0050-structural-animations-run-in-the-renderer.md)).** `StructuralLocation` drives
+  ([ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md)).** `StructuralLocation` drives
   position, rotation, uniform scale, re-parenting, `Entry::From`, `Entry::Follow`, and placement
   visibility fades in the space of its location's root (`LocationSpace::World` for desktop content,
   `LocationSpace::Camera` for camera-space content). As ADR 0050 enforces
@@ -400,7 +400,7 @@ or snap lives outside `Control`:
 ### External scene roots (`InstanceRoot` and `HostedView`)
 
 - A spawned instance still requires its `view_location` at spawn time
-  ([ADR 0040](0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md)),
+  ([ADR 0040](archive/0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md)),
   before layout runs, and the spawned instance owns that `Handle<Location>`.
 - `InstanceRoot::new` returns `(InstanceRoot, view_location)` and creates `view_parent_location`
   (in `LocationSpace::World` at `Transform::IDENTITY` and alpha 0, owned by the desktop),
@@ -1068,7 +1068,7 @@ already using `Panel` rather than a throwaway `Instance` stage.
 
 ### Phase 4: Connectors and nested instances (ADR 0046 Steps 5–6)
 
-- **Prerequisite before Step 5 (Connectors):** [ADR 0050](0050-structural-animations-run-in-the-renderer.md)
+- **Prerequisite before Step 5 (Connectors):** [ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md)
   moved structural animations into the renderer, so placed nodes no longer report live per-frame
   animated positions to the desktop core as ADR 0046 originally assumed. Record a short amendment
   settling how moving connectors obtain live panel and view positions—either evaluating route
@@ -1116,7 +1116,7 @@ Summary of the six crates touched across Phases 1 and 2:
   to `Control`.
 - `TitleBar`'s client-side `RatioSize` movement stays frame-locked with renderer structural
   animations because both evaluate at `RenderSubmission::animation_time`
-  ([ADR 0050](0050-structural-animations-run-in-the-renderer.md)). If ADR 0050's independent
+  ([ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md)). If ADR 0050's independent
   renderer clock follow-up is ever adopted, `RatioSize` will need to move to the renderer as well
   to stay in step.
 - There is no mirrored scene struct, no per-control dirty flag, and no `sync_scene` pass. The marks
@@ -1160,7 +1160,7 @@ Summary of the six crates touched across Phases 1 and 2:
 - Existing `massive-desktop` layout code migrates from `RANK = 2` (`TransformedRect`) to `RANK = 3`
   (`TransformedBox`) as part of adopting the stage tree. Until that tree lands,
   `StructuralLocation` keeps `PlacementStage` isolated on the desktop side as
-  [ADR 0050](0050-structural-animations-run-in-the-renderer.md) describes.
+  [ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md) describes.
 
 ## Considered options
 
@@ -1278,5 +1278,5 @@ Summary of the six crates touched across Phases 1 and 2:
   map works for a closed set of three desktop aggregates, but prevents controls from bundling their
   own state, visuals, and input handling for independent reuse.
 - **Hold an `Option<StructuralLocation>` inside each presenter.** Rejected, as in
-  [ADR 0050](0050-structural-animations-run-in-the-renderer.md). It spreads placement checks across
+  [ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md). It spreads placement checks across
   every presenter and control. `ControlNode` and `StageNode` hold the mounted part once instead.

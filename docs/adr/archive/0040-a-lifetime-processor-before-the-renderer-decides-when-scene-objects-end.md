@@ -1,6 +1,10 @@
 # A lifetime processor before the renderer decides when scene objects end
 
-## Status: proposed
+## Status: accepted, implemented
+
+One point differs in the code. `TransformResolver` no longer exists.
+[ADR 0050](0050-structural-animations-run-in-the-renderer.md) replaced it with `RenderedScene`,
+which reads the renderer's scene state in the desktop's system tests.
 
 ## Context
 
