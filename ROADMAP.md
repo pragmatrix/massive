@@ -126,8 +126,10 @@ when.
 
 - **Wanted:** Every arrangement is laid out the same way, whether it holds the desktop's projects, a
   project's slots, a launcher's panels or a panel's views. What differs between them is the
-  layouter, a pure function that can be exchanged. The camera, the focus, the selection, hit testing
-  and MCP read only the placements that result, so they do not know what a matrix or a visor is.
+  layouter, a pure function that can be exchanged. Camera framing (outside selection), focus, hit
+  testing, and MCP read only the placements that result, so they do not know what a matrix or a
+  visor is. Selection is a matrix concept (ADR 0025) that spans unassigned slots and reads matrix
+  geometry through a shared helper.
 - **Today:** The project's presenter places the matrix, and the launcher's presenter places the
   visor. Both read the desktop's state through one shared context.
 - **Source:** 2026-11-14, [ADR 0046][adr-0046], Context.
@@ -154,8 +156,8 @@ when.
 | ADR | Status | Should solve | What is open |
 | --- | --- | --- | --- |
 | [0045 A visor is an arc of panels][adr-0045] | proposed, amended by ADR 0046 | P1 | |
-| [0046 Projects and launchers are arrangements laid out by a layout processor][adr-0046] | proposed | P1, P2, P3, P4, P11 | Connector live-position tracking under ADR 0050 before Step 4. |
-| [0052 Controls][adr-0052] | proposed | P6, P7, P8, P9 (partly solved), P10, P11, P12 (solved) | Phase 2 onward (reserved ids, layout processor, controls, and 3D ray hit testing). |
+| [0046 Projects and launchers are arrangements laid out by a layout processor][adr-0046] | proposed | P1, P2, P3, P4, P11 | Before Step 3: primary-view panel ownership, multi-panel `Instance` representation, multi-panel collapsed-visor rules, and panel layouter. Before Step 4: connector live-position tracking under ADR 0050. |
+| [0052 Controls][adr-0052] | proposed | P6, P7, P8, P9 (partly solved), P10 (partly), P11, P12 (solved) | Phase 2 onward (reserved ids, layout processor, controls, and 3D ray hit testing). `Anchored` placement is deferred. |
 | None yet, see the [plan][out-of-process] | draft | P5 | |
 | None yet | | P14 | Depends on P6. ADR 0046 and ADR 0052 now settle controls and arrangements, so a text box ADR can build on them. |
 | None yet | | P13 | ADR 0052 makes `DesktopControl` a composite control over the desktop-agnostic layout processor and 3D hit testing. Moving camera and command orchestration out of `DesktopSystem` stays open. |
