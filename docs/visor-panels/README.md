@@ -1,13 +1,19 @@
 # Visor panels
 
-Status: **draft, decisions taken, not approved** (2026-11-07, revised 2026-11-14). The decisions
+Status: **draft, partially superseded** (2026-11-07, revised 2026-11-14). The initial decisions
 were taken in three design sessions. The first one planned view columns inside one instance. The
 second one unified view columns with the visor and is recorded in
 [ADR 0045](../adr/0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md). The third one moved the
 layout from the instance into the desktop and is recorded in
-[ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md). Each document in this directory
-covers one part of the work and lists its own decisions and open questions. The documents are meant
-to be fleshed out further before any of them is implemented.
+[ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md). Since then,
+[ADR 0050](../adr/archive/0050-structural-animations-run-in-the-renderer.md) moved structural
+animations into the renderer, and the revised
+[ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md) and
+[ADR 0052](../adr/0052-controls.md) replaced the stage tree, `SyncChildren`, `Stage` trait, and
+client-side placement movements across documents 03 and 05 to 08 with recursive controls,
+pure 3D layouters, and an in-task `LayoutProcessor`. Those documents still hold the detailed visor
+geometry, panel sliding, and connector routing designs, and need updating to match ADR 0046,
+ADR 0050, and ADR 0052 before implementation.
 
 ## Goal
 
