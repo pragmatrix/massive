@@ -143,9 +143,10 @@ resize when placements snap. A launcher therefore needs no animated size movemen
 background rectangle directly on `set_placement`. Any other presenter whose size does animate
 keeps animating that size in its own movement on the same duration and curve. Alpha fades, colors, and
 other non-nesting values stay in the presenters' movements as well. Keeping the scene tree nested
-preserves inherited `Location::alpha` and aligns with the uniform stage locations of
-[ADR 0046](../0046-projects-and-launchers-are-layout-stages.md), where the animator's per-frame
-absolute transforms can also feed connector routing directly without a separate composition pass.
+preserves inherited `Location::alpha` and aligned with the stage locations of the earlier draft of
+[ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) (since revised to arrangements and
+`LayoutProcessor`), where the animator's per-frame absolute transforms could also feed connector
+routing directly without a separate composition pass.
 
 The animator lives in `massive-desktop`, not in `massive-animation`. It writes scene transforms,
 and `massive-animation` does not depend on `massive-scene`. The desktop is its only user.

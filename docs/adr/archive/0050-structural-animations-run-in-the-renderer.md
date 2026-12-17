@@ -63,9 +63,12 @@ this design.
   Animations advance only when the desktop submits, as structural animations do today.
 - **Live positions hidden from the desktop's connector routing (ADR 0046).** The desktop reads no
   live structural positions. `Structure` exposes only whether the camera animates, and the animator
-  only writes scene handles. ADR 0046 also states that the desktop knows nothing about connectors.
-  Hit testing reads layout placements and the camera in `RenderGeometry`
-  ([hit_tester.rs](../../../desktop/src/hit_tester.rs)), and both stay on the desktop side.
+  only writes scene handles. The revised
+  [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) keeps connectors in
+  `LauncherControl`'s connector overlay and defers live connector position tracking under ADR 0050
+  to a dedicated amendment before Step 4. Hit testing reads layout placements and the camera in
+  `RenderGeometry` ([hit_tester.rs](../../../desktop/src/hit_tester.rs)), and both stay on the
+  desktop side.
 - **Animation concepts in the renderer and the scene.** They are limited to `massive-motion`, which
   holds only how a value moves (see below), and to one new scene change.
 - **Two animation systems.** The renderer and the desktop use the same motion code from

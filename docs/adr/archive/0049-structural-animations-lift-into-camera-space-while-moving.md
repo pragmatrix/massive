@@ -95,9 +95,11 @@ their real parent in `LocationSpace::World` once settled.
 
 ### Local component model stays intact
 
-- Presenters and future [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) stages keep
-  using `StructuralLocation` locally (`insert_child`, `set_target`, `set_parent`, `show_at`). They
-  know nothing about the camera, world coordinates, or `LocationSpace::Camera`.
+- Presenters and the earlier stage draft of
+  [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) (since revised to controls,
+  arrangements, and `LayoutProcessor`) kept using `StructuralLocation` locally (`insert_child`,
+  `set_target`, `set_parent`, `show_at`). They know nothing about the camera, world coordinates, or
+  `LocationSpace::Camera`.
 - `StructuralLocation` adds `insert_child_from(&self, location, transform)` so
   [`InstancePresenter`](../../../desktop/src/instance_presenter.rs) hands its
   `InstanceRoot::placement_location` to `StructuralAnimator` and keeps only its `view_alpha`

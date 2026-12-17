@@ -5,9 +5,10 @@ search its changes for a resize before it ran them.
 
 ## Status: proposed
 
-Amended by [ADR 0052](0052-controls.md) (proposed). Under ADR 0052, `resize_window` updates
-`window_size` on `DesktopControl` and marks `DesktopEffect::Layout` and `UpdateDesiredCamera`
-instead of `Measure` and `LayoutZoomLevelIndicator`.
+Amended by [ADR 0052](0052-controls.md) (proposed). Once both ADRs are implemented, `resize_window`
+pushes `window_size` to `DesktopControl` and marks `DesktopEffect::Layout` and
+`UpdateDesiredCamera` instead of `Measure` and `LayoutZoomLevelIndicator` (until ADR 0053 lands,
+ADR 0052 Phase 4 wires the same behavior on `DesktopChange::WindowResized`).
 
 ## Context
 

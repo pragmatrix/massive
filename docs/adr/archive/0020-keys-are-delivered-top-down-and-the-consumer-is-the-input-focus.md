@@ -6,6 +6,11 @@ left the outline under a still pointer.
 
 ## Status: accepted, implemented
 
+Amended by [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) (proposed) and
+[ADR 0052](../0052-controls.md) (proposed). Key handling for the desktop, project, and launcher
+levels moves into the desktop core keyed by target, while instance shortcuts remain on
+`InstanceState`.
+
 Keys used to take one of two routes: a desktop shortcut matched before input processing and was planned directly, or the event router delivered the key to the keyboard-focused target. Only the second route cleared pointer focus, so shortcuts such as Cmd+arrows left the hover outline under a stationary pointer. The desktop now delivers every key down the keyboard focus path, outermost first. The level that consumes it becomes the **input focus**, and the hover outline and mouse cursor visibility are derived from it.
 
 - **Capture first, no bubbling.** Outer levels get first refusal, which keeps desktop shortcuts ahead of the application as today. Local navigation that passes a key up to a parent was considered and deferred; navigation stays a global desktop-level shortcut for now.
