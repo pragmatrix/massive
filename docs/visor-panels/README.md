@@ -34,9 +34,12 @@ tree, a stage, a stage's parent side and child side, and the placed node.
 
 - **Panel**: one unit of a visor. A panel holds a vertical stack of one or more views of one
   instance. A launcher's visor places the panels of all its instances side by side on one arc, with
-  no space between them. A panel is a target that its instance and its panel index identify. This
-  replaces the term "view column" of the first session. It also replaces the earlier meaning of
-  "panel", which was the rect that holds all of an instance's content.
+  no space between them. Under the revised
+  [ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md) and
+  [ADR 0052](../adr/0052-controls.md), a panel is a `PanelControl` rather than a target in the
+  target tree (identified within its launcher by its instance and panel index). This replaces the
+  term "view column" of the first session and the earlier meaning of "panel", which was the rect
+  that holds all of an instance's content.
 - **Layout metadata**: what a view declares about its place. It consists of a panel index, a stack
   index, the view's ports, and its outgoing connectors.
 - **Panel index** and **stack index**: the two numbers in a view's layout metadata. The panel index
