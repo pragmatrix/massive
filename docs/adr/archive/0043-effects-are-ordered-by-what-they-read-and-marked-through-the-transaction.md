@@ -6,6 +6,10 @@ depended on.
 
 ## Status: accepted, implemented
 
+Amended by [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) (proposed) and
+[ADR 0052](../0052-controls.md) (proposed). `DesktopEffect::Layout` replaces `Measure`, `Place`,
+`ApplyPlacement`, and `LayoutZoomLevelIndicator`, while `RefreshColumnCount` remains.
+
 ## Context
 
 A desktop transaction first applies its changes and then runs everything those changes make

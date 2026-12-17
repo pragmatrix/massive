@@ -16,7 +16,7 @@ for it.
 
 Amended by [ADR 0052](../0052-controls.md), whose first phase is built. Snap scopes replace the
 root snap, the `SnapPresentation` effect, `TransitionKind::SnapSubtree` and the `animate`
-parameter of `set_presence`, which the listings below still show. Removing the unplaced stage
+parameter of `set_presence`, which the listings below still show. Removing `StructuralLocation`
 and `TransitionKind::AnimateFrom` is open work of ADR 0052.
 
 ## Context

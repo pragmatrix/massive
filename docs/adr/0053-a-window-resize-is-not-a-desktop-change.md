@@ -5,6 +5,10 @@ search its changes for a resize before it ran them.
 
 ## Status: proposed
 
+Amended by [ADR 0052](0052-controls.md) (proposed). Under ADR 0052, `resize_window` updates
+`window_size` on `DesktopControl` and marks `DesktopEffect::Layout` and `UpdateDesiredCamera`
+instead of `Measure` and `LayoutZoomLevelIndicator`.
+
 ## Context
 
 A desktop transaction applies a list of `DesktopChange`s and then handles the effects they mark

@@ -9,6 +9,10 @@ One point differs in the code. `TransformResolver` no longer exists.
 [ADR 0050](0050-structural-animations-run-in-the-renderer.md) replaced it with `RenderedScene`,
 which reads the renderer's scene state in the desktop's system tests.
 
+Amended by [ADR 0052](../0052-controls.md) (proposed). ADR 0052 adds `ReservedId<T>` and
+`Change::Discard(Id<T>)`, and validates same-batch retain-before-create at the end of a scene
+change batch.
+
 ## Context
 
 A scene object is a transform, a location or a visual that a task submits to the renderer. Today a
