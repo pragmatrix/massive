@@ -109,15 +109,19 @@ The bar the desktop draws above an instance's panel, outside the instance's cont
 _Avoid_: status panel, status bar, instance header
 
 **Target**:
-Something on the desktop that focus, selection, or MCP can address: the desktop, a project, a launcher, an instance, or a view. A control shows it (ADR 0052).
+Something on the desktop that focus, selection, or MCP can address: the desktop, a project, a launcher, an instance, or a view. Projects, launchers, and views are shown by controls, while an instance is shown by its panels on its launcher's visor (ADR 0046, ADR 0052).
 _Avoid_: node, element
 
 **Target tree**:
-The tree of all targets, which carries focus, ownership, and lifetime. Structural changes edit it together with the control tree and the arrangement tree (ADR 0052).
+The logical hierarchy of all addressable targets, which carries focus, navigation, the key path, and MCP scope. Under ADR 0046 and ADR 0052, it is derived on demand from the desktop configuration and running instances rather than stored in a separate hierarchy copy.
 _Avoid_: node tree, scene tree
 
+**Control tree**:
+The recursive owned tree of controls rooted at the desktop control. Structural changes mutate the control tree directly alongside domain state, and each control emits layout changes for its own layout items and arrangements (ADR 0046, ADR 0052).
+_Avoid_: presenter tree, widget tree
+
 **Arrangement tree**:
-The tree that layout places, made of the arrangements and layout items that controls create through layout changes. Structural changes edit it together with the target tree, so nothing copies one tree into the other (ADR 0046, ADR 0052).
+The tree of arrangements and layout items that the layout processor places, built directly from the layout changes controls emit. Structural changes update the control tree directly rather than copying the target tree into a second tree (ADR 0046, ADR 0052).
 _Avoid_: node tree, layout tree, stage tree
 
 **Part**:
@@ -125,7 +129,7 @@ A target that belongs to a project or an instance and is laid out on its own in 
 _Avoid_: sub-target, component
 
 **Structural change**:
-A change that adds, removes, or moves a target in the target tree. It edits the control tree and emits the matching layout changes while the transaction applies its changes. Effects never make structural changes (ADR 0052).
+A change that adds, removes, or moves a target or rearranges controls, such as moving a slot between projects or moving a view between panels. It updates domain state and the control tree together and emits the matching layout changes while the transaction applies its changes. Effects never make structural changes (ADR 0052).
 _Avoid_: sync, structural effect
 
 **Zoom level**:
@@ -225,11 +229,11 @@ The single monotonic deadline that bounds graceful shutdown. Once it expires, th
 _Avoid_: per-instance timeout, forced-shutdown state
 
 **Layout**:
-The process that measures the desktop's targets bottom-up and places their children top-down. It produces one placement per target.
+The process that measures arrangements and layout items bottom-up and places them top-down in 3D. Under ADR 0046 and ADR 0052, the layout processor runs it inside the task from pending layout changes.
 _Avoid_: relayout pass
 
 **Placement**:
-A target's rectangle and transform relative to its parent, as layout computed them. Its visibility is separate (see placement visibility). The desktop applies a placement to the arrangement or control that shows the target, which sets it, and animates toward it where it animates at all.
+A layout item's 3D box and transform relative to its parent, as layout computed them. Its visibility is separate (see placement visibility). The layout processor applies placements directly to scene locations and records their settled transforms (ADR 0046, ADR 0052).
 _Avoid_: layout, local layout, slot layout
 
 **Placement visibility**:
@@ -257,7 +261,7 @@ A location's animated move from the presence it is shown at toward its target pr
 _Avoid_: flight, fly, takeoff, land, ride, ride along, lift, lifted node, location animation, ad-hoc tween, per-feature animation
 
 **Structural location**:
-A scene location that layout places, together with its transform. The layout processor creates it at its first placement with its entry, sends animated updates as location transitions, and writes updates inside a snap scope to its handles directly (ADR 0050, ADR 0052). The desktop keeps no other copy of the animated location tree.
+A scene location that layout places, together with its transform. Today presenters wrap it in `StructuralLocation`. Under ADR 0052, `StructuralLocation` is removed and the layout processor creates and drives each layout item's scene location directly (ADR 0050, ADR 0052).
 _Avoid_: structural animator, managed location
 
 **Presence**:
@@ -265,7 +269,7 @@ A location's transform and visibility alpha, which a structural animation moves 
 _Avoid_: pose, placement (layout's term)
 
 **Location transition**:
-One scene change that writes a location and its transform and says how the renderer shows the new values. Its kind animates them from where the location is shown, animates them from a given start, makes the location a follower of a leader below it, or snaps the location and everything below it. The renderer reads where the location is shown, writes the values, and starts or ends the location's structural animation in one step, in the order of the scene changes (ADR 0050). A change without a location transition shows at once.
+One scene change that writes a location and its transform and says how the renderer shows the new values. Under ADR 0050 and ADR 0052, its kind animates from where the location is shown or makes the location a follower of a leader below it. The renderer reads where the location is shown, writes the values, and starts or ends the structural animation in one step, in the order of the scene changes. A change without a location transition shows at once.
 _Avoid_: mark, transition flag, transitioned location
 
 **Follower**:

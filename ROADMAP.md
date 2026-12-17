@@ -35,8 +35,10 @@ when.
   renderer and knows only what flows through it, as the lifetime processor does
   ([ADR 0040][adr-0040]). Layout is done by such a step. A design has to say which stream it
   re-processes and where it sits, also inside the desktop's own task.
-- **Today:** [ADR 0045][adr-0045] and [ADR 0046][adr-0046] call such a step a stage, and ADR 0046
-  uses the same word for a member of a tree whose members call each other directly.
+- **Today:** [ADR 0045][adr-0045] originally called such a step a stage, and an earlier draft of
+  [ADR 0046][adr-0046] used the same word for a member of a tree whose members called each other
+  directly. In code, layout is still driven by desktop effects (`Measure`, `Place`,
+  `ApplyPlacement`) rather than a change processor.
 - **Source:** 2026-12-16, design session, which also chose the name "change processor" over
   "stage". [ADR 0040][adr-0040], 2026-11-10. [ADR 0045][adr-0045], 2026-11-14.
 
@@ -152,8 +154,8 @@ when.
 | ADR | Status | Should solve | What is open |
 | --- | --- | --- | --- |
 | [0045 A visor is an arc of panels][adr-0045] | proposed, amended by ADR 0046 | P1 | |
-| [0046 Projects and launchers are arrangements laid out by a layout processor][adr-0046] | proposed | P1, P2, P3, P4, P11 | Connector live-position tracking under ADR 0050 before Step 5. |
-| [0052 Controls][adr-0052] | proposed | P6, P7, P8, P9 (partly solved), P10, P11, P12 (solved) | Phase 2 onward (controls, layout processor, and 3D ray hit testing). |
+| [0046 Projects and launchers are arrangements laid out by a layout processor][adr-0046] | proposed | P1, P2, P3, P4, P11 | Connector live-position tracking under ADR 0050 before Step 4. |
+| [0052 Controls][adr-0052] | proposed | P6, P7, P8, P9 (partly solved), P10, P11, P12 (solved) | Phase 2 onward (reserved ids, layout processor, controls, and 3D ray hit testing). |
 | None yet, see the [plan][out-of-process] | draft | P5 | |
 | None yet | | P14 | Depends on P6. ADR 0046 and ADR 0052 now settle controls and arrangements, so a text box ADR can build on them. |
 | None yet | | P13 | ADR 0052 makes `DesktopControl` a composite control over the desktop-agnostic layout processor and 3D hit testing. Moving camera and command orchestration out of `DesktopSystem` stays open. |
