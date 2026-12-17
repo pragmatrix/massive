@@ -109,23 +109,23 @@ The bar the desktop draws above an instance's panel, outside the instance's cont
 _Avoid_: status panel, status bar, instance header
 
 **Target**:
-Something on the desktop that focus, selection, or MCP can address: the desktop, a project, a launcher, an instance, and their parts. A control shows it (ADR 0052).
+Something on the desktop that focus, selection, or MCP can address: the desktop, a project, a launcher, an instance, or a view. A control shows it (ADR 0052).
 _Avoid_: node, element
 
 **Target tree**:
-The tree of all targets, which carries focus, ownership, and lifetime. It decides where a target's control hangs in the arrangement tree: under the arrangement that the parent target's control names for its children, such as a project's matrix or a launcher's visor. Only structural changes edit it (ADR 0052).
+The tree of all targets, which carries focus, ownership, and lifetime. Structural changes edit it together with the control tree and the arrangement tree (ADR 0052).
 _Avoid_: node tree, scene tree
 
 **Arrangement tree**:
-The tree that layout places, made of the arrangements that controls define. Each control brings its own arrangements and the controls inside them, and hangs under the arrangement its target's parent names. A structural change edits it together with the target tree, so nothing copies one tree into the other (ADR 0046, ADR 0052).
+The tree that layout places, made of the arrangements and layout items that controls create through layout changes. Structural changes edit it together with the target tree, so nothing copies one tree into the other (ADR 0046, ADR 0052).
 _Avoid_: node tree, layout tree, stage tree
 
 **Part**:
-A target that belongs to a project or an instance and is laid out on its own: a project's header and matrix, an instance's title bar and views. A part selects the target it belongs to, except a view, which holds the keyboard focus itself.
+A target that belongs to a project or an instance and is laid out on its own in the current presenter layout: a project's header and matrix, an instance's title bar and views. Under ADR 0052, internal layout parts move inside their owning controls and leave the target tree, leaving views as targets.
 _Avoid_: sub-target, component
 
 **Structural change**:
-A change that adds, removes, or moves a target in the target tree. It edits the arrangement tree and the structural locations with it, while the transaction applies its changes. Effects never make structural changes. They compute geometry: presences, sizes, and the visuals sized by them (ADR 0052).
+A change that adds, removes, or moves a target in the target tree. It edits the control tree and emits the matching layout changes while the transaction applies its changes. Effects never make structural changes (ADR 0052).
 _Avoid_: sync, structural effect
 
 **Zoom level**:
@@ -257,7 +257,7 @@ A location's animated move from the presence it is shown at toward its target pr
 _Avoid_: flight, fly, takeoff, land, ride, ride along, lift, lifted node, location animation, ad-hoc tween, per-feature animation
 
 **Structural location**:
-A scene location that layout places, owned by an arrangement or a control together with its transform. A structural change creates it, without a presence, and re-parents it. Until its first placement neither it nor anything below it is shown. The first placement gives it a presence as its entry says: an animated first placement shows the location at once, animates it in from a given start, or lets it follow a leader. A first placement that does not animate always shows the location at once. Later, it sends each change that animates as a location transition, and writes a change inside a snap scope to its handles directly, so the renderer shows the change as a structural animation or at once (ADR 0050, ADR 0052). The desktop keeps no other model of the location tree.
+A scene location that layout places, together with its transform. The layout processor creates it at its first placement with its entry, sends animated updates as location transitions, and writes updates inside a snap scope to its handles directly (ADR 0050, ADR 0052). The desktop keeps no other copy of the animated location tree.
 _Avoid_: structural animator, managed location
 
 **Presence**:
@@ -463,8 +463,15 @@ _Avoid_: connect, enter
 **Change processor**:
 A step that takes the changes of one side, re-processes them, and sends them on to the other side,
 on their way from a task to the renderer. It knows only what flows through it. The lifetime
-processor is one (ADR 0040).
+processor and the layout processor are change processors (ADR 0040, ADR 0046).
 _Avoid_: stage, filter, pass
+
+**Layout processor**:
+The change processor that turns a task's layout changes into placements and structural location
+changes. It runs inside the task, knows only the layout items that flow through it, drives their
+scene locations, and holds their settled transforms for camera framing and hit testing (ADR 0046,
+ADR 0052).
+_Avoid_: layout stage, layout engine, layout service
 
 **Lifetime processor**:
 The step between the shell's hosted instance and its renderer that decides when scene objects end.
@@ -532,23 +539,23 @@ One use of a layouter on particular children, such as a project's matrix of slot
 _Avoid_: stage, layout stage, level, container, node
 
 **Layouter**:
-The pure rule of an arrangement, such as matrix, visor, or stack. It turns the sizes of the children and the arrangement's inputs into the children's placements and the arrangement's own size (ADR 0046).
+The pure, stateless rule of an arrangement, such as matrix, visor, or stack. It turns the children's sizes and the arrangement's inputs into the children's placements and the arrangement's own size in one pass (ADR 0046).
 _Avoid_: layout manager, arranger
 
 **Layout item**:
-Something that layout places. It names the arrangement it sits in, and it either states its own size or is an arrangement itself. A control creates its layout items.
+Something that the layout processor places, either inside an arrangement or directly in a coordinate space. It states its own size, is an arrangement itself, or carries a direct placement, and it reserves a scene location id before its first placement (ADR 0046, ADR 0052).
 _Avoid_: item (alone), node, element
 
 **Layout change**:
-A change that creates, updates, or drops a layout item, as a scene change does for a scene object. It says what is laid out, in which arrangement, and how big it is or how it arranges its children, and never where it goes.
+A change that creates, updates, detaches, or drops a layout item, as a scene change does for a scene object. It says what is laid out, how it participates in an arrangement or coordinate space, and how big it is or how it arranges its children (ADR 0046, ADR 0052).
 _Avoid_: declaration, layout request
 
 **Control**:
-What shows a target, such as a project, a launcher, an instance's title bar, or a view. It defines its own arrangements and the controls inside them, and it names the arrangement where its target's children hang. It holds its own state, owns its structural location, and handles its own input. It exists from the structural change that adds its target and shows once it is mounted. The zoom level badge is a control that shows no target (ADR 0052).
+A reusable UI unit that keeps its own state, visuals, movements, arrangements, child controls, and input handling behind one interface, such as a desktop, a project, a launcher, a title bar, a hosted view, or a badge. It defines its own arrangements and holds its child controls directly, with no separate mounted scene type (ADR 0052).
 _Avoid_: widget, node, presenter
 
 **Mounting**:
-Connecting something to the live desktop. A movement is mounted into its task's movement runtime, which only enqueues its actions and neither animates nor reads the animation clock. A control is mounted at its first placement, which creates its visuals and movements from its state at their real size and mounts those movements. Its structural location exists before that (ADR 0052).
+Connecting a movement to its task's movement runtime, which only enqueues its actions and neither animates nor reads the animation clock.
 
 **Exclusive animation-cycle lease**:
 The live `Frame` value that owns one animation cycle and prevents another cycle from using the same mutable animation contexts concurrently.

@@ -7,6 +7,28 @@ when.
 
 ## Problem statements
 
+### P14: Controls take text input, keys, and the IME
+
+- **Wanted:** A control, such as a text box or an editable title bar, can hold the keyboard focus,
+  take editing keys without outer desktop shortcuts swallowing them, and compose text through the
+  IME at its caret. The same control works inline on the desktop, in an overlay, or inside an
+  application view.
+- **Today:** Keys travel top-down along the target tree ([ADR 0020][adr-0020]), where outer levels
+  consume chords such as `Cmd+←`, `Cmd+→`, `Cmd+Shift+←`, `Cmd+Shift+→`, `Cmd+A`, `Enter`, and
+  `Esc` before inner targets see them. The desktop enables the IME only for a focused application
+  view, not for a control. [ADR 0052][adr-0052] leaves keyboard focus and key delivery on the target
+  tree.
+- **Source:** 2026-12-17, design session.
+
+### P13: The desktop is a control
+
+- **Wanted:** The desktop itself is a control, built like the projects it holds. It keeps its
+  state, defines its arrangements and holds its child controls. Nothing at the top is special: the
+  desktop holds projects the way a project holds nested projects.
+- **Today:** The desktop is a system of its own around its presenters. Layout, hit testing, the
+  camera and the commands belong to that system and not to a control.
+- **Source:** 2026-12-16, design session.
+
 ### P11: A change processor is one thing
 
 - **Wanted:** A change processor is a step that re-processes a stream of changes on its way to the
@@ -130,16 +152,19 @@ when.
 | ADR | Status | Should solve | What is open |
 | --- | --- | --- | --- |
 | [0045 A visor is an arc of panels][adr-0045] | proposed, amended by ADR 0046 | P1 | |
-| [0046 Projects and launchers are layout stages][adr-0046] | proposed, under revision | P1, P2, P3, P4 | Its stage tree is a copy of the target tree (P3). It calls a member of a tree a stage (P11). |
-| [0052 Controls][adr-0052] | proposed, under revision | P6, P7, P8, P9 (partly solved), P10, P12 (solved) | It relies on an order among effects (P8). Its controls are leaves and cannot define arrangements (P6). |
+| [0046 Projects and launchers are arrangements laid out by a layout processor][adr-0046] | proposed | P1, P2, P3, P4, P11 | Connector live-position tracking under ADR 0050 before Step 5. |
+| [0052 Controls][adr-0052] | proposed | P6, P7, P8, P9 (partly solved), P10, P11, P12 (solved) | Phase 2 onward (controls, layout processor, and 3D ray hit testing). |
 | None yet, see the [plan][out-of-process] | draft | P5 | |
-| None yet | | P11 | The name is settled. The revision of ADR 0046 and ADR 0052 has to say where a layout processor sits. |
+| None yet | | P14 | Depends on P6. ADR 0046 and ADR 0052 now settle controls and arrangements, so a text box ADR can build on them. |
+| None yet | | P13 | ADR 0052 makes `DesktopControl` a composite control over the desktop-agnostic layout processor and 3D hit testing. Moving camera and command orchestration out of `DesktopSystem` stays open. |
 
-P2, P3 and P6 to P11 depend on each other, so ADR 0046 and ADR 0052 have to solve them with one
-design. A revision that solves some of them at the cost of others is not accepted.
+P2, P3 and P6 to P11 depend on each other, so ADR 0046 and ADR 0052 solve them with one design.
+P13 and P14 build on P6, so that design keeps layout, controls and hit testing independent of the
+desktop and leaves room for focusable controls that take keys and IME input.
 
 [visor-panels]: docs/visor-panels/README.md
 [out-of-process]: docs/out-of-process-applications-plan.md
+[adr-0020]: docs/adr/archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md
 [adr-0040]: docs/adr/archive/0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md
 [adr-0043]: docs/adr/archive/0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md
 [adr-0045]: docs/adr/0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md
