@@ -553,7 +553,7 @@ Something that the layout processor places, either inside an arrangement or dire
 _Avoid_: item (alone), node, element
 
 **Layout change**:
-A change that creates, updates, detaches, or drops a layout item, as a scene change does for a scene object. It says what is laid out, how it participates in an arrangement or coordinate space, and how big it is or how it arranges its children (ADR 0046, ADR 0052).
+A change that creates, updates, exits, or drops a layout item, as a scene change does for a scene object. It says what is laid out, how it participates in an arrangement or coordinate space, and how big it is or how it arranges its children (ADR 0046, ADR 0052).
 _Avoid_: declaration, layout request
 
 **Control**:

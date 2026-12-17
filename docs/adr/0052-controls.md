@@ -316,19 +316,25 @@ change**, **structural location**, **reserved id**, **entry**, and **snap scope*
   - `Entry::Follow(leader_item)` names an `Id<LayoutItem>`. `LayoutProcessor` emits `Follow`
     transitions in a tiny pass right after top-down location creation, so `Follow` works even when
     the leader was added in the same transaction.
-  - **`Ungroup` fade-out ownership:** `Ungroup` consumes the removed project via
-    `ProjectControl::fade_out_attached_to(self, moved_slot_item)`. An exit animation applies **only
-    when `self.vstack.is_placed()`**. If the project was never placed, `fade_out_attached_to` drops
-    `self` at once without detaching or keeping fade visuals alive (otherwise a kept fade visual
-    would reference a discarded location and trip `LifetimeProcessor`'s `Discard` assertion). When
-    placed, it calls `self.vstack.detach_attached_to(moved_slot_item)` (emitting
-    `LayoutChange::Detach`) and calls `self.header.fade_out()`, which hands `TitleBar`'s `text`
-    visual and fade movement to `Movement::release_when_settled`. Before overwriting settled
-    transforms, `LayoutProcessor` reads the pre-pass relative offset between `vstack` and
-    `moved_slot_item`. After top-down placement moves `moved_slot_item`'s `Location` out of the
-    project's matrix (preventing any parent cycle), `LayoutProcessor` calls `set_parent` and
-    `transform.update` (no transition) and drops its `Handle<Location>`. `LifetimeProcessor` keeps
-    the `header` and `vstack` locations alive until the fading `text` visual drops at settlement.
+  - **`Ungroup`:** The moved slot leaves the removed project's matrix for the project's former
+    place in the parent arrangement, and the removed project exits like any other control (see
+    below). Its header fades out where it was while the slot moves.
+- **Any removed control can fade out, with no exit code of its own (exiting controls):**
+  - Whoever removes a control from the control tree, such as `DesktopSystem` closing an instance,
+    removing a launcher or a project, or running `Ungroup`, may hand it to
+    `ExitingControls::park(control)` instead of dropping it. The control stays alive unchanged
+    while it fades, so its child controls, visuals, movements, and their locations stay alive
+    with it. A control that was never placed drops at once, because nothing of it is on screen.
+  - `park` sends `LayoutChange::Exit` for the control's layout item. `LayoutProcessor` removes the
+    item and its subtree from arrangements, `LayoutEvents`, and hit testing at once, so the target
+    is gone for input and focus in the same transaction. It keeps the item's location at its
+    settled transform and fades its alpha to 0 as a placement visibility fade. Because location
+    alphas multiply, the whole subtree fades with it.
+  - `park` also mounts a completion movement with the exit fade's duration. Its completion event
+    reaches the desktop task like any movement's, and `ExitingControls::complete` then drops the
+    control. Dropping it sends `LayoutChange::Drop` for its layout items, and `LayoutProcessor`
+    releases their locations. The drop happens on the desktop task in ordinary event handling, so
+    the control's handles reach the task-local queues as on any other drop.
 - **`massive-scene::Location` stays unchanged (16 B) and `TransitionKind::AnimateFrom` is deleted:**
   - `LayoutProcessor` creates every laid-out `Location` top-down at its first placement at its real
     parent and real `Presence`. For an animated `Entry::From(origin)`, it creates `Location` at
@@ -529,8 +535,7 @@ custom `Movement`s while animation control lives outside `Control`:
 - **`ProjectControl` (replaces `ProjectPresenter` and `ProjectMatrixPresenter`).** Owns a `VStack`
   arrangement over its inline `TitleBar` header and its `Matrix` arrangement (`hit_testable =
   false`), owns its child slot controls (`LauncherControl` and nested `ProjectControl`s), receives
-  `shared_column_count` updates from `RefreshColumnCount`, holds `last_focused_slot`, and implements
-  `fade_out_attached_to(self, moved_slot_item)` for `Ungroup`.
+  `shared_column_count` updates from `RefreshColumnCount`, and holds `last_focused_slot`.
 - **`LauncherControl` (replaces `LauncherPresenter`).** Owns a `Layered` arrangement (with
   `LayerSizing::PrimaryChild(0)`) over its inline `LauncherTile` control (clickable backdrop, name
   visual, `EventManager`, `LauncherMovement` for `fader` and MCP `background_color`) and its `Visor`
@@ -659,15 +664,17 @@ pub enum LayoutChange {
         hit_testable: bool,
     },
     Update { id: Id<LayoutItem>, change: LayoutItemChange },
-    Detach { id: Id<LayoutItem>, attach_to: Id<LayoutItem> },
+    /// Takes the item and its subtree out of layout and hit testing and fades its location out.
+    /// Its locations stay until the items drop.
+    Exit { id: Id<LayoutItem> },
     Drop { id: Id<LayoutItem> },
 }
 
 /// A change to one layout item, sent through `LayoutItemHandle::change`.
 ///
 /// It carries no id, so a control can change only the layout item its own handle owns. The
-/// lifecycle changes `Create`, `Detach`, and `Drop` stay in `LayoutChange`, because only the
-/// handle's constructor, `detach_attached_to`, and `Drop` may send them.
+/// lifecycle changes `Create`, `Exit`, and `Drop` stay in `LayoutChange`, because only the
+/// handle's constructor, `exit`, and `Drop` may send them.
 pub enum LayoutItemChange {
     Measured(MeasuredLayout<3>),
     Children(Vec<Id<LayoutItem>>),
@@ -734,9 +741,8 @@ impl LayoutItemHandle {
     /// mode.
     pub fn animation_mode(&self) -> AnimationMode;
 
-    /// Detaches this placed layout item's location for an exit animation attached to `attach_to`
-    /// at their pre-pass relative offset, then drops the layout item.
-    pub fn detach_attached_to(self, attach_to: Id<LayoutItem>);
+    /// Queues `LayoutChange::Exit` for this layout item.
+    pub fn exit(&mut self);
 }
 
 /// Compact output of one `LayoutProcessor::process` pass.
@@ -818,6 +824,25 @@ pub trait Control: fmt::Debug {
 }
 ```
 
+### `ExitingControls`
+
+```rust
+/// Keeps controls that were removed from the control tree alive while they fade out, so no
+/// control needs exit code of its own.
+pub struct ExitingControls { /* parked controls by layout item, completion event constructor */ }
+
+impl ExitingControls {
+    /// `completed` makes the completion event the owner's task receives when an exit fade ends.
+    pub fn new<E: Any + Send>(completed: impl Fn(Id<LayoutItem>) -> E + Send + Sync + 'static)
+        -> Self;
+    /// Takes `control` out of layout and hit testing and keeps it alive until its fade-out
+    /// completes. Drops it at once if it was never placed.
+    pub fn park(&mut self, control: Box<dyn Control>);
+    /// Drops the control whose exit fade completed.
+    pub fn complete(&mut self, item: Id<LayoutItem>);
+}
+```
+
 ## Implementation plan (joint rollout with ADR 0046)
 
 ### Phase 1: Standalone foundations (implemented)
@@ -847,15 +872,16 @@ superseded by `LayoutProcessor` and skipped.)*
 - Build `LayoutItemHandle` (with `apply_size`), `QueuedLayoutChange` / `LayoutChange` task-local
   queue (capturing `animation_mode()` at queue time, splitting `LayoutItemChange::Children` and
   `LayoutItemChange::Inputs`), `LayoutProcessor` (dense `Vec`s, `Arranged` and `Direct`
-  modes, top-down `Location` creation, `Follow` pass, `Detach`, settled 3D transform table,
+  modes, top-down `Location` creation, `Follow` pass, `Exit`, settled 3D transform table,
   `LayoutEvents` with `changed_children_of`, `item_path`, `hit_test_plane`, and coplanar-safe 3D
   ray hit testing via `(projection * model).inverse()` with `COPLANAR_T_EPSILON` best-hit fold),
-  and `Control` in a desktop-agnostic module inside `massive-desktop`.
+  `Control`, and `ExitingControls` in a desktop-agnostic module inside `massive-desktop`.
 - Land a target-based test query facade on today's code before Phase 4 so behavioral desktop system
   tests decouple from deleted internal fields before the switch-over.
 - *Verification:* unit tests for incremental measure/place skipping, move-only layout passes
-  emitting empty `LayoutEvents`, `Entry::From` and same-transaction `Entry::Follow`, `Detach` cycle
-  freedom, queue-time vs consequential snap mode rules, 3D AABB/planar ray hit testing at deep scale
+  emitting empty `LayoutEvents`, `Entry::From` and same-transaction `Entry::Follow`, an exiting
+  item leaving hit testing in the same pass while its location stays until it drops, queue-time
+  vs consequential snap mode rules, 3D AABB/planar ray hit testing at deep scale
   (`1e-8`), coplanar `COPLANAR_T_EPSILON` tie-breaking by `hit_layer` and `scene_depth`, exclusion
   of non-hittable arrangements, clip volumes, `hit_test_plane`, and camera-space hit precedence.
 
@@ -950,9 +976,6 @@ never coexist half-migrated.
 
 - **`Anchored` placement mode (P10):** Positioning popovers and tooltips relative to an anchor
   layout item.
-- **General exit animations:** Only `Ungroup` currently keeps visuals alive after removing a
-  control, via `LayoutItemHandle::detach_attached_to`. A general exit-animation mechanism waits
-  until a second control needs one.
 
 ## Considered options
 
