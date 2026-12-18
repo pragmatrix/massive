@@ -64,16 +64,8 @@ pub async fn install<F: Future>(future: F) -> F::Output {
 /// lost change would leave its layout item and its location behind, so it panics.
 pub fn queue_change(change: LayoutChange) {
     let reached = LAYOUT_CHANGES
-        .try_with(|queue| {
-            // The queue is borrowed already only when a handle drops while a panic unwinds out of
-            // a push.
-            let Ok(mut queue) = queue.try_borrow_mut() else {
-                return false;
-            };
-            queue.push(change);
-            true
-        })
-        .unwrap_or(false);
+        .try_with(|queue| queue.borrow_mut().push(change))
+        .is_ok();
     assert!(
         reached || thread::panicking(),
         "A layout item handle could not reach its task's layout change queue, so its change is \
@@ -108,8 +100,8 @@ pub fn take_changes_into(changes: &mut Vec<QueuedLayoutChange>) {
 
 /// Releases the id of a dropped layout item, so later items can reuse it.
 ///
-/// The layout processor calls it when it takes the item's `Drop`, so no queued change can name an
-/// id that a newer item reuses.
+/// The layout processor calls it when it takes the item's `Drop`, because changes queued before the
+/// `Drop` still name the id.
 pub fn release_item_id(item: Id<LayoutItem>) {
     with_queue(|queue| queue.item_ids.release(item));
 }
@@ -140,7 +132,7 @@ pub mod test_task {
             AnyCollector::for_type::<SceneChange>(),
             AnimationCoordinator::new(),
             MovementRuntime::default(),
-            // Any engine compiled into this build works: the tests never shape.
+            // Any engine compiled into this build works, because the tests never shape.
             FontManager::bare(ShapingEngineKind::available()[0]).new_shaping_context(),
         );
         task_context::with_context(context, install(future)).await

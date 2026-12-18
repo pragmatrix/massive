@@ -296,12 +296,7 @@ events**, **settled transform**, **change processor**, **layout processor**, **c
 ```rust
 pub trait Layouter: fmt::Debug + Send {
     fn measure(&self, children: &[MeasuredLayout<3>]) -> MeasuredLayout<3>;
-    fn place(
-        &self,
-        parent_size: LayoutSize<3>,
-        children: &[MeasuredLayout<3>],
-        placements: &mut [Placement<Transform, 3>],
-    );
+    fn place(&self, children: ChildPlacement<'_, Transform, 3>);
 }
 ```
 

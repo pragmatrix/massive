@@ -319,6 +319,19 @@ change**, **structural location**, **reserved id**, **entry**, and **snap scope*
     enclosing arrangement. Its content gives it its size, as for any layout item, so a direct item
     may be a leaf or an arrangement. It covers camera-space HUD controls (`Badge`), fixed-root
     `HoverOutline`, command palettes, and free 3D objects (P10).
+- **Each `LayoutItemChange` applies to the items it can describe, and `process()` asserts on any
+  other.** One `LayoutItemHandle::change` takes every variant, so the processor catches a mismatch
+  instead of the type system, and a silent no-op would leave a control that never resizes:
+
+  | Change | Applies to |
+  |---|---|
+  | `Measured` | leaves |
+  | `Children`, `Inputs` | arrangements |
+  | `PlacementMode` | direct items, as a new `Direct` placement |
+  | `Entry`, `HitTestable`, `HitLayer`, `Clip` | every item |
+
+  An item never switches between `Arranged` and `Direct`, because no control needs to and the
+  processor would have to take it out of, or put it into, a parent arrangement.
 - All structural wiring and removal paths use `Id<LayoutItem>`, not `Id<Location>`:
   - Moving a control to another parent arrangement updates the source and destination arrangements'
     child lists via `LayoutItemChange::Children` during the structural change. If the layout item
@@ -892,6 +905,9 @@ Phase 4 lands as a single switch-over pull request so `DesktopLayoutState` (toda
 table in [layout_state.rs](../../desktop/src/desktop_system/layout_state.rs)) and `LayoutProcessor`
 never coexist half-migrated.
 
+- Install the layout change queue (`current_layout::install`) around everything in the desktop's
+  task context that can own a layout item handle, such as movement closures, so no handle drops
+  after its queue.
 - Implement pure 3D `Matrix` (plus shared `matrix_area_box` taking `matrix_measured_size`) and
   `Visor` layouters (computing instance scale at place time and applying the hidden depth baseline).
 - Convert desktop presenters into recursive controls (`DesktopControl`, `ProjectControl`,
@@ -979,6 +995,12 @@ never coexist half-migrated.
   layout item.
 - **Hit testing shapes other than boxes:** A control such as a dial or a 3D mesh needs to refine or
   reject a box hit. That needs a lookup from layout item to control, which nothing provides yet.
+- **A layout item handle belongs to its task's queue:** Layout item ids and the creation count a
+  handle stores are valid only in the layout change queue that issued them. Nothing checks that a
+  handle stays in its task, which matters once a second task installs a queue.
+- **Releasing an id twice:** `IdGenerator::release` checks that it issued the id, but not that the
+  id is still in use. A second release hands the id to two items. A check needs a lookup per
+  release, so it waits until a release path other than the layout processor's `Drop` exists.
 
 ## Considered options
 
