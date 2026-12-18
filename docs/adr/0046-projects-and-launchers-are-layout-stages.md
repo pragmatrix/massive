@@ -334,7 +334,9 @@ pub trait Layouter: fmt::Debug + Send {
     the resulting connector lane counts into its `Visor` layouter input.
   - **Environment inputs (`window_size`, `default_panel_size`):** Controls push them directly into
     the arrangements that read them (`Matrix`, `Visor`, full-screen `PanelControl`, and `Badge`
-    inside the non-animating resize transaction). `LayoutContext` goes away.
+    inside the non-animating resize transaction). `LayoutContext` goes away. ADR 0052 narrows
+    this for values that change every frame, such as `window_size` during a live resize. They
+    reach layout only as a measured size or a placement, never as a layouter input.
 - The `Layouter` trait and reusable 3D layout primitives (`VStack`, `HStack`, and `Layered` with
   `LayerSizing::{ MaxOfChildren, PrimaryChild(usize) }`) live in `massive-layout`.
   Desktop-specific layouters (`Matrix`, `Visor`) live in `massive-desktop`.
