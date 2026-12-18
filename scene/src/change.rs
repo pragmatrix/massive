@@ -28,8 +28,8 @@ pub enum Change<T> {
     /// Releases a created object when its [`Handle`](crate::Handle) drops. The object ends once
     /// nothing refers to it, and the renderer gets its delete.
     Release(Id<T>),
-    /// Releases a [`ReservedId`](crate::ReservedId) dropped without ever being submitted. Handled
-    /// by the lifetime processor and never sent to the renderer (ADR 0052).
+    /// Releases the id of a [`ReservedId`](crate::ReservedId) dropped without ever being submitted.
+    /// The renderer never received its object, so it gets no delete (ADR 0052).
     Discard(Id<T>),
 }
 

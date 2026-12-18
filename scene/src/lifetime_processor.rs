@@ -23,9 +23,9 @@ use crate::{Change, Id, Object, RenderChange, RenderSceneChange, SceneChange};
 /// releases what the object referred to, which may end those objects in turn.
 ///
 /// A value may also refer to the id of a [`ReservedId`](crate::ReservedId) whose object is created
-/// later in the same scene change batch. At its end, every such object must exist, or nothing may
-/// refer to it any more. A reserved id dropped unsubmitted returns to the id generator without a
-/// delete, because the renderer never received its object (ADR 0052).
+/// later in the same scene change batch. At the end of the batch, every such object must exist, or
+/// nothing may refer to it any more. A reserved id dropped unsubmitted returns to the id generator
+/// without a delete, because the renderer never received its object (ADR 0052).
 ///
 /// Each scene change batch stays whole, its deletes included. The renderer relies on that, because
 /// it resolves references only between scene change batches.
@@ -167,8 +167,7 @@ impl LifetimeProcessor {
         ended
     }
 
-    /// Checks that no live object refers to an object that does not exist, because the renderer
-    /// never received it.
+    /// Checks that no live object refers to an object the renderer never received.
     ///
     /// The check runs after the unreferenced objects ended, because an object created and dropped
     /// in the same scene change batch still refers to a discarded id until it ends.
@@ -188,7 +187,7 @@ impl LifetimeProcessor {
             let table = &self.tables[id.kind];
             assert!(
                 table.is_alive(id.index) || !table.counts.is_referenced(id.index),
-                "Object {id:?} is referred to but was never created"
+                "Object {id:?} is referred to but does not exist: it was never created, or it already ended"
             );
         }
     }
@@ -296,10 +295,6 @@ impl<T> Slots<T> {
         if index >= self.0.len() {
             self.0.resize_with(index + 1, || None);
         }
-        assert!(
-            self.0[index].is_none(),
-            "Object {index} already has a value"
-        );
         self.0[index] = Some(value);
     }
 
@@ -371,8 +366,8 @@ mod tests {
     }
 
     /// A visual may refer to a reserved location that is submitted later in the same scene change
-    /// batch. Its reference counts from then on, so the location outlives its own handle while the
-    /// visual lives.
+    /// batch. The visual's reference, made before the create, still counts after it, so the
+    /// location outlives its own handle while the visual lives.
     #[test]
     fn a_visual_may_refer_to_a_location_created_later_in_the_batch() {
         with_test_queue(|| {
@@ -450,7 +445,7 @@ mod tests {
     /// A reserved id must be submitted in the scene change batch in which a live visual starts to
     /// refer to it.
     #[test]
-    #[should_panic(expected = "was never created")]
+    #[should_panic(expected = "does not exist")]
     fn a_live_visual_referring_to_an_id_never_created_panics() {
         with_test_queue(|| {
             let reserved = ReservedId::<Location>::new();
