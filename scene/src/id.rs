@@ -14,6 +14,10 @@ use crate::{Handle, Object};
 /// as long as that object lives (ADR 0040). Until then, the id is valid only until the task's next
 /// submission. Its handle may drop earlier, because the processor ends an object only if its count
 /// is still zero at the end of a scene change batch.
+///
+/// A type outside the scene, such as a layout item, gets dense ids of its own from an
+/// [`IdGenerator`](crate::id_generator::IdGenerator). The lifetime processor does not count them,
+/// so their owner releases them.
 pub struct Id<T> {
     index: u32,
     object: PhantomData<fn() -> T>,

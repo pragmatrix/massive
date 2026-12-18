@@ -576,6 +576,9 @@ _Avoid_: widget, node, presenter
 A linear, non-`Clone` owner of a pre-acquired scene object id that has not been submitted yet. Submitting it transfers ownership into a live handle, and dropping it emits `Change::Discard` so the lifetime processor returns the id after the scene change batch (ADR 0052).
 _Avoid_: pending id, unsubmitted handle
 
+**Id space**:
+The dense ids of one kind of thing, such as one scene object kind or the layout items of one task. A released id is reused first, so the ids stay small enough to index plain vectors (ADR 0040, ADR 0052).
+
 **Entry**:
 How a layout item's scene location enters on its first animated placement: `AtOnce`, `From(Transform)`, or `Follow(Id<LayoutItem>)` (ADR 0050, ADR 0052).
 _Avoid_: arrival mode, spawn transform

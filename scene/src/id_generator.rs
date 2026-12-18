@@ -1,7 +1,10 @@
-//! The id spaces of the scene objects, one per object kind.
+//! The id spaces of the scene objects, one per object kind, and the generator of id spaces outside
+//! the scene.
 //!
 //! Ids are generated in the clients, because objects are created there. The renderer prefers dense
 //! ids, so it can keep its data in plain vectors, and a released id is reused first (ADR 0040).
+
+use std::marker::PhantomData;
 
 use parking_lot::Mutex;
 
@@ -29,6 +32,45 @@ pub(crate) fn release_all(ended: &[TaggedId]) {
     let mut generators = GENERATORS.lock();
     for id in ended {
         generators[id.kind].release(id.index);
+    }
+}
+
+/// Marks a type outside the scene whose ids an [`IdGenerator`] hands out.
+///
+/// The scene's object kinds never implement it, and the orphan rule keeps other crates from
+/// implementing it for them, so no generator can hand out an id that a scene object owns.
+pub trait IdSpace {}
+
+/// Hands out dense ids of a type outside the scene, reusing released ids first.
+///
+/// It lets an owner outside the scene index plain vectors by its ids, as the renderer does by the
+/// ids of scene objects. The owner releases an id once nothing refers to it any more.
+#[derive(Debug)]
+pub struct IdGenerator<T: IdSpace> {
+    generator: Generator,
+    space: PhantomData<fn() -> T>,
+}
+
+impl<T: IdSpace> IdGenerator<T> {
+    pub const fn new() -> Self {
+        Self {
+            generator: Generator::new(),
+            space: PhantomData,
+        }
+    }
+
+    pub fn acquire(&mut self) -> Id<T> {
+        Id::from_index(self.generator.acquire())
+    }
+
+    pub fn release(&mut self, id: Id<T>) {
+        self.generator.release(id.index());
+    }
+}
+
+impl<T: IdSpace> Default for IdGenerator<T> {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
