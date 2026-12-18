@@ -1,6 +1,9 @@
 mod aggregates;
 mod application_registry;
 mod coordinate_mapper;
+// Nothing uses the layout item handles until the layout processor lands (ADR 0052, Phase 3).
+#[expect(dead_code, unused_imports)]
+mod controls;
 pub(crate) mod desktop;
 mod desktop_environment;
 mod desktop_presenter;
