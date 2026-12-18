@@ -642,9 +642,16 @@ shared UI crate once an application outside the desktop builds controls in its o
 /// Stateless 3D arrangement rule (`massive-layout`). `Send`, because layouters travel in the
 /// layout change queue of a task that may move between threads.
 pub trait Layouter: fmt::Debug + Send {
-    fn measure(&self, children: &[MeasuredLayout<3>]) -> MeasuredLayout<3>;
-    fn place(&self, children: ChildPlacement<'_, Transform, 3>);
+    fn measure(&self, children: &[MeasuredLayout<3>], scratch: &mut LayoutScratch)
+        -> MeasuredLayout<3>;
+    fn place(&self, children: ChildPlacement<'_, Transform, 3>, scratch: &mut LayoutScratch);
 }
+
+/// Buffers the layout processor lends to every layouter call, so a layouter that needs
+/// intermediate arrays allocates none per pass. One set serves all arrangements, and it keeps
+/// nothing between calls, so a layouter computes again in `place` what `measure` derived. Its
+/// buffers are added with the first layouter that needs them (`Matrix`).
+pub struct LayoutScratch { /* reused typed buffers */ }
 
 /// How `Layered` computes its measured size from its children.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

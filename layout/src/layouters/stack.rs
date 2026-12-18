@@ -2,7 +2,7 @@ use std::cmp::max;
 
 use massive_geometry::Transform;
 
-use super::{Layouter, placement_at};
+use super::{LayoutScratch, Layouter, placement_at};
 use crate::{ChildPlacement, LayoutAxis, MeasuredLayout, Offset, Rect, Size, Thickness};
 
 /// Stacks children along the stack's axis, such as a project's header above its matrix (ADR 0046).
@@ -27,7 +27,11 @@ pub type HStack = Stack<{ LayoutAxis::HORIZONTAL.0 }>;
 impl<const AXIS: usize> Layouter for Stack<AXIS> {
     /// A stack accepts more space along an axis only where its children fill all of it: along its
     /// own axis when one child is expandable there, across it when every child is.
-    fn measure(&self, children: &[MeasuredLayout<3>]) -> MeasuredLayout<3> {
+    fn measure(
+        &self,
+        children: &[MeasuredLayout<3>],
+        _scratch: &mut LayoutScratch,
+    ) -> MeasuredLayout<3> {
         let gaps = children.len().saturating_sub(1) as u32;
         let mut content_size = Size::EMPTY;
         content_size[AXIS] = gaps * self.spacing;
@@ -52,7 +56,7 @@ impl<const AXIS: usize> Layouter for Stack<AXIS> {
         )
     }
 
-    fn place(&self, children: ChildPlacement<'_, Transform, 3>) {
+    fn place(&self, children: ChildPlacement<'_, Transform, 3>, _scratch: &mut LayoutScratch) {
         let content_size = Size([0, 1, 2].map(|axis| {
             children.parent_size[axis]
                 .saturating_sub(self.padding.leading[axis] + self.padding.trailing[axis])
@@ -106,7 +110,7 @@ mod tests {
         let header = MeasuredLayout::new([0, 10, 0].into(), [true, false, false]);
         let matrix = MeasuredLayout::new([100, 50, 0].into(), [false, true, false]);
 
-        let measured = VStack::default().measure(&[header, matrix]);
+        let measured = VStack::default().measure(&[header, matrix], &mut LayoutScratch::default());
 
         assert_eq!(measured.expandable_axes, [false, true, false]);
     }
@@ -147,7 +151,12 @@ mod tests {
 
         let placements = placements_of(&stack, [30, 10, 8].into(), &[planar, deep]);
 
-        assert_eq!(stack.measure(&[planar, deep]).size, Size([30, 10, 8]));
+        assert_eq!(
+            stack
+                .measure(&[planar, deep], &mut LayoutScratch::default())
+                .size,
+            Size([30, 10, 8])
+        );
         assert_eq!(
             placements[0].rect,
             Rect::new([0, 0, 0].into(), [10, 10, 0].into())

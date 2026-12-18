@@ -22,11 +22,23 @@ use crate::{ChildPlacement, MeasuredLayout, Placement, Rect};
 /// threads.
 pub trait Layouter: fmt::Debug + Send {
     /// Computes the size the arrangement needs for children of these measurements.
-    fn measure(&self, children: &[MeasuredLayout<3>]) -> MeasuredLayout<3>;
+    fn measure(
+        &self,
+        children: &[MeasuredLayout<3>],
+        scratch: &mut LayoutScratch,
+    ) -> MeasuredLayout<3>;
 
     /// Places each child in the arrangement's local `(0, 0, 0)..parent_size` box.
-    fn place(&self, children: ChildPlacement<'_, Transform, 3>);
+    fn place(&self, children: ChildPlacement<'_, Transform, 3>, scratch: &mut LayoutScratch);
 }
+
+/// Buffers the layout processor lends to every layouter call, so a layouter that needs
+/// intermediate arrays allocates none per pass (ADR 0052).
+///
+/// One set serves all arrangements and keeps nothing between calls, so a layouter computes again in
+/// `place` what `measure` derived. It holds no buffers yet, because no layouter needs any.
+#[derive(Debug, Default)]
+pub struct LayoutScratch {}
 
 /// Returns the placement of a child box at `rect`.
 ///
@@ -53,13 +65,12 @@ fn placements_of(
     parent_size: crate::Size<3>,
     children: &[MeasuredLayout<3>],
 ) -> Vec<Placement<Transform, 3>> {
-    let measured_size = layouter.measure(children).size;
+    let mut scratch = LayoutScratch::default();
+    let measured_size = layouter.measure(children, &mut scratch).size;
     let mut placements = vec![Placement::new(Transform::IDENTITY, Rect::EMPTY); children.len()];
-    layouter.place(ChildPlacement::new(
-        parent_size,
-        measured_size,
-        children,
-        &mut placements,
-    ));
+    layouter.place(
+        ChildPlacement::new(parent_size, measured_size, children, &mut placements),
+        &mut scratch,
+    );
     placements
 }

@@ -2,7 +2,7 @@ use std::cmp::max;
 
 use massive_geometry::Transform;
 
-use super::{Layouter, centered_offset, placement_at};
+use super::{LayoutScratch, Layouter, centered_offset, placement_at};
 use crate::{ChildPlacement, MeasuredLayout, Offset, Rect, Size};
 
 /// Lays its children over each other in one box, such as a launcher's tile under its visor
@@ -27,7 +27,11 @@ pub enum LayerSizing {
 }
 
 impl Layouter for Layered {
-    fn measure(&self, children: &[MeasuredLayout<3>]) -> MeasuredLayout<3> {
+    fn measure(
+        &self,
+        children: &[MeasuredLayout<3>],
+        _scratch: &mut LayoutScratch,
+    ) -> MeasuredLayout<3> {
         match self.sizing {
             LayerSizing::MaxOfChildren => {
                 let mut layers = MeasuredLayout::new(Size::EMPTY, [true; 3]);
@@ -43,7 +47,7 @@ impl Layouter for Layered {
         }
     }
 
-    fn place(&self, children: ChildPlacement<'_, Transform, 3>) {
+    fn place(&self, children: ChildPlacement<'_, Transform, 3>, _scratch: &mut LayoutScratch) {
         let box_size = children.parent_size;
         for (child, placement) in children.measurements.iter().zip(children.placements) {
             let size = Size([0, 1, 2].map(|axis| {
@@ -72,7 +76,7 @@ mod tests {
         let tile = MeasuredLayout::from(Size([100, 60, 0]));
         let visor = MeasuredLayout::from(Size([300, 60, 0]));
 
-        let measured = layered.measure(&[tile, visor]);
+        let measured = layered.measure(&[tile, visor], &mut LayoutScratch::default());
         let placements = placements_of(&layered, measured.size, &[tile, visor]);
 
         assert_eq!(measured, tile);
@@ -90,7 +94,7 @@ mod tests {
         let backdrop = MeasuredLayout::new(Size::EMPTY, [true, true, false]);
         let content = MeasuredLayout::from(Size([40, 30, 0]));
 
-        let measured = layered.measure(&[backdrop, content]);
+        let measured = layered.measure(&[backdrop, content], &mut LayoutScratch::default());
         let placements = placements_of(&layered, measured.size, &[backdrop, content]);
 
         assert_eq!(measured, MeasuredLayout::from(Size([40, 30, 0])));
