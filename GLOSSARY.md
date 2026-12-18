@@ -108,6 +108,18 @@ _Avoid_: session state, ephemeral state
 The bar the desktop draws above an instance's panel, outside the instance's content grid, so the content's size is unaffected. It is one left-aligned string: the primary view's title, a separator, then the launcher's name (marked as an assistant for an assistant instance); the name alone while the title is empty. It exists for every instance with a primary view, has a fixed height at regular presentation scale even in Full Screen Mode, and is part of the instance's extent for layout. It follows the instance's placement visibility and structural animation, and a click on it selects the instance. It is the instance-level counterpart of a project header.
 _Avoid_: status panel, status bar, instance header
 
+**Finder**:
+The desktop's one search bar. It holds the query and moves between matches across views, while each searchable view matches its own text and draws its own highlights (ADR 0054).
+_Avoid_: find bar, search box, application find bar
+
+**Searchable view**:
+A view whose application has opted into search, so the finder can send it queries and it reports its matches (ADR 0054).
+_Avoid_: search target, searchable instance
+
+**Search scope**:
+The searchable views a query reaches: those at or below the keyboard-focused target in the target tree (ADR 0054).
+_Avoid_: search range, search area
+
 **Target**:
 Something on the desktop that focus, selection, or MCP can address: the desktop, a project, a launcher, an instance, or a view. Projects, launchers, and views are shown by controls, while an instance is shown by its panels on its launcher's visor (ADR 0046, ADR 0052).
 _Avoid_: node, element

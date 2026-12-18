@@ -7,6 +7,15 @@ when.
 
 ## Problem statements
 
+### P15: The text instances show can be searched
+
+- **Wanted:** A user can search the text a view shows, including content scrolled out of sight,
+  and step through the matches. The same search reaches every view in a project, so a user can find
+  which view showed something.
+- **Today:** Nothing on the desktop can be searched, and an application that wants search has to
+  build a bar of its own.
+- **Source:** 2026-12-18, design session.
+
 ### P14: Controls take text input, keys, and the IME
 
 - **Wanted:** A control, such as a text box or an editable title bar, can hold the keyboard focus,
@@ -157,6 +166,7 @@ when.
 | --- | --- | --- | --- |
 | [0045 A visor is an arc of panels][adr-0045] | proposed, amended by ADR 0046 | P1 | |
 | [0046 Projects and launchers are arrangements laid out by a layout processor][adr-0046] | proposed | P1, P2, P3, P4, P11 | Before Step 3: primary-view panel ownership, multi-panel `Instance` representation, multi-panel collapsed-visor rules, and panel layouter. Before Step 4: connector live-position tracking under ADR 0050. |
+| [0054 The desktop finder searches what views show][adr-0054] | proposed | P15 | All of it. Phase 1 waits for ADR 0052's Phase 4 and for the ADR that solves P14. |
 | [0052 Controls][adr-0052] | proposed | P6, P7, P8, P9 (partly solved), P10 (partly), P11, P12 (solved) | Phase 2 onward (reserved ids, layout processor, controls, and 3D ray hit testing). `Anchored` placement is deferred. |
 | None yet, see the [plan][out-of-process] | draft | P5 | |
 | None yet | | P14 | Depends on P6. ADR 0046 and ADR 0052 now settle controls and arrangements, so a text box ADR can build on them. |
@@ -164,7 +174,8 @@ when.
 
 P2, P3 and P6 to P11 depend on each other, so ADR 0046 and ADR 0052 solve them with one design.
 P13 and P14 build on P6, so that design keeps layout, controls and hit testing independent of the
-desktop and leaves room for focusable controls that take keys and IME input.
+desktop and leaves room for focusable controls that take keys and IME input. P15 builds on P14,
+because the desktop finder's query field is the first control that takes text input.
 
 [visor-panels]: docs/visor-panels/README.md
 [out-of-process]: docs/out-of-process-applications-plan.md
@@ -175,3 +186,4 @@ desktop and leaves room for focusable controls that take keys and IME input.
 [adr-0046]: docs/adr/0046-projects-and-launchers-are-layout-stages.md
 [adr-0050]: docs/adr/archive/0050-structural-animations-run-in-the-renderer.md
 [adr-0052]: docs/adr/0052-controls.md
+[adr-0054]: docs/adr/0054-the-desktop-finder-searches-what-views-show.md
