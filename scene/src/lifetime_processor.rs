@@ -6,6 +6,10 @@ use crate::{Change, Id, Object, RenderChange, RenderSceneChange, SceneChange};
 
 /// Decides when scene objects end (ADR 0040).
 ///
+/// It makes sure no object ends while another object still refers to it, even after its handle
+/// dropped. Because it counts those references in one place, handles need no lock and no shared
+/// count.
+///
 /// The processor sits between the queues that collect scene changes and the renderer. It keeps
 /// a count for each object: one for its handle, and one for every live object whose value
 /// refers to it.
@@ -18,6 +22,11 @@ use crate::{Change, Id, Object, RenderChange, RenderSceneChange, SceneChange};
 /// When an object ends, the processor emits its delete, returns its id to the id generator, and
 /// releases what the object referred to, which may end those objects in turn.
 ///
+/// A value may also refer to the id of a [`ReservedId`](crate::ReservedId) whose object is created
+/// later in the same scene change batch. At its end, every such object must exist, or nothing may
+/// refer to it any more. A reserved id dropped unsubmitted returns to the id generator without a
+/// delete, because the renderer never received its object (ADR 0052).
+///
 /// Each scene change batch stays whole, its deletes included. The renderer relies on that, because
 /// it resolves references only between scene change batches.
 #[derive(Debug, Default)]
@@ -28,12 +37,25 @@ pub struct LifetimeProcessor {
 
 impl LifetimeProcessor {
     /// Resolve one scene change batch into the changes the renderer applies.
+    ///
+    /// The released ids return to the id generator in one call, so the batch takes the generator's
+    /// lock, which every task that creates objects shares, only once.
     pub fn resolve(&mut self, changes: Vec<SceneChange>) -> Vec<RenderSceneChange> {
+        let resolved = self.resolve_batch(changes);
+        id_generator::release_all(&resolved.released_ids);
+        resolved.render_changes
+    }
+
+    /// Resolves one scene change batch and returns the ids it releases, so a test can check them
+    /// without racing other test threads on the shared id generator.
+    fn resolve_batch(&mut self, changes: Vec<SceneChange>) -> ResolvedBatch {
         // Most changes resolve into one render change, so the scene change batch's length is a good
         // first capacity.
         let mut resolution = Resolution {
             render_changes: Vec::with_capacity(changes.len()),
             unreferenced: Vec::new(),
+            pending_creates: Vec::new(),
+            discarded: Vec::new(),
         };
 
         for change in changes {
@@ -48,18 +70,21 @@ impl LifetimeProcessor {
             }
         }
 
-        self.end_unreferenced(&mut resolution);
-        resolution.render_changes
+        let mut released_ids = self.end_unreferenced(&mut resolution);
+        self.assert_referenced_ids_exist(&resolution);
+        released_ids.append(&mut resolution.discarded);
+        ResolvedBatch {
+            render_changes: resolution.render_changes,
+            released_ids,
+        }
     }
 
     fn resolve_change<T: Object>(&mut self, change: Change<T>, resolution: &mut Resolution) {
         match change {
             Change::Create(id, value) => {
                 let references = value.references();
-                self.retain_all(references);
-                let table = &mut self.tables[T::INDEX];
-                table.counts.create(id.index());
-                table.references.set(id.index(), references);
+                self.retain_all(references, resolution);
+                self.tables[T::INDEX].create(id.index(), references);
                 resolution.emit(T::render_change(RenderChange::Create(id, value)));
             }
             Change::Update(id, value) => {
@@ -67,6 +92,8 @@ impl LifetimeProcessor {
                 resolution.emit(T::render_change(RenderChange::Update(id, value)));
             }
             Change::Release(id) => self.release_all([id.into()], resolution),
+            // A discarded object was never created, so no handle holds a count to release.
+            Change::Discard(id) => resolution.discarded.push(id.into()),
         }
     }
 
@@ -81,14 +108,20 @@ impl LifetimeProcessor {
         );
         let previous = table.references.replace(id.index(), references);
         if references != previous {
-            self.retain_all(references);
+            self.retain_all(references, resolution);
             self.release_all(previous.iter(), resolution);
         }
     }
 
-    fn retain_all(&mut self, references: References) {
+    /// Counts references, and notes every object referred to before its create, so the end of the
+    /// scene change batch can check that it was created.
+    fn retain_all(&mut self, references: References, resolution: &mut Resolution) {
         for reference in references.iter() {
-            self.tables[reference.kind].retain(reference.index);
+            let table = &mut self.tables[reference.kind];
+            if !table.is_alive(reference.index) {
+                resolution.pending_creates.push(reference);
+            }
+            table.counts.retain(reference.index);
         }
     }
 
@@ -107,15 +140,12 @@ impl LifetimeProcessor {
     }
 
     /// End every object whose count is still zero at the end of the scene change batch, together
-    /// with what only it kept alive.
+    /// with what only it kept alive, and return their ids.
     ///
     /// Nothing can refer to an object again once the scene change batch has been read, so what an
     /// ended object referred to ends right away when its count reaches zero. A worklist instead of
     /// recursion, because a chain of locations can be arbitrarily long.
-    ///
-    /// The ended ids return to the id generator in one call, so the batch takes the generator's
-    /// lock, which every task that creates objects shares, only once.
-    fn end_unreferenced(&mut self, resolution: &mut Resolution) {
+    fn end_unreferenced(&mut self, resolution: &mut Resolution) -> Vec<TaggedId> {
         let mut pending = mem::take(&mut resolution.unreferenced);
         let mut ended = Vec::new();
         while let Some(id) = pending.pop() {
@@ -134,8 +164,42 @@ impl LifetimeProcessor {
             resolution.emit(RENDER_DELETES[kind](index));
             ended.push(id);
         }
-        id_generator::release_all(&ended);
+        ended
     }
+
+    /// Checks that no live object refers to an object that does not exist, because the renderer
+    /// never received it.
+    ///
+    /// The check runs after the unreferenced objects ended, because an object created and dropped
+    /// in the same scene change batch still refers to a discarded id until it ends.
+    fn assert_referenced_ids_exist(&self, resolution: &Resolution) {
+        for &id in &resolution.discarded {
+            let table = &self.tables[id.kind];
+            assert!(
+                !table.is_alive(id.index),
+                "Discarded object {id:?} was created"
+            );
+            assert!(
+                !table.counts.is_referenced(id.index),
+                "Discarded object {id:?} is still referred to"
+            );
+        }
+        for &id in &resolution.pending_creates {
+            let table = &self.tables[id.kind];
+            assert!(
+                table.is_alive(id.index) || !table.counts.is_referenced(id.index),
+                "Object {id:?} is referred to but was never created"
+            );
+        }
+    }
+}
+
+/// The outcome of one scene change batch: the changes the renderer applies, and the ids of the
+/// objects that ended or were discarded, which return to the id generator.
+#[derive(Debug)]
+struct ResolvedBatch {
+    render_changes: Vec<RenderSceneChange>,
+    released_ids: Vec<TaggedId>,
 }
 
 /// The counts and the references of every object of one kind.
@@ -148,10 +212,15 @@ struct Table {
 }
 
 impl Table {
-    /// Add one reference to a live object.
-    fn retain(&mut self, index: u32) {
-        debug_assert!(self.is_alive(index), "Retained object {index} is not alive");
+    /// Starts a new object, whose count adds one for its handle to the references that values made
+    /// to it earlier in the scene change batch.
+    fn create(&mut self, index: u32, references: References) {
+        assert!(
+            !self.is_alive(index),
+            "Created object {index} is already alive"
+        );
         self.counts.retain(index);
+        self.references.set(index, references);
     }
 
     fn is_alive(&self, index: u32) -> bool {
@@ -167,6 +236,11 @@ struct Resolution {
     /// Objects whose count reached zero during the scene change batch, which end at its end unless
     /// something referred to them again.
     unreferenced: Vec<TaggedId>,
+    /// Objects that values referred to before their create, which must exist at the end of the
+    /// scene change batch unless nothing refers to them any more. An object may be noted twice.
+    pending_creates: Vec<TaggedId>,
+    /// The ids of reserved ids dropped unsubmitted, which return to the id generator.
+    discarded: Vec<TaggedId>,
 }
 
 impl Resolution {
@@ -180,18 +254,14 @@ impl Resolution {
 struct ReferenceCounts(Vec<u32>);
 
 impl ReferenceCounts {
-    /// Start a new object's count at one, for its handle.
-    fn create(&mut self, index: u32) {
+    /// Adds one reference. An object can be referred to before its create in the same scene change
+    /// batch, so its count may start before the object does.
+    fn retain(&mut self, index: u32) {
         let index = index as usize;
         if index >= self.0.len() {
             self.0.resize(index + 1, 0);
         }
-        assert_eq!(self.0[index], 0, "Created object {index} is already alive");
-        self.0[index] = 1;
-    }
-
-    fn retain(&mut self, index: u32) {
-        self.0[index as usize] += 1;
+        self.0[index] += 1;
     }
 
     /// Remove one reference, and return whether it was the last one.
@@ -254,8 +324,12 @@ impl<T> Slots<T> {
 mod tests {
     use super::LifetimeProcessor;
     use crate::current_queue::test_queue::{take_changes, with_test_queue};
+    use crate::object_kinds::TaggedId;
     use crate::prelude::{Submit, identity_location};
-    use crate::{RenderChange, RenderObjectChange, RenderSceneChange, Visual};
+    use crate::{
+        Location, LocationSpace, RenderChange, RenderObjectChange, RenderSceneChange, ReservedId,
+        Transform, Visual,
+    };
 
     /// A location kept alive only by a visual that refers to it still needs its transform, so
     /// dropping both handles must not end the transform. The location and the transform end
@@ -296,15 +370,93 @@ mod tests {
         });
     }
 
-    /// Submitting a location also references its transform. The transform's create must reach the
-    /// queue before the location's, because the processor counts the reference when it sees the
-    /// location's create. The test fails through the alive check in `Table::retain`, a
-    /// `debug_assert!`, so it cannot fail in release builds.
+    /// A visual may refer to a reserved location that is submitted later in the same scene change
+    /// batch. Its reference counts from then on, so the location outlives its own handle while the
+    /// visual lives.
     #[test]
-    fn a_submitted_location_creates_its_transform_before_referencing_it() {
+    fn a_visual_may_refer_to_a_location_created_later_in_the_batch() {
         with_test_queue(|| {
-            let (_transform, _location) = identity_location().submit();
+            let mut processor = LifetimeProcessor::default();
+            let transform = Transform::IDENTITY.submit();
+            let reserved = ReservedId::<Location>::new();
+            let visual = Visual::new(reserved.id(), Vec::new()).submit();
+            let location = reserved.submit(Location::new(LocationSpace::World, &transform));
+            processor.resolve(take_changes());
+
+            drop(location);
+            let deleted = deletes(processor.resolve(take_changes()));
+            assert!(
+                deleted.is_empty(),
+                "the visual's location ended: {deleted:?}"
+            );
+
+            drop(visual);
+            let mut deleted = deletes(processor.resolve(take_changes()));
+            deleted.sort();
+            assert_eq!(deleted, ["location", "visual"]);
+        });
+    }
+
+    /// A reserved id dropped unsubmitted returns to the id generator without a delete, because the
+    /// renderer never received its object.
+    #[test]
+    fn a_dropped_reserved_id_returns_without_a_delete() {
+        with_test_queue(|| {
+            let reserved = ReservedId::<Location>::new();
+            let location_id = reserved.id();
+            drop(reserved);
+
+            let resolved = LifetimeProcessor::default().resolve_batch(take_changes());
+            let deleted = deletes(resolved.render_changes);
+            assert!(
+                deleted.is_empty(),
+                "a discarded id was deleted: {deleted:?}"
+            );
+            assert_eq!(resolved.released_ids, [TaggedId::from(location_id)]);
+        });
+    }
+
+    /// A visual that refers to a reserved location and drops in the same scene change batch ends
+    /// before the discarded location is checked, so both ids return and only the visual is deleted.
+    #[test]
+    fn a_reserved_id_dropped_with_its_visual_returns_both_ids() {
+        with_test_queue(|| {
+            let reserved = ReservedId::<Location>::new();
+            let visual = Visual::new(reserved.id(), Vec::new()).submit();
+            let mut expected_ids = vec![TaggedId::from(visual.id()), reserved.id().into()];
+            drop((visual, reserved));
+
+            let mut resolved = LifetimeProcessor::default().resolve_batch(take_changes());
+            assert_eq!(deletes(resolved.render_changes), ["visual"]);
+            expected_ids.sort_by_key(|id| (id.kind, id.index));
+            resolved.released_ids.sort_by_key(|id| (id.kind, id.index));
+            assert_eq!(resolved.released_ids, expected_ids);
+        });
+    }
+
+    /// A live visual that refers to a discarded id would refer to an object the renderer never
+    /// received.
+    #[test]
+    #[should_panic(expected = "is still referred to")]
+    fn a_live_visual_referring_to_a_discarded_id_panics() {
+        with_test_queue(|| {
+            let reserved = ReservedId::<Location>::new();
+            let _visual = Visual::new(reserved.id(), Vec::new()).submit();
+            drop(reserved);
             LifetimeProcessor::default().resolve(take_changes());
+        });
+    }
+
+    /// A reserved id must be submitted in the scene change batch in which a live visual starts to
+    /// refer to it.
+    #[test]
+    #[should_panic(expected = "was never created")]
+    fn a_live_visual_referring_to_an_id_never_created_panics() {
+        with_test_queue(|| {
+            let reserved = ReservedId::<Location>::new();
+            let _visual = Visual::new(reserved.id(), Vec::new()).submit();
+            LifetimeProcessor::default().resolve(take_changes());
+            drop(reserved);
         });
     }
 

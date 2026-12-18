@@ -22,7 +22,11 @@ pub struct Handle<T: Object> {
 
 impl<T: Object> Handle<T> {
     pub(crate) fn new(value: T) -> Self {
-        let id = id_generator::acquire::<T>();
+        Self::create(id_generator::acquire(), value)
+    }
+
+    /// Sends the create of `value` under an acquired `id`, and owns the object from then on.
+    pub(crate) fn create(id: Id<T>, value: T) -> Self {
         current_queue::send(T::scene_change(Change::Create(id, value.clone())));
         Self { id, value }
     }
