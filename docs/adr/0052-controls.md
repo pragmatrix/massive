@@ -450,11 +450,10 @@ custom `Movement`s while animation control lives outside `Control`:
   Because `Sim(3)` is affine, the resulting hit parameter `t` in `[0, 1]` equals the exact
   fractional distance along the screen ray from near plane to far plane, so `t` stays strictly
   comparable across differently scaled layout items with zero world-space cancellation error.
-- **Coarse box and optional control refinement:** `Ray::intersect_box` tests each visible
-  hit-testable layout item's local `(0, 0, 0)..size` box (collapsing to `z = 0` plane intersection
-  for planar layout items). Box-shaped and planar controls inherit the default `Control::hit_test`
-  and need no control-tree lookup during hit testing. Only controls that opt into `custom_hit_test`
-  (such as dials or 3D meshes) refine coarse box hits through `Control::hit_test(local_ray, box_hit)`.
+- **Box hits only:** `Ray::intersect_box` tests each visible hit-testable layout item's local
+  `(0, 0, 0)..size` box (collapsing to `z = 0` plane intersection for planar layout items). Every
+  planned control is a box or a plane, so hit testing is purely geometric and needs no lookup from
+  layout item to control.
 - **Coplanar-safe hit ordering and clipping:** Camera-space hits beat world-space hits. Within a
   space, hit testing folds directly for the single best hit (`HitResult { item, local_pos, t,
   space }`) rather than calling `sort_by` with a tolerance comparator. When two candidates differ in
@@ -683,7 +682,6 @@ pub enum LayoutItemChange {
     Entry(Entry),
     HitTestable(bool),
     HitLayer(i32),
-    CustomHitTest(bool),
     Clip(Option<Bounds3>),
 }
 
@@ -759,17 +757,14 @@ impl LayoutEvents {
 
 impl LayoutProcessor {
     pub fn process(&mut self) -> LayoutEvents;
-    pub fn settled_transform(&self, item: Id<LayoutItem>) -> Option<Transform>;
+    /// Returns where the last pass placed `item`, composed into the item's root space
+    /// (`LocationSpace::World` or `LocationSpace::Camera`), with the transform pivoted at the box's
+    /// center. Running structural animations do not change it.
     pub fn settled_box(&self, item: Id<LayoutItem>) -> Option<TransformedBox>;
     /// Fills `out` with the ancestor path from root down to `item`.
     pub fn item_path(&self, item: Id<LayoutItem>, out: &mut Vec<Id<LayoutItem>>);
     /// Precision-safe, coplanar-safe 3D ray hit test over visible hit-testable layout items.
-    pub fn hit_test(
-        &self,
-        geometry: &RenderGeometry,
-        screen_point: Point,
-        refine: impl FnMut(Id<LayoutItem>, &Ray, RayHit) -> Option<RayHit>,
-    ) -> Option<HitResult>;
+    pub fn hit_test(&self, geometry: &RenderGeometry, screen_point: Point) -> Option<HitResult>;
     /// Projects `screen_point` onto `item`'s settled local `z = 0` plane (for drag capture and the
     /// desktop-plane fallback).
     pub fn hit_test_plane(
@@ -814,13 +809,6 @@ pub trait Control: fmt::Debug {
 
     /// Applies a new 3D size from `apply_layout`.
     fn set_size(&mut self, size: Size3);
-
-    /// Refines a 3D ray hit inside this control's local `(0, 0, 0)..size` box.
-    ///
-    /// Called only for controls that opt into `custom_hit_test` after coarse box intersection.
-    fn hit_test(&self, _local_ray: &Ray, box_hit: RayHit) -> Option<RayHit> {
-        Some(box_hit)
-    }
 }
 ```
 
@@ -976,6 +964,8 @@ never coexist half-migrated.
 
 - **`Anchored` placement mode (P10):** Positioning popovers and tooltips relative to an anchor
   layout item.
+- **Hit testing shapes other than boxes:** A control such as a dial or a 3D mesh needs to refine or
+  reject a box hit. That needs a lookup from layout item to control, which nothing provides yet.
 
 ## Considered options
 
