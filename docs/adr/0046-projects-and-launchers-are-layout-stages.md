@@ -340,8 +340,8 @@ pub trait Layouter: fmt::Debug {
   - **Environment inputs (`window_size`, `default_panel_size`):** Controls push them directly into
     the arrangements that read them (`Matrix`, `Visor`, full-screen `PanelControl`, and `Badge`
     inside the non-animating resize transaction). `LayoutContext` goes away.
-- The `Layouter` trait and reusable 3D layout primitives (`VStack`, `HStack`, `Layered` with
-  `LayerSizing::{ MaxOfChildren, PrimaryChild(usize) }`, and `ScaleToFit`) live in `massive-layout`.
+- The `Layouter` trait and reusable 3D layout primitives (`VStack`, `HStack`, and `Layered` with
+  `LayerSizing::{ MaxOfChildren, PrimaryChild(usize) }`) live in `massive-layout`.
   Desktop-specific layouters (`Matrix`, `Visor`) live in `massive-desktop`.
 - Layout metadata types live in `massive-applications`, because applications declare them. They are
   plain data, so they cross the process boundary when an instance runs out of process (P5).

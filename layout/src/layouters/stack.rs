@@ -81,7 +81,7 @@ impl<const AXIS: usize> Layouter for Stack<AXIS> {
                     size[axis] = max(size[axis], content_size[axis]);
                 }
             }
-            *placement = placement_at(Rect::new(cursor, size), 1.0);
+            *placement = placement_at(Rect::new(cursor, size));
             cursor[AXIS] += (size[AXIS] + self.spacing) as i32;
         }
     }

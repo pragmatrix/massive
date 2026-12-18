@@ -54,7 +54,7 @@ impl Layouter for Layered {
                 }
             }));
             let offset = Offset([0, 1, 2].map(|axis| centered_offset(box_size[axis], size[axis])));
-            *placement = placement_at(Rect::new(offset, size), 1.0);
+            *placement = placement_at(Rect::new(offset, size));
         }
     }
 }

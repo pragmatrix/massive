@@ -2,15 +2,13 @@
 //! (ADR 0046, ADR 0052).
 
 mod layered;
-mod scale_to_fit;
 mod stack;
 
 use std::fmt;
 
-use massive_geometry::{Quaternion, Transform, Vector3};
+use massive_geometry::{Transform, Vector3};
 
 pub use layered::*;
-pub use scale_to_fit::*;
 pub use stack::*;
 
 use crate::{ChildPlacement, MeasuredLayout, Placement, Rect};
@@ -28,15 +26,15 @@ pub trait Layouter: fmt::Debug {
     fn place(&self, children: ChildPlacement<'_, Transform, 3>);
 }
 
-/// Returns the placement of a child box at `rect`, scaled by `scale` around the box's center.
+/// Returns the placement of a child box at `rect`.
 ///
 /// Every placement's transform is pivoted at its box's center, so it moves the center to its place
 /// in the parent (ADR 0052).
-fn placement_at(rect: Rect<3>, scale: f64) -> Placement<Transform, 3> {
+fn placement_at(rect: Rect<3>) -> Placement<Transform, 3> {
     let center = Vector3::from_array(
         [0, 1, 2].map(|axis| f64::from(rect.offset[axis]) + f64::from(rect.size[axis]) * 0.5),
     );
-    Placement::new(Transform::new(center, Quaternion::IDENTITY, scale), rect)
+    Placement::new(Transform::from_translation(center), rect)
 }
 
 /// Returns the offset that centers an extent of `child` in an extent of `parent`, rounded down so

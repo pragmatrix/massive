@@ -614,7 +614,7 @@ pub enum TransitionKind {
 
 ### `Layouter`, `LayoutItemHandle`, `LayoutChange`, and `LayoutProcessor`
 
-`Layouter` and 3D layout primitives (`VStack`, `HStack`, `Layered`, `ScaleToFit`) live in
+`Layouter` and 3D layout primitives (`VStack`, `HStack`, `Layered`) live in
 `massive-layout`. `LayoutProcessor`, `LayoutItemHandle`, `LayoutChange`, and `Control` start in a
 desktop-agnostic module inside `massive-desktop` (with zero desktop imports) and extract into a
 shared UI crate once an application outside the desktop builds controls in its own view.
@@ -623,12 +623,7 @@ shared UI crate once an application outside the desktop builds controls in its o
 /// Stateless 3D arrangement rule (`massive-layout`).
 pub trait Layouter: fmt::Debug {
     fn measure(&self, children: &[MeasuredLayout<3>]) -> MeasuredLayout<3>;
-    fn place(
-        &self,
-        parent_size: LayoutSize<3>,
-        children: &[MeasuredLayout<3>],
-        placements: &mut [Placement<Transform, 3>],
-    );
+    fn place(&self, children: ChildPlacement<'_, Transform, 3>);
 }
 
 /// How `Layered` computes its measured size from its children.
@@ -857,8 +852,8 @@ superseded by `LayoutProcessor` and skipped.)*
 
 ### Phase 3: Pure 3D `Layouter`s, `LayoutProcessor`, and `Control` core (`massive-layout`, `massive-desktop`)
 
-- Add the stateless 3D `Layouter` trait and reusable 3D layouters (`VStack`, `HStack`, `Layered`
-  with `LayerSizing`, `ScaleToFit`) in `massive-layout`.
+- Add the stateless 3D `Layouter` trait and reusable 3D layouters (`VStack`, `HStack`, and `Layered`
+  with `LayerSizing`) in `massive-layout`.
 - Build `LayoutItemHandle`, `QueuedLayoutChange` / `LayoutChange` task-local queue (recording the
   ids of queued `Create`s, capturing `animation_mode()` at queue time, splitting
   `LayoutItemChange::Children` and `LayoutItemChange::Inputs`), `LayoutProcessor` (dense `Vec`s,
