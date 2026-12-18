@@ -225,14 +225,11 @@ change**, **structural location**, **reserved id**, **entry**, and **snap scope*
   scene objects to `self.item.location_id()`, the pre-acquired `Id<Location>` reserved by its
   `LayoutItemHandle`.
 - **One size hook (`set_size`) with zero per-control first-appearance code (P7):**
-  `LayoutItemHandle::apply_size(&mut self, events)` checks `events.size_update(self.id())`,
-  converts the integer `LayoutSize<3>` to `Size3`, and on first placement sets `self.placed` and
-  opens a `SnapScope`. It returns the size together with that scope instead of calling back into
-  the control, so its borrow of the handle ends before the control's `set_size(&mut self)` runs.
-  `Control::apply_layout(&mut self, events)` has a provided default body that calls
-  `self.layout_item_handle_mut().apply_size(events)`, then `self.set_size(size)` while the
-  returned scope is alive, and then `self.apply_children_layout(events)`. No control carries
-  first-appearance code of its own.
+  `Control::apply_layout(&mut self, events)` has a provided default body. It looks up
+  `events.size_update(self.layout_item())`, opens a `SnapScope` around `self.set_size(size)` on
+  the first placement, and then calls `self.apply_children_layout(events)`. A control names only
+  its layout item id and what it does with a size, so no control carries first-appearance code of
+  its own, and the trait needs no access to the control's `LayoutItemHandle`.
   - Inside `TitleBar::set_size`, `m.size.animate_with(a, RatioSize(size.xy()), ...)` snaps directly
     to the real first size with zero animation time allocated, and animates smoothly on every later
     resize using the exact same code path. `Option<Animated<RatioSizedRect>>` and
@@ -244,11 +241,16 @@ change**, **structural location**, **reserved id**, **entry**, and **snap scope*
   - Setters whose transitions should animate only after the control has appeared on screen
     (`TitleBar::set_background_color`, `LauncherTile::fade_out`, `LauncherTile::fade_in`,
     `LauncherTile::set_mcp_activation`) queue modifications through
-    `self.movement.queue_modification(self.item.animation_mode(), ...)`. While
-    `!self.item.is_placed()`, `LayoutItemHandle::animation_mode` returns `AnimationMode::Snap`, so
-    values set during the creation transaction (such as `AddProject` plus `ConfigureMcp`, or
-    `AddLauncher` plus `StartInstance`) start at their final value instead of animating out of
-    constructor defaults. Once placed, it returns `task_context::animation_mode()`.
+    `self.movement.queue_modification(self.item.animation_mode(), ...)`. While the item is not
+    placed yet, `LayoutItemHandle::animation_mode` returns `AnimationMode::Snap`, so values set
+    during the creation transaction (such as `AddProject` plus `ConfigureMcp`, or `AddLauncher`
+    plus `StartInstance`) start at their final value instead of animating out of constructor
+    defaults. Once placed, it returns `task_context::animation_mode()`.
+  - An item is not placed yet exactly while its `LayoutChange::Create` waits in the task's layout
+    change queue, because the layout pass that takes a `Create` places the item. The queue
+    therefore records the ids of the `Create`s it holds and forgets them when `process()` drains
+    it, and `animation_mode` and `ExitingControls::park` ask it by id. No placed flag is stored, so
+    none can disagree with the queue.
   - Explicit entry and one-shot animations (`TitleBar::fade_in`, `Badge::show`, and future flashes,
     shakes, or ripples) call `self.movement.modify(...)` directly. Because `TaskMovement::modify`
     captures `animation_mode()` when queued, `TitleBar::fade_in()` queued during `Group` keeps
@@ -275,6 +277,12 @@ change**, **structural location**, **reserved id**, **entry**, and **snap scope*
   item that moves only as a consequence of another layout item's change uses the task's
   `AnimationMode` when `process` runs. Pure output and steady-state animation cycles skip
   `LayoutProcessor` in one branch without scanning `Visual` scene changes.
+- **The pass that takes a layout item's `Create` places it.** "Not placed yet" is read from the
+  queue (see the setters above), and every control that attaches scene objects to its location
+  needs that location created in the same scene change batch. An `Arranged` item that no
+  arrangement lists by the end of the pass is therefore a bug, and `process()` asserts against it.
+  `process()` applies `Exit`s after top-down placement, so an item created under a control that is
+  parked in the same transaction is placed first and fades out with it.
 - **Effect order in ADR 0043 and window resize:** In the desktop, `LayoutProcessor::process` and
   `DesktopControl::apply_layout` run inside a single subject-less `DesktopEffect::Layout` rank.
   - `Layout` declares `reads: &[RefreshColumnCount, RefreshMcpIndicators]`, so column count updates
@@ -324,12 +332,16 @@ change**, **structural location**, **reserved id**, **entry**, and **snap scope*
     removing a launcher or a project, or running `Ungroup`, may hand it to
     `ExitingControls::park(control)` instead of dropping it. The control stays alive unchanged
     while it fades, so its child controls, visuals, movements, and their locations stay alive
-    with it. A control that was never placed drops at once, because nothing of it is on screen.
-  - `park` sends `LayoutChange::Exit` for the control's layout item. `LayoutProcessor` removes the
-    item and its subtree from arrangements, `LayoutEvents`, and hit testing at once, so the target
-    is gone for input and focus in the same transaction. It keeps the item's location at its
-    settled transform and fades its alpha to 0 as a placement visibility fade. Because location
-    alphas multiply, the whole subtree fades with it.
+    with it.
+  - `park` drops the control at once in two cases. If the control's `Create` still waits in the
+    layout change queue, nothing of it is on screen. If the task snaps (`animation_mode()` is
+    `AnimationMode::Snap`), the fade would end at once, and a movement whose motions all start
+    inside a snap scope emits no completion event, so a parked control would never be dropped.
+  - Otherwise `park` queues `LayoutChange::Exit` for the control's layout item. `LayoutProcessor`
+    removes the item and its subtree from arrangements, `LayoutEvents`, and hit testing in the
+    same pass, so the target is gone for input and focus in the same transaction. It keeps the
+    item's location at its settled transform and fades its alpha to 0 as a placement visibility
+    fade. Because location alphas multiply, the whole subtree fades with it.
   - `park` also mounts a completion movement with the exit fade's duration. Its completion event
     reaches the desktop task like any movement's, and `ExitingControls::complete` then drops the
     control. Dropping it sends `LayoutChange::Drop` for its layout items, and `LayoutProcessor`
@@ -653,6 +665,16 @@ pub struct QueuedLayoutChange {
     pub change: LayoutChange,
 }
 
+/// The layout changes a task has queued since its last layout pass (module-private, task-local).
+struct LayoutChangeQueue {
+    changes: Vec<QueuedLayoutChange>,
+    /// The layout items whose `Create` is in `changes`, so no layout pass has placed them yet.
+    created: HashSet<Id<LayoutItem>>,
+}
+
+/// Checks whether a layout pass has taken `item`'s `Create` (module-private).
+fn is_placed(item: Id<LayoutItem>) -> bool;
+
 pub enum LayoutChange {
     Create {
         id: Id<LayoutItem>,
@@ -673,7 +695,7 @@ pub enum LayoutChange {
 ///
 /// It carries no id, so a control can change only the layout item its own handle owns. The
 /// lifecycle changes `Create`, `Exit`, and `Drop` stay in `LayoutChange`, because only the
-/// handle's constructor, `exit`, and `Drop` may send them.
+/// handle's constructor, `ExitingControls::park`, and the handle's `Drop` may send them.
 pub enum LayoutItemChange {
     Measured(MeasuredLayout<3>),
     Children(Vec<Id<LayoutItem>>),
@@ -705,7 +727,6 @@ pub struct HitResult {
 pub struct LayoutItemHandle {
     id: Id<LayoutItem>,
     location_id: Id<Location>,
-    placed: bool,
 }
 
 impl LayoutItemHandle {
@@ -723,24 +744,13 @@ impl LayoutItemHandle {
     pub fn id(&self) -> Id<LayoutItem>;
     /// Pre-acquired scene location id, valid for attaching visuals and child locations in `new()`.
     pub fn location_id(&self) -> Id<Location>;
-    pub fn is_placed(&self) -> bool;
-
-    /// Returns this item's new size if `events` holds one, and marks the item placed on first
-    /// placement.
-    ///
-    /// On first placement it also returns a `SnapScope`, which the caller keeps alive while it
-    /// applies the size, so the first size snaps instead of animating out of creation values.
-    pub fn apply_size(&mut self, events: &LayoutEvents) -> Option<(Size3, Option<SnapScope>)>;
 
     /// Queues `change` for this layout item as a `LayoutChange::Update`.
     pub fn change(&mut self, change: LayoutItemChange);
 
-    /// Returns `AnimationMode::Snap` until this item is first placed, then the task's animation
-    /// mode.
+    /// Returns `AnimationMode::Snap` while this item's `Create` waits in the layout change queue,
+    /// then the task's animation mode.
     pub fn animation_mode(&self) -> AnimationMode;
-
-    /// Queues `LayoutChange::Exit` for this layout item.
-    pub fn exit(&mut self);
 }
 
 /// Compact output of one `LayoutProcessor::process` pass.
@@ -782,33 +792,25 @@ impl LayoutProcessor {
 /// A self-contained, single-phase UI control. Controls may be leaves or composites that define
 /// arrangements and own child controls directly.
 pub trait Control: fmt::Debug {
-    /// The layout item handle anchoring this control in `LayoutProcessor`.
-    fn layout_item_handle(&self) -> &LayoutItemHandle;
-    fn layout_item_handle_mut(&mut self) -> &mut LayoutItemHandle;
+    /// Returns the layout item that anchors this control in `LayoutProcessor`.
+    fn layout_item(&self) -> Id<LayoutItem>;
 
-    fn layout_item(&self) -> Id<LayoutItem> {
-        self.layout_item_handle().id()
-    }
-
-    /// Applies pending size updates from `LayoutProcessor::process` along changed subtrees.
-    ///
-    /// First-placement marking, integer-to-`Size3` conversion, and the first-placement `SnapScope`
-    /// live in `LayoutItemHandle::apply_size`, so no control carries first-appearance code (P7).
-    fn apply_layout(&mut self, events: &LayoutEvents) {
-        if let Some((size, _first_placement_snap)) =
-            self.layout_item_handle_mut().apply_size(events)
-        {
-            self.set_size(size);
-        }
-        self.apply_children_layout(events);
-    }
+    /// Applies a new 3D size from layout.
+    fn set_size(&mut self, size: Size3);
 
     /// Overridden by composite controls to descend into child controls listed in
     /// `events.changed_children_of(...)`.
     fn apply_children_layout(&mut self, _events: &LayoutEvents) {}
 
-    /// Applies a new 3D size from `apply_layout`.
-    fn set_size(&mut self, size: Size3);
+    /// Delivers the sizes of one layout pass to this control and its changed subtrees.
+    fn apply_layout(&mut self, events: &LayoutEvents) {
+        if let Some((size, first_placement)) = events.size_update(self.layout_item()) {
+            // The first size snaps, so nothing animates out of what the constructor set (P7).
+            let _first_placement_snap = first_placement.then(task_context::snap_scope);
+            self.set_size(size.into());
+        }
+        self.apply_children_layout(events);
+    }
 }
 ```
 
@@ -824,7 +826,7 @@ impl ExitingControls {
     pub fn new<E: Any + Send>(completed: impl Fn(Id<LayoutItem>) -> E + Send + Sync + 'static)
         -> Self;
     /// Takes `control` out of layout and hit testing and keeps it alive until its fade-out
-    /// completes. Drops it at once if it was never placed.
+    /// completes. Drops it at once if it is not placed yet or the task snaps.
     pub fn park(&mut self, control: Box<dyn Control>);
     /// Drops the control whose exit fade completed.
     pub fn complete(&mut self, item: Id<LayoutItem>);
@@ -857,21 +859,24 @@ superseded by `LayoutProcessor` and skipped.)*
 
 - Add the stateless 3D `Layouter` trait and reusable 3D layouters (`VStack`, `HStack`, `Layered`
   with `LayerSizing`, `ScaleToFit`) in `massive-layout`.
-- Build `LayoutItemHandle` (with `apply_size`), `QueuedLayoutChange` / `LayoutChange` task-local
-  queue (capturing `animation_mode()` at queue time, splitting `LayoutItemChange::Children` and
-  `LayoutItemChange::Inputs`), `LayoutProcessor` (dense `Vec`s, `Arranged` and `Direct`
-  modes, top-down `Location` creation, `Follow` pass, `Exit`, settled 3D transform table,
-  `LayoutEvents` with `changed_children_of`, `item_path`, `hit_test_plane`, and coplanar-safe 3D
-  ray hit testing via `(projection * model).inverse()` with `COPLANAR_T_EPSILON` best-hit fold),
-  `Control`, and `ExitingControls` in a desktop-agnostic module inside `massive-desktop`.
+- Build `LayoutItemHandle`, `QueuedLayoutChange` / `LayoutChange` task-local queue (recording the
+  ids of queued `Create`s, capturing `animation_mode()` at queue time, splitting
+  `LayoutItemChange::Children` and `LayoutItemChange::Inputs`), `LayoutProcessor` (dense `Vec`s,
+  `Arranged` and `Direct` modes, top-down `Location` creation, `Follow` pass, `Exit`, settled 3D
+  transform table, `LayoutEvents` with `changed_children_of`, `item_path`, `hit_test_plane`, and
+  coplanar-safe 3D ray hit testing via `(projection * model).inverse()` with `COPLANAR_T_EPSILON`
+  best-hit fold), `Control`, and `ExitingControls` in a desktop-agnostic module inside
+  `massive-desktop`.
 - Land a target-based test query facade on today's code before Phase 4 so behavioral desktop system
   tests decouple from deleted internal fields before the switch-over.
 - *Verification:* unit tests for incremental measure/place skipping, move-only layout passes
   emitting empty `LayoutEvents`, `Entry::From` and same-transaction `Entry::Follow`, an exiting
-  item leaving hit testing in the same pass while its location stays until it drops, queue-time
-  vs consequential snap mode rules, 3D AABB/planar ray hit testing at deep scale
-  (`1e-8`), coplanar `COPLANAR_T_EPSILON` tie-breaking by `hit_layer` and `scene_depth`, exclusion
-  of non-hittable arrangements, clip volumes, `hit_test_plane`, and camera-space hit precedence.
+  item leaving hit testing in the same pass while its location stays until it drops, `park`
+  dropping at once a control whose `Create` is still queued or that is parked while the task
+  snaps, a setter snapping before the first pass, queue-time vs consequential snap mode rules, 3D
+  AABB/planar ray hit testing at deep scale (`1e-8`), coplanar `COPLANAR_T_EPSILON` tie-breaking
+  by `hit_layer` and `scene_depth`, exclusion of non-hittable arrangements, clip volumes,
+  `hit_test_plane`, and camera-space hit precedence.
 
 ### Phase 4: Migrate desktop controls, 3D hit testing, and protocol cleanup (`massive-desktop`, `massive-motion`, `massive-scene`, `massive-renderer`)
 
@@ -976,7 +981,8 @@ never coexist half-migrated.
   controls.
 - **`Control` + `Control::Scene` with typed dirty flags (`mount` + `sync`).** Eliminates full
   diffing, but still forces the mounted-versus-unmounted split and sticky event flags onto every
-  control. Rejected in favor of single-struct controls with `ReservedId` and `LayoutItemHandle::apply_size`.
+  control. Rejected in favor of single-struct controls with `ReservedId` and a provided
+  `Control::apply_layout`.
 - **Generic `LayoutProcessor<T>` tagging layout items with `DesktopTarget` and maintaining a reverse
   target index.** Would answer both hit-to-target and target-to-layout-item inside the processor,
   but `tokio::task_local!` cannot be generic over `T` (breaking the concrete task-local
@@ -1048,3 +1054,8 @@ never coexist half-migrated.
   or in `DesktopLayoutState`, or snapping the first `animate_with` in `massive-motion`.** Rejected
   for breaking hidden first placements into collapsed visors, scene change batch coalescing, or live
   initial animations.
+- **A `placed` flag in `LayoutItemHandle`, marked during the size walk.** The provided
+  `Control::apply_layout` can reach a field of the implementing control only through accessors on
+  the trait, through code in every control, or through a second owner of the flag that must be kept
+  in step. It also stays false for handles no walk reaches, such as a `Matrix` arrangement. Rejected
+  in favor of reading "not placed yet" from the layout change queue by id.
