@@ -1,5 +1,5 @@
-//! The id spaces of the scene objects, one per object kind, and the generator of id spaces outside
-//! the scene.
+//! The id spaces of the scene objects, one per object kind, and a generator of ids for types
+//! outside the scene.
 //!
 //! Ids are generated in the clients, because objects are created there. The renderer prefers dense
 //! ids, so it can keep its data in plain vectors, and a released id is reused first (ADR 0040).
@@ -52,6 +52,7 @@ pub struct IdGenerator<T: IdSpace> {
 }
 
 impl<T: IdSpace> IdGenerator<T> {
+    /// Creates a generator whose first id is 0.
     pub const fn new() -> Self {
         Self {
             generator: Generator::new(),
@@ -59,10 +60,12 @@ impl<T: IdSpace> IdGenerator<T> {
         }
     }
 
+    /// Hands out a released id if there is one, and the next unused id otherwise.
     pub fn acquire(&mut self) -> Id<T> {
         Id::from_index(self.generator.acquire())
     }
 
+    /// Returns `id` for reuse. Releasing an id twice hands it to two owners.
     pub fn release(&mut self, id: Id<T>) {
         self.generator.release(id.index());
     }
@@ -100,6 +103,10 @@ impl Generator {
     }
 
     fn release(&mut self, index: u32) {
+        assert!(
+            index < self.next_index,
+            "Released id {index} was never handed out"
+        );
         self.free_list.push(index);
     }
 }
