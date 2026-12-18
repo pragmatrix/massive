@@ -294,7 +294,7 @@ events**, **settled transform**, **change processor**, **layout processor**, **c
   `Matrix` and per-panel focus and lane data in `Visor`).
 
 ```rust
-pub trait Layouter: fmt::Debug {
+pub trait Layouter: fmt::Debug + Send {
     fn measure(&self, children: &[MeasuredLayout<3>]) -> MeasuredLayout<3>;
     fn place(
         &self,

@@ -620,8 +620,9 @@ desktop-agnostic module inside `massive-desktop` (with zero desktop imports) and
 shared UI crate once an application outside the desktop builds controls in its own view.
 
 ```rust
-/// Stateless 3D arrangement rule (`massive-layout`).
-pub trait Layouter: fmt::Debug {
+/// Stateless 3D arrangement rule (`massive-layout`). `Send`, because layouters travel in the
+/// layout change queue of a task that may move between threads.
+pub trait Layouter: fmt::Debug + Send {
     fn measure(&self, children: &[MeasuredLayout<3>]) -> MeasuredLayout<3>;
     fn place(&self, children: ChildPlacement<'_, Transform, 3>);
 }

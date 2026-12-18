@@ -18,7 +18,9 @@ use crate::{ChildPlacement, MeasuredLayout, Placement, Rect};
 ///
 /// A layouter holds only the arrangement's inputs and recomputes all children in every pass, so
 /// the layout processor can skip an arrangement whose layouter and child measurements are unchanged.
-pub trait Layouter: fmt::Debug {
+/// It is `Send`, because it travels in the layout change queue of a task that may move between
+/// threads.
+pub trait Layouter: fmt::Debug + Send {
     /// Computes the size the arrangement needs for children of these measurements.
     fn measure(&self, children: &[MeasuredLayout<3>]) -> MeasuredLayout<3>;
 
