@@ -3,10 +3,12 @@ use derive_more::{Deref, From, Into};
 mod dimensional_types;
 mod layout_contracts;
 mod layouter;
+mod layouters;
 
 pub use dimensional_types::*;
 pub use layout_contracts::*;
 pub use layouter::*;
+pub use layouters::*;
 
 #[derive(Debug, Copy, Clone, From, Into, Deref, Default)]
 pub struct LayoutAxis(usize);
