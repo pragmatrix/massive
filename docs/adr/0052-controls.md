@@ -286,6 +286,9 @@ change**, **structural location**, **reserved id**, **entry**, and **snap scope*
   `process()` applies `Exit`s after top-down placement, so an item created under a control that is
   parked in the same transaction is placed first and fades out with it. An item whose `Create` and
   `Exit` reach the same pass never showed, so its location is created at alpha 0 and no fade runs.
+- **Facts that last one pass are stamps in the processor's dense per-item tables,** such as an
+  item's size update, its captured animation mode, or child membership while a `Children` update
+  is compared. A hash map or set built per pass would allocate on every pass.
 - **Effect order in ADR 0043 and window resize:** In the desktop, `LayoutProcessor::process` and
   `DesktopControl::apply_layout` run inside a single subject-less `DesktopEffect::Layout` rank.
   - `Layout` declares `reads: &[RefreshColumnCount, RefreshMcpIndicators]`, so column count updates
@@ -315,6 +318,10 @@ change**, **structural location**, **reserved id**, **entry**, and **snap scope*
     `LayoutItemChange::Inputs` stay separate changes, and per-child metadata (such as sparse
     `SlotPosition`s in `Matrix` or panel descriptors in `Visor`) travels inside the parent
     arrangement's typed `Layouter` aligned with its child list.
+    A value that changes every frame, such as the window size during a live resize, reaches layout
+    only as `Measured` or as a placement, which are stored inline. As a layouter input it would
+    box the layouter again and re-measure its arrangement on every frame. Phase 4 decides which
+    arrangement holds the window size.
   - **`Direct`:** Placed explicitly with `(LocationParent, Transform, visible)` without an
     enclosing arrangement. Its content gives it its size, as for any layout item, so a direct item
     may be a leaf or an arrangement. It covers camera-space HUD controls (`Badge`), fixed-root
@@ -781,25 +788,29 @@ impl LayoutItemHandle {
     pub fn animation_mode(&self) -> AnimationMode;
 }
 
-/// Compact output of one `LayoutProcessor::process` pass.
-pub struct LayoutEvents { /* resized/first-placed sizes + ancestor changed_children_of markers */ }
+/// Compact output of one `LayoutProcessor::process` pass. The processor keeps it and lends it, so a
+/// pass allocates nothing: a size update is a stamp of the pass in a dense per-item table, and
+/// the changed children of all arrangements are ranges into one reused buffer.
+pub struct LayoutEvents { /* per-item pass stamps and sizes, changed child positions by range */ }
 
 impl LayoutEvents {
     pub fn is_empty(&self) -> bool;
     /// Returns the layout item's new integer size if it was placed for the first time or resized,
     /// and whether this is its first placement.
     pub fn size_update(&self, item: Id<LayoutItem>) -> Option<(LayoutSize<3>, bool)>;
-    /// Exact child layout items of `arrangement` that have a size update in their subtree.
-    pub fn changed_children_of(&self, arrangement: Id<LayoutItem>) -> &[Id<LayoutItem>];
+    /// Returns the positions in `arrangement`'s child list of the children that have a size update
+    /// in their subtree, so a composite control indexes its child controls without a lookup.
+    pub fn changed_children_of(&self, arrangement: Id<LayoutItem>) -> &[usize];
 }
 
 impl LayoutProcessor {
-    pub fn process(&mut self) -> LayoutEvents;
+    pub fn process(&mut self) -> &LayoutEvents;
     /// Returns where the last pass placed `item`, composed into the item's root space
     /// (`LocationSpace::World` or `LocationSpace::Camera`), with the transform pivoted at the box's
     /// center. Running structural animations do not change it.
     pub fn settled_box(&self, item: Id<LayoutItem>) -> Option<TransformedBox>;
-    /// Fills `out` with the ancestor path from root down to `item`.
+    /// Fills `out` with the ancestor path from root down to `item`. The hit tester owns `out` and
+    /// reuses it on every pointer move.
     pub fn item_path(&self, item: Id<LayoutItem>, out: &mut Vec<Id<LayoutItem>>);
     /// Precision-safe, coplanar-safe 3D ray hit test over visible hit-testable layout items.
     pub fn hit_test(&self, geometry: &RenderGeometry, screen_point: Point) -> Option<HitResult>;
@@ -887,24 +898,26 @@ superseded by `LayoutProcessor` and skipped.)*
 
 - Add the stateless 3D `Layouter` trait and reusable 3D layouters (`VStack`, `HStack`, and `Layered`
   with `LayerSizing`) in `massive-layout`.
-- Build `LayoutItemHandle`, `QueuedLayoutChange` / `LayoutChange` task-local queue (recording the
-  ids of queued `Create`s, capturing `animation_mode()` at queue time, splitting
-  `LayoutItemChange::Children` and `LayoutItemChange::Inputs`), `LayoutProcessor` (dense `Vec`s,
-  `Arranged` and `Direct` modes, top-down `Location` creation, `Follow` pass, `Exit`, settled 3D
-  transform table, `LayoutEvents` with `changed_children_of`, `item_path`, `hit_test_plane`, and
-  coplanar-safe 3D ray hit testing via `(projection * model).inverse()` with `COPLANAR_T_EPSILON`
-  best-hit fold), `Control`, and `ExitingControls` in a desktop-agnostic module inside
-  `massive-desktop`.
+- Build `LayoutItemHandle`, `QueuedLayoutChange` / `LayoutChange` task-local queue (counting the
+  passes that take it for the handles' creation stamps, capturing `animation_mode()` at queue time,
+  splitting `LayoutItemChange::Children` and `LayoutItemChange::Inputs`), `LayoutProcessor` (dense
+  `Vec`s, `Arranged` and `Direct` modes, top-down `Location` creation, `Follow` pass, `Exit`,
+  settled 3D transform table, `LayoutEvents` with `changed_children_of`, `item_path`,
+  `hit_test_plane`, and coplanar-safe 3D ray hit testing via `(projection * model).inverse()` with
+  `COPLANAR_T_EPSILON` best-hit fold), `Control`, and `ExitingControls` in a desktop-agnostic module
+  inside `massive-desktop`.
 - Land a target-based test query facade on today's code before Phase 4 so behavioral desktop system
   tests decouple from deleted internal fields before the switch-over.
 - *Verification:* unit tests for incremental measure/place skipping, move-only layout passes
-  emitting empty `LayoutEvents`, `Entry::From` and same-transaction `Entry::Follow`, an exiting
-  item leaving hit testing in the same pass while its location stays until it drops, a control
-  created and parked in one transaction placing its location invisibly, `park` dropping at once a
-  control parked while the task snaps, a setter snapping before the first pass, queue-time vs consequential snap mode rules, 3D
-  AABB/planar ray hit testing at deep scale (`1e-8`), coplanar `COPLANAR_T_EPSILON` tie-breaking
-  by `hit_layer` and `scene_depth`, exclusion of non-hittable arrangements, clip volumes,
-  `hit_test_plane`, and camera-space hit precedence.
+  emitting empty `LayoutEvents`, `Entry::From` and same-transaction `Entry::Follow`, an exiting item
+  leaving hit testing in the same pass while its location stays until it drops, a control created
+  and parked in one transaction placing its location invisibly, `park` dropping at once a control
+  parked while the task snaps, a setter snapping before the first pass, queue-time vs consequential
+  snap mode rules, 3D AABB/planar ray hit testing at deep scale (`1e-8`), coplanar
+  `COPLANAR_T_EPSILON` tie-breaking by `hit_layer` and `scene_depth`, exclusion of non-hittable
+  arrangements, clip volumes, `hit_test_plane`, and camera-space hit precedence. A
+  counting-allocator test checks that a move-only pass and a resize pass allocate nothing after the
+  first pass.
 
 ### Phase 4: Migrate desktop controls, 3D hit testing, and protocol cleanup (`massive-desktop`, `massive-motion`, `massive-scene`, `massive-renderer`)
 
@@ -915,6 +928,8 @@ never coexist half-migrated.
 - Install the layout change queue (`current_layout::install`) around everything in the desktop's
   task context that can own a layout item handle, such as movement closures, so no handle drops
   after its queue.
+- Decide how `HostedView` records its `ViewEvent::Resized` events, since `set_size` receives only
+  a size, and which buffer holds them between passes.
 - Implement pure 3D `Matrix` (plus shared `matrix_area_box` taking `matrix_measured_size`) and
   `Visor` layouters (computing instance scale at place time and applying the hidden depth baseline).
 - Convert desktop presenters into recursive controls (`DesktopControl`, `ProjectControl`,
