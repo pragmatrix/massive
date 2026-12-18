@@ -15,7 +15,7 @@ impl DesktopSystem {
     pub(super) fn handle_effect(
         &mut self,
         effect: DesktopEffect,
-        context: &mut TransactionContext,
+        context: &TransactionContext,
         instance_manager: &InstanceManager,
         system_effects: &mut Vec<DesktopSystemEffect>,
     ) -> Result<()> {
@@ -28,8 +28,7 @@ impl DesktopSystem {
             DesktopEffect::Measure(target) => self.layout_pass().measure(target),
             DesktopEffect::Place(root) => self.layout_pass().place(root),
             DesktopEffect::ApplyPlacement(target) => {
-                self.layout_pass()
-                    .apply(target, context.animates_placements(), instance_manager)?
+                self.layout_pass().apply(target, instance_manager)?
             }
             DesktopEffect::UpdateDesiredCamera => {
                 let desired = self.camera_framing().desired_camera();
@@ -42,7 +41,6 @@ impl DesktopSystem {
             DesktopEffect::UpdateHover => self
                 .desktop_presenter
                 .set_hover_placement(self.hover_placement()),
-            DesktopEffect::SnapPresentation => context.snap_presentation = true,
             // The host records the live state before every event, and the window changes it only
             // after the transaction, so handling this twice asks for the same state.
             DesktopEffect::SetWindowFullScreen => system_effects.push(

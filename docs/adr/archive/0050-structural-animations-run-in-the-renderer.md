@@ -1,5 +1,8 @@
 # Structural animations run in the renderer
 
+**Solves:** Structural animations run in the renderer, which already holds the scene, so the desktop
+only says where things end up and keeps no copy of the location tree.
+
 ## Status: accepted, implemented
 
 Supersedes [ADR 0049](0049-structural-animations-lift-into-camera-space-while-moving.md). Revises
@@ -10,6 +13,11 @@ shown under its parent again once everything above it has settled. The path runs
 the location's root, as in ADR 0048, and not in ADR 0049's camera space (see "Animations run in
 world space"). What changes beyond that is where the motion runs, and what the desktop has to know
 for it.
+
+Amended by [ADR 0052](../0052-controls.md), whose first phase is built. Snap scopes replace the
+root snap, the `SnapPresentation` effect, `TransitionKind::SnapSubtree` and the `animate`
+parameter of `set_presence`, which the listings below still show. Removing `StructuralLocation`
+and `TransitionKind::AnimateFrom` is open work of ADR 0052.
 
 ## Context
 
@@ -26,7 +34,7 @@ are settled, so the model must hold the whole tree at every commit.
 
 The renderer already holds all of this. Its `Scene` keeps every location with its parent, and
 `LocationTransforms` resolves each location's transform, alpha and space
-([location_matrices.rs](../../renderer/src/scene/location_matrices.rs)). The desktop keeps its copy
+([location_matrices.rs](../../../renderer/src/scene/location_matrices.rs)). The desktop keeps its copy
 only because it cannot read the renderer's state.
 
 Removing the copy on the desktop side does not work well. Settled locations could be read back from
@@ -39,7 +47,7 @@ location's handles, because a location names its parent only by id.
 
 Animations run in the renderer, which resolves them from the scene it already holds. The desktop no
 longer models the location tree. It writes each location's final values and says, per change, how
-the renderer should show the change. The [glossary](../../GLOSSARY.md) defines **structural
+the renderer should show the change. The [glossary](../../../GLOSSARY.md) defines **structural
 animation**, **location transition**, **motion** and the terms of the animation cycle.
 
 ### Why the renderer
@@ -55,9 +63,12 @@ this design.
   Animations advance only when the desktop submits, as structural animations do today.
 - **Live positions hidden from the desktop's connector routing (ADR 0046).** The desktop reads no
   live structural positions. `Structure` exposes only whether the camera animates, and the animator
-  only writes scene handles. ADR 0046 also states that the desktop knows nothing about connectors.
-  Hit testing reads layout placements and the camera in `RenderGeometry`
-  ([hit_tester.rs](../../desktop/src/hit_tester.rs)), and both stay on the desktop side.
+  only writes scene handles. The revised
+  [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) keeps connectors in
+  `LauncherControl`'s connector overlay and defers live connector position tracking under ADR 0050
+  to a dedicated amendment before Step 4. Hit testing reads layout placements and the camera in
+  `RenderGeometry` ([hit_tester.rs](../../../desktop/src/hit_tester.rs)), and both stay on the
+  desktop side.
 - **Animation concepts in the renderer and the scene.** They are limited to `massive-motion`, which
   holds only how a value moves (see below), and to one new scene change.
 - **Two animation systems.** The renderer and the desktop use the same motion code from
@@ -150,7 +161,7 @@ location and its transform, and its kind says how the renderer shows the new val
 `Handle<Location>::transition(transform_handle, parent, presence, kind)` builds the `Location` from
 the parent, the transform handle's id and the presence's alpha. It stores both values in the
 location's and the transform's handles and sends the change into the task's change queue. The
-lifetime stage counts the location's references as it does for an update of the location. If the
+lifetime processor counts the location's references as it does for an update of the location. If the
 location ends at the end of the batch, the renderer drops its animation.
 
 ```rust
@@ -218,7 +229,7 @@ pub struct TransitionTiming {
 - `start_time` is a `massive_motion::Instant`, the one type of animation time from the animation
   coordinator to the renderer. It is `web_time::Instant` on wasm.
 - The desktop takes `start_time` from `allocate_animation_time(duration)`
-  ([animation_coordinator.rs](../../animation/src/animation_coordinator.rs)). That call also keeps
+  ([animation_coordinator.rs](../../../animation/src/animation_coordinator.rs)). That call also keeps
   the desktop's animation cycles running until the animation ends, so the desktop submits on every
   cycle while animations run.
 - `RenderSubmission` gains `animation_time`, the time of the cycle that built it. The renderer
@@ -242,8 +253,8 @@ pub struct TransitionTiming {
 ### The camera stays in the desktop
 
 The desktop needs the live camera in three places. A gesture freezes the camera at the presented
-view ([camera_presentation.rs](../../desktop/src/desktop_system/camera_presentation.rs)). Each
-submission carries the presented camera ([desktop.rs](../../desktop/src/desktop.rs)). Hit testing
+view ([camera_presentation.rs](../../../desktop/src/desktop_system/camera_presentation.rs)). Each
+submission carries the presented camera ([desktop.rs](../../../desktop/src/desktop.rs)). Hit testing
 reads it through `renderer.geometry()`.
 
 - `CameraPresentation` holds the camera's `Animated<Transform>` for the view transform `V`
@@ -270,11 +281,11 @@ the last one it received. Structural animations do not read it. `RenderSubmissio
 
 `RenderThreadSubmission` forwards the animation time to the render thread, next to the
 `ViewProjections` that already include the presented camera
-([window_renderer.rs](../../shell/src/window_renderer.rs)).
+([window_renderer.rs](../../../shell/src/window_renderer.rs)).
 
 A transaction whose placements do not animate, a setup transaction or one that a window resize
 snaps, ends every animation with one `SnapSubtree` of the desktop's root location
-([desktop_system.rs](../../desktop/src/desktop_system.rs)). The transaction sends it after all its
+([desktop_system.rs](../../../desktop/src/desktop_system.rs)). The transaction sends it after all its
 effects, because the `SnapPresentation` effect decides among them whether placements animate. A
 camera snap happens only in such a transaction, so it needs no snap of its own. In a resize while a
 gesture freezes the camera, and in a snapping transaction without a keyboard focus, the root snap
@@ -358,9 +369,9 @@ call without one writes the handles.
   `reparent` only moves a live location, as grouping and ungrouping do.
 - The entry replaces `show_at`. A presenter sets it once, before the first placement. An instance
   that another instance opened enters `From` the originating instance's center
-  ([instance_presenter.rs](../../desktop/src/instance_presenter.rs)). A new group enters
+  ([instance_presenter.rs](../../../desktop/src/instance_presenter.rs)). A new group enters
   `Following` the content of one of its slots
-  ([project_presenter.rs](../../desktop/src/projects/project_presenter.rs)). `set_presence` stays
+  ([project_presenter.rs](../../../desktop/src/projects/project_presenter.rs)). `set_presence` stays
   the only call that places a location, so the first placement is decided in one place. A first
   placement that does not animate shows the location at once, whatever its entry.
 - A first placement sends no transition for two reasons. An animation would start at the creation
@@ -390,7 +401,7 @@ The location must exist, because other objects attach to its id at construction.
 its header and creates its matrix location, a launcher creates its fade location and background,
 and an instance's content and view locations exist from spawn. The transform must exist, because a
 `Location` names its transform by id and cannot exist without one
-([objects.rs](../../scene/src/objects.rs)). Creating the transform lazily would need a shared
+([objects.rs](../../../scene/src/objects.rs)). Creating the transform lazily would need a shared
 identity transform and a switch at the first placement. That would save one handle per unplaced
 location and add a second state to every location.
 
@@ -416,7 +427,7 @@ split along its module dependencies.
 
 - `Structure`, `ScenePlacement`, `StructuralAnimator` and its task-local go away. `Structure`'s
   rules and tests move into the renderer's animation module
-  ([structural_animations.rs](../../renderer/src/scene/structural_animations.rs)). The tests drive a
+  ([structural_animations.rs](../../../renderer/src/scene/structural_animations.rs)). The tests drive a
   `SceneState` with scene changes and frames.
 - `massive-renderer` exports `SceneState`, its CPU-side scene, so the desktop's system tests can
   check where the renderer shows a location while animations run.
@@ -427,19 +438,19 @@ split along its module dependencies.
 ## Known limitation
 
 Presenters and their locations exist before layout places them, because layout measures the
-presenters ([layout_effects.rs](../../desktop/src/desktop_system/layout_effects.rs)). Every new
+presenters ([layout_effects.rs](../../../desktop/src/desktop_system/layout_effects.rs)). Every new
 location therefore starts with a creation transform that no layout chose. That is the only reason
 for the `Unplaced` stage. Layout places a new location in the transaction that creates it, so its
 creation transform is never shown, but its first placement must not animate out of it.
-[ADR 0052](0052-controls.md) proposes to create scene objects at their first placement, which
+[ADR 0052](../0052-controls.md) proposes to create scene objects at their first placement, which
 removes the `Unplaced` stage.
 
 ## Follow-up: one animation clock
 
 `animation_time` often makes a round trip through the renderer. While animations run, the render
 thread takes the vblank time right after it acquires the surface texture and sends it to the desktop
-in an `ApplyAnimations` message ([window_renderer.rs](../../shell/src/window_renderer.rs)). The
-desktop starts its refresh cycle at that time ([desktop.rs](../../desktop/src/desktop.rs)), and this
+in an `ApplyAnimations` message ([window_renderer.rs](../../../shell/src/window_renderer.rs)). The
+desktop starts its refresh cycle at that time ([desktop.rs](../../../desktop/src/desktop.rs)), and this
 ADR sends the same time back to the renderer in the submission. Animation time therefore
 originates in the renderer, passes through the desktop, and returns. This may be an opportunity to
 keep the animation clock in the renderer, or to unify how the renderer and the tasks get animation
@@ -474,7 +485,7 @@ Two limits are known.
   "Why the renderer"). The two kinds of motion therefore cannot be mixed where they have to stay in
   step.
 
-The [out-of-process plan](../out-of-process-applications-plan.md) keeps animations driven by the
+The [out-of-process plan](../../out-of-process-applications-plan.md) keeps animations driven by the
 application and names interpolation on the desktop's side as a fallback. This follow-up goes one
 step further, to the renderer.
 
@@ -495,7 +506,7 @@ step further, to the renderer.
 - **Detect the first placement elsewhere.** The renderer could detect it from the visuals drawn
   below a location or from the scene change batch that creates it, and the desktop from its layout
   state. Rejected for the reasons in the considered options of
-  [ADR 0052](0052-controls.md).
+  [ADR 0052](../0052-controls.md).
 - **Animate in camera space, as ADR 0049 does.** An animation would start under the presented
   camera and aim at the camera's target view, which each submission would carry next to the
   presented one. Content that the layout moves while the camera zooms or pans sideways would then

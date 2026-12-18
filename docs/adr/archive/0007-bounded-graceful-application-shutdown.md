@@ -1,5 +1,8 @@
 # Bounded graceful application shutdown
 
+**Solves:** Closing the window lets every instance finish and submit its last changes before the
+desktop ends, and one deadline makes sure that closing never hangs.
+
 A native window close is a lifecycle request for the whole application, not a focus-targeted input event. The shell forwards the close request through the application event path to every live instance, regardless of focus; the desktop coordinates graceful shutdown by requesting all instances to end, processing their final submissions, and awaiting their completion before releasing the renderer and native window. One application-wide monotonic shutdown deadline bounds this drain; when it expires, the desktop returns an error and the shell closes through its normal application-ended path, with no final-submission guarantee after the deadline.
 
 ## Status: accepted, implemented

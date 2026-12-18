@@ -34,14 +34,13 @@ pub trait TargetLayout {
         false
     }
 
-    /// Sets the placement of `part`. A presenter that animates its placement animates to it, unless
-    /// `animate` is false.
+    /// Sets the placement of `part`. A presenter that animates its placement animates to it,
+    /// unless a snap scope is open.
     fn set_placement(
         &mut self,
         part: Self::Part,
         placement: TransformedRect,
         visible: bool,
-        animate: bool,
     ) -> Result<AppliedPlacement>;
 }
 

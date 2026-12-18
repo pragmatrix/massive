@@ -1,6 +1,13 @@
 # Structural animations run in absolute space
 
-## Status: proposed
+**Solves:** Whatever layout moves travels along one path on screen, where every level of nesting ran
+its own animation and their product made it swell, swing and drift.
+
+## Status: superseded by [ADR 0050](0050-structural-animations-run-in-the-renderer.md)
+
+The code follows ADR 0050, which adopted and revised this ADR's considered option of running the
+animator in the renderer. The structural animator in the desktop that this ADR describes is not in
+the code.
 
 > Note: [ADR 0049](0049-structural-animations-lift-into-camera-space-while-moving.md) refines the
 > structural animator described here. Moving locations lift temporarily into `LocationSpace::Camera`
@@ -11,11 +18,11 @@
 
 Every presenter of slot content animates its own placement. A launcher, a project and a project's
 matrix each own a movement whose value is an `AnimatedPlacement`
-([animated_placement.rs](../../desktop/src/projects/animated_placement.rs),
-[project_presenter.rs](../../desktop/src/projects/project_presenter.rs)). The value is the transform
+([animated_placement.rs](../../../desktop/src/projects/animated_placement.rs),
+[project_presenter.rs](../../../desktop/src/projects/project_presenter.rs)). The value is the transform
 relative to the parent's scene location, and the renderer composes these local transforms along the
 location tree into what is presented
-([location_matrices.rs](../../renderer/src/scene/location_matrices.rs)). So what the user sees is
+([location_matrices.rs](../../../renderer/src/scene/location_matrices.rs)). So what the user sees is
 the product of several independent animations, one per level of nesting.
 
 That product misbehaves in three ways, all measured on a project with two launchers side by side
@@ -26,7 +33,7 @@ renderer resolved it, frame by frame.
   project, while the project shrinks from 0.991 to 0.497. Interpolated linearly, both ends show the
   launchers at about 0.49, but halfway through they show at 0.56, 13% larger, and they drift
   sideways and back. Interpolating scales by ratio and transforms as a zoom about their fixed point
-  ([interpolatable.rs](../../animation/src/interpolatable.rs)) removes this, but only while all
+  ([interpolatable.rs](../../../animation/src/interpolatable.rs)) removes this, but only while all
   levels animate on the same curve.
 - **Interruptions diverge.** When a change interrupts a running animation, an existing level blended
   its old animation with the new one, while a re-parented or new level started fresh. The curves
@@ -36,7 +43,7 @@ renderer resolved it, frame by frame.
 - **Re-parenting needs a conversion.** A launcher that moves into another project's matrix keeps its
   local transform, which the new parent then reads in its own coordinates. Re-parenting therefore
   converts the presented placement from the previous parent's coordinates into the new one's
-  ([reparenting.rs](../../desktop/src/desktop_system/reparenting.rs)). The conversion has to use the
+  ([reparenting.rs](../../../desktop/src/desktop_system/reparenting.rs)). The conversion has to use the
   transforms the parents present at that moment, not their placements, because a parent may still be
   animating. Slot content, project, and matrix presenters read it from their movements for that
   purpose (`presented_placement`). Before a presenter's first placement is shown, the conversion
@@ -79,10 +86,10 @@ relative to their parents.
 - **Each location's path is its own.** No presented transform is the product of several running
   animations, so opposite scales, interrupted levels, and re-parented levels cannot swing anymore.
   An interruption blends the running animation into the new one through
-  [`BlendedAnimation`](../../animation/src/blended_animation.rs), because blending affects only that
+  [`BlendedAnimation`](../../../animation/src/blended_animation.rs), because blending affects only that
   one location.
 - **Transforms interpolate in full 3D (`Sim(3)`).** `Interpolatable for Transform`
-  ([interpolatable.rs](../../animation/src/interpolatable.rs)) uses screw interpolation in `Sim(3)`,
+  ([interpolatable.rs](../../../animation/src/interpolatable.rs)) uses screw interpolation in `Sim(3)`,
   the group of 3D similarity transforms, so rotation, translation, and ratio scaling change together
   along one screw path. Because `interpolate(A * L, B * L, t) == interpolate(A, B, t) * L`, and
   `BlendedAnimation` blends through the same interpolation, a child whose local target is unchanged
@@ -96,9 +103,9 @@ relative to their parents.
 - **Lifetime follows `Drop`, with no separate release mode.** Dropping a `StructuralLocation`
   removes its node from the animator. A project whose header fades out drops its
   `StructuralLocation` at once. The header's location refers to the project's location, so the
-  lifetime stage of
-  [ADR 0040](0040-a-lifetime-stage-before-the-renderer-decides-when-scene-objects-end.md) keeps it
-  alive until the fade completes.
+  lifetime processor of
+  [ADR 0040](0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md) keeps
+  it alive until the fade completes.
 
 The structural animator is one movement in the desktop's movement runtime. It owns the scene
 location and transform handles of every location it manages. On every animating frame, it advances
@@ -126,19 +133,20 @@ absolute scale. A project's header is such a size. On ungrouping, its project's 
 while the header widens, and a linearly interpolated width made the shown width swell by about 2%
 between two equal ends. The title bar therefore animates a `RatioSizedRect`, whose size interpolates
 by ratio on the same duration and curve, so that the product of both moves evenly
-([interpolatable.rs](../../animation/src/interpolatable.rs)). Animating sizes in
+([interpolatable.rs](../../../animation/src/interpolatable.rs)). Animating sizes in
 absolute space in the animator would hold for any curve, but sizes reach the screen through the
 presenters' visuals, not through scene transforms. It is the path to take when a second size needs
 it. A launcher's logical size is
-always one slot extent ([launcher_presenter.rs](../../desktop/src/projects/launcher_presenter.rs),
-[matrix_layout.rs](../../desktop/src/projects/matrix_layout.rs)), which changes only on window
+always one slot extent ([launcher_presenter.rs](../../../desktop/src/projects/launcher_presenter.rs),
+[matrix_layout.rs](../../../desktop/src/projects/matrix_layout.rs)), which changes only on window
 resize when placements snap. A launcher therefore needs no animated size movement and updates its
 background rectangle directly on `set_placement`. Any other presenter whose size does animate
 keeps animating that size in its own movement on the same duration and curve. Alpha fades, colors, and
 other non-nesting values stay in the presenters' movements as well. Keeping the scene tree nested
-preserves inherited `Location::alpha` and aligns with the uniform stage locations of
-[ADR 0046](0046-projects-and-launchers-are-layout-stages.md), where the animator's per-frame
-absolute transforms can also feed connector routing directly without a separate composition pass.
+preserves inherited `Location::alpha` and aligned with the stage locations of the earlier draft of
+[ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) (since revised to arrangements and
+`LayoutProcessor`), where the animator's per-frame absolute transforms could also feed connector
+routing directly without a separate composition pass.
 
 The animator lives in `massive-desktop`, not in `massive-animation`. It writes scene transforms,
 and `massive-animation` does not depend on `massive-scene`. The desktop is its only user.
@@ -339,7 +347,7 @@ When `MovementAction::Snap` sends `AnimationProgress::Snap`, `proceed_with` fini
 animation to its target, and step 2 writes every node's exact `local_target`.
 
 When a parent moves, scales, or rotates in 3D and a child's local target does not change, the
-`Sim(3)` screw interpolation ([interpolatable.rs](../../animation/src/interpolatable.rs)) and
+`Sim(3)` screw interpolation ([interpolatable.rs](../../../animation/src/interpolatable.rs)) and
 `BlendedAnimation` commute with right-multiplication by any constant 3D local transform. The
 child's independent absolute animation therefore equals `parent_abs * local_target` at every step,
 keeping rigid children locked to their parent along exact 3D screw paths (circular arcs when the
@@ -355,7 +363,7 @@ coordinates:
 
 - The conversion on re-parenting: `AnimatedPlacement::rebase`, `reparent` on `LauncherPresenter` and
   `ProjectPresenter`, and `shown_placement` and `shown_matrix_transform` in
-  [reparenting.rs](../../desktop/src/desktop_system/reparenting.rs). `reparenting::apply` only moves
+  [reparenting.rs](../../../desktop/src/desktop_system/reparenting.rs). `reparenting::apply` only moves
   the hierarchy node and calls `set_parent` on the presenter's `StructuralLocation`.
 - `presented_placement` on the slot content, project, and matrix presenters, and
   `MovementRuntime::inspect`, through which they read their presented placement for the conversion.
@@ -376,16 +384,16 @@ coordinates:
 The desktop already keeps every location's parent and local transform in scene handles, so the
 animator can compose start and target transforms without involving the renderer. Because the
 animator is a movement, the animation clock, frame requests, and snapping need nothing new
-([ADR 0008](archive/0008-task-local-ui-contexts.md)). What has to change:
+([ADR 0008](0008-task-local-ui-contexts.md)). What has to change:
 
 - **Handing over locations.** Each presenter of slot content and each project matrix gets a
   `StructuralLocation` from the animator instead of creating a raw `Handle<Location>` and mounting
   its own placement movement. Re-parenting calls `set_parent` on that handle.
-- **Fading out a project.** [`TitleBarPresenter::fade_out`](../../desktop/src/projects/title_bar_presenter.rs)
+- **Fading out a project.** [`TitleBarPresenter::fade_out`](../../../desktop/src/projects/title_bar_presenter.rs)
   keeps only the header's text alive until the fade ends, because nothing else refers to a visual.
-  The header's location refers to the project's location, so the lifetime stage of
-  [ADR 0040](0040-a-lifetime-stage-before-the-renderer-decides-when-scene-objects-end.md) keeps the
-  project's location alive for the fade without a handle.
+  The header's location refers to the project's location, so the lifetime processor of
+  [ADR 0040](0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md) keeps
+  the project's location alive for the fade without a handle.
 - **Sizes.** `LauncherPresenter` updates its background rectangle directly when `set_placement` runs
   instead of animating its size, because a launcher's logical size is fixed to one slot extent and
   changes only on window resize when placements snap. Its existing movement keeps only its fade and
@@ -417,13 +425,13 @@ camera in the same movement and lifts moving locations into camera space.
   was rejected because it splits the tree into two coordinate conventions: desktop-space down to
   launchers and headers, and local space inside launchers and instances where 3D visor rotation and
   subtree alpha live. It also gives up uniform nested `Location` parenting for future stages that
-  draw, clip, or fade subtrees ([ADR 0046](0046-projects-and-launchers-are-layout-stages.md)).
+  draw, clip, or fade subtrees ([ADR 0046](../0046-projects-and-launchers-are-layout-stages.md)).
 - **Decouple transform parentage from alpha parentage in `massive-scene` (`Location::transform_parent`).**
   Adding an optional `transform_parent` to `Location` would let a node keep its layout parent for
   inherited alpha while expressing its transform directly in `desktop_location` space. Using that
   to drop `StructuralAnimator` and pass desktop-absolute placements straight to presenters was
   rejected because it makes desktop presenters non-relative, breaking the local-only stage boundary
-  of [ADR 0046](0046-projects-and-launchers-are-layout-stages.md). Using `transform_parent` inside
+  of [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md). Using `transform_parent` inside
   `StructuralAnimator` keeps presenters relative, yet only saves the `parent_abs.inverse() * own_abs`
   multiplication in the apply loop, which does not justify widening `Location` and the scene
   protocol.
@@ -434,7 +442,7 @@ camera in the same movement and lifts moving locations into camera space.
   the tick it was built for, so animating at its own vblank would put structural animations one
   frame ahead of movements such as camera zoom, title bar width, and fades. Moving structural
   animations into the renderer would also hide live animated positions from the desktop's connector
-  routing in [ADR 0046](0046-projects-and-launchers-are-layout-stages.md), require `massive-renderer`
+  routing in [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md), require `massive-renderer`
   and `massive-scene` to gain animation concepts, and create two animation systems for no current
   need.
 - **Keep local animations with their fixes.** This is the state today, and it works. Interruptions

@@ -285,7 +285,7 @@ mod tests {
     use massive_renderer::{FontManager, ShapingEngineKind};
     use massive_scene::prelude::*;
     use massive_scene::{
-        LifetimeStage, RenderChange, RenderObjectChange, RenderSceneChange, SceneChange,
+        LifetimeProcessor, RenderChange, RenderObjectChange, RenderSceneChange, SceneChange,
     };
     use uuid::Uuid;
 
@@ -334,7 +334,7 @@ mod tests {
                 }
             }
 
-            let ended = LifetimeStage::default().resolve(changes).into_iter().any(|change| {
+            let ended = LifetimeProcessor::default().resolve(changes).into_iter().any(|change| {
                 matches!(change, RenderSceneChange::Object(RenderObjectChange::Location(RenderChange::Delete(id))) if id == location_id)
             });
             assert!(ended, "the ended instance's view parent stays alive");

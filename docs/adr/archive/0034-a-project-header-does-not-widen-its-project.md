@@ -1,11 +1,14 @@
 # A project's header does not widen its project
 
+**Solves:** A long project name no longer makes its project wider or its sibling projects smaller,
+where the width of the name in the header set the width of the project.
+
 ## Status: accepted, implemented
 
 Builds on [ADR 0023](./0023-matrix-slots-share-one-slot-extent-and-center-their-content.md), whose
 slot extent, shared project scale and stretching stay in force.
 
-Amended by [ADR 0035](../0035-sibling-projects-share-a-column-count.md): a project is never wider than
+Amended by [ADR 0035](0035-sibling-projects-share-a-column-count.md): a project is never wider than
 its columns, so the horizontal alignment policy is removed.
 
 ## Problem

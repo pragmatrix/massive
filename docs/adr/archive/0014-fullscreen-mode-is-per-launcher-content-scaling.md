@@ -1,5 +1,8 @@
 # Full Screen Mode is per-launcher content scaling, not a zoom depth
 
+**Solves:** Full Screen Mode belongs to a launcher and survives focus changes, window resizes and
+restarts, where it was a camera zoom that any of these reset.
+
 ## Status: accepted, implemented
 
 The code differs from this ADR in one point. `Cmd+Enter` does not start an instance like `Cmd+T`

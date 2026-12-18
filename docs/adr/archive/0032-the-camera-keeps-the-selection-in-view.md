@@ -1,5 +1,8 @@
 # The camera keeps the selection in view
 
+**Solves:** The slots a selection covers stay on screen, where the next operation could act on
+selected slots the user could not see.
+
 ## Status: accepted, implemented
 
 Builds on [ADR 0025](./0025-slots-can-be-selected-beside-the-keyboard-focus.md), whose selection

@@ -1,5 +1,8 @@
 # A configuration without a launcher is given one at load
 
+**Solves:** Replacing or removing the last launcher is allowed and the desktop still boots, where a
+check that saw only the state before a command refused a valid replacement.
+
 ## Status: accepted, implemented
 
 Supersedes the "Boot still requires a launcher" section of

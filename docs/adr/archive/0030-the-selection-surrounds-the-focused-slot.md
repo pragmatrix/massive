@@ -1,5 +1,8 @@
 # The selection surrounds the focused slot
 
+**Solves:** Cmd+A selects all slots of a project and leaves the focus where it is, where the focused
+slot had to be a corner of the selection, which the positions of the slots do not always allow.
+
 ## Status: accepted, implemented
 
 Amends [ADR 0025](./0025-slots-can-be-selected-beside-the-keyboard-focus.md): its decision that

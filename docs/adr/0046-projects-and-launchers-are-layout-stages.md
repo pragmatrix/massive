@@ -1,82 +1,115 @@
-# Projects and launchers are layout stages, and instances may start nested instances
+# Projects and launchers are arrangements laid out by a layout processor, and instances may start nested instances
+
+**Solves:** Every arrangement on the desktop is laid out the same way with exchangeable layout
+rules, so camera framing (outside selection), focus, hit testing, and MCP no longer depend on how a
+matrix or a visor arranges its children, and an instance can start nested instances.
 
 ## Status: proposed
 
-Amends [ADR 0022](archive/0022-presenters-own-the-layout-of-their-targets.md), where it describes how the
-desktop lays out projects and launchers. Amends
+Amends [ADR 0011](0011-desktop-is-a-fractal-of-projects-in-slots.md), replacing `Aggregates`' flat
+presenter maps with a recursive control tree and adding a content-to-slot index on
+`RuntimeConfiguration`. Amends
+[ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md), moving the title bar
+inside `PanelControl` while keeping its click selection on the instance. Amends
+[ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md), moving
+desktop, project, and launcher key handlers into the desktop core keyed by target. Amends
+[ADR 0022](archive/0022-presenters-own-the-layout-of-their-targets.md), where it describes how
+the desktop lays out projects and launchers. Amends
+[ADR 0043](archive/0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md),
+replacing `Measure`, `Place`, `ApplyPlacement`, and `LayoutZoomLevelIndicator` with a single
+subject-less `DesktopEffect::Layout`. Amends
 [ADR 0045](0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md) in its sections on application
-kinds, size and scale, navigation and focus, the layout stage, and its consequences. Amends
-[ADR 0014](archive/0014-fullscreen-mode-is-per-launcher-content-scaling.md), because Full Screen Mode now
-changes the visor layout.
+kinds, size and scale, navigation and focus, the layout step, and its consequences. Amends
+[ADR 0014](archive/0014-fullscreen-mode-is-per-launcher-content-scaling.md), because Full Screen
+Mode now changes the visor layout.
+
+Designed together with [ADR 0052](0052-controls.md) (proposed) and built on
+[ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md) (accepted, implemented).
+Because ADR 0050 moved structural animations into the renderer, structural locations no longer run
+client-side structural-animation movements or report per-cycle animated positions to the desktop
+core. How moving connectors obtain live panel and view positions therefore has to be settled in the
+Step 4 connector live-position and arc-crossing amendment before Step 4 is built.
+
+## Problems this ADR should solve
+
+P1 to P4 and P11 of the [roadmap](../../ROADMAP.md), together with [ADR 0052](0052-controls.md).
 
 ## Context
 
-[ADR 0045](0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md) puts a layout stage between a
-multi-panel application and the desktop. That stage runs in the instance's task. It stacks the
-instance's views into panels, slides the panels, and routes and draws the connectors between the
-views. The desktop places the panels on the visor's arc and knows nothing about connectors.
+[ADR 0045](0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md) proposed putting a layout step
+between a multi-panel application and the desktop, running in the instance's task. That step would
+stack the instance's views into panels, slide the panels, and route and draw connectors between the
+views. The desktop would place the panels on the visor's arc and know nothing about connectors.
 
-The desktop lays out its projects and launchers itself. Each of them has a presenter that implements
-`TargetLayout` ([ADR 0022](archive/0022-presenters-own-the-layout-of-their-targets.md)). The launcher's
-presenter places the visor's arc
+Today, the desktop lays out its projects and launchers itself. Each presenter implements
+`TargetLayout` ([ADR 0022](archive/0022-presenters-own-the-layout-of-their-targets.md)). The
+launcher's presenter places the visor's arc
 ([launcher_presenter.rs](../../desktop/src/projects/launcher_presenter.rs)), and the project's
 presenter places the matrix
 ([project_presenter.rs](../../desktop/src/projects/project_presenter.rs)). Both read what they need
-from the desktop through a `LayoutContext`
-([target_layout.rs](../../desktop/src/desktop_system/target_layout.rs)). It holds the hierarchy, the
-configuration, the shared column counts, the default panel size, the window size, the focused
-instance and the title bar metrics.
+from the desktop through a shared `LayoutContext`
+([target_layout.rs](../../desktop/src/desktop_system/target_layout.rs)). `LayoutContext` holds the
+hierarchy, the configuration, the shared column counts, the default panel size, the window size, the
+focused instance, and the title bar metrics.
 
 One tree, `OrderedHierarchy<DesktopTarget>`, serves five jobs at once. It holds the structure of
-projects, launchers, instances and views. It carries the focus, the key path of
-[ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md), the zoom chain
-and Esc. The layout measures and places along it. Hit testing and coordinate mapping walk it. Each
-presenter's scene location hangs under its parent's location along it.
+projects, launchers, instances, and views. It carries the focus, the key path of
+[ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md), the
+zoom chain, and Esc. Layout measures and places along it. Hit testing and coordinate mapping walk
+it. Each presenter's scene location hangs under its parent's location along it.
 
-The idea came up to apply the layout stage to the whole desktop. The desktop would become "just an
-instance" that can start nested instances, with a layout stage between it and the shell. Each
-project, or even each launcher, could then be an instance of its own. A launcher instance would
-separate the visor layout from the desktop. A project instance would separate the matrix layout from
-the desktop.
-
-Three facts weigh against making every level an instance.
+The idea came up to treat every level of the desktop as an instance with a layout processor between
+it and its host. Each project or launcher could then run as its own instance. Three facts weigh
+against making every level an instance.
 
 - Several parts of the desktop span every level. The camera zooms relative to the focused target
-  ([ADR 0018](archive/0018-zoom-is-a-level-relative-to-the-focused-target.md)). Keys are delivered from the
-  top down along the focus path, and outer levels get the first refusal (ADR 0020). The selection
-  spans slots ([ADR 0025](archive/0025-slots-can-be-selected-beside-the-keyboard-focus.md)), and hit testing
+  ([ADR 0018](archive/0018-zoom-is-a-level-relative-to-the-focused-target.md)). Keys are delivered
+  from the top down along the focus path, and outer levels get the first refusal (ADR 0020). The
+  selection spans slots
+  ([ADR 0025](archive/0025-slots-can-be-selected-beside-the-keyboard-focus.md)), and hit testing
   spans the whole window.
 - `MoveSlot` moves a slot into another project's matrix, and `Group` and `Ungroup` move slots into a
   new project or back into its parent
   ([ADR 0011](0011-desktop-is-a-fractal-of-projects-in-slots.md),
   [ADR 0026](archive/0026-grouping-wraps-the-selected-slots-into-a-project-in-place.md)).
 - The desktop draws into its own window, and the shell hosts it as its one instance.
-  [ADR 0039](archive/0039-the-shell-hosts-one-instance-and-the-desktop-is-that-instance.md) rejected letting
-  the desktop draw through a view, because a view has no camera, no native full screen and no
-  background, and the resize-synchronous renderer would be lost.
+  [ADR 0039](archive/0039-the-shell-hosts-one-instance-and-the-desktop-is-that-instance.md) rejected
+  letting the desktop draw through a view, because a view has no camera, no native full screen, and
+  no background, and the resize-synchronous renderer would be lost.
 
 A gap in ADR 0045 also shaped this decision. A connector between two panels crosses a panel edge on
 the arc, and only the desktop knows the arc.
+
+An earlier draft of this ADR replaced `TargetLayout` with a separate "stage tree" of `LayoutStage`
+entries kept in sync with the target tree by a `SyncChildren` effect. Two problems in the
+[roadmap](../../ROADMAP.md) ruled that draft out.
+
+- **P3 (one source per structure):** Keeping a second tree synchronized by `SyncChildren` copied the
+  target tree instead of giving layout one direct source.
+- **P11 (a change processor is one thing):** Calling both a tree member and a stream step a "stage"
+  overloaded one word. A change processor re-processes a stream of changes on its way to the
+  renderer and knows only what flows through it, as the lifetime processor does
+  ([ADR 0040](archive/0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md)).
+
+This revision replaces the stage tree with controls defining their own **arrangements**
+([ADR 0052](0052-controls.md)) and one in-task **layout processor** over a **layout change** queue.
 
 ## Decision
 
 ### Terms
 
-- The **host** keeps its meaning from the glossary. It is the shell or the desktop. Only the host
-  runs instances, keeps their list, routes their events and shows their views.
+The [glossary](../../GLOSSARY.md) defines **target**, **target tree**, **control tree**,
+**arrangement**, **arrangement tree**, **layouter**, **layout item**, **layout change**, **layout
+events**, **settled transform**, **change processor**, **layout processor**, **control**,
+**structural change**, and **structural location**. This ADR also uses the terms below.
+
+- The **desktop core** is the part of the desktop outside the controls and layouters. It holds the
+  camera, the focus, the selection, the configuration aggregate with its persistence, and MCP.
 - An instance may **start nested instances**. It is their **parent instance**, and they are its
   **nested instances**. The parent instance does not host them. It owns their lifetime and decides
   where they appear.
-- The **desktop core** is the part of the desktop that is not a stage. It holds the camera, the
-  focus, the selection, hit testing, the configuration aggregate with its persistence, and MCP.
-- The **target tree** is today's `OrderedHierarchy<DesktopTarget>`. The **stage tree** is a second
-  tree, which holds the layout.
-- A **stage** is a node of the stage tree that has children. A **layout stage** is a stage that lays
-  out its children with a layouter.
-- A stage's **parent side** faces the root of the stage tree. Its **child side** faces its
-  children.
-- A **layouter** is the pure function that a layout stage calls. It takes the stage's state, inputs
-  and events, and it returns the stage's new state and its output.
+- A **panel** is one unit of a visor. It holds a title bar and a vertical stack of one or more views
+  of one instance.
 - A view's **layout metadata** is what the view declares about its place. It consists of a panel
   index, a stack index, the view's ports, and its outgoing connectors.
 - A **stack gap** is the space between two views stacked in a panel. A **panel margin** is the space
@@ -86,124 +119,233 @@ the arc, and only the desktop knows the arc.
   ([visor panels 07](../visor-panels/07-connector-routing.md)). Its **route topology** says which
   stack gap or which way around a stack it takes in every panel it passes, and which connector lane
   it uses. The route topology needs no positions. Its **route geometry** is the exact lines and
-  arcs, computed from the route topology and the current positions of ports, views and panels.
+  arcs, computed from the route topology and the current positions of ports, views, and panels.
 
-### Projects and launchers are layout stages, not instances
+### Layout is an in-task change processor over layout changes
 
-- A project is a **matrix stage**, which is a layout stage with the matrix layouter. A launcher is a
-  **visor stage**, which is a layout stage with the visor layouter. Both run in the desktop's task.
-  Neither is an instance.
-- Stages in one task call each other directly, with no channels between them. One layout pass
-  measures and places every stage, so the camera and hit testing read placements from the same pass.
-- The desktop core reads only the placements that stages produce, so it does not know what a matrix
-  or a visor is.
-- `MoveSlot`, `Group` and `Ungroup` re-parent stages. No running instance changes its parent.
-- The shell still hosts the desktop as its one instance, and no stage sits between them.
-  [ADR 0039](archive/0039-the-shell-hosts-one-instance-and-the-desktop-is-that-instance.md) is unchanged.
-  The desktop owns the only camera, and everything below it is framed by that camera.
+- One **layout processor** (`LayoutProcessor`) runs inside the desktop's UI task. It starts in a
+  desktop-agnostic module inside `massive-desktop` (with zero desktop imports) and extracts into a
+  shared UI crate once an application outside the desktop builds controls inside its own view. It
+  cannot sit downstream in the shell or renderer, because the desktop's camera
+  ([ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md)), 3D ray hit testing, IME
+  coordinate mapping, `TitleBar` text fitting, and `HostedView`'s `ViewEvent::Resized` all need
+  settled placements synchronously before an animation cycle submits.
+- Controls communicate with the layout processor exclusively through **layout changes**
+  (`LayoutChange`), collected in a dedicated task-local queue separate from `SceneChange`. Each
+  `LayoutChange` captures `task_context::animation_mode()` at queue time, matching
+  `TaskMovement::modify`. A layout item with a queued change uses that captured mode, while a layout
+  item that moves only as a consequence of another layout item's change uses the task's current
+  `AnimationMode` when `process` runs. On animation cycles with no layout changes, such as pure
+  application output or steady-state animations, the layout processor checks an empty queue and
+  never scans or copies `Visual` scene changes.
+- Every arranged or directly placed entity ([ADR 0052](0052-controls.md)) is a **layout item**
+  owned by a non-`Clone` `LayoutItemHandle` whose dense `u32` `Id<LayoutItem>` is its structural
+  identity. Creating, updating, exiting, or dropping the handle emits a `LayoutChange`.
+- The parent arrangement's child list (`LayoutItemChange::Children`) is the sole source of
+  arrangement edges. `PlacementMode::Arranged` carries no parent field, and
+  `LayoutItemChange::Children` stays separate from `LayoutItemChange::Inputs` so input-only updates
+  never re-send child lists.
+- The layout processor is non-generic and knows only what flows through its `LayoutChange` queue. It
+  never reads `Aggregates`, `DesktopTarget`, `RuntimeConfiguration`, or `LayoutContext`.
+- Internally, the layout processor stores layout items, parent links, child lists, measurements,
+  placements, settled 3D transforms, and scene handles in dense `Vec`s indexed by `Id<LayoutItem>`,
+  matching the data layout of the lifetime processor and the renderer's scene tables.
+- Inside the desktop, the layout processor runs at a single subject-less `DesktopEffect::Layout`
+  rank in [ADR 0043](archive/0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md)'s
+  effect graph, replacing `Measure`, `Place`, `ApplyPlacement`, and `LayoutZoomLevelIndicator`
+  ([effects.rs](../../desktop/src/desktop_system/effects.rs)).
+  - `Layout` declares `reads: &[RefreshColumnCount, RefreshMcpIndicators]`, so column count updates
+    and MCP header text changes always finish before layout runs and mark `Layout` automatically.
+    `ShowZoomLevel` is not in `Layout`'s reads because `Badge::show` changes neither size nor
+    position ([zoom_level_indicator.rs](../../desktop/src/desktop_system/zoom_level_indicator.rs)).
+    Any pending `LayoutChange` emitted during a transaction's changes also marks
+    `DesktopEffect::Layout` before effects run.
+  - `UpdateDesiredCamera` and `UpdateHover` declare `reads: &[Layout]`, preserving ADR 0043's
+    automatic marking so both re-run right after layout, including in the `Setup` transaction.
+    `RefreshColumnCount` remains in `DesktopEffect` because configuration planning and selection
+    read `SharedColumnCounts` before layout runs.
+  - When `DesktopEffect::Layout` runs, it loops until the layout change queue is empty so any
+    changes queued by `Control::set_size` land in the same transaction. Each iteration calls
+    `LayoutProcessor::process`, which drains the pending `LayoutChange` queue into its dense
+    arrangement tree, runs incremental 3D (`RANK = 3`) bottom-up `measure` and top-down `place`
+    passes on affected arrangements, and in that same top-down pass:
+    - Updates the settled 3D transform, size, visibility, clip volume, and coordinate space of every
+      changed layout item in its dense table. Camera framing, hover, hit testing, and IME coordinate
+      mapping read directly from this table.
+    - Emits `Transform`, `Location`, and `LocationTransition` `SceneChange`s directly into the
+      task's scene change queue, honoring each layout item's resolved `AnimationMode`. Creating each
+      layout item's `Location` top-down at its first placement uses its pre-acquired
+      `ReservedId<Location>` and removes `TransitionKind::AnimateFrom`
+      ([ADR 0052](0052-controls.md)).
+    - Records only newly placed or resized layout items into a compact `LayoutEvents` buffer
+      together with ancestor `changed_children_of` markers. When `!events.is_empty()`,
+      `DesktopControl::apply_layout(&events)` walks only affected subtrees, converts integer
+      `MeasuredLayout<3>` sizes to `Size3`, and invokes `Control::set_size`. On move-only layout
+      passes where no size changed, such as expanding or collapsing a visor, `LayoutEvents` is empty
+      and no size callbacks run. Pure arrangements never receive size callbacks.
+  - Once the drain loop finishes, the `Layout` effect sends any `ViewEvent::Resized` events recorded
+    by `HostedView` through `InstanceManager`
+    ([layout_effects.rs](../../desktop/src/desktop_system/layout_effects.rs#L166-L179)).
 
-### Two trees: the target tree and the stage tree
+### Projects and launchers are composite controls defining arrangements, not instances
 
-- The target tree keeps the structure, the focus, the key path, the zoom chain, Esc, MCP and the
-  lifetime of instances. It holds projects, launchers, instances and views, as today.
-- The stage tree holds the layout, hit testing, coordinate mapping and scene parenting. It holds the
-  stages, the panels, the title bars, the project headers and the placed views.
-- Every node of the stage tree carries the target it shows. A hit test walks the stage tree and
-  returns the target of the node it hits, such as a view, a title bar or a project header.
-- The target tree is the source of truth. The stage tree is derived from it and from the layout
-  metadata, and it is never edited on its own.
-- Each stage owns only the list of its direct children. The stages live in a map keyed by their
-  target, as the presenters in `Aggregates` do today.
-- The target tree changes in three places: `add`, `remove` and `reparent`. Each of them marks a
-  **`SyncChildren`** effect for every parent whose children changed. A reparent marks the old and
-  the new parent.
-- `SyncChildren(parent)` reads the parent's children from the target tree and the layout metadata,
-  and it gives the parent's stage its new child list. The stage compares the list with its last one
-  and marks `Measure` only when something changed. The effect reads the target tree, so it runs
-  after the structural changes and before `Measure` ([ADR
-  0043](archive/0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md)).
-- The rules where the two trees differ live in `SyncChildren` alone. A visor stage's children are
-  panels, not instances. A connector stage sits above every visor stage. A nested instance's panels
-  join its parent's visor.
-- A view without a placement is not in the stage tree. It cannot be hit, and focus navigation skips
-  it.
+- Every visual level of the desktop is a **control** ([ADR 0052](0052-controls.md)) that defines
+  its own arrangements and owns its child controls recursively.
+  - `DesktopControl` owns its root arrangement, its root `ProjectControl`, its camera-space `Badge`
+    (`Direct`), and its `HoverOutline` (a non-hittable `Direct` layout item at a fixed root
+    placement whose rect and transform move in its own client-side movement because `UpdateHover`
+    runs after `Layout`).
+  - `ProjectControl` owns a `VStack` arrangement over its `TitleBar` control and its `Matrix`
+    arrangement, and owns its child slot controls (`LauncherControl` and nested `ProjectControl`s).
+  - `LauncherControl` owns a `Layered` arrangement (configured with `LayerSizing::PrimaryChild(0)`
+    so the launcher always measures one slot extent from `LauncherTile`) over its clickable
+    `LauncherTile` control and its `Visor` arrangement, owns its `PanelControl`s (in Step 2, a
+    `VStack` arrangement over a `TitleBar` control and one `HostedView` control), and owns its
+    connector overlay in Step 4. `StartInstance` creates the instance's primary `PanelControl`
+    immediately, reserving the default panel size with its `TitleBar` visible showing the launcher's
+    title before `CreateView` arrives.
+- Neither projects nor launchers are instances. Everything runs in the desktop's task, and one
+  layout processor pass measures and places every arrangement in one animation cycle.
+- `MoveSlot`, `Group`, and `Ungroup` move slot controls between `ProjectControl`s and update the
+  source and destination matrices' child lists via `LayoutItemChange::Children`. No running
+  instance changes its task or parent.
+- The shell still hosts the desktop as its one instance, and no layout processor sits between them.
+  [ADR 0039](archive/0039-the-shell-hosts-one-instance-and-the-desktop-is-that-instance.md) is
+  unchanged. The desktop owns the only camera, and everything below it is framed by that camera.
 
-### A stage learns everything from its two sides
+### One source per structure, no `SyncChildren`, and derived `DesktopTopology`
 
-- A stage keeps state of its own. Examples are the view that was focused most recently, whether a
-  visor is expanded, and how far an animation has run.
-- Everything else reaches the stage from its two sides while it runs. It never reads the desktop's
-  aggregate, the target tree or a `LayoutContext`.
-- From its parent side, a stage receives these inputs.
-  - Its direct children, through `SyncChildren`, only when they change. A `MoveSlot` between two
-    projects therefore sends two short lists, and a change of focus sends none.
-  - Its placement and its presentation scale
-    ([ADR 0023](archive/0023-matrix-slots-share-one-slot-extent-and-center-their-content.md)), from its
-    parent stage.
-  - The layout focus and the `ApplyAnimations` messages.
-  - Values that its parent settles for it. A visor stage receives the connector lanes that its
-    connector stage needs.
-  - The window size and the default panel size, which the layout of Full Screen Mode needs.
-- To its parent side, a stage reports its measured extent and what its layouter reports. A visor
-  stage reports its center visor view, its panel structure, and its remembered views.
-- From its child side, a stage receives the children's sizes and, in a visor, the layout metadata of
-  the views. To its child side, it sends one placement per child.
-- A value that siblings share is settled by their parent stage. The shared column count
-  ([ADR 0035](0035-sibling-projects-share-a-column-count.md)) and the shared project scale
-  ([ADR 0015](archive/0015-nested-projects-share-a-width-derived-presentation-scale.md)) are examples. Each
-  child reports what it needs, and the parent sends the shared value down. Siblings never read each
-  other.
-- Stages receive no keys. The keys that a launcher or a project handles today start instances,
-  remove slots, zoom and select, so they are commands of their targets, not layout. They stay with
-  the targets in the desktop core.
+- `DesktopTarget` and `FocusableTarget` collapse into one 5-variant enum naming addressable targets
+  only: `Desktop`, `Project(ProjectId)`, `Launcher(LaunchProfileId)`, `Instance(InstanceId)`, and
+  `View(InstanceId, ViewId)`. `ProjectPart`, `InstancePart`, `OrderedHierarchy<DesktopTarget>`,
+  `TopologyChange`, and [reparenting.rs](../../desktop/src/desktop_system/reparenting.rs) are
+  deleted. Internal layout parts (`Header`, `Matrix`, `TitleBar`) live inside their owning controls
+  and leave the target tree.
+- `DesktopTopology<'a>` becomes a zero-storage borrowed view over `(&'a RuntimeConfiguration,
+  &'a InstanceStore)`, where `InstanceStore` holds `Map<InstanceId, InstanceState>`,
+  `Map<LaunchProfileId, Vec<InstanceId>>`, and per-launcher `center_visor_view` (so focus on
+  re-entry reads desktop-core state,
+  [ADR 0045](0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md#L96-L98)). `DesktopTopology`
+  answers every parent, child, ancestor, and depth query needed by focus, navigation, the key path
+  (ADR 0020), the zoom chain, Esc, and MCP without keeping a duplicate hierarchy copy.
+- `RuntimeConfiguration` maintains an O(1) content-to-slot reverse index (replacing the linear scan
+  in [runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs#L868-L875)), and
+  `InstanceState` stores its `launcher: LaunchProfileId`. Startup keeps the command replay and
+  `RuntimeConfiguration`'s duplicate-id tolerance
+  ([runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs#L171-L177)).
+  Planning's two liveness checks
+  ([configuration_planning.rs](../../desktop/src/desktop_system/configuration_planning.rs#L223) and
+  [line 425](../../desktop/src/desktop_system/configuration_planning.rs#L425)) ask `DesktopControl`
+  whether a control for the target exists. Outside boot replay, a debug check at the end of every
+  transaction verifies that the control tree matches the derived topology.
+- The **arrangement tree** lives inside `LayoutProcessor` and is built directly from the
+  `LayoutItemHandle`s owned by the recursive **control tree** (`DesktopControl`).
+- Every structural change mutates domain state (`RuntimeConfiguration` or `InstanceStore`) and
+  `DesktopControl` together in one handler, emitting the matching `LayoutChange`s directly. There is
+  no `SyncChildren` effect and no step that copies one tree into the other.
+- **Pointer hits and target mapping stay in `DesktopControl`, keeping `EventRouter<DesktopTarget>`
+  unchanged:**
+  - `LayoutProcessor` stays non-generic and geometry-only. It exposes `hit_test(geometry,
+    screen_pos)` returning `Option<HitResult>` (`item: Id<LayoutItem>`, `local_pos: Vector3`),
+    `hit_test_plane(geometry, screen_pos, item)` for drag capture and the desktop-plane fallback,
+    `item_path(item, &mut path)` filling the ancestor path from root to hit layout item from its
+    dense parent links, and `settled_box(item)`.
+  - `DesktopControl` owns both desktop-target mappings (not on the generic `Control` trait, so
+    `TitleBar`, `LauncherTile`, `HostedView`, and `Badge` never know `DesktopTarget` exists).
+    `DesktopControl::target_at(&path)` walks the 3 to 6 layout item ids from root to hit control to
+    produce the `DesktopTarget`. `DesktopControl::layout_item_of(&target, config, instances)` uses
+    the content-to-slot index and `InstanceState::launcher` to resolve a target to its
+    `Id<LayoutItem>` (and the same path resolves non-target internals such as `TitleBar` for camera
+    framing and `Matrix` for selection bounds).
+  - `EventRouter<DesktopTarget>` therefore stays unchanged across drag-capture plane hits, hover
+    outlines, modifier forwarding, subtree removal cleanup, `HostedView` forwarding, and
+    `LauncherTile` clicks. `Control` needs no `deliver_event`, `handle_event`, or `Action` until a
+    control handles its own pointer input.
+  - Every control's anchoring layout item is hit-testable by default. Only internal arrangements
+    `Matrix` and `Visor` set `hit_testable = false`, preserving empty-matrix clicks selecting the
+    project ([ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md)) and the
+    desktop-plane fallback ([hit_tester.rs](../../desktop/src/hit_tester.rs#L38-L46)).
+- **Key handling:** Key handling for the desktop, project, and launcher levels lives in the desktop
+  core keyed by target (amending
+  [ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md)), since
+  those handlers read only their target id and `KeyContext`. `InstanceState` keeps `KeyHandler` for
+  instance shortcuts (`Cmd+T`, `Cmd+W`, `Cmd+Enter`).
+- **Views and per-instance state live in `InstanceState`:** Views and per-view state (creation info,
+  title, cursor, IME area, view size, held keys), together with `launcher`, `pacing`, `parameters`,
+  `full_screen`, `nested_instances`, `parent_instance`, and unattached `InstanceRoot`s, live in
+  `InstanceState` inside `InstanceStore` keyed by `InstanceId`. That lets `DesktopTopology`, focus,
+  event forwarding, and command dispatch read every view even before it has panel and stack indices
+  or a `HostedView`.
+- Where layout structure differs from the logical target hierarchy, the owning control maps it
+  directly:
+  - `LauncherControl`'s `Visor` arrangement holds `PanelControl`s rather than instances.
+  - A nested instance's panels are placed into its parent instance's launcher visor by
+    `LauncherControl`.
+  - A non-primary view that has not yet been given panel and stack indices has no `HostedView`
+    control and no layout item, so it cannot be hit and focus navigation skips it.
 
-### One generic layout stage, and a layouter per kind
+### Pure, stateless, single-pass `Layouter`s with pre-measure structural inputs
 
-- One generic `LayoutStage<L: Layouter>` implements every layout stage. It handles the protocol with
-  both sides, skips runs whose inputs did not change, and sets its children's placements. These
-  parts exist once, for every kind of stage.
-- What differs between the kinds is only the layouter and the type of its state. The matrix layouter
-  and the visor layouter are the first two. A new arrangement, such as rows in a visor, is a new
-  layouter in the desktop and not a new stage.
-- A layouter is pure, as ADR 0045 already defines it. Its output consists of the placements of the
-  children with their visibility, plain decoration, and what the stage reports to its parent side.
-- Plain decoration is only what cannot be hit, such as a visor background. A title bar or a project
-  header can be clicked to select its target
-  ([ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md)), so it is a node of the
-  stage tree with its target, placed like any other child.
-- A layouter is not incremental. It recomputes one stage in full, and a stage has only a few
-  children. The stage remembers its last inputs and outputs. It runs the layouter only when an input
-  changed, and it reports to its parent side only when its extent changed.
-- Between stages, the layout stays incremental as it is today. Measuring a target marks its parent
-  for measuring only when its size changed
-  ([layout_effects.rs](../../desktop/src/desktop_system/layout_effects.rs), ADR 0043).
+- Every arrangement uses a pure, stateless 3D `Layouter` trait (`RANK = 3`, `MeasuredLayout<3>`,
+  `Placement<Transform, 3>`). A layouter turns its inputs and its children's measured sizes into its
+  own measured size and its children's placements in a single bottom-up measure and top-down place
+  pass. Each layouter value carries its own typed structural inputs and per-child metadata aligned
+  with the arrangement's child list `Vec<Id<LayoutItem>>` (for example, sparse `SlotPosition`s in
+  `Matrix` and per-panel focus and lane data in `Visor`).
 
-### Every node animates its own placement
+```rust
+pub trait Layouter: fmt::Debug + Send {
+    fn measure(&self, children: &[MeasuredLayout<3>]) -> MeasuredLayout<3>;
+    fn place(&self, children: ChildPlacement<'_, Transform, 3>);
+}
+```
 
-- Every node of the stage tree owns its scene location. When its parent sets its placement, the node
-  animates towards it, as `set_placement(placement, animate)` does today
-  ([launcher_presenter.rs](../../desktop/src/projects/launcher_presenter.rs)).
-- One generic **placed node** serves stages, panels, title bars, project headers and views. It holds
-  a scene location, a movement and a fade.
-- While a placed node moves, it reports its current value every tick. The desktop core composes the
-  current values once per tick into positions relative to each connector stage and passes them to
-  it. The views sit two levels below a visor stage, under their panels, so even the connector stage
-  directly above a visor stage needs this composition.
-
-### The `Stage` and `Layouter` traits
-
-- A `Stage` trait is the interface through which the desktop core holds the stage tree, whatever the
-  kinds of its stages. `LayoutStage<L>` and the connector stage implement it.
-- A `Layouter` trait is the extension point for new arrangements.
-- Both traits come first, so that every stage is designed against the same constraint from the
-  start.
-- Both traits live in `massive-desktop`, because only the desktop implements and calls them.
-- The types of the layout metadata live in `massive-applications`, because applications declare
-  them. They are plain data, so they also cross the boundary to an instance that runs out of
-  process. `massive-applications` gains no dependency on `massive-layout`.
-- Applications bring only layout metadata, never a stage or a layouter.
-- The side that holds children picks the stage between itself and them. A project picks the matrix
-  stage, and a launcher picks the visor stage.
+- A layouter is not incremental inside one arrangement. It recomputes its arrangement's children in
+  full, and the layout processor skips any arrangement whose layouter inputs and child measurements
+  did not change. Between arrangements, the layout processor stays incremental. Measuring an
+  arrangement marks its parent only when its measured size changed.
+- Cross-arrangement values that depend on structure rather than measured sizes are derived outside
+  the layouters and pushed as plain inputs before layout runs:
+  - **Shared column count ([ADR 0035](archive/0035-sibling-projects-share-a-column-count.md)):**
+    `SharedColumnCounts` and `DesktopEffect::RefreshColumnCount(ProjectId)` stay because
+    [configuration_planning.rs](../../desktop/src/desktop_system/configuration_planning.rs) and
+    [selection.rs](../../desktop/src/desktop_system/selection.rs) read shared column counts before
+    layout runs. `RefreshColumnCount` updates `SharedColumnCounts` and pushes the updated
+    `shared_column_count` input into each affected `ProjectControl`'s `Matrix` layouter.
+  - **Selection grid geometry:** Selection is a matrix concept spanning unassigned slots
+    ([ADR 0025](archive/0025-slots-can-be-selected-beside-the-keyboard-focus.md)). The selection
+    outline and selection camera
+    ([presentation.rs](../../desktop/src/desktop_system/presentation.rs)) compute the 3D bounds of
+    a selected slot rectangle using a pure helper `matrix_area_box(matrix_inputs,
+    matrix_measured_size, child_sizes, matrix_settled_box, rect) -> TransformedBox` shared with the
+    `Matrix` layouter
+    ([matrix_layout.rs](../../desktop/src/projects/matrix_layout.rs#L100-L104)), replacing
+    `LayoutContext` and `DesktopTarget::matrix` reads.
+  - **Shared project scale
+    ([ADR 0015](archive/0015-nested-projects-share-a-width-derived-presentation-scale.md),
+    [ADR 0023](archive/0023-matrix-slots-share-one-slot-extent-and-center-their-content.md)):**
+    `Matrix` computes the shared scale in one pass directly from its direct children's measured
+    sizes and the slot extent.
+  - **Connector lanes, center visor view, and remembered views:** `InstanceStore` holds each
+    launcher's `center_visor_view` and pushes it into `LauncherControl` when `layout_focus` changes.
+    `LauncherControl` updates each panel's `remembered_view` and title bar, and pushes the focus
+    state into its `Visor` layouter input. When panels, views, ports, or connectors change in
+    Step 4, `LauncherControl` calls the connector overlay's pure route-topology function and pushes
+    the resulting connector lane counts into its `Visor` layouter input.
+  - **Environment inputs (`window_size`, `default_panel_size`):** Controls push them directly into
+    the arrangements that read them (`Matrix`, `Visor`, full-screen `PanelControl`, and `Badge`
+    inside the non-animating resize transaction). `LayoutContext` goes away. ADR 0052 narrows
+    this for values that change every frame, such as `window_size` during a live resize. They
+    reach layout only as a measured size or a placement, never as a layouter input.
+- The `Layouter` trait and reusable 3D layout primitives (`VStack`, `HStack`, and `Layered` with
+  `LayerSizing::{ MaxOfChildren, PrimaryChild(usize) }`) live in `massive-layout`.
+  Desktop-specific layouters (`Matrix`, `Visor`) live in `massive-desktop`.
+- Layout metadata types live in `massive-applications`, because applications declare them. They are
+  plain data, so they cross the process boundary when an instance runs out of process (P5).
+  `massive-applications` gains no dependency on `massive-layout`. Applications send only plain
+  layout metadata to the desktop visor and never bring a visor layouter to the desktop. Once
+  `LayoutProcessor` extracts from `massive-desktop` into a shared UI crate, an application that
+  builds controls inside its own view can run one inside its own UI task.
 
 ### Every instance contributes panels to its launcher's visor
 
@@ -212,56 +354,66 @@ the arc, and only the desktop knows the arc.
   always start another one.
 - The indices of the layout metadata count within the view's instance, so panel 0 of one instance
   and panel 0 of another are different panels.
-- An instance with one view declares nothing. Its primary view defaults to panel 0, stack 0, so the
-  applications that run today do not change. Any other view stays hidden until its instance gives it
-  indices.
-- Panels are the visor stage's direct children. A panel is a target that its instance and its panel
-  index identify. If the application changes a panel index, the panel moves.
-- One visor layouter lays out the whole arc. It joins the panels of all instances of the launcher,
+- `StartInstance` immediately creates the instance's primary `PanelControl` on the launcher's visor
+  before `CreateView` arrives, reserving the default panel size with its `TitleBar` visible showing
+  the launcher's title and with `Entry::From(origin)` when started from another instance.
+  `StartInstance` passes no instance scale, because the `Visor` layouter computes each instance's
+  scale at place time. Focus camera framing and title bar metrics
+  ([zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs#L133-L151))
+  therefore exist as soon as the instance starts. An instance with one view declares nothing. Its
+  primary view attaches to its panel when `CreateView` arrives, so the applications that run today
+  do not change. Any other view stays unplaced until its instance gives it indices.
+- In Step 2, each instance has one `PanelControl` laid out as a `VStack` over its `TitleBar` and its
+  single `HostedView`, keeping today's instance background (ADR 0041 replaces it per view in
+  Step 3). Which panel holds an instance's primary view, what stands for an `Instance` target with
+  several panels, how a collapsed visor behaves across multiple panels, and whether Step 3 adds a
+  dedicated panel layouter are deferred to Step 3 (see Open questions).
+- Panels are the `Visor` arrangement's direct children. Each `PanelControl` is identified by its
+  instance and its panel index. If the application changes a view's panel index in Step 3,
+  `LauncherControl` moves the `HostedView` to the destination panel and removes any emptied panel.
+- One `Visor` layouter lays out the whole arc. It joins the panels of all instances of the launcher,
   one group of panels per instance, in the order of the instances and without gaps.
-- The visor layouter takes over what ADR 0045 gave to the layout stage in the instance, apart from
-  the connectors. It stacks each panel's views, keeps the remembered view of each panel, and slides
-  the panels along the center line. All of this happens in the desktop's task and in one frame. The
-  layout focus therefore no longer crosses into the instance, and the sliding starts together with
-  the centering of the arc by construction.
-- The layout focus now names a view, not an instance. Today's layout focus names an instance
-  (`LayoutInputs::focused_instance`), which cannot carry the remembered views or the center visor
-  view.
-- The visor stage reports its **panel structure** to its parent side. The panel structure is the
-  order of the panels, the stack of views in each, the connectors, and the port rects, without
-  sizes. A change to a port rect marks the visor stage again.
-- The visor stage reports the remembered views apart from the panel structure. A focus move then
-  changes only which connectors are emphasized, not the route topology.
-- From its parent side, the visor stage receives how many connector lanes each stack gap and each
-  panel margin needs. Its layouter sizes them for these lanes.
-- The visor stage keeps the center visor view. It reports that view on its parent side, so that the
-  desktop core can focus it when the user re-enters the launcher.
-- A collapsed visor shows the primary view of the instance that holds the center visor view.
-- Each panel has a title bar that shows the title of the panel's remembered view. The title bar is a
-  part of that view, so a click on it selects the view. Today's title bar is a part of its instance,
-  which no longer identifies one bar once an instance has several panels. The glossary's "part"
-  changes with this ADR, because it names only parts of a project or an instance today.
-- The camera frames a launcher by the placements of the visor stage's children, which are panels.
-  The visor-specific framing in
-  [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs) already reads
-  only placements, and it stops asking the target tree for the launcher's instances.
+- The `Visor` layouter takes over what ADR 0045 gave to the layout step in the instance, apart from
+  the connectors. It places each panel on the 3D arc, slides each panel so its remembered view sits
+  on the center line, computes and applies each instance's scale, and applies the hidden depth
+  baseline (`transform.with_z(0.0)`) to invisible visor children directly. All of this runs in the
+  desktop's task in one animation cycle, so sliding starts together with centering the arc by
+  construction.
+- The layout focus names a view rather than an instance in Step 3. Today's layout focus names an
+  instance (`LayoutInputs::focused_instance`), which cannot carry the remembered views or the center
+  visor view.
+- Each `PanelControl` has its own `TitleBar` showing the title of the panel's remembered view (or
+  the launcher's title before a view arrives). Clicking the `TitleBar` selects the instance,
+  preserving [ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md), because
+  `PanelControl::target_at` maps hits on `TitleBar` to `DesktopTarget::Instance(id)`. Future
+  interactive child controls placed on a `TitleBar` (such as buttons or an editable title control
+  for P14) have their own layout items reachable through the same `item_path`.
+- The camera frames a launcher and its instances by the settled 3D placements of their panels and
+  title bars in `LayoutProcessor`.
+  [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs) reads settled
+  placements through `DesktopControl` and `LayoutProcessor` and stops reading
+  `DesktopTarget::title_bar` or `DesktopTarget::matrix`.
 
 ### One scale per instance
 
-- All panels of an instance share its **instance scale**. The instance scale is the largest scale,
-  at most 1, at which the panel of the instance's primary view, with its title bar, fits the slot.
-  This is the rule that fits an instance into its panel today
-  ([instance_presenter.rs](../../desktop/src/instance_presenter.rs)).
+- All panels of an instance share its **instance scale**, computed by the `Visor` layouter at place
+  time. The instance scale is the largest scale, at most 1, at which the panel of the instance's
+  primary view, with its title bar, fits the slot. This generalizes today's `fullscreen_scale` rule
+  ([fullscreen.rs](../../desktop/src/desktop_system/fullscreen.rs),
+  [instance_presenter.rs](../../desktop/src/instance_presenter.rs)) and adds the `at most 1` cap so
+  smaller primary views are never enlarged.
 - At the Focus zoom level, the camera comes close enough to cancel the instance scale, so the
   focused instance's panels are shown 1:1 on screen.
 - Full Screen Mode enlarges the primary view
-  ([ADR 0014](archive/0014-fullscreen-mode-is-per-launcher-content-scaling.md)), so it shrinks all panels of
-  that instance. Full Screen Mode therefore changes the visor layout, which ADR 0014 excluded. Title
-  bars keep their regular size, as ADR 0019 requires.
-- Nothing visible changes today. Every current application has one view, so its one panel is
-  scaled by the same rule as today.
+  ([ADR 0014](archive/0014-fullscreen-mode-is-per-launcher-content-scaling.md)), so it shrinks all
+  panels of that instance. Full Screen Mode therefore changes the visor layout, which ADR 0014
+  excluded. Title bars keep their regular size, as
+  [ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md) requires.
+- Every current application has one view, so its one panel keeps today's scaling whenever the window
+  is at least as large as a default panel, while windows smaller than a default panel are no longer
+  enlarged above 1.
 
-### A connector stage draws the connectors
+### Connectors between views
 
 - A connector joins two views of the same instance. Connectors into other instances are a follow-up.
 - A connector is declared on its source view. Its source end names an optional port of that view.
@@ -270,24 +422,22 @@ the arc, and only the desktop knows the arc.
   coordinates.
 - A connector stays hidden until both of its ends resolve. An end does not resolve while its view
   does not exist or has no placement, or while the named port is not declared yet.
-- A **connector stage** wraps one subtree of stages. It places its one child unchanged and draws the
-  connector routes of all views below it.
-- For now, one connector stage sits above every visor stage. It sees every panel of the visor, so
-  that a route also avoids the views of other instances on the same arc.
-- The connector stage receives the panel structure and the remembered views from the visor stage.
-  It computes the route topology from the panel structure and sends the visor stage the connector
-  lanes that each stack gap and each panel margin needs.
-- The route topology changes when connectors, views or panels are added or removed, when a panel
+- Each `LauncherControl` owns a connector overlay drawn above its `Visor` arrangement. It sees every
+  panel of the visor, so a route also avoids the views of other instances on the same arc.
+- When panels, views, ports, or connectors change, `LauncherControl` calls the connector overlay's
+  pure route-topology function and pushes the resulting connector lane counts for each stack gap and
+  panel margin into its `Visor` layouter input before layout runs.
+- The route topology changes when connectors, views, or panels are added or removed, when a panel
   index changes, and when a nested instance's group moves. It does not change while panels slide, so
   the connector lanes stay the same then.
-- While anything below it moves, the connector stage recomputes the route geometry every tick from
-  the current positions that the desktop core composes.
-- The connector stage draws the routes into its own scene location, above the views. A route fades
-  with the views it connects. Connectors that leave a remembered view are emphasized.
-- The connector stage is its own implementation of the `Stage` trait and not a `LayoutStage`. It
-  draws from current positions instead of animating towards targets.
-- The connector stage sees the placements of all panels below it, so it has what it needs to route
-  a connector across a panel edge on the arc. The shape of that crossing is still open.
+- Connectors that leave a remembered view are emphasized. A route fades with the views it connects.
+- **Prerequisite before Step 4 (Connectors):** Because ADR 0050 runs structural animations in the
+  renderer, settled placements in the layout processor do not track live per-cycle animated panel
+  positions. Before Step 4 is implemented, record the Step 4 connector live-position and
+  arc-crossing amendment deciding how moving connectors obtain live panel and view positions—either
+  evaluating route geometry in the renderer bound to live `Location`s, mirroring a `SceneState` for
+  connector subtrees, or fading connectors during structural moves—together with how a connector
+  crosses a panel edge on the arc.
 
 ### An instance may start nested instances
 
@@ -296,19 +446,20 @@ the arc, and only the desktop knows the arc.
   declare it. This check lives in [security.rs](../../desktop/src/security.rs), because it limits
   what an instance may make the desktop do, and an instance may later run out of process.
 - The parent instance asks for a nested instance through its `InstanceContext`. This API and the
-  property live in `massive-applications`. The registry of applications, the start of the instance
+  property live in `massive-applications`. The registry of applications, the start of the instance,
   and the checks stay with the desktop.
 - A nested instance must be an application that the desktop's registry knows. It inherits its parent
-  instance's MCP root ([ADR 0036](archive/0036-an-mcp-root-exposes-a-project-subtree-to-agents.md)), so it
-  can reach no more than its parent can.
+  instance's MCP root
+  ([ADR 0036](archive/0036-an-mcp-root-exposes-a-project-subtree-to-agents.md)), so it can reach no
+  more than its parent can.
 - In the target tree, a nested instance hangs under the launcher of its parent instance. Its parent
-  instance is an attribute, not an edge. So the parent instance is not on the nested instance's key
-  path, and Cmd+W, Cmd+T and Cmd+Esc act on the nested instance itself. Its own role as a primary or
-  an assistant instance decides which Full Screen Mode applies to it.
-- The desktop knows every nested instance. Its views are ordinary targets for the focus, for hit
-  testing and for MCP. `desktop_describe` lists a nested instance under its parent instance.
+  instance is an attribute, not an edge. The parent instance is therefore not on the nested
+  instance's key path, and Cmd+W, Cmd+T, and Cmd+Esc act on the nested instance itself. Its own role
+  as a primary or an assistant instance decides which Full Screen Mode applies to it.
+- The desktop knows every nested instance. Its views are ordinary targets for focus, hit testing,
+  and MCP. `desktop_describe` lists a nested instance under its parent instance.
 - A nested instance does not know that it is nested. It creates its views, declares their layout
-  metadata and draws straight to the renderer, like every other instance.
+  metadata, and draws straight to the renderer, like every other instance.
 - A nested instance's panels join its parent instance's visor as one group. The parent instance
   names after which of its own panels that group goes. It names the place in the start request and
   may change it later. Without a place, the group follows the parent's group.
@@ -316,186 +467,175 @@ the arc, and only the desktop knows the arc.
   instance ends, the desktop ends its nested instances. When a nested instance ends, its parent
   instance receives an event.
 - The shell runs an application that starts nested instances. It answers every start request with an
-  error, so such an application still runs on its own, and it decides how to do without its nested
+  error, so such an application still runs on its own and decides how to do without its nested
   instances.
 
-### The work proceeds in steps
+### The work proceeds in steps (joint rollout with ADR 0052)
 
-1. A stage tree is introduced, with `SyncChildren`, as an exact mirror of the target tree. The
-   layout runs over it, and nothing visible changes. Today's system tests guard this step.
-2. `LayoutStage<L>`, the placed node, and the matrix and visor layouters replace the presenters'
-   layout. A temporary shim derives their inputs from `LayoutContext`.
-3. The visor stage's children become panels, and views with layout metadata arrive.
-4. The shim is removed, once every input has its source on a stage's two sides.
-5. The connector stage follows.
-6. Nested instances come last.
+1. Build `ReservedId<T>` and `Change::Discard` in `massive-scene`, and build `Layouter`,
+   `LayoutProcessor`, and the `Control` core in 3D (`RANK = 3`) with unit tests
+   ([ADR 0052](0052-controls.md), Phases 2 and 3). Land a target-based test query facade on today's
+   code ahead of Step 2 so behavioral system tests decouple from internal fields before the switch.
+2. Switch the desktop over in one pull request. Convert desktop presenters into recursive controls
+   (`DesktopControl`, `ProjectControl`, `LauncherControl`, `PanelControl`, `TitleBar`,
+   `LauncherTile`, `HostedView`, `Badge`, `HoverOutline`) with pure `Matrix` and `Visor` layouters,
+   replace `OrderedHierarchy<DesktopTarget>` and `TopologyChange` with derived
+   `DesktopTopology<'a>`, keep `EventRouter<DesktopTarget>` over `LayoutProcessor` and
+   `DesktopControl::target_at` / `layout_item_of`, replace `Measure`/`Place`/`ApplyPlacement`/
+   `LayoutZoomLevelIndicator` with `DesktopEffect::Layout` (keeping `RefreshColumnCount`), push
+   `window_size` from today's `DesktopChange::WindowResized`
+   ([command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs#L476-L499)), keep
+   today's instance background, remove `LayoutContext`, `TargetLayout`, and `StructuralLocation`,
+   and delete `TransitionKind::AnimateFrom`. Today's behavioral desktop system tests guard this step
+   (about 70 test sites that currently reach into deleted internals migrate to the query facade, and
+   the pinned test in [target.rs](../../desktop/src/desktop_system/target.rs#L157-L178) becomes a
+   `PanelControl::target_at` test).
+3. Add view layout metadata (`panel_index`, `stack_index`, ports, connectors) in
+   `massive-applications`, replace the single `ViewHost::view_parent`
+   ([instance_context.rs](../../applications/src/instance_context.rs)) with per-view desktop-owned
+   parent locations so an instance's views can live in different `PanelControl`s, replace the
+   instance background per view per
+   [ADR 0041](0041-a-view-requests-its-background-and-the-desktop-draws-it.md), settle the
+   deferred multi-panel questions below, and support multiple `HostedView`s per `PanelControl` and
+   multiple panels per instance on the `Visor` layouter.
+4. Settle the Step 4 connector live-position and arc-crossing amendment, then implement the
+   connector overlay and renderer connector shapes.
+5. Implement nested instances last, adding the `application` field to `StartInstance`
+   ([command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs#L385-L399)) and
+   updating both security documents (`massive/docs/security.md` and the client's `docs/security.md`)
+   in the same change.
 
 ## Considered options
 
-- **An instance per project or per launcher.** Every level would be isolated, could crash on its own
-  and could later run out of process. Every frame would pass through one more message hop per
-  nesting level. Delivering a key from the top down would need a request and a reply per level.
-  Placements could reach the level above a frame late. The camera, the focus path and hit testing
-  would become protocols between instances. `MoveSlot`, `Group` and `Ungroup` would move running
-  instances from one parent to another.
-- **Stages that are designed to become instances later.** The plain data at the boundary covers
-  most of this option anyway.
-- **A window stage in the shell, with the desktop drawing into views.** A desktop could then run
-  inside another desktop. It is the option that ADR 0039 rejected, and a camera inside another
-  camera would need a design of its own.
-- **One tree with exceptions for each role.** Panels, connector stages and nested instances would
-  become special cases in the focus, layout and hit-testing code, and the special cases would grow
-  with every new arrangement.
-- **Three trees for ownership, focus and layout.** Focus and ownership differ only for nested
-  instances, which an attribute covers. A third tree would add one more structure to keep
-  consistent.
-- **Dual writes to both trees.** Each of the three places that change the target tree would also
-  carry the rules of the stage tree, and nothing structural would stop one tree from missing a
-  write.
-- **Rebuilding every stage's child list after every transaction.** It needs no marks, and the trees
-  are small. It recomputes child lists that did not change on every transaction.
-- **A stage per instance that places its panels on its part of the arc.** Arc parameters would go
-  down and panel widths would come up. A nested instance's group placed between its parent's panels
-  would split the parent's part of the arc, and scaling an instance node would distort the arc's
-  radius in its coordinates.
-- **The parent stage animates its children's placements.** The visor stage would hold the scene
-  locations of its panels and views, which crosses ownership for views and for stages below.
-- **Building the whole stage tree first and switching over at once.** It is clean from the start,
-  but nothing between the first and the last change could ship, and today's tests would help only
-  after the switch.
-- **Connectors into other instances now.** A connector end could name the other instance's primary
-  view with an optional port, views could get names, or the desktop could tell a parent the view ids
-  of its nested instances. Nothing can use any of these before nested instances exist, and the last
-  one brings back a round trip through the parent.
-- **An unresolved connector end drawn in the view's margin.** The end would jump to its port once
-  the port is declared.
-- **Only the desktop may start instances.** No application needs nested instances today. The user
-  chose to make them available to applications.
-- **A nested instance hidden behind its parent.** The parent instance would receive the nested
-  instance's events and pass them on. Every level would add a request and a reply per key. The
-  desktop could not enforce the nested instance's MCP root, and it would draw the content of an
-  instance it does not know.
-- **A nested instance under its parent instance in the target tree.** The parent instance's level
-  would see every key first (ADR 0020) and would take Cmd+W and Cmd+T for itself.
-- **The parent instance forwards the nested instance's scene content.** Every nesting level would
-  add a hop to every frame. The [out-of-process plan](../out-of-process-applications-plan.md) sets a
-  performance bar that this would endanger for an application under heavy output.
-- **The parent instance places the nested instance's views in its own panels.** The parent could
-  stack its own views and the nested ones in one panel. Each nested view would need a round trip
-  through the parent before it could appear, and the nested instance would be the one instance that
-  does not lay out its own panels.
-- **The layout stage in the instance routes the connectors**, as ADR 0045 planned. It cannot route
-  across a panel edge on the arc, because it does not know the arc.
-- **A specific stage per kind, with a pure layouter inside.** This was the first version of this
-  decision. Each kind would write the protocol, the skipping and the animation again, and a new
-  arrangement could not reuse them.
-- **One layout engine for the whole tree.** Stages would only describe their nodes, and one solver
-  would place everything. An arc, the sliding along the center line and connector routing do not fit
-  a generic box layout, and ADR 0022 moved away from one central algorithm.
-- **Connector routes in the layouters' output.** Every layouter's output would need routes that
-  can be animated, and a connector could never leave its stage.
-- **One connector space owned by the desktop core.** The desktop core would then know about
-  connectors, which the stages exist to keep from it.
-- **Connector routes bound to scene locations.** The renderer would evaluate every route each frame,
-  and no stage would work per frame. One corner of a route takes its x from one location and its y
-  from another, for example from a connector lane in one panel's margin and from a port in another
-  panel's view. Every point would need an anchor per axis, and the crossing of the arc must be
-  settled first. This stays a possible later optimization.
-- **One connector stage at the root, or above every matrix stage.** Connectors would reach across
-  launchers. Which views an instance may connect to is then a question of trust that is not
-  settled.
-- **Any instance may start nested instances.** Without a declaration, any running application could
-  start other applications on the desktop, including an application that acts on input from a remote
-  machine. That widens the trust model beyond what [security.md](../security.md) covers.
-- **The hosted application, or the configuration, picks the stages above it.** If the application
-  picked them, it would take decisions that belong to the desktop policy
-  ([ADR 0029](archive/0029-exceptional-desktop-behaviors-are-decided-by-the-desktop-policy.md)). If the
-  configuration picked them, it would bring back the mode that
-  [ADR 0044](archive/0044-launchers-present-only-as-visors.md) removed, without a second stage that serves
-  someone.
-- **Layout and presentation as two stages in series.** One presentation stage would animate every
-  level. The placement it receives would have to carry transitions and visibility, and the layout
-  focus would pass through two stages per level.
-- **A closed set of stages.** New arrangements, such as rows in a visor, are expected, and the
-  traits make every stage follow the same constraint from the start.
-- **The scale depends on the panel count.** An instance with one panel would be scaled to fit, and
-  an instance with several panels would be shown 1:1 while expanded. An instance would change its
-  scale the moment it opens a second panel.
+- **A stage tree copied from the target tree by `SyncChildren`.** This was the first version of this
+  ADR. It kept a duplicate layout tree synchronized by an effect (violating P3), overloaded "stage"
+  between tree entries and change processors (violating P11), and separated enclosing stages from
+  leaf controls (violating P6 and P13). Rejected.
+- **Keeping `OrderedHierarchy<DesktopTarget>` updated alongside `DesktopControl`.** Every query of
+  `DesktopTopology` derives directly from `RuntimeConfiguration` and `InstanceStore`, so maintaining
+  a second hierarchy copy duplicates structural state and violates P3's one source per structure.
+  Rejected.
+- **Migrating presenters incrementally with `DesktopLayoutState` (today's layout state table in
+  [layout_state.rs](../../desktop/src/desktop_system/layout_state.rs)) and `LayoutProcessor`
+  coexisting.** An earlier version of this ADR rejected switching over at once. Coexistence would
+  require bridging placements, hit testing, and two target-tree representations across half-migrated
+  presenters. Because `LayoutProcessor` and all reusable layouters are verified by unit tests in
+  Step 1, Step 2 switches the desktop over cleanly in one pull request guarded by the full
+  behavioral system test suite. Rejected.
+- **A layout processor downstream of the desktop task (in the shell or renderer, beside the lifetime
+  processor).** Rejected. The desktop task must read settled placements synchronously for camera
+  framing (ADR 0050), 3D ray hit testing, IME coordinate mapping, `TitleBar` text fitting, and
+  `HostedView`'s `ViewEvent::Resized`.
+- **A pure `LayoutChange → PlacementChange` processor that leaves `StructuralLocation` on controls.**
+  Rejected. It requires dispatching placement callbacks into scattered control structs and pure
+  arrangements on every move-only layout pass (such as visor expand/collapse) and keeping a second
+  settled-transform index for hit testing, whereas a scene-driving layout processor updates settled
+  transforms and emits `SceneChange`s in one dense L1-hot pass with zero callbacks on moves.
+- **Multi-pass bidirectional `Layouter` protocol inside the layout processor ("two sides").**
+  Arrangements would emit typed upward outputs (`own_columns`, `panel_structure`,
+  `center_visor_view`) and receive downward settled inputs (`shared_column_count`,
+  `connector_lanes`), iterating until convergence. Rejected. Every cross-level value in P1–P4
+  depends on structure rather than measured sizes, and the owning composite controls
+  (`ProjectControl`, `LauncherControl`), `InstanceStore`, and `RefreshColumnCount` can push those
+  plain inputs before layout runs, keeping every `Layouter` stateless and single-pass.
+- **The instance scale depends on the panel count.** An instance with one panel would scale to fit,
+  and an instance with several panels would show at 1:1 while expanded. That would make an instance
+  change scale the moment it opens a second panel. Rejected.
 - **Every expanded panel at 1:1.** A full-screen instance would cover its neighboring slots at the
-  Slot, Row and Project zoom levels, which ADR 0045 rejected.
-- **The shell refuses an application that starts nested instances.** It would fail fast, but such an
-  application could never run on its own.
-- **The shell runs nested instances, one window each.** The application would behave the same under
-  both hosts. The shell would need a registry, starts and event routing across windows, the check of
-  the declared property would exist twice, and the MCP root has no meaning without a desktop socket.
-- **A separate channel for layout metadata and requests to the parent.** Scene changes would stay
-  apart from everything else. Layout metadata must take effect in the same frame as the scene
-  changes that it positions, so a second channel would need sequence numbers or fences to restore
-  the order of the one channel.
+  Slot, Row, and Project zoom levels, which ADR 0045 rejected. Rejected.
+- **An instance per project or per launcher.** Every level would be isolated and could later run out
+  of process, but every animation cycle and top-down key delivery would cross extra message hops,
+  placements could lag a cycle, and `MoveSlot`, `Group`, and `Ungroup` would move running instances
+  across parents. Rejected.
+- **A window layer in the shell, with the desktop drawing into views.** This is the option ADR 0039
+  rejected, and a camera inside another camera would need a design of its own. Rejected.
+- **One tree with exceptions for each role.** Panels, connectors, and nested instances would become
+  special cases in focus, layout, and hit testing, growing with every new arrangement. Rejected.
+- **An arrangement per instance placing its panels on its part of the arc.** A nested instance's
+  group placed between its parent's panels would split the parent's part of the arc, and scaling an
+  instance location would distort the arc's radius in its coordinates. Rejected.
+- **One generic box-layout solver for the whole tree.** An arc, vertical sliding along the center
+  line, and connector lanes do not fit one generic box solver, and ADR 0022 moved away from one
+  central algorithm. Rejected.
+- **Generic area-query interface on arrangements for selection (P2).** Selection is inherently a
+  matrix rectangle of slots including unassigned ones (ADR 0025), so a generic area query would add
+  an abstraction for a single caller that still passes a matrix `SlotRect`. Rejected in favor of
+  narrowing P2 and sharing pure `matrix_area_box`.
+- **Connectors into other instances now.** Nothing uses them before nested instances exist, and
+  trust rules across launchers are not settled. Deferred to a follow-up.
+- **Any instance may start nested instances without declaring it.** That would widen the trust model
+  beyond what [security.md](../security.md) covers. Rejected.
+- **A nested instance hidden behind its parent, or placed under its parent in the target tree.**
+  Hiding it adds hops to every key and animation cycle and breaks MCP enforcement. Placing it under
+  its parent in the target tree lets the parent intercept Cmd+W and Cmd+T (ADR 0020). Rejected.
+- **The parent instance forwards the nested instance's scene content.** Every nesting level would
+  add a hop to every animation cycle, endangering the performance bar of the
+  [out-of-process plan](../out-of-process-applications-plan.md). Rejected.
+- **The shell refuses an application that starts nested instances, or runs nested instances in extra
+  windows.** Answering start requests with an error lets the application still run standalone under
+  the shell without duplicating instance hosting, security checks, or MCP root rules. Rejected.
+- **A separate channel for layout metadata and requests to the parent.** Layout metadata must take
+  effect in the same animation cycle as the scene changes it positions, so a second channel would
+  need sequence numbers or fences to restore the order of the one channel. Rejected.
 
 ## Consequences
 
-- The presenters' layout of ADR 0022 becomes the layout of stages. Every value that a presenter now
-  reads through `LayoutContext` needs a source on one of the stage's two sides. Finding these
-  sources is most of the work of the matrix stage.
+- The presenters' `TargetLayout` of ADR 0022, `LayoutContext`, `OrderedHierarchy<DesktopTarget>`,
+  `TopologyChange`, `ProjectPart`, and `InstancePart` go away, replaced by pure 3D `Layouter`s, the
+  in-task `LayoutProcessor`, derived `DesktopTopology<'a>`, and recursive desktop controls.
+- `DesktopEffect` drops `Measure`, `Place`, `ApplyPlacement`, and `LayoutZoomLevelIndicator`, adds
+  `Layout`, and keeps `RefreshColumnCount` (amending ADR 0043).
 - ADR 0045 changes in several sections. Its two kinds of applications are gone. Its two ways of
-  scaling become the one instance scale. Its layout stage in the instance becomes the visor stage
-  and the connector stage in the desktop, and connector and port metadata now cross into the
-  desktop. The center visor view moves from the desktop core into the visor stage.
+  scaling become the one instance scale. Its layout step in the instance moves into the desktop's
+  `LauncherControl`, `Visor` layouter, and connector overlay, and connector and port metadata cross
+  into the desktop.
 - ADR 0045's open questions get answers. Full Screen Mode shrinks every panel of its instance. A
-  view without indices stays hidden, except the primary view, which defaults to panel 0, stack 0.
-  The connector stage holds what a connector needs to cross the arc, but the shape of the crossing
-  stays open.
+  view without indices stays unplaced, except the primary view, which attaches to the primary panel
+  by default. The shape of connector arc crossings stays open until Step 4.
 - ADR 0014 no longer holds where it says that Full Screen Mode never changes the visor layout.
+- Connector routing runs in the desktop's task, so a large connector graph could slow the desktop
+  and not only one instance. Route topology runs only when panel structure changes, and route
+  geometry runs while panels move. Both costs are measured before they are optimized.
 - The visor panels documents [03](../visor-panels/03-panels-on-the-visor.md),
   [05](../visor-panels/05-layout-stage.md), [06](../visor-panels/06-visor-layouter.md),
-  [07](../visor-panels/07-connector-routing.md) and
-  [08](../visor-panels/08-animation-and-drawing.md) record the details.
-- Connector routing runs in the desktop's task. A large connector graph could therefore slow the
-  desktop and not only one instance. The route topology runs only when the structure changes, and
-  the route geometry runs every tick while something moves. Both costs are measured before they are
-  optimized.
+  [07](../visor-panels/07-connector-routing.md), and
+  [08](../visor-panels/08-animation-and-drawing.md) hold the detailed visor and connector design
+  notes, though their stage-tree and client-side placement-movement decisions as well as their
+  "stage" terminology are superseded by this ADR, ADR 0050, and ADR 0052.
 - The renderer needs the connector shapes of visor panels document
-  [02](../visor-panels/02-connector-shapes.md). Two renderer questions are open. It is not yet
-  checked what draws the connectors above the views, and an arrowhead may need a new shape.
-- Both security documents change in the change that introduces nested instances. They gain the
-  declared property, the check that only a declaring application may start nested instances, and the
-  rule that a nested instance inherits its parent's MCP root.
+  [02](../visor-panels/02-connector-shapes.md).
+- Both security documents change when nested instances land. They gain the declared property, the
+  check that only a declaring application may start nested instances, and the rule that a nested
+  instance inherits its parent's MCP root.
 - `desktop_describe` lists nested instances under their parent instance.
-- The glossary gains desktop core, target tree, stage tree, stage, layout stage, layouter, matrix
-  stage, visor stage, connector stage, placed node, layout metadata, panel structure, stack gap,
-  panel margin, connector lane, connector route, route topology, route geometry, parent instance,
-  nested instance and instance scale, in the changes that introduce them. Layout focus is redefined
-  to name a view. Stage is never used for the lifetime stage
-  ([ADR 0040](0040-a-lifetime-stage-before-the-renderer-decides-when-scene-objects-end.md)), which
-  keeps its full name. The glossary avoids "gap" and "lane" for other meanings, so the qualified
-  terms are used. The terms multi-instance application and multi-panel application of ADR 0045 are
-  not introduced.
-- The channel from an instance to the desktop stays as it is, with scene changes, view changes and
-  requests interleaved in one ordered submission. A later change could structure each submission
-  into a scene part and a part for the desktop, and send requests as messages of their own on the
-  same channel. That would separate the types without losing the order.
+- The glossary defines **control tree**, **arrangement**, **arrangement tree**, **layouter**,
+  **layout item**, **layout change**, **layout events**, **settled transform**, **layout
+  processor**, and **control**, and gains the panel, connector, and nested-instance terms as those
+  steps land. Layout focus is redefined to name a view in Step 3.
 
 ## Follow-ups
 
 - Connectors into other instances. `ViewId` is a random UUID
-  ([lib.rs](../../applications/src/lib.rs)), so a view id is unique across the whole desktop, and a
-  connector end could name a view of another instance without any other qualifier. What is open is
-  which view ids an instance may name, and how it learns them. The likely first shape is the primary
-  view of a nested instance, with an optional port.
+  ([lib.rs](../../applications/src/lib.rs)), so a view id is unique across the whole desktop. Which
+  view ids an instance may name and how it learns them remain open.
+- Moving the desktop's camera and top-level command orchestration into controls to complete P13.
 
 ## Open questions
 
-- The message types of the `Stage` trait.
-- Whether a stage will need a say about key presses.
-- How a visor gets rows, so that a parent instance can place nested instances below its own panels.
-  Panels can have arbitrary heights, which this has to take into account.
-- Whether connector stages may sit higher in the tree, so that connectors join views of different
-  launchers, and which views an instance may then connect to.
-- How a connector crosses from one panel to the next on the arc.
-- Whether connector routes are later bound to scene locations, so that the renderer moves them and
-  no stage works per frame.
+- **Before Step 3:** Which panel holds an instance's primary view when an instance has several
+  panels.
+- **Before Step 3:** What stands for an `Instance` target (bounds, hover outline, and camera
+  framing) when an instance has several panels.
+- **Before Step 3:** How a collapsed visor behaves when an instance's center visor view and primary
+  view sit in different panels, and whether Step 3 introduces a dedicated panel layouter for
+  multi-view panels.
+- **Before Step 4:** How a connector obtains live animated panel and view positions under ADR 0050,
+  and how a connector crosses from one panel to the next on the arc.
+- How a visor gets rows so a parent instance can place nested instances below its own panels when
+  panels have arbitrary heights.
+- Whether connectors may later join views of different launchers, and which views an instance may
+  then connect to.
 - Whether a nested instance may itself start nested instances.
-- How a connector to a view that has closed is handled. It is likely dropped silently.
-- Whether an application outside massive can register a layouter.
+- How a connector to a view that has closed is handled (likely dropped silently).
+- Whether an application outside massive can register a custom layouter.
 - Whether `desktop_describe` lists an instance's panels and views.

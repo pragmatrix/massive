@@ -22,8 +22,10 @@ pub struct TitleBarStyle {
     pub indent: f64,
 }
 
-/// A colored bar with a single line of vertically centered text. If the text does not fit, its
-/// start is elided. Placement changes are always animated, unless the caller asks to snap.
+/// A colored bar with a single line of vertically centered text.
+///
+/// If the text does not fit, its start is elided. Placement changes animate, unless a snap scope
+/// is open, as in a transaction whose placements do not animate.
 #[derive(Debug)]
 pub struct TitleBarPresenter {
     style: TitleBarStyle,
@@ -98,7 +100,7 @@ impl TitleBarPresenter {
         }
         self.style.background_color = color;
         self.movement.modify(move |movement, context| {
-            movement.background_color.animate_if_changed_with(
+            movement.background_color.animate_with(
                 context,
                 color,
                 mcp_indicator::COLOR_DURATION,
@@ -107,8 +109,8 @@ impl TitleBarPresenter {
         });
     }
 
-    /// Fades in a bar that was never shown, as long as a placement change animates. Its alpha
-    /// starts at 0 because nothing of it is on screen yet.
+    /// Fades in a bar that was never shown, unless a snap scope is open, as in a setup
+    /// transaction. Its alpha starts at 0 because nothing of it is on screen yet.
     pub fn fade_in(&self) {
         self.movement.modify(|movement, context| {
             movement.alpha = 0.0.into();
@@ -136,23 +138,19 @@ impl TitleBarPresenter {
         self.movement.release_when_settled(self.text);
     }
 
-    pub fn set_placement(&mut self, placement: TransformedRect, animate: bool) {
+    pub fn set_placement(&mut self, placement: TransformedRect) {
         self.movement.modify(move |movement, context| {
-            // The first placement is set without snapping the movement, which would end a fade-in.
             let Some(current) = &mut movement.placement else {
                 movement.placement = Some(RatioSizedRect(placement).into());
                 return;
             };
-            current.animate_if_changed_with(
+            current.animate_with(
                 context,
                 RatioSizedRect(placement),
                 structural_animation::DURATION,
                 structural_animation::INTERPOLATION,
             );
         });
-        if !animate {
-            self.movement.snap();
-        }
 
         // The text is fitted to the target placement once, not to every animation step.
         let available_width = (placement.size.width - 2.0 * self.style.indent).max(0.0) as u32;

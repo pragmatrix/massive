@@ -372,13 +372,13 @@ These points bear on this plan.
 
 ## Open questions and follow-ups
 
-- **Releasing the ids of an application's objects (ADR 0040).** ADR 0040 places the lifetime stage
-  in the shell, in front of the renderer. An application process has no renderer, so the ids of its
-  own objects would never be released, and the host would not learn when to drop a remapping entry.
-  There are two candidates. The client could run its own lifetime stage at its edge and send
-  `Delete` for its own objects, as Wayland and Flatland do. Or the host's stage could decide for all
-  objects and report released ids back, as COM and Cap'n Proto do. The answer shapes the wire format
-  of `scene::v1`, so it is needed before that version is frozen.
+- **Releasing the ids of an application's objects (ADR 0040).** ADR 0040 places the lifetime
+  processor in the shell, in front of the renderer. An application process has no renderer, so the
+  ids of its own objects would never be released, and the host would not learn when to drop a
+  remapping entry. There are two candidates. The client could run its own lifetime processor at its
+  edge and send `Delete` for its own objects, as Wayland and Flatland do. Or the host's processor
+  could decide for all objects and report released ids back, as COM and Cap'n Proto do. The answer
+  shapes the wire format of `scene::v1`, so it is needed before that version is frozen.
 
 - **Focus on arrival.** Whether an embedded instance takes keyboard focus, or
   appears as an assisting instance next to its origin, depends on the applications'

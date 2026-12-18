@@ -1,5 +1,8 @@
 # Ctrl+Shift+Cmd+arrow moves the selected slots
 
+**Solves:** The selected slots can be moved through their project's matrix from the keyboard, where
+rearranging a matrix took one CLI call per slot.
+
 ## Status: accepted, implemented
 
 Builds on [ADR 0025](./0025-slots-can-be-selected-beside-the-keyboard-focus.md) and
@@ -7,7 +10,7 @@ Builds on [ADR 0025](./0025-slots-can-be-selected-beside-the-keyboard-focus.md) 
 [ADR 0024](./0024-configuration-operations-are-one-command-vocabulary.md), whose command vocabulary
 it extends.
 
-Amended by [ADR 0035](../0035-sibling-projects-share-a-column-count.md): the block moves within the
+Amended by [ADR 0035](0035-sibling-projects-share-a-column-count.md): the block moves within the
 columns its project shares with its sibling projects, not only within its assigned slots.
 
 ## Problem

@@ -2,7 +2,6 @@ use derive_more::{Display, From};
 use massive_motion::Instant;
 use uuid::Uuid;
 
-mod ambient;
 mod application;
 mod frame;
 mod instance_context;
@@ -18,7 +17,6 @@ mod view;
 mod view_builder;
 mod view_event;
 
-pub use ambient::*;
 pub use application::*;
 pub use frame::*;
 pub use instance_context::*;
@@ -27,6 +25,7 @@ pub use instance_event::*;
 pub use key_event::*;
 pub use mcp::*;
 pub use project::*;
+pub use task_context::{TaskAnimated, TaskShaper, TaskTimeScale};
 pub use tool::*;
 pub use view::*;
 pub use view_event::*;

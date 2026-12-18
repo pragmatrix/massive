@@ -6,7 +6,7 @@ use crate::{Id, Location, LocationTransition, Visual};
 /// One change as the renderer receives it: a render change of a scene object, or a location
 /// transition.
 ///
-/// Only the lifetime stage produces these, so a delete reaches the renderer only once nothing
+/// Only the lifetime processor produces these, so a delete reaches the renderer only once nothing
 /// refers to the object any more (ADR 0040).
 #[derive(Debug, From)]
 pub enum RenderSceneChange {

@@ -1,5 +1,6 @@
 use massive_applications::{AccessScope, McpConfiguration};
 
+use super::rendered_scene::RenderedScene;
 use super::*;
 
 #[tokio::test]
@@ -108,8 +109,6 @@ async fn add_launcher_inserts_right_of_the_focused_slot_and_focuses_it() -> Resu
 #[tokio::test]
 async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting animates the slot content, which allocates animation time from a frame.
-        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -166,7 +165,6 @@ async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
             Some(FocusableTarget::Instance(instance_a))
         );
 
-        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -176,8 +174,6 @@ async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
 #[tokio::test]
 async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting animates the slot content, which allocates animation time from a frame.
-        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -228,7 +224,6 @@ async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
             Some(FocusableTarget::Instance(instance_a))
         );
 
-        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -240,8 +235,6 @@ async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
 #[tokio::test]
 async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting animates the slot content, which allocates animation time from a frame.
-        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -290,7 +283,48 @@ async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<(
             Some(FocusableTarget::Project(group))
         );
 
-        drop(frame.submission::<SceneChange>());
+        Ok(())
+    })
+    .await
+}
+
+/// Grouping a project's first slot leaves the slot's placement relative to its matrix as it was,
+/// so layout marks no placement to apply for it. The scene still shows the slot in the group,
+/// because the re-parent moves the slot's presenter under the group's matrix, and a setup
+/// transaction shows it there at once.
+#[tokio::test]
+async fn a_grouped_slot_that_keeps_its_placement_is_shown_in_the_group() -> Result<()> {
+    with_desktop_context(async {
+        let frame = massive_applications::begin_frame();
+        let NestedSiblings {
+            mut system,
+            mut instance_manager,
+            instance_a,
+            ..
+        } = nested_siblings()?;
+        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let target = DesktopTarget::Launcher(launcher_a);
+        let placement_in_matrix = system.layout_state.local_placement(&target);
+
+        run(
+            &mut system,
+            &mut instance_manager,
+            DesktopCommand::ConfigureSelection(SelectionOperation::Group),
+        )?;
+        assert_eq!(
+            system.layout_state.local_placement(&target),
+            placement_in_matrix,
+            "the test needs a slot whose placement in its matrix stays the same"
+        );
+
+        let mut scene = RenderedScene::default();
+        scene.submit(&mut system, frame);
+        let shown = scene.world_matrix(system.aggregates.launchers[&launcher_a].location().id());
+        let placed = DesktopLayoutState::origin_transform(&system.placement(&target)).to_matrix4();
+        assert!(
+            shown.abs_diff_eq(placed, 0.001),
+            "the scene shows the launcher at {shown:?}, but layout places it at {placed:?}"
+        );
         Ok(())
     })
     .await
@@ -301,8 +335,6 @@ async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<(
 #[tokio::test]
 async fn ungroup_reverses_group() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting animates the slot content, which allocates animation time from a frame.
-        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -348,7 +380,78 @@ async fn ungroup_reverses_group() -> Result<()> {
             Some(FocusableTarget::Launcher(launcher_a))
         );
 
-        drop(frame.submission::<SceneChange>());
+        Ok(())
+    })
+    .await
+}
+
+/// An ungrouped project fades out on the content of one of its slots, where it was shown before
+/// the ungrouping.
+///
+/// Its transform relative to that content is captured at the `Ungroup` change. Captured after the
+/// placements are applied, which move the content, it would make the project jump off its slots.
+#[tokio::test]
+async fn an_ungrouped_project_stays_on_its_content_while_it_fades_out() -> Result<()> {
+    use crate::policy::constants::structural_animation;
+
+    with_desktop_context(async {
+        let mut scene = RenderedScene::default();
+        let frame = massive_applications::begin_frame();
+        let NestedSiblings {
+            mut system,
+            mut instance_manager,
+            instance_b,
+            ..
+        } = nested_siblings()?;
+        let launcher_b = system.aggregates.hierarchy.launcher_of_instance(instance_b);
+        let content = DesktopTarget::Launcher(launcher_b);
+        let project = system.aggregates.hierarchy.project_of_target(&content);
+        let locations = [
+            system.aggregates.projects[&project].location().id(),
+            system.aggregates.launchers[&launcher_b].location().id(),
+        ];
+        let placement_in_project = system.layout_state.local_placement(&content);
+        // Submits `frame` and returns the project's world matrix and its matrix relative to its
+        // content, as the scene shows them.
+        let mut shown = |system: &mut DesktopSystem, frame| {
+            let view = scene.submit(system, frame).to_matrix4();
+            let [project, content] = scene.screens(locations);
+            (view.inverse() * project, content.inverse() * project)
+        };
+        let (world_before, _) = shown(&mut system, frame);
+
+        let frame = massive_applications::begin_frame();
+        let changes = system.plan(
+            ConfigurationCommand::Ungroup {
+                project,
+                focus: FocusIntent::Keep,
+            }
+            .into(),
+        )?;
+        system.transact(
+            changes,
+            &mut instance_manager,
+            TransactionEffectsMode::Normal,
+        )?;
+        assert_ne!(
+            system.layout_state.local_placement(&content),
+            placement_in_project,
+            "the test needs content whose placement the ungrouping changes"
+        );
+        let start_time = task_context::animation_time();
+        let (world_at_start, in_content_at_start) = shown(&mut system, frame);
+        assert!(
+            world_at_start.abs_diff_eq(world_before, 1e-6),
+            "the project jumped from {world_before:?} to {world_at_start:?}"
+        );
+
+        let mut frame = massive_applications::begin_frame();
+        frame.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION / 4);
+        let (_, in_content_moving) = shown(&mut system, frame);
+        assert!(
+            in_content_moving.abs_diff_eq(in_content_at_start, 1e-6),
+            "the project left its content: {in_content_at_start:?} became {in_content_moving:?}"
+        );
         Ok(())
     })
     .await
@@ -360,8 +463,6 @@ async fn ungroup_reverses_group() -> Result<()> {
 #[tokio::test]
 async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting animates the slot content, which allocates animation time from a frame.
-        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -447,7 +548,6 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
             launcher_a
         );
 
-        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await

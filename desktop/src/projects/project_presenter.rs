@@ -83,6 +83,13 @@ impl ProjectPresenter {
     /// stays over the ungrouped slots while it fades. Only the header fades, and the rest
     /// disappears at once.
     pub fn fade_out_attached_to(mut self, ungrouped_content: &StructuralLocation) {
+        // Attaching the project to content that still hangs under its matrix would make each the
+        // other's ancestor, and the renderer's walk to the root would never end.
+        assert_ne!(
+            ungrouped_content.parent(),
+            self.matrix.location.id().into(),
+            "the ungrouped content still hangs under the project's matrix"
+        );
         let ungrouped_content_in_project =
             self.matrix.location.local_transform() * ungrouped_content.local_transform();
         self.location.reparent_at_once(
@@ -219,18 +226,16 @@ impl TargetLayout for ProjectPresenter {
         part: ProjectPart,
         placement: TransformedRect,
         visible: bool,
-        animate: bool,
     ) -> Result<AppliedPlacement> {
         match part {
-            ProjectPart::Project => self.location.set_presence(
-                Presence::new(placement.pivoted_at_origin(), visible),
-                animate,
-            ),
-            ProjectPart::Header => self.header.set_placement(placement, animate),
-            ProjectPart::Matrix => self.matrix.location.set_presence(
-                Presence::new(placement.pivoted_at_origin(), visible),
-                animate,
-            ),
+            ProjectPart::Project => self
+                .location
+                .set_presence(Presence::new(placement.pivoted_at_origin(), visible)),
+            ProjectPart::Header => self.header.set_placement(placement),
+            ProjectPart::Matrix => self
+                .matrix
+                .location
+                .set_presence(Presence::new(placement.pivoted_at_origin(), visible)),
         }
         Ok(AppliedPlacement::Applied)
     }

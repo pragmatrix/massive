@@ -1,5 +1,9 @@
 # Matrix geometry uses euclid with a matrix unit
 
+**Solves:** Positions and rectangles in a project's matrix get their arithmetic from the geometry
+library massive already uses and cannot be mixed up with pixel coordinates, where every operation on
+them was written by hand.
+
 ## Status: accepted, implemented
 
 Builds on [ADR 0025](./0025-slots-can-be-selected-beside-the-keyboard-focus.md), whose selection

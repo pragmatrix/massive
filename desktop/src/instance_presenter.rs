@@ -423,16 +423,11 @@ impl InstancePresenter {
         Ok(resize)
     }
 
-    pub fn set_title_bar_placement(&mut self, placement: TransformedRect, animate: bool) {
-        self.title_bar.set_placement(placement, animate);
+    pub fn set_title_bar_placement(&mut self, placement: TransformedRect) {
+        self.title_bar.set_placement(placement);
     }
 
-    pub fn set_instance_placement(
-        &mut self,
-        placement: TransformedRect,
-        visible: bool,
-        animate: bool,
-    ) {
+    pub fn set_instance_placement(&mut self, placement: TransformedRect, visible: bool) {
         // The content origin is the top-left corner of the extent, while the placement transform is
         // centered on it.
         self.locations
@@ -450,7 +445,7 @@ impl InstancePresenter {
             placement.transform.with_z(0.0)
         };
         self.location
-            .set_presence(Presence::new(placement_transform, visible), animate);
+            .set_presence(Presence::new(placement_transform, visible));
     }
 
     fn presented_view(&self, view_id: ViewId) -> Option<&ViewPresenter> {
@@ -537,11 +532,10 @@ impl TargetLayout for InstancePresenter {
         part: InstancePart,
         placement: TransformedRect,
         visible: bool,
-        animate: bool,
     ) -> Result<AppliedPlacement> {
         match part {
-            InstancePart::Instance => self.set_instance_placement(placement, visible, animate),
-            InstancePart::TitleBar => self.set_title_bar_placement(placement, animate),
+            InstancePart::Instance => self.set_instance_placement(placement, visible),
+            InstancePart::TitleBar => self.set_title_bar_placement(placement),
             InstancePart::View(view) => {
                 return Ok(match self.set_view_placement(view, placement)? {
                     Some(size) => AppliedPlacement::ViewResized { view, size },

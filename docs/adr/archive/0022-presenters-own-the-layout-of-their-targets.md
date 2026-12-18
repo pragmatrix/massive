@@ -1,12 +1,16 @@
 # Presenters own the layout of their targets
 
+**Solves:** Everything about how one kind of target is laid out lives in one place, where measuring
+and placing were spread over matches on every kind of target across the layout code.
+
 ## Status: accepted, implemented
 
 Amended by [ADR 0044](./0044-launchers-present-only-as-visors.md): launchers present only as
 visors, so a launcher has no mode that decides its layout.
 
-Amended by [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) (proposed): projects and
-launchers become layout stages behind an open `Stage` trait.
+Amended by [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) (proposed) and
+[ADR 0052](../0052-controls.md) (proposed). Presenters become recursive controls defining
+arrangements with pure 3D layouters, laid out by an in-task `LayoutProcessor`.
 
 Each desktop target is laid out by the presenter that draws it. A `TargetLayout` trait on the four owning presenters — desktop, project, launcher and instance — measures, places and applies their targets and decides whether a keyboard-focus change re-runs their layout, so everything about one presenter's layout lives in one impl instead of in parallel matches over every target.
 

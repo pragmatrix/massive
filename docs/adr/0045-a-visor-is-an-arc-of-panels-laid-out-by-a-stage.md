@@ -1,11 +1,19 @@
 # A visor is an arc of panels, and a layout stage lays out the views in them
 
+**Solves:** An instance can present many views at once, as panels on the same visor arc that already
+arranges a launcher's instances.
+
 ## Status: proposed
 
-Amended by [ADR 0046](0046-projects-and-launchers-are-layout-stages.md) (proposed). Applications are
-no longer multi-instance or multi-panel, every instance shares one instance scale across its panels,
-and the layout stage's work moves into the desktop. The visor stage stacks and slides the panels,
-and a connector stage routes and draws the connectors.
+Amended by [ADR 0046](0046-projects-and-launchers-are-layout-stages.md) (proposed) and
+[ADR 0052](0052-controls.md) (proposed). Applications are no longer multi-instance or multi-panel,
+every instance shares one instance scale across its panels, and layout moves into the desktop's
+`LayoutProcessor`. `LauncherControl`'s `Visor` layouter stacks and slides the panels, and its
+connector overlay routes and draws the connectors.
+
+## Problems this ADR should solve
+
+P1 of the [roadmap](../../ROADMAP.md).
 
 ## Context
 

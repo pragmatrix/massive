@@ -1,5 +1,8 @@
 # Duplicate configuration names are allowed; nodes are identified by tag
 
+**Solves:** The desktop configuration file may repeat a project or launcher name, where a copied
+block with a repeated name made a later change hit the wrong entry without an error.
+
 ## Status: accepted, implemented
 
 > The code differs from this ADR in one point. Only the default project name `New Project` gets an

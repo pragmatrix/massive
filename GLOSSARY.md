@@ -108,9 +108,41 @@ _Avoid_: session state, ephemeral state
 The bar the desktop draws above an instance's panel, outside the instance's content grid, so the content's size is unaffected. It is one left-aligned string: the primary view's title, a separator, then the launcher's name (marked as an assistant for an assistant instance); the name alone while the title is empty. It exists for every instance with a primary view, has a fixed height at regular presentation scale even in Full Screen Mode, and is part of the instance's extent for layout. It follows the instance's placement visibility and structural animation, and a click on it selects the instance. It is the instance-level counterpart of a project header.
 _Avoid_: status panel, status bar, instance header
 
+**Finder**:
+The desktop's one search bar. It holds the query and moves between matches across views, while each searchable view matches its own text and draws its own highlights (ADR 0054).
+_Avoid_: find bar, search box, application find bar
+
+**Searchable view**:
+A view whose application has opted into search, so the finder can send it queries and it reports its matches (ADR 0054).
+_Avoid_: search target, searchable instance
+
+**Search scope**:
+The searchable views a query reaches: those at or below the keyboard-focused target in the target tree (ADR 0054).
+_Avoid_: search range, search area
+
+**Target**:
+Something on the desktop that focus, selection, or MCP can address: the desktop, a project, a launcher, an instance, or a view. Projects, launchers, and views are shown by controls, while an instance is shown by its panels on its launcher's visor (ADR 0046, ADR 0052).
+_Avoid_: node, element
+
+**Target tree**:
+The logical hierarchy of all addressable targets, which carries focus, navigation, the key path, and MCP scope. Under ADR 0046 and ADR 0052, it is derived on demand from the desktop configuration and running instances rather than stored in a separate hierarchy copy.
+_Avoid_: node tree, scene tree
+
+**Control tree**:
+The recursive owned tree of controls rooted at the desktop control. Structural changes mutate the control tree directly alongside domain state, and each control emits layout changes for its own layout items and arrangements (ADR 0046, ADR 0052).
+_Avoid_: presenter tree, widget tree
+
+**Arrangement tree**:
+The tree of arrangements and layout items that the layout processor places, built directly from the layout changes controls emit. Structural changes update the control tree directly rather than copying the target tree into a second tree (ADR 0046, ADR 0052).
+_Avoid_: node tree, layout tree, stage tree
+
 **Part**:
-A target that belongs to a project or an instance and is laid out on its own: a project's header and matrix, an instance's title bar and views. A part selects the target it belongs to, except a view, which holds the keyboard focus itself.
+A target that belongs to a project or an instance and is laid out on its own in the current presenter layout: a project's header and matrix, an instance's title bar and views. Under ADR 0052, internal layout parts move inside their owning controls and leave the target tree, leaving views as targets.
 _Avoid_: sub-target, component
+
+**Structural change**:
+A change that adds, removes, or moves a target or rearranges controls, such as moving a slot between projects or moving a view between panels. It updates domain state and the control tree together and emits the matching layout changes while the transaction applies its changes. Effects never make structural changes (ADR 0052).
+_Avoid_: sync, structural effect
 
 **Zoom level**:
 What the camera frames relative to the keyboard-focused target, within its zoom project: `Project`, `Row`, `Slot` or `Focus`. `Focus` frames the target itself — an instance's panel together with its title bar, or for any other target the same rect as its slot. Navigation keeps the zoom level. Zooming out of a nested project's outermost row focuses that project as a slot of its parent; zooming in on a project target focuses its project focus slot at `Row`. Clicking a target, starting an instance, and `Cmd+Enter` set `Focus`; `Cmd+Enter` or `Enter` on a project target first enters it down to its focused leaf. A target is fully in when its zoom level is `Focus`. The indicator shows what is framed — `Focus` reads `Instance` on an instance and `Slot` otherwise — with the zoom project's nesting depth, root = 0, e.g. `Row 1`.
@@ -193,7 +225,7 @@ The part of massive that owns the native event loop and runs exactly one instanc
 _Avoid_: shell application, application context
 
 **Full Screen Mode**:
-An instance presentation state that scales the instance's content toward the window instead of its regular panel scale. It exists per launcher — one value shared by all of its primary instances, persisted with the desktop configuration — and per assistant instance, where it is temporary. The `Ctrl+Cmd+F` View-menu action first enters native window fullscreen whenever the window is windowed, regardless of focus. Once the native window is fullscreen, the action toggles Full Screen Mode only when keyboard focus is fully in and resolves to an instance: a primary instance toggles its launcher's mode, an assistant toggles its own. Otherwise that action exits native window fullscreen. `Cmd+Enter` zooms to `Focus` before its usual action; when fully in, it starts an instance only from a launcher. `Cmd+T` starts an instance from a launcher or an existing instance. Starting an instance focuses it at the `Focus` zoom level. Focus, navigation, and resize never change Full Screen Mode. A focused instance presented at its Full Screen scale resolves as pixel-perfect at that scale automatically. Full Screen Mode affects only the instance's content scaling — never the launcher's presentation or the visor layout.
+An instance presentation state that scales the instance's content toward the window instead of its regular panel scale. It exists per launcher — one value shared by all of its primary instances, persisted with the desktop configuration — and per assistant instance, where it is temporary. The `Ctrl+Cmd+F` View-menu action first enters native window fullscreen whenever the window is windowed, regardless of focus. Once the native window is fullscreen, the action toggles Full Screen Mode only when keyboard focus is fully in and resolves to an instance: a primary instance toggles its launcher's mode, an assistant toggles its own. Otherwise that action exits native window fullscreen. `Cmd+Enter` zooms to `Focus` before its usual action; when fully in, it starts an instance only from a launcher. `Cmd+T` starts an instance from a launcher or an existing instance. Starting an instance focuses it at the `Focus` zoom level. Focus, navigation, and resize never change Full Screen Mode. A focused instance presented at its Full Screen scale resolves as pixel-perfect at that scale automatically. Today Full Screen Mode affects only the instance's content scaling. Under ADR 0046, it scales all panels of the instance through the instance scale and therefore changes the visor layout.
 _Avoid_: fullscreen flag, fullscreen presentation, full screen launcher
 
 **Close request**:
@@ -209,15 +241,15 @@ The single monotonic deadline that bounds graceful shutdown. Once it expires, th
 _Avoid_: per-instance timeout, forced-shutdown state
 
 **Layout**:
-The process that measures the desktop's targets bottom-up and places their children top-down. It produces one placement per target.
-_Avoid_: relayout pass, arrangement
+The process that measures arrangements and layout items bottom-up and places them top-down in 3D. Under ADR 0046 and ADR 0052, the layout processor runs it inside the task from pending layout changes.
+_Avoid_: relayout pass
 
 **Placement**:
-A target's rectangle and transform relative to its parent, as layout computed them. Its visibility is separate (see placement visibility). The desktop applies a placement to the target's presenter, which sets it, and animates toward it where it animates at all.
+A layout item's 3D box and transform relative to its parent, as layout computed them. Its visibility is separate (see placement visibility). The layout processor applies placements directly to scene locations and records their settled transforms (ADR 0046, ADR 0052).
 _Avoid_: layout, local layout, slot layout
 
 **Placement visibility**:
-A semantic flag on placement that states whether an instance should be interactable and visually present in the current layout state.
+A semantic flag on placement that states whether a layout item (such as an instance's panel) should be interactable and visually present in the current layout state. The layout processor writes it as the location's visibility alpha (ADR 0046, ADR 0052).
 _Avoid_: hidden by alpha, render-only visibility
 
 **Collapsed visor**:
@@ -241,7 +273,7 @@ A location's animated move from the presence it is shown at toward its target pr
 _Avoid_: flight, fly, takeoff, land, ride, ride along, lift, lifted node, location animation, ad-hoc tween, per-feature animation
 
 **Structural location**:
-A scene location that layout places, owned by its presenter together with its transform. It writes its presence to its handles, and sends each change that animates or snaps as a location transition, so the renderer shows the change as a structural animation or at once (ADR 0050). Until its first placement it holds its entry, which its presenter sets: an animated first placement shows the location at once, animates it in from a given start, or lets it follow a leader. A first placement that does not animate always shows the location at once. The desktop keeps no other model of the location tree.
+A scene location that layout places, together with its transform. Today presenters wrap it in `StructuralLocation`. Under ADR 0052, `StructuralLocation` is removed and the layout processor creates and drives each layout item's scene location directly (ADR 0050, ADR 0052).
 _Avoid_: structural animator, managed location
 
 **Presence**:
@@ -249,7 +281,7 @@ A location's transform and visibility alpha, which a structural animation moves 
 _Avoid_: pose, placement (layout's term)
 
 **Location transition**:
-One scene change that writes a location and its transform and says how the renderer shows the new values. Its kind animates them from where the location is shown, animates them from a given start, makes the location a follower of a leader below it, or snaps the location and everything below it. The renderer reads where the location is shown, writes the values, and starts or ends the location's structural animation in one step, in the order of the scene changes (ADR 0050). A change without a location transition shows at once.
+One scene change that writes a location and its transform and says how the renderer shows the new values. Today its kind animates from where the location is shown, animates from a given start, or makes the location a follower of a leader below it. ADR 0052 removes animating from a given start. The renderer reads where the location is shown, writes the values, and starts or ends the structural animation in one step, in the order of the scene changes (ADR 0050). A change without a location transition shows at once.
 _Avoid_: mark, transition flag, transitioned location
 
 **Follower**:
@@ -357,7 +389,7 @@ The selectable implementation that shapes attributed text into glyph runs for re
 _Avoid_: font system, shaper backend, text layout engine
 
 **Effect**:
-Work that a desktop transaction's changes make necessary, such as measuring a target or refreshing a project's column counts. It names its kind and, for most kinds, a subject, and carries no other data, so two equal effects are one piece of work (ADR 0043).
+Work that a desktop transaction's changes make necessary, such as running layout or refreshing a project's column counts. It names its kind and, for subject-keyed kinds, a subject, and carries no other data, so two equal effects are one piece of work (ADR 0043).
 _Avoid_: reaction, derivation, follow-up
 
 **System effect**:
@@ -421,13 +453,15 @@ _Avoid_: font settings, font config
 A task's shaping owner: it *is* the shaping session, holding the exclusive shaping scratch over the shared font manager's face authority and published registry. Every task context has exactly one; on the ambient path it is lent out by the `task_context::shaper` guard.
 
 **Task context**:
-The contexts installed for one Tokio task: its change queue, animation coordinator, movement runtime, and shaping context.
+The contexts installed for one Tokio task: its submission change queue, optional layout change queue, animation coordinator, movement runtime, and shaping context.
 
 **Change queue**:
 The changes one task submits together, in the order their writers produced them. Each UI
-task owns exactly one queue; its change type (`SceneChange` for a task that renders itself,
+task owns one submission change queue whose type (`SceneChange` for a task that renders itself,
 such as the desktop's, `InstanceChange` for an instance's submission queue) is fixed at install
-time, and the frame drains the queue into a submission at animation-cycle end (ADR 0008).
+time, and the frame drains that queue into a submission at animation-cycle end (ADR 0008). A task
+that runs a layout processor keeps a separate layout change queue alongside it (ADR 0046,
+ADR 0052).
 _Avoid_: change stream
 
 **Change collector**:
@@ -444,7 +478,20 @@ Because handles send their changes into the current task's queue, their changes 
 FIFO as the task's own changes.
 _Avoid_: connect, enter
 
-**Lifetime stage**:
+**Change processor**:
+A step that takes the changes of one side, re-processes them, and sends them on to the other side,
+on their way from a task to the renderer. It knows only what flows through it. The lifetime
+processor and the layout processor are change processors (ADR 0040, ADR 0046).
+_Avoid_: stage, filter, pass
+
+**Layout processor**:
+The change processor that turns a task's layout changes into placements and structural location
+changes. It runs inside the task, knows only the layout items that flow through it, drives their
+scene locations, and holds their settled transforms for camera framing and hit testing (ADR 0046,
+ADR 0052).
+_Avoid_: layout stage, layout engine, layout service
+
+**Lifetime processor**:
 The step between the shell's hosted instance and its renderer that decides when scene objects end.
 It counts the handle and the live objects that refer to each object. It deletes an object at the
 end of a scene change batch once the last of them is gone (ADR 0040).
@@ -452,21 +499,21 @@ _Avoid_: garbage collector, gc, reference counter
 
 **Reference**:
 An object that a scene object's value names by id, such as a location's transform and parent, or a
-visual's location. The lifetime stage keeps an object's references alive for as long as the object
-lives, and the renderer resolves an object through them (ADR 0040).
+visual's location. The lifetime processor keeps an object's references alive for as long as the
+object lives, and the renderer resolves an object through them (ADR 0040).
 _Avoid_: target, dependency
 
 **Scene change batch**:
 The scene changes a window renderer takes at once. It holds one or more submissions of the task
-the window renders, in their order. The lifetime stage resolves a scene change batch as a whole
+the window renders, in their order. The lifetime processor resolves a scene change batch as a whole
 into render changes, and the renderer applies them together, so it resolves references only
 between scene change batches (ADR 0040).
 _Avoid_: batch (alone), render batch, frame batch, change batch
 
 **Render change**:
 A change to a scene object as the renderer receives it: a create, an update, or a delete. Only the
-lifetime stage produces render changes, so a delete reaches the renderer only once nothing refers to
-the object any more (ADR 0040).
+lifetime processor produces render changes, so a delete reaches the renderer only once nothing
+refers to the object any more (ADR 0040).
 _Avoid_: resolved change, renderer change
 
 **Motion**:
@@ -494,15 +541,62 @@ A task's record of its animation time and of when its last running animation end
 _Avoid_: animation controller, animation scheduler
 
 **Movement**:
-A presenter's long-lived value together with the function that applies motion to it. The movement runtime advances it across animation cycles until its motions end. Presenters change it only through queued modifications.
+A presenter's or control's long-lived value together with the function that applies motion to it. The movement runtime advances it across animation cycles until its motions end. Presenters and controls change it only through queued modifications.
 _Avoid_: animation, animator, tween
 
 **Movement runtime**:
 A task's owner of all its mounted movements. It runs their queued modifications and advances every running movement once per refresh cycle.
 _Avoid_: animation loop, scheduler
 
+**Snap scope**:
+A span of a task in which the values it sets do not animate. A value set inside it shows its target at once and allocates no animation time, and a motion already running on that value ends, unless that motion already heads for the same target. A movement modification belongs to the scope it was queued in, whenever it runs. Motions that nothing inside the scope sets keep running (ADR 0052).
+_Avoid_: snap mode
+
+**Arrangement**:
+One use of a layouter on particular children, such as a project's matrix of slots or a launcher's visor of panels. Arrangements nest, and to its parent an arrangement is one layout item with one size. A control defines its arrangements (ADR 0046, ADR 0052).
+_Avoid_: stage, layout stage, level, container, node
+
+**Layouter**:
+The pure, stateless rule of an arrangement, such as matrix, visor, or stack. It turns the children's sizes and the arrangement's inputs into the children's placements and the arrangement's own size in one pass (ADR 0046).
+_Avoid_: layout manager, arranger
+
+**Layout item**:
+Something that the layout processor places, either inside an arrangement or directly in a coordinate space. It states its own size, is an arrangement itself, or carries a direct placement, and it reserves a scene location id before its first placement (ADR 0046, ADR 0052).
+_Avoid_: item (alone), node, element
+
+**Layout change**:
+A change that creates, updates, exits, or drops a layout item, as a scene change does for a scene object. It says what is laid out, how it participates in an arrangement or coordinate space, and how big it is or how it arranges its children (ADR 0046, ADR 0052).
+_Avoid_: declaration, layout request
+
+**Control**:
+A reusable UI unit that keeps its own state, visuals, movements, arrangements, and child controls behind one interface, such as a desktop, a project, a launcher, a title bar, a hosted view, or a badge. It defines its own arrangements and holds its child controls directly, with no separate mounted scene type (ADR 0052).
+_Avoid_: widget, node, presenter
+
+**Reserved id**:
+A linear, non-`Clone` owner of a pre-acquired scene object id that has not been submitted yet. Submitting it transfers ownership into a live handle, and dropping it emits `Change::Discard` so the lifetime processor returns the id after the scene change batch (ADR 0052).
+_Avoid_: pending id, unsubmitted handle
+
+**Id space**:
+The dense ids of one kind of thing, such as one scene object kind or the layout items of one task. A released id is reused first, so the ids stay small enough to index plain vectors (ADR 0040, ADR 0052).
+
+**Entry**:
+How a layout item's scene location enters on its first animated placement: `AtOnce`, `From(Transform)`, or `Follow(Id<LayoutItem>)` (ADR 0050, ADR 0052).
+_Avoid_: arrival mode, spawn transform
+
+**Placement mode**:
+Whether a layout item is positioned by an enclosing arrangement (`Arranged`) or explicitly in a coordinate space (`Direct`) (ADR 0052).
+_Avoid_: positioning mode, layout kind
+
+**Layout events**:
+The compact output of one layout processor pass listing newly placed or resized layout items and the ancestor markers that prune control-tree size delivery (ADR 0052).
+_Avoid_: placement events, resize list
+
+**Settled transform**:
+A layout item's final resolved 3D transform in its coordinate space, stored by the layout processor and read by camera framing, hit testing, and IME coordinate mapping (ADR 0050, ADR 0052).
+_Avoid_: target matrix, cached placement
+
 **Mounting**:
-Wiring a movement's value and apply-animations callback into a task's movement runtime, done once at presenter construction, before any frame exists. Mounting only enqueues the movement's actions; it does not animate or read the animation clock.
+Connecting a movement to its task's movement runtime, which only enqueues its actions and neither animates nor reads the animation clock.
 
 **Exclusive animation-cycle lease**:
 The live `Frame` value that owns one animation cycle and prevents another cycle from using the same mutable animation contexts concurrently.

@@ -1,5 +1,9 @@
 # Esc escapes the focused target by one level
 
+**Solves:** One press of Esc escapes the focused launcher or project to the project that holds it,
+while an application with the focus still gets its Esc, where getting out of a project took two or
+three zoom steps.
+
 ## Status: accepted, implemented
 
 Builds on [ADR 0018](./0018-zoom-is-a-level-relative-to-the-focused-target.md), whose Zoom Out it

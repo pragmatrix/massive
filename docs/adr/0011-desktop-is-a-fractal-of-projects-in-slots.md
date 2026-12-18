@@ -1,9 +1,17 @@
 # The desktop is a fractal of projects in slots
 
+**Solves:** A project can hold other projects to any depth, where the desktop had exactly two
+levels.
+
 ## Status: accepted
 
 Amended by [ADR 0044](./archive/0044-launchers-present-only-as-visors.md): a launcher has no mode and
 presents its instances only as a visor.
+
+Amended by [ADR 0046](./0046-projects-and-launchers-are-layout-stages.md) (proposed) and
+[ADR 0052](./0052-controls.md) (proposed). The flat presenter maps in `Aggregates` become a
+recursive control tree, and `RuntimeConfiguration` keeps an O(1) content-to-slot reverse index
+(revising the "never stored separately" note in "Slots in the runtime tree").
 
 The desktop previously had exactly two levels: the `Desktop` (the implicit root
 that fit all projects) holding top-level projects, each project owning a matrix

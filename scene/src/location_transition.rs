@@ -10,8 +10,9 @@ use crate::{Handle, Id, Location, LocationParent, Presence, SceneChange, current
 pub enum TransitionKind {
     /// The location animates from where it is shown to its new presence.
     Animate(TransitionTiming),
-    /// The location animates to its new presence from `from_local`, which is relative to its
-    /// parent. The animation starts at the alpha of the new presence.
+    /// The location animates to its new presence from `from_local`, which is relative to where its
+    /// parent is shown once the whole scene change batch is applied. The animation starts at the
+    /// alpha of the new presence.
     AnimateFrom {
         from_local: Transform,
         timing: TransitionTiming,
@@ -24,9 +25,6 @@ pub enum TransitionKind {
     ///
     /// It shows its own presence once the leader's animation has ended.
     Follow { leader: Id<Location> },
-    /// The location and every location below it show their presences at once, and their animations
-    /// end.
-    SnapSubtree,
 }
 
 /// When an animation starts and how it moves. Each transition carries it, so the duration the

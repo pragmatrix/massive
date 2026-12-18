@@ -1,5 +1,9 @@
 # Grouping wraps the selected slots into a project in place
 
+**Solves:** Neighboring slots become a project of their own, and a project dissolves back into its
+slots, with one key each and with their instances still running, where the user moved them by hand
+slot by slot.
+
 ## Status: accepted, implemented
 
 Builds on [ADR 0011](../0011-desktop-is-a-fractal-of-projects-in-slots.md), whose `Group` and

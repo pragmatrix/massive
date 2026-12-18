@@ -1,5 +1,8 @@
 # A view requests its background, and the desktop draws it
 
+**Solves:** A view gets the background color it asks for, where the request went nowhere and the
+background belonged to the instance.
+
 ## Status: proposed
 
 Amended by [ADR 0044](./archive/0044-launchers-present-only-as-visors.md): launchers present only as

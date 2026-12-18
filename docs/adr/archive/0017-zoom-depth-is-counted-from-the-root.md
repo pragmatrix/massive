@@ -1,5 +1,9 @@
 # Zoom depth is counted from the root
 
+**Solves:** Navigating between targets nested at different depths keeps the camera on the frame the
+user was looking at, where a zoom counted outward from the focused target landed on another project
+and made the camera jump.
+
 ## Status: superseded by [ADR 0018](./0018-zoom-is-a-level-relative-to-the-focused-target.md)
 
 Supersedes [ADR 0016](./0016-camera-zoom-is-relative-to-keyboard-focus.md) and

@@ -25,9 +25,6 @@ pub enum DesktopEffect {
     /// Shows the zoom level indicator for the focused target, except in setup transactions
     /// (ADR 0018).
     ShowZoomLevel,
-    /// Snaps the placements and, in a normal transaction, the camera instead of animating them,
-    /// because the window was resized.
-    SnapPresentation,
     Measure(DesktopTarget),
     Place(DesktopTarget),
     ApplyPlacement(DesktopTarget),
@@ -58,19 +55,17 @@ impl EffectKind for DesktopEffectKind {
     fn reads(self) -> &'static [Self] {
         use DesktopEffectKind::*;
         match self {
-            RefreshColumnCount | RefreshMcpIndicators | ShowZoomLevel | SnapPresentation => &[],
+            RefreshColumnCount | RefreshMcpIndicators | ShowZoomLevel => &[],
             // A matrix lays out its column count, and a header measures its MCP indicator text.
             // A target is measured from the sizes of its children.
             Measure => &[RefreshColumnCount, RefreshMcpIndicators, Measure],
             // A child is placed within the placement of its parent.
             Place => &[Measure, Place],
-            // The transaction context tells whether placements animate.
-            ApplyPlacement => &[Place, SnapPresentation],
+            ApplyPlacement => &[Place],
             // The camera frames the placed focus. Setting the selection marks it, because the camera
             // keeps the selection in view (ADR 0032).
             UpdateDesiredCamera => &[Measure, Place],
-            // The transaction context tells the camera presentation mode.
-            SynchronizeCamera => &[UpdateDesiredCamera, SnapPresentation],
+            SynchronizeCamera => &[UpdateDesiredCamera],
             LayoutZoomLevelIndicator => &[ShowZoomLevel],
             // The hover outline marks a placement, the selection, or the keyboard focus. Changes of the
             // selection and the focus mark it directly.
@@ -90,7 +85,6 @@ impl Effect for DesktopEffect {
     fn without_subject(kind: DesktopEffectKind) -> Option<Self> {
         use DesktopEffectKind::*;
         match kind {
-            SnapPresentation => Some(Self::SnapPresentation),
             ShowZoomLevel => Some(Self::ShowZoomLevel),
             UpdateDesiredCamera => Some(Self::UpdateDesiredCamera),
             SynchronizeCamera => Some(Self::SynchronizeCamera),

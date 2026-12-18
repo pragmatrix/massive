@@ -97,8 +97,8 @@ impl DesktopSystem {
                     .unwrap_or(0);
                 let (root, view_parent) = match root {
                     Some(root) => (root, None),
-                    // Rare case: only a spawned instance needs new scene objects, so the ambient
-                    // change queue is used here instead of being threaded through `plan`.
+                    // Rare case: only a spawned instance needs new scene objects, so the task
+                    // context's change queue is used here instead of being threaded through `plan`.
                     None => {
                         let (root, view_parent) = InstanceRoot::new();
                         (root, Some(view_parent))
@@ -474,6 +474,9 @@ impl DesktopSystem {
                 DesktopEffect::PersistConfiguration.mark();
             }
             DesktopChange::WindowResized(window_state) => {
+                if window_state == self.window_state {
+                    return Ok(ChangeOutput::default());
+                }
                 match when::resizing_window(window_state.inner_size.is_empty()) {
                     ResizingWindow::Resize => {}
                     ResizingWindow::KeepLastSize => return Ok(ChangeOutput::default()),
@@ -491,7 +494,6 @@ impl DesktopSystem {
                 {
                     DesktopEffect::Measure(view).mark();
                 }
-                DesktopEffect::SnapPresentation.mark();
                 DesktopEffect::UpdateDesiredCamera.mark();
                 DesktopEffect::LayoutZoomLevelIndicator.mark();
             }
