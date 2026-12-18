@@ -140,10 +140,11 @@ events**, **settled transform**, **change processor**, **layout processor**, **c
   never scans or copies `Visual` scene changes.
 - Every arranged or directly placed entity ([ADR 0052](0052-controls.md)) is a **layout item**
   owned by a non-`Clone` `LayoutItemHandle` whose dense `u32` `Id<LayoutItem>` is its structural
-  identity. Creating, updating, detaching, or dropping the handle emits a `LayoutChange`.
-- The parent arrangement's child list (`SetChildren`) is the sole source of arrangement edges.
-  `PlacementMode::Arranged` carries no parent field, and `SetChildren` stays separate from
-  `SetInputs` so input-only updates never re-send child lists.
+  identity. Creating, updating, exiting, or dropping the handle emits a `LayoutChange`.
+- The parent arrangement's child list (`LayoutItemChange::Children`) is the sole source of
+  arrangement edges. `PlacementMode::Arranged` carries no parent field, and
+  `LayoutItemChange::Children` stays separate from `LayoutItemChange::Inputs` so input-only updates
+  never re-send child lists.
 - The layout processor is non-generic and knows only what flows through its `LayoutChange` queue. It
   never reads `Aggregates`, `DesktopTarget`, `RuntimeConfiguration`, or `LayoutContext`.
 - Internally, the layout processor stores layout items, parent links, child lists, measurements,
@@ -206,8 +207,8 @@ events**, **settled transform**, **change processor**, **layout processor**, **c
 - Neither projects nor launchers are instances. Everything runs in the desktop's task, and one
   layout processor pass measures and places every arrangement in one animation cycle.
 - `MoveSlot`, `Group`, and `Ungroup` move slot controls between `ProjectControl`s and update the
-  source and destination matrices' child lists via `SetChildren`. No running instance changes its
-  task or parent.
+  source and destination matrices' child lists via `LayoutItemChange::Children`. No running
+  instance changes its task or parent.
 - The shell still hosts the desktop as its one instance, and no layout processor sits between them.
   [ADR 0039](archive/0039-the-shell-hosts-one-instance-and-the-desktop-is-that-instance.md) is
   unchanged. The desktop owns the only camera, and everything below it is framed by that camera.
