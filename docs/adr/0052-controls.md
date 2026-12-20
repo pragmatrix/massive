@@ -968,12 +968,13 @@ pub struct Anchoring {
 }
 
 /// How a layout item's scene location enters each time a run shows it, the first time included.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default)]
 pub enum Entry {
     #[default]
     AtOnce,
     /// Animates from `origin` (pivoted at origin, relative to parent) at the alpha it is shown at.
-    From(Transform),
+    /// The origin is boxed, because every layout item stores its entry and most enter at once.
+    From(Box<Transform>),
     /// Follows the structural animation of `leader`, a layout item placed below this one. A
     /// leader that was dropped or is not below falls back to `AtOnce`, because following only
     /// shapes an animation. One that is not below at the item's first placement, the first time

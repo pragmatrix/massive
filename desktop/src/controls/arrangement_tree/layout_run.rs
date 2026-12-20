@@ -3,6 +3,7 @@
 
 use std::collections::BinaryHeap;
 use std::mem;
+use std::num::NonZeroU32;
 use std::time::Duration;
 
 use massive_animation::AnimationMode;
@@ -86,7 +87,9 @@ impl ArrangementTree {
         }
         let run = self
             .last_run
-            .map_or(RunNumber(0), |RunNumber(last)| RunNumber(last + 1));
+            .map_or(RunNumber(NonZeroU32::MIN), |RunNumber(last)| {
+                RunNumber(NonZeroU32::new(last.get().wrapping_add(1)).unwrap_or(NonZeroU32::MIN))
+            });
         self.last_run = Some(run);
         let mut animation = RunAnimation {
             mode: task_context::animation_mode(),
@@ -149,13 +152,13 @@ impl ArrangementTree {
         // starts at the top.
         for &key in place_roots.iter().rev() {
             let record = record_in(records, key);
-            match (record.link, &record.kind) {
+            match (&record.link, &record.kind) {
                 (Link::Anchored { anchor, anchoring }, _) => {
-                    let Anchor::Space(space) = anchor else {
+                    let Anchor::Space(space) = *anchor else {
                         todo!("place an item anchored to a layout item");
                     };
                     let size = record.measured().expect(MEASURED).size;
-                    let placement = placement_at_space_origin(&anchoring, size);
+                    let placement = placement_at_space_origin(anchoring, size);
                     let placed = place_item(records, key, space.into(), placement, animation, run);
                     resized |= placed.resized;
                     scratch.push_descent(records, key, placed);
@@ -441,7 +444,13 @@ fn place_item(
         placement.visible,
     );
     let record = record_in(records, key);
-    let entry = record.entry;
+    // The entry is read before the record leaves the arena to move its location. The leader of an
+    // `Entry::Following` is read in either mode, so a wrong one is logged even when the run snaps.
+    let (origin, leader) = match (&record.entry, animation.mode) {
+        (Entry::From(origin), AnimationMode::Animate) => (Some(**origin), None),
+        (Entry::Following(leader), _) => (None, Some(*leader)),
+        (Entry::AtOnce, _) | (Entry::From(_), AnimationMode::Snap) => (None, None),
+    };
     let (last_size, entering) = match &record.location {
         LocationState::Reserved(_) => (None, true),
         LocationState::Hidden { size, .. } => (*size, true),
@@ -457,17 +466,17 @@ fn place_item(
                 (location, moved, None)
             }
             LocationState::Hidden { mut location, .. } => {
-                let (location, follow) = enter(entry, parent, presence, animation, |shown_at| {
+                let location = enter(origin, parent, presence, animation, |shown_at| {
                     location.show_at_once(parent, shown_at);
                     location
                 });
-                (location, true, follow)
+                (location, true, leader)
             }
             LocationState::Reserved(reserved) => {
-                let (location, follow) = enter(entry, parent, presence, animation, |shown_at| {
+                let location = enter(origin, parent, presence, animation, |shown_at| {
                     CreatedLocation::submit(reserved, parent, shown_at)
                 });
-                (location, true, follow)
+                (location, true, leader)
             }
         };
         (LocationState::Placed { location, size }, (moved, follow))
@@ -501,21 +510,15 @@ fn place_item(
     }
 }
 
-/// Shows a location that no run shows under `parent` at `presence`, the way `entry` says, with
-/// `show` putting it where it starts. Returns the location and the leader of an
-/// `Entry::Following`, also when the run snaps, so the caller checks it at the first placement.
+/// Shows a location that no run shows under `parent` at `presence`, animating in from `origin`
+/// when there is one, with `show` putting it where it starts.
 fn enter(
-    entry: Entry,
+    origin: Option<Transform>,
     parent: LocationParent,
     presence: Presence,
     animation: &mut RunAnimation,
     show: impl FnOnce(Presence) -> CreatedLocation,
-) -> (CreatedLocation, Option<LayoutItemRef>) {
-    let (origin, follow) = match (entry, animation.mode) {
-        (Entry::From(origin), AnimationMode::Animate) => (Some(origin), None),
-        (Entry::Following(leader), _) => (None, Some(leader)),
-        (Entry::AtOnce, _) | (Entry::From(_), AnimationMode::Snap) => (None, None),
-    };
+) -> CreatedLocation {
     // The location shows at `origin` first, so it animates in from there.
     let shown_at = origin.map_or(presence, |origin| Presence {
         transform: origin,
@@ -526,7 +529,7 @@ fn enter(
         let timing = animation.timing().expect("An animating run has a timing");
         location.transition(parent, presence, TransitionKind::Animate(timing));
     }
-    (location, follow)
+    location
 }
 
 /// Moves a placed location under `parent` to `presence`, animated when the run animates. Returns
@@ -585,9 +588,9 @@ fn ancestors_are_placed(records: &SlotMap<ItemKey, ItemRecord>, key: ItemKey) ->
     let mut current = key;
     loop {
         let record = record_in(records, current);
-        match (&record.location, record.link) {
+        match (&record.location, &record.link) {
             (LocationState::Reserved(_) | LocationState::Hidden { .. }, _) => return false,
-            (LocationState::Placed { .. }, Link::Contained { parent }) => current = parent,
+            (LocationState::Placed { .. }, Link::Contained { parent }) => current = *parent,
             (LocationState::Placed { .. }, Link::Anchored { .. }) => return true,
             (LocationState::Placed { .. }, Link::Detached) => return false,
         }

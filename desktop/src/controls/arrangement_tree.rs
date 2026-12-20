@@ -5,6 +5,7 @@ mod layout_run;
 use std::any::Any;
 use std::cell::{RefCell, RefMut};
 use std::mem;
+use std::num::NonZeroU32;
 use std::thread;
 use std::time::Duration;
 
@@ -84,8 +85,13 @@ impl NextRun {
 
 /// Counts layout runs. A record's resize stamp names the run that last resized the item or an
 /// item it owns.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct RunNumber(u64);
+///
+/// It starts at 1 and skips 0 when it wraps, so an `Option<RunNumber>` takes 4 bytes. Wrapping is
+/// safe, because a stamp is only compared for equality with the current run. A stale stamp that
+/// matches again after 2^32 runs makes the size walk visit one control for nothing and never skip
+/// one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RunNumber(NonZeroU32);
 
 /// An arrangement rule of any child input type, so the tree can hold rules of every type
 /// and still tell one that a child left when the child's handle drops.
@@ -174,6 +180,16 @@ struct ItemRecord {
     needs_measure: bool,
 }
 
+// Keeps an arena slot within four 64-byte cache lines. A slot is slotmap's private `Slot`, the
+// record followed by a `u32` version and padded to the record's alignment. Every layout item has a
+// record, so a large value that few items set stays boxed, and a field added inline fails here
+// instead of growing every slot.
+const _: () = assert!(
+    (mem::size_of::<ItemRecord>() + mem::size_of::<u32>())
+        .next_multiple_of(mem::align_of::<ItemRecord>())
+        <= 4 * 64
+);
+
 /// Whether a layout item states its own size or arranges children, so a leaf has no rule and no
 /// children.
 #[derive(Debug)]
@@ -195,16 +211,17 @@ enum ItemKind {
 }
 
 /// What places a layout item.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug)]
 enum Link {
     /// No arrangement contains the item and nothing anchors it, so no run shows it.
     Detached,
     /// The arrangement `parent` names contains the item, and its rule places it.
     Contained { parent: ItemKey },
-    /// The item follows `anchor`, and `anchoring` says where it sits relative to it.
+    /// The item follows `anchor`, and `anchoring` says where it sits relative to it. The
+    /// anchoring is boxed, because few items are anchored and it would make every record larger.
     Anchored {
         anchor: Anchor,
-        anchoring: Anchoring,
+        anchoring: Box<Anchoring>,
     },
 }
 
@@ -509,12 +526,12 @@ impl ArrangementTree {
         self.unlink(key);
         self.record_mut(key).link = Link::Anchored {
             anchor: Anchor::Space(space),
-            anchoring: Anchoring {
+            anchoring: Box::new(Anchoring {
                 anchor_point: Vector3::ZERO,
                 item_point: Vector3::ZERO,
                 transform: Transform::IDENTITY,
                 visible: true,
-            },
+            }),
         };
         self.next_run.relinked.push(key);
         self.mark_changed(key);

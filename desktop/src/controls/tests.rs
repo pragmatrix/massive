@@ -93,7 +93,7 @@ async fn an_entry_from_creates_the_location_at_its_origin_and_animates_it_in() {
         let mut root = root(Probe::extent());
         lay_out_animating();
         let mut entering = leaf(10);
-        entering.set_entry(Entry::From(translation(-500)));
+        entering.set_entry(Entry::From(Box::new(translation(-500))));
         root.insert_at(0.into(), &mut entering, 40);
 
         let changes = lay_out_animating();
@@ -117,7 +117,7 @@ async fn an_entry_from_animates_in_a_location_an_earlier_run_created_hidden() {
         let mut root = root(Probe::extent());
         let mut entering = leaf(10);
         lay_out_animating();
-        entering.set_entry(Entry::From(translation(-500)));
+        entering.set_entry(Entry::From(Box::new(translation(-500))));
         root.insert_at(0.into(), &mut entering, 40);
 
         let changes = lay_out_animating();
@@ -523,7 +523,7 @@ async fn an_entry_applies_again_when_a_detached_item_is_attached_again() {
     with_layout_task(async {
         let mut root = root(Probe::fixed([1000, 100, 0]));
         let mut item = leaf(10);
-        item.set_entry(Entry::From(translation(-500)));
+        item.set_entry(Entry::From(Box::new(translation(-500))));
         root.insert_at(0.into(), &mut item, 40);
         lay_out_animating();
         item.detach();
@@ -546,7 +546,7 @@ async fn a_descendant_of_an_item_attached_again_enters_again_and_snaps_to_its_fi
         let mut root = root(Probe::fixed([1000, 100, 0]));
         let mut panel = Arrangement::new(Probe::extent());
         let mut item = leaf(10);
-        item.set_entry(Entry::From(translation(-500)));
+        item.set_entry(Entry::From(Box::new(translation(-500))));
         panel.insert_at(0.into(), &mut item, 40);
         root.insert_at(0.into(), &mut panel, 0);
         let first_changes = lay_out_animating();
@@ -663,7 +663,7 @@ async fn an_item_moved_out_from_below_a_hidden_arrangement_enters() {
         let mut root = root(Probe::fixed([1000, 100, 0]));
         let mut panel = Arrangement::new(Probe::extent());
         let mut item = leaf(10);
-        item.set_entry(Entry::From(translation(-500)));
+        item.set_entry(Entry::From(Box::new(translation(-500))));
         panel.insert_at(0.into(), &mut item, 40);
         root.insert_at(0.into(), &mut panel, 0);
         let first_changes = lay_out_animating();
