@@ -798,6 +798,8 @@ pub struct LayoutScratch { /* reused typed buffers */ }
 pub enum LayerSizing {
     MaxOfChildren,
     /// Uses one designated child's measured size (such as `LauncherFace` in `LauncherControl`).
+    /// The index follows that child when others enter or leave before it. Measuring without it,
+    /// or removing it, panics, because nothing else can size the layer.
     PrimaryChild(ChildIndex),
 }
 ```

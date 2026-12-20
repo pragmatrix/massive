@@ -43,7 +43,10 @@ impl Layouter for Layered {
                 }
                 layers
             }
-            LayerSizing::PrimaryChild(index) => children[*index],
+            LayerSizing::PrimaryChild(index) => *children.get(*index).expect(
+                "A `PrimaryChild` layer was measured without its primary child. Insert it in the \
+                 transaction that creates the layer",
+            ),
         }
     }
 
@@ -63,14 +66,32 @@ impl Layouter for Layered {
     }
 }
 
-/// Layers keep no input per child. `LayerSizing::PrimaryChild` names its child by index, so a
-/// control that reorders the layers updates it.
+/// Layers keep no input per child. `LayerSizing::PrimaryChild` shifts its index when a child
+/// enters or leaves before it, so it keeps naming the same child.
 impl ArrangementRule for Layered {
     type ChildInput = ();
 
-    fn child_inserted(&mut self, _index: ChildIndex, _input: ()) {}
+    fn child_inserted(&mut self, index: ChildIndex, _input: ()) {
+        if let LayerSizing::PrimaryChild(primary) = &mut self.sizing
+            && index <= *primary
+        {
+            *primary = (**primary + 1).into();
+        }
+    }
 
-    fn child_removed(&mut self, _index: ChildIndex) {}
+    /// Panics when the primary child leaves, because the layer would lose what sizes it.
+    fn child_removed(&mut self, index: ChildIndex) {
+        let LayerSizing::PrimaryChild(primary) = &mut self.sizing else {
+            return;
+        };
+        assert_ne!(
+            index, *primary,
+            "The primary child of a `PrimaryChild` layer was removed, so nothing sizes the layer"
+        );
+        if index < *primary {
+            *primary = (**primary - 1).into();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -94,6 +115,20 @@ mod tests {
             placements[1].rect,
             Rect::new([-100, 0, 0].into(), [300, 60, 0].into())
         );
+    }
+
+    #[test]
+    fn the_primary_child_index_follows_its_child_when_others_enter_and_leave_before_it() {
+        let mut layered = Layered {
+            sizing: LayerSizing::PrimaryChild(0.into()),
+        };
+
+        layered.child_inserted(0.into(), ());
+        layered.child_inserted(2.into(), ());
+        assert_eq!(layered.sizing, LayerSizing::PrimaryChild(1.into()));
+
+        layered.child_removed(0.into());
+        assert_eq!(layered.sizing, LayerSizing::PrimaryChild(0.into()));
     }
 
     #[test]
