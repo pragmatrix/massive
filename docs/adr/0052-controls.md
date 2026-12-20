@@ -1261,6 +1261,14 @@ tree never coexist half-migrated.
 - **A layout item belongs to its task's tree:** A handle is valid only in the task whose tree
   created it. Nothing checks that a handle stays in its task, which matters once a second task
   installs a tree.
+- **API usability, once the tree works end to end:** Sketching controls against the handles showed
+  friction that waits until every increment works, because the controls of Phase 4 will show more.
+  An append needs an index the control computes, so `push(child, input)` would cover the common
+  case. `Anchoring` has no constructor, so every anchor spells out four fields, the space origin
+  included. A composite forwards `apply_layout` to each child control by hand. `insert_owned`
+  takes five arguments, two of them layout items. Readers have to learn both `Arrangement` and
+  `ArrangementRef`. That `set_entry` must come before the run that shows the item is not visible
+  in the API.
 
 ## Considered options
 
