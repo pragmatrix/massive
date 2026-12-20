@@ -392,12 +392,13 @@ shown, and showing it again counts as a first appearance.
      walk. It places an anchored item again when its own size, its anchoring, or its anchor's box
      changed. An unchanged child ends the descent. After an item's subtree, the run sends
      `TransitionKind::Follow` for an `Entry::Following`, so the leader below is already placed. A
-     leader that was dropped falls back to `AtOnce`, and a leader that is not placed below the
-     follower makes the run panic.
-  5. It hides detached items and fades the items taken out with `fade_out` where they were placed.
-     It creates every reserved location that no run has created yet at alpha 0, because the item's
-     visuals refer to it from this transaction on (ADR 0040), except for items that fade out,
-     because their control drops before any run shows them.
+     leader that was dropped or is not below the follower falls back to `AtOnce`, which is logged
+     as an error at the follower's first placement.
+  5. It hides the relinked items that no run places, with everything below them, and fades the items
+     taken out with `fade_out` where they were placed. It creates every reserved location that no
+     run has created yet at alpha 0, because the item's visuals refer to it from this transaction on
+     (ADR 0040), except for items that fade out, because their control drops before any run shows
+     them.
 
   Between runs, the tree keeps only flags on its item records and the lists of changed items, which
   each run empties. Its working memory is reused, so a run allocates nothing in steady state.

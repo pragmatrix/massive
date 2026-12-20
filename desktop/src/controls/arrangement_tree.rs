@@ -65,14 +65,20 @@ struct NextRun {
     /// The items created. The run creates the reserved location of each one it does not place,
     /// because the item's visuals already refer to it (ADR 0040).
     created: Vec<ItemKey>,
-    /// The items that became detached, which the run hides.
-    detached: Vec<ItemKey>,
+    /// The items whose parent or anchor changed, because they were detached, inserted, or
+    /// anchored. The run hides each one that ends up below an item no run places.
+    relinked: Vec<ItemKey>,
 }
 
 impl NextRun {
-    /// Returns whether the next run has nothing to do.
-    fn is_empty(&self) -> bool {
-        self.changed.is_empty() && self.created.is_empty() && self.detached.is_empty()
+    /// Returns whether the next run has nothing to do. It ignores the keys of records dropped
+    /// since they were listed, because dropping a control's items leaves no layout work.
+    fn is_empty(&self, records: &SlotMap<ItemKey, ItemRecord>) -> bool {
+        self.changed
+            .iter()
+            .chain(&self.created)
+            .chain(&self.relinked)
+            .all(|&key| !records.contains_key(key))
     }
 }
 
@@ -148,7 +154,7 @@ pub async fn scope<F: Future>(tree: ArrangementTree, future: F) -> F::Output {
 slotmap::new_key_type! {
     /// Names one layout item in the arrangement tree. Its version tells a dropped item from a
     /// later one that reuses the slot.
-    pub(super) struct ItemKey;
+    pub struct ItemKey;
 }
 
 /// A layout item's links, sizes, and scene location.
@@ -159,7 +165,7 @@ struct ItemRecord {
     location: LocationState,
     /// How the location enters each time a run places the item while it is not placed.
     entry: Entry,
-    /// `None` once the control took the last size a run gave the item.
+    /// `None` until a run resizes the item, and again once its control took the size.
     resize: Option<PendingResize>,
     /// The run that last resized the item or an item it owns, so a run clears no stamps. `None`
     /// until a run resizes it.
@@ -208,8 +214,9 @@ enum Link {
 #[derive(Debug)]
 enum LocationState {
     Reserved(ReservedId<Location>),
-    /// No run places the item, because it was never placed or it is detached. The location waits
-    /// at alpha 0 under the world root.
+    /// No run places the item, because it was never placed, it was detached or moved below an item
+    /// no run places, or an item above it was hidden. Its location waits at alpha 0 under the world
+    /// root, or unchanged under the location of the hidden item above it, which hides it too.
     Hidden {
         location: CreatedLocation,
         /// The size the item was last placed at, so attaching it again at that size is no resize.
@@ -243,8 +250,8 @@ pub struct PendingResize {
 /// before it is removed.
 const LIVE_RECORD: &str = "Records link only to live records";
 
-/// The invariant behind every read of a measured size in a run, because each new arrangement is
-/// listed for the next run and a run measures children before their parents.
+/// The invariant behind every read of a measured size inside a run, because each new arrangement
+/// is listed for the next run and a run measures children before their parents.
 const MEASURED: &str = "A run measures an arrangement before reading its size";
 
 impl ArrangementTree {
@@ -265,7 +272,7 @@ impl ArrangementTree {
 
     /// Returns whether a layout run has anything to do.
     pub fn needs_layout(&self) -> bool {
-        !self.next_run.is_empty()
+        !self.next_run.is_empty(&self.records)
     }
 
     /// Creates a detached leaf of size `measured`.
@@ -294,7 +301,7 @@ impl ArrangementTree {
         let record = self.records.remove(key).expect(LIVE_RECORD);
         for &child in record.kind.children() {
             self.record_mut(child).link = Link::Detached;
-            self.next_run.detached.push(child);
+            self.next_run.relinked.push(child);
         }
         // Dropping the record releases its location, or discards the location's reserved id.
         drop(record);
@@ -326,6 +333,7 @@ impl ArrangementTree {
         children.insert(*index, child);
         rule_as::<L>(rule).child_inserted(index, input);
         self.record_mut(child).link = Link::Contained { parent };
+        self.next_run.relinked.push(child);
         self.mark_changed(parent);
     }
 
@@ -336,7 +344,7 @@ impl ArrangementTree {
             return;
         }
         self.unlink(key);
-        self.next_run.detached.push(key);
+        self.next_run.relinked.push(key);
     }
 
     /// Changes the input that `arrangement`'s rule keeps for `child`.
@@ -366,19 +374,20 @@ impl ArrangementTree {
         self.mark_changed(key);
     }
 
-    /// Calls `read` with `arrangement`'s rule and its children's measured sizes.
+    /// Calls `read` with `arrangement`'s rule and its children's measured sizes, or returns `None`
+    /// while a child arrangement created since the last run has no measured size yet.
     pub fn read_rule<L: Any, R>(
         &mut self,
         arrangement: LayoutItemRef,
         read: impl FnOnce(&L, &[MeasuredLayout<3>]) -> R,
-    ) -> R {
+    ) -> Option<R> {
         let key = self.live_key(arrangement);
         let Self {
             records, scratch, ..
         } = self;
-        let measurements = scratch.child_measurements(records, key);
+        let measurements = scratch.child_measurements(records, key)?;
         let (_, rule) = children_and_rule(record_in_mut(records, key));
-        read(rule_as::<L>(rule), measurements)
+        Some(read(rule_as::<L>(rule), measurements))
     }
 
     /// Returns how many children `arrangement` contains.
@@ -431,7 +440,29 @@ impl ArrangementTree {
 
     /// Returns whether the last run placed `item` and everything above it visibly.
     pub fn is_shown(&self, item: LayoutItemRef) -> bool {
-        self.settled(item).is_some_and(|settled| settled.visible)
+        let Some(mut record) = self.records.get(item.key()) else {
+            return false;
+        };
+        loop {
+            let Some((location, _)) = record.location.placed() else {
+                return false;
+            };
+            if location.location.value().alpha() <= 0.0 {
+                return false;
+            }
+            match record.link {
+                Link::Detached => return false,
+                Link::Contained { parent } => record = self.record(parent),
+                Link::Anchored {
+                    anchor: Anchor::Space(_),
+                    ..
+                } => return true,
+                Link::Anchored {
+                    anchor: Anchor::Item(_),
+                    ..
+                } => todo!("walk along an anchor that is a layout item"),
+            }
+        }
     }
 
     /// Composes where the last run placed `item`, or returns `None` for a dropped item and while
@@ -485,6 +516,7 @@ impl ArrangementTree {
                 visible: true,
             },
         };
+        self.next_run.relinked.push(key);
         self.mark_changed(key);
     }
 
@@ -605,10 +637,12 @@ impl CreatedLocation {
         self.location.id()
     }
 
+    /// Returns the parent the location was last placed under.
     fn parent(&self) -> LocationParent {
         self.location.value().parent
     }
 
+    /// Returns where and how visibly the location was last placed.
     fn presence(&self) -> Presence {
         Presence {
             transform: *self.transform.value(),
@@ -623,6 +657,7 @@ impl CreatedLocation {
             .update_if_changed(Location::new(parent, &self.transform).with_alpha(presence.alpha));
     }
 
+    /// Moves the location under `parent` to `presence` with a structural animation of `kind`.
     fn transition(&mut self, parent: LocationParent, presence: Presence, kind: TransitionKind) {
         self.location
             .transition(&mut self.transform, parent, presence, kind);

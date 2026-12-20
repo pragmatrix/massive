@@ -30,8 +30,8 @@ pub struct TransitionStyle {
 /// capacity, so a run allocates nothing once the tree stops growing.
 #[derive(Debug, Default)]
 pub struct RunScratch {
-    /// The items to measure, deepest first, as `(depth, record)`.
-    measure_order: BinaryHeap<(NestingDepth, ItemKey)>,
+    /// The items to measure, those below the most arrangements first, as `(ancestors, key)`.
+    measure_order: BinaryHeap<(AncestorCount, ItemKey)>,
     /// The items whose measurement ended the walk upward, so placing starts from them.
     place_roots: Vec<ItemKey>,
     /// The steps left of placing one root's subtree.
@@ -41,9 +41,9 @@ pub struct RunScratch {
     layout: LayoutScratch,
 }
 
-/// How many arrangements sit above an item, so measuring goes deepest first.
+/// How many arrangements sit above an item, so measuring reaches every child before its parent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct NestingDepth(u32);
+struct AncestorCount(u32);
 
 /// One step of placing a subtree.
 #[derive(Debug, Clone, Copy)]
@@ -93,49 +93,16 @@ impl ArrangementTree {
             style: self.transition,
             timing: None,
         };
-        self.hide_detached();
         self.measure_changed();
         let resized = self.place_from_roots(&mut animation, run);
+        self.hide_unplaced();
         self.create_unplaced();
         resized
     }
 
-    /// Moves every detached item that a run placed under the world root at alpha 0, so the
-    /// location of a dropped parent can end.
-    fn hide_detached(&mut self) {
-        let mut detached = mem::take(&mut self.next_run.detached);
-        for &key in &detached {
-            let Some(record) = self.records.get(key) else {
-                continue;
-            };
-            let Link::Detached = record.link else {
-                continue;
-            };
-            // The record leaves the arena while its location moves into the next state by value.
-            // `SlotMap::detach` keeps its key, so the links and references that hold it stay valid.
-            let mut record = self.records.detach(key).expect(LIVE_RECORD);
-            record.location = match record.location {
-                LocationState::Placed { mut location, size } => {
-                    let hidden = Presence {
-                        transform: location.presence().transform,
-                        alpha: 0.0,
-                    };
-                    location.show_at_once(LocationSpace::World.into(), hidden);
-                    LocationState::Hidden {
-                        location,
-                        size: Some(size),
-                    }
-                }
-                unplaced @ (LocationState::Reserved(_) | LocationState::Hidden { .. }) => unplaced,
-            };
-            self.records.reattach(key, record);
-        }
-        detached.clear();
-        self.next_run.detached = detached;
-    }
-
-    /// Measures the changed items deepest first, and from each one its parents, until an item's
-    /// measured size stays the same. Leaves the items to place from in `place_roots`.
+    /// Measures the changed items, children before their parents, and from each one its parents,
+    /// until an item's measured size stays the same. Leaves the items to place from in
+    /// `place_roots`.
     fn measure_changed(&mut self) {
         let Self {
             records,
@@ -147,10 +114,12 @@ impl ArrangementTree {
             if !records.contains_key(key) {
                 continue;
             }
-            scratch.measure_order.push((depth_of(records, key), key));
+            scratch
+                .measure_order
+                .push((ancestor_count_of(records, key), key));
         }
 
-        while let Some((depth, key)) = scratch.measure_order.pop() {
+        while let Some((ancestors, key)) = scratch.measure_order.pop() {
             let size_changed = scratch.measure(records, key);
             match record_in(records, key).link {
                 Link::Detached => {}
@@ -160,7 +129,7 @@ impl ArrangementTree {
                         parent_record.needs_measure = true;
                         scratch
                             .measure_order
-                            .push((NestingDepth(depth.0 - 1), parent));
+                            .push((AncestorCount(ancestors.0 - 1), parent));
                     }
                 }
                 Link::Contained { .. } | Link::Anchored { .. } => scratch.place_roots.push(key),
@@ -176,7 +145,8 @@ impl ArrangementTree {
         } = self;
         let mut place_roots = mem::take(&mut scratch.place_roots);
         let mut resized = false;
-        // The measure order pops the deepest items first, so the reverse starts at the top.
+        // The measure order pops the items below the most arrangements first, so the reverse
+        // starts at the top.
         for &key in place_roots.iter().rev() {
             let record = record_in(records, key);
             match (record.link, &record.kind) {
@@ -212,6 +182,56 @@ impl ArrangementTree {
         resized
     }
 
+    /// Hides every relinked item that a run placed but that now hangs below an item no run places.
+    ///
+    /// The location moves under the world root at alpha 0, so the location of a dropped parent can
+    /// end. Hiding follows placing, so an item moved into a placed arrangement is placed instead.
+    fn hide_unplaced(&mut self) {
+        let Self {
+            records, next_run, ..
+        } = self;
+        // Hiding is a structural change, not a per-frame one, so the walk below allocates.
+        let mut below = Vec::new();
+        for key in next_run.relinked.drain(..) {
+            if !records.contains_key(key) || ancestors_are_placed(records, key) {
+                continue;
+            }
+            below.push(key);
+            while let Some(hidden) = below.pop() {
+                let was_placed = replace_location(records, hidden, |location_state| {
+                    match location_state {
+                        LocationState::Placed { mut location, size } => {
+                            // Only the listed item moves. The locations below it stay under its
+                            // location, which hides them, and their items count as hidden, so
+                            // showing one of them again, also elsewhere, enters it.
+                            if hidden == key {
+                                let presence = Presence {
+                                    transform: location.presence().transform,
+                                    alpha: 0.0,
+                                };
+                                location.show_at_once(LocationSpace::World.into(), presence);
+                            }
+                            let hidden_state = LocationState::Hidden {
+                                location,
+                                size: Some(size),
+                            };
+                            (hidden_state, true)
+                        }
+                        unplaced @ (LocationState::Reserved(_) | LocationState::Hidden { .. }) => {
+                            (unplaced, false)
+                        }
+                    }
+                });
+                // Nothing below an item that no run places is placed.
+                if was_placed
+                    && let ItemKind::Arrangement { children, .. } = &record_in(records, hidden).kind
+                {
+                    below.extend(children);
+                }
+            }
+        }
+    }
+
     /// Creates at alpha 0 under the world root every reserved location that no run placed,
     /// because the item's visuals refer to it from this transaction on (ADR 0040).
     fn create_unplaced(&mut self) {
@@ -219,57 +239,54 @@ impl ArrangementTree {
             records, next_run, ..
         } = self;
         for key in next_run.created.drain(..) {
-            // The record leaves the arena while its location moves into the next state by value.
-            // `SlotMap::detach` keeps its key, so the links and references that hold it stay valid.
-            let Some(mut record) = records.detach(key) else {
+            if !records.contains_key(key) {
                 continue;
-            };
-            record.location = match record.location {
-                LocationState::Reserved(reserved) => {
-                    let hidden = Presence {
-                        transform: Transform::IDENTITY,
-                        alpha: 0.0,
-                    };
-                    LocationState::Hidden {
-                        location: CreatedLocation::submit(
-                            reserved,
-                            LocationSpace::World.into(),
-                            hidden,
-                        ),
-                        size: None,
+            }
+            replace_location(records, key, |location_state| {
+                let created_state = match location_state {
+                    LocationState::Reserved(reserved) => {
+                        let hidden = Presence {
+                            transform: Transform::IDENTITY,
+                            alpha: 0.0,
+                        };
+                        LocationState::Hidden {
+                            location: CreatedLocation::submit(
+                                reserved,
+                                LocationSpace::World.into(),
+                                hidden,
+                            ),
+                            size: None,
+                        }
                     }
-                }
-                existing @ (LocationState::Hidden { .. } | LocationState::Placed { .. }) => {
-                    existing
-                }
-            };
-            records.reattach(key, record);
+                    existing @ (LocationState::Hidden { .. } | LocationState::Placed { .. }) => {
+                        existing
+                    }
+                };
+                (created_state, ())
+            });
         }
     }
 }
 
 impl RunScratch {
-    /// Returns the measured sizes of the children of the item `key` names, in its child
-    /// order.
+    /// Returns the measured sizes of the children of the item `key` names, in its child order, or
+    /// `None` while a child arrangement no run has measured yet is among them.
     pub fn child_measurements(
         &mut self,
         records: &SlotMap<ItemKey, ItemRecord>,
         key: ItemKey,
-    ) -> &[MeasuredLayout<3>] {
+    ) -> Option<&[MeasuredLayout<3>]> {
         self.measurements.clear();
-        self.measurements.extend(
-            record_in(records, key)
-                .kind
-                .children()
-                .iter()
-                .map(|&child| record_in(records, child).measured().expect(MEASURED)),
-        );
-        &self.measurements
+        for &child in record_in(records, key).kind.children() {
+            self.measurements
+                .push(record_in(records, child).measured()?);
+        }
+        Some(&self.measurements)
     }
 
     /// Measures the item `key` names again. Returns whether its measured size changed.
     fn measure(&mut self, records: &mut SlotMap<ItemKey, ItemRecord>, key: ItemKey) -> bool {
-        self.child_measurements(records, key);
+        self.child_measurements(records, key).expect(MEASURED);
         let record = record_in_mut(records, key);
         record.needs_measure = false;
         match &mut record.kind {
@@ -298,8 +315,8 @@ impl RunScratch {
         let mut resized = false;
         while let Some(step) = self.steps.pop() {
             match step {
-                PlaceStep::PlaceChildren(key) => {
-                    resized |= self.place_children(records, key, animation, run);
+                PlaceStep::PlaceChildren(arrangement) => {
+                    resized |= self.place_children(records, arrangement, animation, run);
                 }
                 PlaceStep::Follow { follower, leader } => follow(records, follower, leader),
             }
@@ -316,7 +333,7 @@ impl RunScratch {
         animation: &mut RunAnimation,
         run: RunNumber,
     ) -> bool {
-        self.child_measurements(records, key);
+        self.child_measurements(records, key).expect(MEASURED);
         let record = record_in_mut(records, key);
         let (
             ItemKind::Arrangement {
@@ -381,7 +398,8 @@ impl RunScratch {
                 leader,
             });
         }
-        // An unchanged child ends the descent, unless its own rule or children changed.
+        // An unchanged child ends the descent, unless its own rule or children changed. An item
+        // that enters counts as changed, so the items hidden below it enter too.
         match record_in(records, key).kind {
             ItemKind::Arrangement { needs_place, .. } if placed.changed || needs_place => {
                 self.steps.push(PlaceStep::PlaceChildren(key));
@@ -405,7 +423,8 @@ impl RunAnimation {
 }
 
 /// Places the item `key` names under `parent` at `placement`, and sends what changed of its
-/// location. Stamps the item and its owners when its size changed.
+/// location. The item enters when it is not placed, because no run placed it yet or it was hidden.
+/// Stamps the item and its owners when its size changed.
 fn place_item(
     records: &mut SlotMap<ItemKey, ItemRecord>,
     key: ItemKey,
@@ -421,47 +440,41 @@ fn place_item(
             .pivoted_at_origin(Size3::from(size).center()),
         placement.visible,
     );
-    // The record leaves the arena while its location moves into the next state by value.
-    // `SlotMap::detach` keeps its key, so the links and references that hold it stay valid.
-    let mut record = records.detach(key).expect(LIVE_RECORD);
-    // A size that shows the item is a first size, and a first size its control has not taken yet
-    // stays one.
-    let (last_size, first_size) = match &record.location {
+    let record = record_in(records, key);
+    let entry = record.entry;
+    let (last_size, entering) = match &record.location {
         LocationState::Reserved(_) => (None, true),
         LocationState::Hidden { size, .. } => (*size, true),
-        LocationState::Placed { size, .. } => (
-            Some(*size),
-            record.resize.is_some_and(|resize| resize.first_size),
-        ),
+        LocationState::Placed { size, .. } => (Some(*size), false),
     };
-    let entry = record.entry;
-    let (location, moved, follow) = match record.location {
-        LocationState::Placed { mut location, .. } => {
-            let moved = move_placed(&mut location, parent, presence, animation);
-            (location, moved, None)
-        }
-        LocationState::Reserved(reserved) => {
-            let (location, follow) = enter(entry, parent, presence, animation, |shown_at| {
-                CreatedLocation::submit(reserved, parent, shown_at)
-            });
-            (location, true, follow)
-        }
-        LocationState::Hidden { mut location, .. } => {
-            let (location, follow) = enter(entry, parent, presence, animation, |shown_at| {
-                location.show_at_once(parent, shown_at);
-                location
-            });
-            (location, true, follow)
-        }
-    };
-    record.location = LocationState::Placed { location, size };
+    // A size that shows the item is a first size, and a first size its control has not taken yet
+    // stays one.
+    let first_size = entering || record.resize.is_some_and(|resize| resize.first_size);
+    let (moved, follow) = replace_location(records, key, |location_state| {
+        let (location, moved, follow) = match location_state {
+            LocationState::Placed { mut location, .. } => {
+                let moved = move_placed(&mut location, parent, presence, animation);
+                (location, moved, None)
+            }
+            LocationState::Hidden { mut location, .. } => {
+                let (location, follow) = enter(entry, parent, presence, animation, |shown_at| {
+                    location.show_at_once(parent, shown_at);
+                    location
+                });
+                (location, true, follow)
+            }
+            LocationState::Reserved(reserved) => {
+                let (location, follow) = enter(entry, parent, presence, animation, |shown_at| {
+                    CreatedLocation::submit(reserved, parent, shown_at)
+                });
+                (location, true, follow)
+            }
+        };
+        (LocationState::Placed { location, size }, (moved, follow))
+    });
     let resized = last_size != Some(size);
     if resized {
-        record.resize = Some(PendingResize { size, first_size });
-    }
-    records.reattach(key, record);
-
-    if resized {
+        record_in_mut(records, key).resize = Some(PendingResize { size, first_size });
         stamp_owners(records, key, run);
     }
     let follow = follow.filter(|&leader| {
@@ -470,12 +483,17 @@ fn place_item(
         // shown again may have moved since, which is no mistake.
         if !below && last_size.is_none() {
             log::error!(
-                "The leader of an `Entry::Following` is not placed below its follower at the \
-                 follower's first placement, so the follower enters at once"
+                "The leader of an `Entry::Following` was dropped or is not placed below its \
+                 follower at the follower's first placement, so the follower enters at once"
             );
         }
         below
     });
+    // The leader is checked in either mode, so a wrong one is logged even when the run snaps.
+    let follow = match animation.mode {
+        AnimationMode::Snap => None,
+        AnimationMode::Animate => follow,
+    };
     PlacedItem {
         changed: moved || resized,
         resized,
@@ -483,9 +501,9 @@ fn place_item(
     }
 }
 
-/// Shows a location that no run places under `parent` at `presence`, the way `entry` says, with
-/// `show` putting it where it starts. Returns the location and the leader to follow once the
-/// item's subtree is placed.
+/// Shows a location that no run shows under `parent` at `presence`, the way `entry` says, with
+/// `show` putting it where it starts. Returns the location and the leader of an
+/// `Entry::Following`, also when the run snaps, so the caller checks it at the first placement.
 fn enter(
     entry: Entry,
     parent: LocationParent,
@@ -495,8 +513,8 @@ fn enter(
 ) -> (CreatedLocation, Option<LayoutItemRef>) {
     let (origin, follow) = match (entry, animation.mode) {
         (Entry::From(origin), AnimationMode::Animate) => (Some(origin), None),
-        (Entry::Following(leader), AnimationMode::Animate) => (None, Some(leader)),
-        (Entry::AtOnce, _) | (_, AnimationMode::Snap) => (None, None),
+        (Entry::Following(leader), _) => (None, Some(leader)),
+        (Entry::AtOnce, _) | (Entry::From(_), AnimationMode::Snap) => (None, None),
     };
     // The location shows at `origin` first, so it animates in from there.
     let shown_at = origin.map_or(presence, |origin| Presence {
@@ -594,14 +612,32 @@ fn stamp_owners(records: &mut SlotMap<ItemKey, ItemRecord>, key: ItemKey, run: R
 }
 
 /// Counts the arrangements above the item `key` names.
-fn depth_of(records: &SlotMap<ItemKey, ItemRecord>, key: ItemKey) -> NestingDepth {
-    let mut depth = 0;
+fn ancestor_count_of(records: &SlotMap<ItemKey, ItemRecord>, key: ItemKey) -> AncestorCount {
+    let mut count = 0;
     let mut current = key;
     while let Link::Contained { parent } = record_in(records, current).link {
-        depth += 1;
+        count += 1;
         current = parent;
     }
-    NestingDepth(depth)
+    AncestorCount(count)
+}
+
+/// Moves the location of the item `key` names into the state `replace` returns for it, and
+/// returns what `replace` returns besides.
+///
+/// The record leaves the arena while its location moves into the next state by value, because a
+/// created location has no placeholder to leave behind. `SlotMap::detach` keeps the key, so the
+/// links and references that hold it stay valid.
+fn replace_location<R>(
+    records: &mut SlotMap<ItemKey, ItemRecord>,
+    key: ItemKey,
+    replace: impl FnOnce(LocationState) -> (LocationState, R),
+) -> R {
+    let mut record = records.detach(key).expect(LIVE_RECORD);
+    let (location, outcome) = replace(record.location);
+    record.location = location;
+    records.reattach(key, record);
+    outcome
 }
 
 /// Allocates the timing of structural animations that start in the current animation cycle.

@@ -125,8 +125,8 @@ impl LayoutItem {
     }
 }
 
-/// Does nothing without a tree or while a panic unwinds, because a second panic would abort the
-/// process.
+/// Removes the item and detaches what hangs from it. Does nothing without a tree or while a panic
+/// unwinds, because a second panic would abort the process.
 ///
 /// It is the one `Drop` that panics, when a closure passed to `Arrangement::update` or
 /// `Arrangement::read` drops the item, because its record would otherwise stay in the tree as a

@@ -541,6 +541,150 @@ async fn an_entry_applies_again_when_a_detached_item_is_attached_again() {
 }
 
 #[tokio::test]
+async fn a_descendant_of_an_item_attached_again_enters_again_and_snaps_to_its_first_size() {
+    with_layout_task(async {
+        let mut root = root(Probe::fixed([1000, 100, 0]));
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut item = leaf(10);
+        item.set_entry(Entry::From(translation(-500)));
+        panel.insert_at(0.into(), &mut item, 40);
+        root.insert_at(0.into(), &mut panel, 0);
+        let first_changes = lay_out_animating();
+        let transform = created_location(&first_changes, item.location())
+            .expect("is created")
+            .transform;
+        let _first_size = item.take_resize();
+        panel.detach();
+        lay_out_animating();
+
+        item.set_measured(Size([20, 10, 0]));
+        root.insert_at(0.into(), &mut panel, 0);
+        let changes = lay_out_animating();
+        let applied_in = item
+            .take_resize()
+            .expect("the new size")
+            .apply(|_| current_mode());
+
+        assert_eq!(
+            transform_value(&changes, transform),
+            Some(translation(-500))
+        );
+        assert_eq!(
+            transitions_to(&changes, item.location()),
+            [(translation(40), Kind::Animate)]
+        );
+        assert_eq!(applied_in, AnimationMode::Snap);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_change_below_an_unchanged_arrangement_is_placed_when_its_detached_ancestor_returns() {
+    with_layout_task(async {
+        let mut root = root(Probe::fixed([1000, 100, 0]));
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut body = Arrangement::new(Probe::extent());
+        let mut title = Arrangement::new(Probe::fixed([100, 10, 0]));
+        let mut text = leaf(10);
+        title.insert_at(0.into(), &mut text, 0);
+        body.insert_at(0.into(), &mut title, 0);
+        panel.insert_at(0.into(), &mut body, 0);
+        root.insert_at(0.into(), &mut panel, 0);
+        lay_out_animating();
+        let _first_size = text.take_resize();
+        panel.detach();
+        lay_out_animating();
+        text.set_measured(Size([20, 10, 0]));
+        lay_out_animating();
+
+        root.insert_at(0.into(), &mut panel, 0);
+        lay_out_animating();
+
+        assert!(text.take_resize().is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_item_moved_into_an_arrangement_that_no_run_places_is_hidden() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut unplaced = Arrangement::new(Probe::extent());
+        let mut item = leaf(10);
+        root.insert_at(0.into(), &mut item, 0);
+        lay_out_animating();
+
+        unplaced.insert_at(0.into(), &mut item, 0);
+        let changes = lay_out_animating();
+
+        let hidden = updated_location(&changes, item.location()).expect("is moved");
+        assert_eq!(hidden.parent, LocationParent::Root(LocationSpace::World));
+        assert_eq!(hidden.alpha(), 0.0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn dropping_an_arrangement_and_then_its_children_after_a_run_leaves_no_layout_work() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut child = leaf(10);
+        root.insert_at(0.into(), &mut child, 0);
+        lay_out_animating();
+
+        drop(root);
+        drop(child);
+
+        assert!(!needs_layout());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn read_returns_none_until_a_run_measures_a_new_child_arrangement() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        lay_out_animating();
+        let mut child = Arrangement::new(Probe::extent());
+        root.insert_at(0.into(), &mut child, 0);
+
+        let before_run = root.read(|_, children| children.len());
+        lay_out_animating();
+        let after_run = root.read(|_, children| children.len());
+
+        assert_eq!((before_run, after_run), (None, Some(1)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_item_moved_out_from_below_a_hidden_arrangement_enters() {
+    with_layout_task(async {
+        let mut root = root(Probe::fixed([1000, 100, 0]));
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut item = leaf(10);
+        item.set_entry(Entry::From(translation(-500)));
+        panel.insert_at(0.into(), &mut item, 40);
+        root.insert_at(0.into(), &mut panel, 0);
+        let first_changes = lay_out_animating();
+        let transform = created_location(&first_changes, item.location())
+            .expect("is created")
+            .transform;
+        panel.detach();
+        lay_out_animating();
+
+        root.insert_at(0.into(), &mut item, 40);
+        let changes = lay_out_animating();
+
+        assert_eq!(
+            transform_value(&changes, transform),
+            Some(translation(-500))
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 #[should_panic(
     expected = "a closure passed to `Arrangement::update` or `Arrangement::read` \
                            touched, created, or dropped a layout item"
@@ -788,15 +932,19 @@ fn root_with_children_at(offsets: [i32; 3]) -> (Arrangement<Probe>, [Leaf; 3]) {
 }
 
 fn inputs_and_widths(arrangement: &Arrangement<Probe>) -> (Vec<i32>, Vec<i32>) {
-    arrangement.read(|rule, children| {
-        let widths = children.iter().map(|child| child.size[0] as i32).collect();
-        (rule.offsets.clone(), widths)
-    })
+    arrangement
+        .read(|rule, children| {
+            let widths = children.iter().map(|child| child.size[0] as i32).collect();
+            (rule.offsets.clone(), widths)
+        })
+        .expect("Every child is a leaf")
 }
 
 /// Returns how often the arrangement's rule measured and placed.
 fn calls_of(arrangement: &Arrangement<Probe>) -> (u32, u32) {
-    arrangement.read(|rule, _| (rule.measures.get(), rule.places.get()))
+    arrangement
+        .read(|rule, _| (rule.measures.get(), rule.places.get()))
+        .expect("Every child arrangement was measured")
 }
 
 /// Returns the slot of the arena that the record of `item` occupies, whatever its version.

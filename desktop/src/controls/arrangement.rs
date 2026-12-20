@@ -36,7 +36,10 @@ impl<L: ArrangementRule + Any> Arrangement<L> {
     /// Reads the rule and its children's measured sizes, such as for a matrix's area box. `read`
     /// runs while the tree is borrowed, so it must only read, and touching, creating, or dropping
     /// a layout item inside it panics.
-    pub fn read<R>(&self, read: impl FnOnce(&L, &[MeasuredLayout<3>]) -> R) -> R {
+    ///
+    /// Returns `None` while a child has no measured size yet, which is a child arrangement created
+    /// since the last run, because the next run measures it.
+    pub fn read<R>(&self, read: impl FnOnce(&L, &[MeasuredLayout<3>]) -> R) -> Option<R> {
         with_tree(|tree| tree.read_rule(self.item.to_ref(), read))
     }
 
