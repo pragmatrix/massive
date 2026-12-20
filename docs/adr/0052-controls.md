@@ -361,17 +361,18 @@ shown, and showing it again counts as a first appearance.
   and hides with a hidden or detached one. This matters for an outpost whose location is not below
   its owner's, such as a badge or a tooltip in camera space, because an item anchored to an item
   already inherits its anchor's alpha.
-- **Ownership and resizes are checked, and the order of a control's fields does not matter.** An
-  owner may drop before its outposts, as a struct's fields drop in declaration order. The next
-  layout run panics if an outpost outlived its owner, because its resizes and hits would have no
-  route. `insert_at` and `anchor_to` panic when they would close a cycle of parents, anchors, or
+- **Ownership and resizes are checked.** `insert_at` and `anchor_to` panic when they would close a cycle of parents, anchors, or
   owners, and `owned_by` panics when it would close a cycle of owners. Each walks one or two chains
   of a desktop's depth on a structural change, so the checks stay in release builds, where a cycle
   would hang every later walk. After its `apply_layout` loop, the `Layout` effect calls
   `current_layout::check_taken`, which panics when a leaf's resize was not taken. That catches an
   outpost that never named its owner, because the size walk then never reaches its control. Items
   that fade out and outposts of a hidden owner are exempt.
-- **A dropped parent or anchor detaches what hangs from it.** The next run hides a detached item at
+- **A dropped parent, anchor, or owner detaches what hangs from it.** An outpost whose owner
+  dropped detaches too, because its resizes and hits would have no route. The control that holds
+  it may attach it again or drop it later, so neither the order of a control's fields nor the
+  lifetimes of separate controls, such as a button and the overlay that holds its tooltip, have to
+  line up. The next run hides a detached item at
   alpha 0 under the world root, so the dropped parent's location can end. A detached item has no
   settled transform and is not hit. Nothing below it is placed or resized until it is attached
   again, and then it counts as shown again: its `Entry` applies again. A stale `LayoutItemRef`
@@ -1131,11 +1132,11 @@ superseded by the layout run and skipped.)*
   - an outpost's resize reaching its owner's size walk, a hit on an outpost routing to its owner,
     and an outpost fading out and hiding with its owner;
   - `insert_at`, `anchor_to`, and `detach` returning an outpost's owner to the default;
-  - a run panicking on an outpost that outlived its owner, and `check_taken` panicking on a leaf's
-    resize that no control took;
+  - `check_taken` panicking on a leaf's resize that no control took;
   - `insert_at`, `anchor_to`, and `owned_by` panicking when they would close a cycle;
   - a stale `LayoutItemRef` whose record another item reuses returning `None`;
-  - a dropped parent or anchor detaching and hiding what hangs from it;
+  - a dropped parent, anchor, or owner detaching and hiding what hangs from it, in either drop
+    order;
   - `Arrangement::update` panicking with a message that names the cause when its closure touches a
     layout item;
   - a handle dropped after its tree, and one dropped while a panic unwinds, doing nothing;
@@ -1226,8 +1227,8 @@ tree never coexist half-migrated.
   steady-state animation cycles untouched, and a move-only run walks no control.
 - Spatial structure and control ownership are independent, so a control can place an item
   anywhere, such as a tooltip in a camera-space overlay, while the item's resizes and hits still
-  reach it through its owner. Each run checks ownership, so an outpost cannot outlive its owner
-  beyond one transaction.
+  reach it through its owner. An outpost whose owner dropped detaches, so it is never shown or hit
+  without an owner.
 - Exits stay out of layout. `fade_out` is a placement visibility fade like any other, and the
   movement runtime keeps an exited control until its fade has ended, so a control's `Drop` must not
   touch the task's animation state.
@@ -1300,8 +1301,12 @@ tree never coexist half-migrated.
   follows moves without code.
 - **Panicking when an owner drops while it still owns outposts.** It reports a lost outpost at
   once, but a control's fields drop in declaration order, so every control with outposts would have
-  to declare them before its own item. Rejected in favor of checking at the next run, after the
-  whole control has dropped.
+  to declare them before its own item. Rejected in favor of detaching the outposts.
+- **Panicking at the next run on an outpost that outlived its owner.** It reports a lost outpost
+  and allows any field order, but an outpost held by another control, such as a tooltip in an
+  overlay, would have to drop in the transaction that drops its owner. Rejected in favor of
+  detaching the outposts, as a dropped parent or anchor does, at the cost of a lost outpost staying
+  hidden without an error.
 - **Taking a rule out of its record while `Arrangement::update` runs.** The closure could then touch
   other layout items, but a record would have a state without a rule, and re-entering the same
   arrangement would need its own panic. Rejected, because a closure only needs to set inputs, and
