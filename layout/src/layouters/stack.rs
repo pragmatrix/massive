@@ -2,7 +2,7 @@ use std::cmp::max;
 
 use massive_geometry::Transform;
 
-use super::{LayoutScratch, Layouter, placement_at};
+use super::{ArrangementRule, LayoutScratch, Layouter, placement_at};
 use crate::{ChildPlacement, LayoutAxis, MeasuredLayout, Offset, Rect, Size, Thickness};
 
 /// Stacks children along the stack's axis, such as a project's header above its matrix (ADR 0046).
@@ -96,6 +96,15 @@ impl<const AXIS: usize> Layouter for Stack<AXIS> {
 /// the pixels an even split leaves over.
 fn gain_share(gain: u32, expandable_children: u32, expandable_index: u32) -> u32 {
     gain / expandable_children + u32::from(expandable_index < gain % expandable_children)
+}
+
+/// A stack treats its children alike, so it keeps no input per child.
+impl<const AXIS: usize> ArrangementRule for Stack<AXIS> {
+    type ChildInput = ();
+
+    fn child_inserted(&mut self, _position: usize, _input: ()) {}
+
+    fn child_removed(&mut self, _position: usize) {}
 }
 
 #[cfg(test)]

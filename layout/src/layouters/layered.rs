@@ -2,7 +2,7 @@ use std::cmp::max;
 
 use massive_geometry::Transform;
 
-use super::{LayoutScratch, Layouter, centered_offset, placement_at};
+use super::{ArrangementRule, LayoutScratch, Layouter, centered_offset, placement_at};
 use crate::{ChildPlacement, MeasuredLayout, Offset, Rect, Size};
 
 /// Lays its children over each other in one box, such as a launcher's tile under its visor
@@ -21,7 +21,7 @@ pub enum LayerSizing {
     /// Measures as large as the largest child along each axis, and accepts more space only along
     /// the axes every child stretches on, so no child is left smaller than the box.
     MaxOfChildren,
-    /// Uses one designated child's measured layout (such as `LauncherTile` in `LauncherControl`),
+    /// Uses one designated child's measured layout (such as `LauncherFace` in `LauncherControl`),
     /// so the other children never change the box.
     PrimaryChild(usize),
 }
@@ -61,6 +61,16 @@ impl Layouter for Layered {
             *placement = placement_at(Rect::new(offset, size));
         }
     }
+}
+
+/// Layers keep no input per child. `LayerSizing::PrimaryChild` names its child by position, so a
+/// control that reorders the layers updates it.
+impl ArrangementRule for Layered {
+    type ChildInput = ();
+
+    fn child_inserted(&mut self, _position: usize, _input: ()) {}
+
+    fn child_removed(&mut self, _position: usize) {}
 }
 
 #[cfg(test)]

@@ -16,9 +16,9 @@ use crate::{ChildPlacement, MeasuredLayout, Placement, Rect};
 /// The rule of an arrangement: it turns the children's measured sizes into the arrangement's own
 /// measured size and the children's placements (ADR 0046).
 ///
-/// A layouter holds only the arrangement's inputs and recomputes all children in every pass, so
-/// the layout processor can skip an arrangement whose layouter and child measurements are unchanged.
-/// It is `Send`, because it travels in the layout change queue of a task that may move between
+/// A layouter holds only the arrangement's inputs and recomputes all children in every run, so a
+/// layout run can skip an arrangement whose layouter and child measurements are unchanged. It is
+/// `Send`, because the arrangement tree that holds it belongs to a task that may move between
 /// threads.
 pub trait Layouter: fmt::Debug + Send {
     /// Computes the size the arrangement needs for children of these measurements.
@@ -32,8 +32,27 @@ pub trait Layouter: fmt::Debug + Send {
     fn place(&self, children: ChildPlacement<'_, Transform, 3>, scratch: &mut LayoutScratch);
 }
 
-/// Buffers the layout processor lends to every layouter call, so a layouter that needs
-/// intermediate arrays allocates none per pass (ADR 0052).
+/// A layouter as an arrangement uses it, together with the input it keeps for each child
+/// (ADR 0052).
+///
+/// The arrangement tree calls it on every way a child enters or leaves, so the inputs stay in line
+/// with the children without the control keeping the two in step.
+pub trait ArrangementRule: Layouter {
+    /// What the rule keeps for each child, such as a matrix's slot position. `()` for a rule that
+    /// treats its children alike.
+    type ChildInput;
+
+    /// Records the input of a child that entered at `position`.
+    ///
+    /// It has no default, so a rule with a real per-child input cannot drop it by accident.
+    fn child_inserted(&mut self, position: usize, input: Self::ChildInput);
+
+    /// Forgets the input of the child that left `position`.
+    fn child_removed(&mut self, position: usize);
+}
+
+/// Buffers a layout run lends to every layouter call, so a layouter that needs intermediate
+/// arrays allocates none per run (ADR 0052).
 ///
 /// One set serves all arrangements and keeps nothing between calls, so a layouter computes again in
 /// `place` what `measure` derived. It holds no buffers yet, because no layouter needs any.
@@ -57,7 +76,7 @@ fn centered_offset(parent: u32, child: u32) -> i32 {
     (i64::from(parent) - i64::from(child)).div_euclid(2) as i32
 }
 
-/// Measures and places `children` the way the layout processor does, with the arrangement placed
+/// Measures and places `children` the way a layout run does, with the arrangement placed
 /// at `parent_size`.
 #[cfg(test)]
 fn placements_of(
