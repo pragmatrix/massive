@@ -12,7 +12,19 @@ use crate::{ChildPlacement, MeasuredLayout, Offset, Rect, Size};
 /// is expandable on, so a child larger than the box overflows it evenly on both sides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layered {
-    pub sizing: LayerSizing,
+    sizing: LayerSizing,
+    /// The child inserted as `LayerRole::Primary`. The rule keeps it, not the control, so it stays
+    /// on that child however others enter and leave, and in whatever order the children drop.
+    primary: Option<ChildIndex>,
+}
+
+impl Layered {
+    pub fn new(sizing: LayerSizing) -> Self {
+        Self {
+            sizing,
+            primary: None,
+        }
+    }
 }
 
 /// How `Layered` computes its measured size from its children.
@@ -21,9 +33,17 @@ pub enum LayerSizing {
     /// Measures as large as the largest child along each axis, and accepts more space only along
     /// the axes every child stretches on, so no child is left smaller than the box.
     MaxOfChildren,
-    /// Uses one designated child's measured layout (such as `LauncherFace` in `LauncherControl`),
-    /// so the other children never change the box.
-    PrimaryChild(ChildIndex),
+    /// Uses the measured layout of the child inserted as `LayerRole::Primary` (such as
+    /// `LauncherFace` in `LauncherControl`), so the other children never change the box.
+    PrimaryChild,
+}
+
+/// What a child is to its `Layered` arrangement, given when it is inserted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayerRole {
+    /// Sizes the layer under `LayerSizing::PrimaryChild`. A layer has at most one.
+    Primary,
+    Other,
 }
 
 impl Layouter for Layered {
@@ -43,10 +63,13 @@ impl Layouter for Layered {
                 }
                 layers
             }
-            LayerSizing::PrimaryChild(index) => *children.get(*index).expect(
-                "A `PrimaryChild` layer was measured without its primary child. Insert it in the \
-                 transaction that creates the layer",
-            ),
+            LayerSizing::PrimaryChild => {
+                let primary = self.primary.expect(
+                    "A `PrimaryChild` layer was measured without a primary child. Insert one as \
+                     `LayerRole::Primary` in the transaction that creates or empties the layer",
+                );
+                children[*primary]
+            }
         }
     }
 
@@ -66,30 +89,39 @@ impl Layouter for Layered {
     }
 }
 
-/// Layers keep no input per child. `LayerSizing::PrimaryChild` shifts its index when a child
-/// enters or leaves before it, so it keeps naming the same child.
+/// The primary child's index shifts when another child enters or leaves before it, so it keeps
+/// naming the same child.
 impl ArrangementRule for Layered {
-    type ChildInput = ();
+    type ChildInput = LayerRole;
 
-    fn child_inserted(&mut self, index: ChildIndex, _input: ()) {
-        if let LayerSizing::PrimaryChild(primary) = &mut self.sizing
-            && index <= *primary
-        {
-            *primary = (**primary + 1).into();
+    /// Panics on a second primary child, because only one can size the layer.
+    fn child_inserted(&mut self, index: ChildIndex, role: LayerRole) {
+        match role {
+            LayerRole::Primary => {
+                assert!(
+                    self.primary.is_none(),
+                    "A `Layered` arrangement got a second `LayerRole::Primary` child"
+                );
+                self.primary = Some(index);
+            }
+            LayerRole::Other => {
+                if let Some(primary) = &mut self.primary
+                    && index <= *primary
+                {
+                    *primary = (**primary + 1).into();
+                }
+            }
         }
     }
 
-    /// Panics when the primary child leaves, because the layer would lose what sizes it.
     fn child_removed(&mut self, index: ChildIndex) {
-        let LayerSizing::PrimaryChild(primary) = &mut self.sizing else {
+        let Some(primary) = self.primary else {
             return;
         };
-        assert_ne!(
-            index, *primary,
-            "The primary child of a `PrimaryChild` layer was removed, so nothing sizes the layer"
-        );
-        if index < *primary {
-            *primary = (**primary - 1).into();
+        if index == primary {
+            self.primary = None;
+        } else if index < primary {
+            self.primary = Some((*primary - 1).into());
         }
     }
 }
@@ -101,9 +133,9 @@ mod tests {
 
     #[test]
     fn a_primary_child_sizes_the_layers_and_larger_children_overflow_centered() {
-        let layered = Layered {
-            sizing: LayerSizing::PrimaryChild(0.into()),
-        };
+        let mut layered = Layered::new(LayerSizing::PrimaryChild);
+        layered.child_inserted(0.into(), LayerRole::Primary);
+        layered.child_inserted(1.into(), LayerRole::Other);
         let tile = MeasuredLayout::from(Size([100, 60, 0]));
         let visor = MeasuredLayout::from(Size([300, 60, 0]));
 
@@ -119,23 +151,33 @@ mod tests {
 
     #[test]
     fn the_primary_child_index_follows_its_child_when_others_enter_and_leave_before_it() {
-        let mut layered = Layered {
-            sizing: LayerSizing::PrimaryChild(0.into()),
-        };
+        let mut layered = Layered::new(LayerSizing::PrimaryChild);
 
-        layered.child_inserted(0.into(), ());
-        layered.child_inserted(2.into(), ());
-        assert_eq!(layered.sizing, LayerSizing::PrimaryChild(1.into()));
+        layered.child_inserted(0.into(), LayerRole::Other);
+        layered.child_inserted(0.into(), LayerRole::Primary);
+        layered.child_inserted(0.into(), LayerRole::Other);
+        layered.child_inserted(3.into(), LayerRole::Other);
+        assert_eq!(layered.primary, Some(1.into()));
 
         layered.child_removed(0.into());
-        assert_eq!(layered.sizing, LayerSizing::PrimaryChild(0.into()));
+        assert_eq!(layered.primary, Some(0.into()));
+    }
+
+    #[test]
+    fn a_primary_child_can_leave_and_a_new_one_take_its_place() {
+        let mut layered = Layered::new(LayerSizing::PrimaryChild);
+        layered.child_inserted(0.into(), LayerRole::Other);
+        layered.child_inserted(1.into(), LayerRole::Primary);
+
+        layered.child_removed(1.into());
+        layered.child_inserted(0.into(), LayerRole::Primary);
+
+        assert_eq!(layered.primary, Some(0.into()));
     }
 
     #[test]
     fn max_of_children_stretches_expandable_layers_to_the_largest() {
-        let layered = Layered {
-            sizing: LayerSizing::MaxOfChildren,
-        };
+        let layered = Layered::new(LayerSizing::MaxOfChildren);
         let backdrop = MeasuredLayout::new(Size::EMPTY, [true, true, false]);
         let content = MeasuredLayout::from(Size([40, 30, 0]));
 

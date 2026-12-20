@@ -693,10 +693,10 @@ custom `Movement`s while animation control lives outside `Control`:
   target), owns its child slot controls (`LauncherControl` and nested `ProjectControl`s), and
   receives `shared_column_count` updates from `RefreshColumnCount`.
 - **`LauncherControl` (replaces `LauncherPresenter`).** Owns a `Layered` arrangement (with
-  `LayerSizing::PrimaryChild(0)`) over its inline `LauncherFace` control and its `Visor`
-  arrangement (without a hit target), owns its `PanelControl`s (creating the primary one on
-  `StartInstance`, see "External scene roots") and (in Phase 6) connector overlay, and receives
-  `center_visor_view` from `InstanceStore`.
+  `LayerSizing::PrimaryChild`) over its inline `LauncherFace` control, inserted as
+  `LayerRole::Primary`, and its `Visor` arrangement (without a hit target), owns its `PanelControl`s
+  (creating the primary one on `StartInstance`, see "External scene roots") and (in Phase 6)
+  connector overlay, and receives `center_visor_view` from `InstanceStore`.
 - **`LauncherFace` (replaces the launcher's backdrop in `LauncherPresenter`).** The side of the
   launcher that its slot shows while no instance covers it: a clickable backdrop, the launcher's
   name, an `EventManager`, and a `LauncherMovement` for `fader` and MCP `background_color`.
@@ -797,11 +797,16 @@ pub struct LayoutScratch { /* reused typed buffers */ }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerSizing {
     MaxOfChildren,
-    /// Uses one designated child's measured size (such as `LauncherFace` in `LauncherControl`).
-    /// The index follows that child when others enter or leave before it. Measuring without it,
-    /// or removing it, panics, because nothing else can size the layer.
-    PrimaryChild(ChildIndex),
+    /// Uses the measured size of the child inserted as `LayerRole::Primary` (such as
+    /// `LauncherFace` in `LauncherControl`). The rule keeps that child's index, so the index
+    /// follows it however others enter and leave, and the children may drop in any order.
+    /// Measuring without a primary child panics, because nothing else can size the layer.
+    PrimaryChild,
 }
+
+/// What a child is to its `Layered` arrangement: its `ChildInput`. A layer has at most one
+/// `Primary` child.
+pub enum LayerRole { Primary, Other }
 ```
 
 ### The arrangement tree and its handles (`massive-desktop`)
