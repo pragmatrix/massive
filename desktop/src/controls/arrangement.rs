@@ -3,8 +3,9 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 
-use massive_layout::{ArrangementRule, MeasuredLayout};
+use massive_layout::{ArrangementRule, ChildIndex, MeasuredLayout};
 
+use super::arrangement_tree::with_tree;
 use super::{LayoutItem, LayoutItemRef};
 
 /// A layout item whose rule arranges children. It dereferences to its `LayoutItem`, mutably too.
@@ -19,50 +20,51 @@ pub struct Arrangement<L> {
 
 impl<L: ArrangementRule + Any> Arrangement<L> {
     pub fn new(rule: L) -> Self {
-        let _ = rule;
-        todo!()
+        Self {
+            item: LayoutItem::owning(with_tree(|tree| tree.create_arrangement(Box::new(rule)))),
+            rule: PhantomData,
+        }
     }
 
     /// Changes the rule's inputs in place and marks the arrangement as changed. `change` runs
-    /// while the tree is borrowed, so it must only set inputs, and touching a layout item inside
-    /// it panics.
+    /// while the tree is borrowed, so it must only set inputs, and touching, creating, or dropping
+    /// a layout item inside it panics.
     pub fn update(&mut self, change: impl FnOnce(&mut L)) {
-        let _ = change;
-        todo!()
+        with_tree(|tree| tree.update_rule(self.item.to_ref(), change));
     }
 
-    /// Reads the rule and its children's measured sizes, such as for a matrix's area box.
+    /// Reads the rule and its children's measured sizes, such as for a matrix's area box. `read`
+    /// runs while the tree is borrowed, so it must only read, and touching, creating, or dropping
+    /// a layout item inside it panics.
     pub fn read<R>(&self, read: impl FnOnce(&L, &[MeasuredLayout<3>]) -> R) -> R {
-        let _ = read;
-        todo!()
+        with_tree(|tree| tree.read_rule(self.item.to_ref(), read))
     }
 
-    /// Makes `child` the child at `position`, counted after the child left its old place, and
+    /// Makes `child` the child at `index`, counted after the child left its old place, and
     /// returns its owner to the default. Panics if that would close a cycle.
-    pub fn insert_at(&mut self, position: usize, child: &mut LayoutItem, input: L::ChildInput) {
-        self.to_arrangement_ref().insert_at(position, child, input);
+    pub fn insert_at(&mut self, index: ChildIndex, child: &mut LayoutItem, input: L::ChildInput) {
+        self.to_arrangement_ref().insert_at(index, child, input);
     }
 
     /// Inserts an outpost and names its owner in one call.
     pub fn insert_owned(
         &mut self,
-        position: usize,
+        index: ChildIndex,
         child: &mut LayoutItem,
         input: L::ChildInput,
         owner: &LayoutItem,
     ) {
         self.to_arrangement_ref()
-            .insert_owned(position, child, input, owner);
+            .insert_owned(index, child, input, owner);
     }
 
     /// Changes the input the rule keeps for `child`, such as a slot position after a swap.
     pub fn set_child_input(&mut self, child: &LayoutItem, input: L::ChildInput) {
-        let _ = (child, input);
-        todo!()
+        with_tree(|tree| tree.set_child_input::<L>(self.item.to_ref(), child.to_ref(), input));
     }
 
     pub fn len(&self) -> usize {
-        todo!()
+        with_tree(|tree| tree.child_count(self.item.to_ref()))
     }
 
     pub fn to_arrangement_ref(&self) -> ArrangementRef<L> {
@@ -97,20 +99,19 @@ pub struct ArrangementRef<L> {
 }
 
 impl<L: ArrangementRule + Any> ArrangementRef<L> {
-    pub fn insert_at(self, position: usize, child: &mut LayoutItem, input: L::ChildInput) {
-        let _ = (position, child, input);
-        todo!()
+    pub fn insert_at(self, index: ChildIndex, child: &mut LayoutItem, input: L::ChildInput) {
+        with_tree(|tree| tree.insert_at::<L>(self.item, index, child.to_ref(), input));
     }
 
     /// Inserts an outpost and names its owner in one call.
     pub fn insert_owned(
         self,
-        position: usize,
+        index: ChildIndex,
         child: &mut LayoutItem,
         input: L::ChildInput,
         owner: &LayoutItem,
     ) {
-        let _ = (position, child, input, owner);
+        let _ = (index, child, input, owner);
         todo!()
     }
 }

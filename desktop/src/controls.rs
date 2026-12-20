@@ -8,6 +8,8 @@ mod arrangement_tree;
 mod control;
 pub mod current_layout;
 mod layout_item;
+#[cfg(test)]
+mod tests;
 
 pub use arrangement::*;
 pub use control::*;

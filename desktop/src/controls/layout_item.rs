@@ -4,34 +4,12 @@ use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
 use massive_animation::AnimationMode;
-use massive_applications::task_context::SnapScope;
+use massive_applications::task_context;
 use massive_geometry::{Size3, Transform, TransformedBox, Vector3};
 use massive_layout::MeasuredLayout;
 use massive_scene::{Id, Location, LocationSpace};
 
-/// Names a layout item without owning it. A control hands one out so other controls can anchor
-/// to its item or read its settled transform.
-///
-/// The generation tells a dropped item from a later one that reuses its row, so a read through a
-/// reference to a dropped item returns `None`, and a structural call with one panics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct LayoutItemRef {
-    index: u32,
-    generation: u32,
-}
-
-impl LayoutItemRef {
-    /// Composes where the last layout run placed the item, or returns `None` while no run shows
-    /// it.
-    pub fn settled(self) -> Option<Settled> {
-        todo!()
-    }
-
-    /// Finds the nearest hit target of type `T` at the item or along its owner chain.
-    pub fn nearest_target<T: Any + Clone>(self) -> Option<T> {
-        todo!()
-    }
-}
+use super::arrangement_tree::{ItemKey, try_with_tree, with_tree};
 
 /// One layout item, held by the control it belongs to. Dropping it removes the item and detaches
 /// what hangs from it.
@@ -41,6 +19,12 @@ pub struct LayoutItem {
 }
 
 impl LayoutItem {
+    /// Takes ownership of the record that `item` names. Only the constructor that created the
+    /// record calls it, because a second owner would remove the record twice.
+    pub(super) fn owning(item: LayoutItemRef) -> Self {
+        Self { item }
+    }
+
     pub fn to_ref(&self) -> LayoutItemRef {
         self.item
     }
@@ -48,7 +32,7 @@ impl LayoutItem {
     /// Returns the item's scene location, reserved when the item was created (ADR 0040), so the
     /// control attaches its visuals at once.
     pub fn location(&self) -> Id<Location> {
-        todo!()
+        with_tree(|tree| tree.location_of(self.item))
     }
 
     /// Anchors the item, or changes how it is anchored. An item in an arrangement leaves it, and
@@ -72,7 +56,7 @@ impl LayoutItem {
     /// Takes the item out of its arrangement or off its anchor, and returns its owner to the
     /// default.
     pub fn detach(&mut self) {
-        todo!()
+        with_tree(|tree| tree.detach(self.item));
     }
 
     /// Takes the item and its outposts out of their arrangements and out of hit testing, and lets
@@ -89,8 +73,7 @@ impl LayoutItem {
     }
 
     pub fn set_entry(&mut self, entry: Entry) {
-        let _ = entry;
-        todo!()
+        with_tree(|tree| tree.set_entry(self.item, entry));
     }
 
     /// Sets what a hit on the item means. A ray does not meet an item without one.
@@ -112,31 +95,75 @@ impl LayoutItem {
     }
 
     /// Returns the size the item last measured, such as for a selection outline over a matrix.
-    pub fn measured(&self) -> MeasuredLayout<3> {
-        todo!()
+    /// `None` for an arrangement no layout run has measured yet.
+    pub fn measured(&self) -> Option<MeasuredLayout<3>> {
+        with_tree(|tree| tree.measured_of(self.item))
     }
 
     /// Takes the size the last run gave the item, if its control has not taken it yet.
     pub fn take_resize(&mut self) -> Option<Resize> {
-        todo!()
+        let resize = with_tree(|tree| tree.take_resize(self.item))?;
+        Some(Resize {
+            size: resize.size.into(),
+            first_size: resize.first_size,
+        })
     }
 
     /// Returns whether the last run resized the item or anything it owns.
     pub fn resized_below(&self) -> bool {
-        todo!()
+        with_tree(|tree| tree.resized_below(self.item))
     }
 
-    /// Returns `Snap` until a layout run has shown the item, then the task's animation mode.
-    /// Setters that should animate only on screen queue their modifications in it.
+    /// Returns `Snap` while no layout run shows the item, and the task's animation mode while one
+    /// does. Setters that should animate only on screen queue their modifications in it.
     pub fn animation_mode(&self) -> AnimationMode {
-        todo!()
+        if with_tree(|tree| tree.is_shown(self.item)) {
+            task_context::animation_mode()
+        } else {
+            AnimationMode::Snap
+        }
     }
 }
 
 /// Does nothing without a tree or while a panic unwinds, because a second panic would abort the
 /// process.
+///
+/// It is the one `Drop` that panics, when a closure passed to `Arrangement::update` or
+/// `Arrangement::read` drops the item, because its record would otherwise stay in the tree as a
+/// child that no control owns.
 impl Drop for LayoutItem {
     fn drop(&mut self) {
+        try_with_tree(|tree| tree.remove(self.item));
+    }
+}
+
+/// Names a layout item without owning it. A control hands one out so other controls can anchor
+/// to its item or read its settled transform.
+///
+/// The item key tells a dropped item from a later one that reuses its slot, so a read through a
+/// reference to a dropped item returns `None`, and a structural call with one panics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LayoutItemRef(ItemKey);
+
+impl LayoutItemRef {
+    /// Creates a reference to the item whose record has `key`.
+    pub(super) fn new(key: ItemKey) -> Self {
+        Self(key)
+    }
+
+    /// Returns the key of the named item's record, which names no record once the item dropped.
+    pub(super) fn key(self) -> ItemKey {
+        self.0
+    }
+
+    /// Composes where the last layout run placed the item, or returns `None` while no run shows
+    /// it.
+    pub fn settled(self) -> Option<Settled> {
+        with_tree(|tree| tree.settled(self))
+    }
+
+    /// Finds the nearest hit target of type `T` at the item or along its owner chain.
+    pub fn nearest_target<T: Any + Clone>(self) -> Option<T> {
         todo!()
     }
 }
@@ -146,21 +173,17 @@ impl Drop for LayoutItem {
 #[derive(Debug)]
 pub struct Resize {
     size: Size3,
-    first_size_snaps: Option<SnapScope>,
+    first_size: bool,
 }
 
 impl Resize {
     /// Applies the size, inside a snap scope when it is the item's first size, so no control has
-    /// code of its own for its first appearance (P7). The scope ends with `apply`, so it neither
-    /// drops before the size is applied nor reaches the child controls.
+    /// code of its own for its first appearance (P7). The scope covers only `apply`, so it neither
+    /// drops before the size is applied nor reaches what the control runs outside it, such as its
+    /// child controls.
     pub fn apply<R>(self, apply: impl FnOnce(Size3) -> R) -> R {
-        let Self {
-            size,
-            first_size_snaps,
-        } = self;
-        let applied = apply(size);
-        drop(first_size_snaps);
-        applied
+        let _first_size_snaps = self.first_size.then(task_context::snap_scope);
+        apply(self.size)
     }
 }
 
@@ -172,15 +195,17 @@ pub struct Leaf {
 
 impl Leaf {
     pub fn new(measured: impl Into<MeasuredLayout<3>>) -> Self {
-        let _ = measured.into();
-        todo!()
+        let measured = measured.into();
+        Self {
+            item: LayoutItem::owning(with_tree(|tree| tree.create_leaf(measured))),
+        }
     }
 
     /// Sets the size the leaf needs. A value that changes on every refresh cycle reaches layout
     /// this way.
     pub fn set_measured(&mut self, measured: impl Into<MeasuredLayout<3>>) {
-        let _ = measured.into();
-        todo!()
+        let measured = measured.into();
+        with_tree(|tree| tree.set_measured(self.item.to_ref(), measured));
     }
 }
 
@@ -234,16 +259,17 @@ pub struct Anchoring {
     pub visible: bool,
 }
 
-/// How a layout item's scene location enters at its first placement.
+/// How a layout item's scene location enters each time a run shows it, the first time included.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Entry {
     #[default]
     AtOnce,
-    /// Animates from `origin` (pivoted at origin, relative to parent) at first placement's alpha.
+    /// Animates from `origin` (pivoted at origin, relative to parent) at the alpha it is shown at.
     From(Transform),
     /// Follows the structural animation of `leader`, a layout item placed below this one. A
-    /// leader that was dropped falls back to `AtOnce`, and one that is not below makes the run
-    /// panic.
+    /// leader that was dropped or is not below falls back to `AtOnce`, because following only
+    /// shapes an animation. One that is not below at the item's first placement, the first time
+    /// any run places it, is also logged as an error.
     Following(LayoutItemRef),
 }
 

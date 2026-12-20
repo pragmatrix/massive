@@ -17,6 +17,7 @@ use super::arrangement_tree::{self, ArrangementTree};
 pub struct Hit {
     pub item: LayoutItemRef,
     pub local_pos: Vector3,
+    /// The hit's distance along the world ray, which orders hits front to back (see `RayHit::t`).
     pub t: f64,
     pub space: LocationSpace,
 }
@@ -35,13 +36,13 @@ pub async fn install<F: Future>(
 
 /// Returns whether a layout run has anything to do.
 pub fn needs_layout() -> bool {
-    todo!()
+    arrangement_tree::with_tree(|tree| tree.needs_layout())
 }
 
 /// Lays out what changed since the last run, in the animation mode of the transaction that calls
 /// it. Returns whether any item got a new size.
 pub fn lay_out() -> bool {
-    todo!()
+    arrangement_tree::with_tree(ArrangementTree::lay_out)
 }
 
 /// Panics if a leaf's resize was not taken, which catches an outpost without its owner. Items
@@ -70,6 +71,7 @@ pub fn hit_test_plane(
 /// A task to run the tests of the arrangement tree in.
 #[cfg(test)]
 pub mod test_task {
+    use std::fmt;
     use std::future::Future;
     use std::time::Duration;
 
@@ -85,8 +87,18 @@ pub mod test_task {
     /// Runs `future` with a task context and an arrangement tree installed, as the desktop's task
     /// runs.
     pub async fn with_layout_task<F: Future>(future: F) -> F::Output {
+        with_layout_task_collecting::<SceneChange, F>(future).await
+    }
+
+    /// Runs `future` like `with_layout_task`, with a scene change queue of change type `C`, so
+    /// a test can install a queue whose pushes never allocate.
+    pub async fn with_layout_task_collecting<C, F>(future: F) -> F::Output
+    where
+        C: From<SceneChange> + fmt::Debug + Send + 'static,
+        F: Future,
+    {
         let context = TaskContext::new(
-            AnyCollector::for_type::<SceneChange>(),
+            AnyCollector::for_type::<C>(),
             AnimationCoordinator::new(),
             MovementRuntime::default(),
             // Any engine compiled into this build works, because the tests never shape.

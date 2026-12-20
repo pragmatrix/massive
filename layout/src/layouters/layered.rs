@@ -2,7 +2,7 @@ use std::cmp::max;
 
 use massive_geometry::Transform;
 
-use super::{ArrangementRule, LayoutScratch, Layouter, centered_offset, placement_at};
+use super::{ArrangementRule, ChildIndex, LayoutScratch, Layouter, centered_offset, placement_at};
 use crate::{ChildPlacement, MeasuredLayout, Offset, Rect, Size};
 
 /// Lays its children over each other in one box, such as a launcher's tile under its visor
@@ -23,7 +23,7 @@ pub enum LayerSizing {
     MaxOfChildren,
     /// Uses one designated child's measured layout (such as `LauncherFace` in `LauncherControl`),
     /// so the other children never change the box.
-    PrimaryChild(usize),
+    PrimaryChild(ChildIndex),
 }
 
 impl Layouter for Layered {
@@ -43,7 +43,7 @@ impl Layouter for Layered {
                 }
                 layers
             }
-            LayerSizing::PrimaryChild(index) => children[index],
+            LayerSizing::PrimaryChild(index) => children[*index],
         }
     }
 
@@ -63,14 +63,14 @@ impl Layouter for Layered {
     }
 }
 
-/// Layers keep no input per child. `LayerSizing::PrimaryChild` names its child by position, so a
+/// Layers keep no input per child. `LayerSizing::PrimaryChild` names its child by index, so a
 /// control that reorders the layers updates it.
 impl ArrangementRule for Layered {
     type ChildInput = ();
 
-    fn child_inserted(&mut self, _position: usize, _input: ()) {}
+    fn child_inserted(&mut self, _index: ChildIndex, _input: ()) {}
 
-    fn child_removed(&mut self, _position: usize) {}
+    fn child_removed(&mut self, _index: ChildIndex) {}
 }
 
 #[cfg(test)]
@@ -81,7 +81,7 @@ mod tests {
     #[test]
     fn a_primary_child_sizes_the_layers_and_larger_children_overflow_centered() {
         let layered = Layered {
-            sizing: LayerSizing::PrimaryChild(0),
+            sizing: LayerSizing::PrimaryChild(0.into()),
         };
         let tile = MeasuredLayout::from(Size([100, 60, 0]));
         let visor = MeasuredLayout::from(Size([300, 60, 0]));

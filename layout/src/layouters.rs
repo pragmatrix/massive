@@ -6,6 +6,7 @@ mod stack;
 
 use std::fmt;
 
+use derive_more::{Deref, From, Into};
 use massive_geometry::{Transform, Vector3};
 
 pub use layered::*;
@@ -42,14 +43,19 @@ pub trait ArrangementRule: Layouter {
     /// treats its children alike.
     type ChildInput;
 
-    /// Records the input of a child that entered at `position`.
+    /// Records the input of a child that entered at `index`.
     ///
     /// It has no default, so a rule with a real per-child input cannot drop it by accident.
-    fn child_inserted(&mut self, position: usize, input: Self::ChildInput);
+    fn child_inserted(&mut self, index: ChildIndex, input: Self::ChildInput);
 
-    /// Forgets the input of the child that left `position`.
-    fn child_removed(&mut self, position: usize);
+    /// Forgets the input of the child that left `index`.
+    fn child_removed(&mut self, index: ChildIndex);
 }
+
+/// A child's place in its arrangement's child order, counted from 0. It is kept apart from a
+/// rule's `ChildInput`, which for a matrix is a slot position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, From, Into, Deref)]
+pub struct ChildIndex(usize);
 
 /// Buffers a layout run lends to every layouter call, so a layouter that needs intermediate
 /// arrays allocates none per run (ADR 0052).
