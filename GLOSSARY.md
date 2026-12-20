@@ -572,6 +572,10 @@ _Avoid_: orphan, loose item
 Layout of what changed in the arrangement tree, done in the transaction that changed it and in that transaction's animation mode (ADR 0052).
 _Avoid_: layout pass, layout processor, relayout
 
+**Coordinate space**:
+The coordinate system a hierarchy of scene locations starts in: world space, which the camera moves through, or camera space, which stays fixed to the camera. Camera-space content is drawn and hit above world-space content.
+_Avoid_: spatial context, context, layer
+
 **Anchor**:
 What an anchored layout item follows: a coordinate space, or another layout item's box (ADR 0052).
 _Avoid_: leader (a follower's term), attachment point
@@ -592,6 +596,14 @@ _Avoid_: portal, overlay item, floating item
 What a hit on a layout item means to the control that set it, such as a desktop target. A layout item without one is not hit (ADR 0052).
 _Avoid_: hit tag, mark
 
+**Hit layer**:
+A layout item's precedence among hits at the same distance from the camera, where the higher layer wins (ADR 0052).
+_Avoid_: z-index, z-order, rank (an effect's term)
+
+**Link count**:
+The number of parent and anchor links between a layout item and its coordinate space, 0 for an item anchored to the space. Among coplanar hits on the same hit layer, the higher link count wins, so an item wins over what it covers (ADR 0052).
+_Avoid_: scene depth, depth (which means distance along z), nesting level
+
 **Control**:
 A reusable UI unit that keeps its own state, visuals, movements, arrangements, and child controls behind one interface, such as a desktop, a project, a launcher, a title bar, a hosted view, or a badge. It defines its own arrangements and holds its child controls directly, with no separate mounted scene type (ADR 0052).
 _Avoid_: widget, node, presenter
@@ -604,7 +616,7 @@ _Avoid_: pending id, unsubmitted handle
 The dense ids of one kind of thing, such as one scene object kind. A released id is reused first, so the ids stay small enough to index plain vectors (ADR 0040).
 
 **Entry**:
-How a layout item's scene location enters on its first animated placement: at once, from a given transform, or following another layout item (ADR 0050, ADR 0052).
+How a layout item's scene location enters each time a layout run shows it again, the first time included: at once, from a given transform, or following another layout item (ADR 0050, ADR 0052).
 _Avoid_: arrival mode, spawn transform
 
 **Settled transform**:

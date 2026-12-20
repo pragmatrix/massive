@@ -133,12 +133,15 @@ solution:
 
 The [glossary](../../GLOSSARY.md) defines **control**, **control tree**, **arrangement**,
 **arrangement tree**, **layouter**, **arrangement rule**, **layout item**, **detached item**,
-**layout run**, **anchor**, **anchoring**, **owner**, **outpost**, **hit target**, **settled
-transform**, **target tree**, **structural change**, **structural location**, **reserved id**,
-**entry**, and **snap scope**. `Entry` already exists on `StructuralLocation`
+**layout run**, **anchor**, **anchoring**, **owner**, **outpost**, **hit target**, **hit
+layer**, **link count**, **coordinate space**, **settled transform**, **target tree**,
+**structural change**, **structural location**, **reserved id**, **entry**, and **snap scope**.
+`Entry` already exists on `StructuralLocation`
 ([structural_location.rs](../../desktop/src/structural_location.rs#L40-L55)) and moves to the
 layout item here, where `Entry::Following` names a `LayoutItemRef` instead of an `Id<Location>`.
-An item is **shown** once a layout run has placed it visible.
+An item is **shown** while the last layout run placed it and every item above it visible. Being
+shown is a current state, not a one-way step: an item that is hidden or detached is no longer
+shown, and showing it again counts as a first appearance.
 
 ### Composite controls in a recursive owned tree and derived `DesktopTopology`
 
@@ -256,8 +259,11 @@ An item is **shown** once a layout run has placed it visible.
     shown the item, `LayoutItem::animation_mode` returns `AnimationMode::Snap`, so values set
     during the creation transaction (such as `AddProject` plus `ConfigureMcp`, or `AddLauncher`
     plus `StartInstance`) start at their final value instead of animating out of constructor
-    defaults. Once shown, it returns `task_context::animation_mode()`. The handle reads whether a
-    run has shown the item from the arrangement tree, so no copy of that fact can disagree.
+    defaults. While shown, it returns `task_context::animation_mode()`. It returns `Snap` again
+    while the item is hidden or detached, because nothing visible could animate, and showing the
+    item again applies its `Entry` again and snaps a changed first size. A size that did not change
+    while the item was hidden is not reported again. The handle reads whether a run shows the item
+    from the arrangement tree, so no copy of that fact can disagree.
   - Explicit entry and one-shot animations (`TitleBar::fade_in`, `Badge::show`, and future flashes,
     shakes, or ripples) call `self.movement.modify(...)` directly. Because `TaskMovement::modify`
     captures `animation_mode()` when queued, `TitleBar::fade_in()` queued during `Group` keeps
@@ -279,24 +285,27 @@ An item is **shown** once a layout run has placed it visible.
 
 ### The arrangement tree, the layout run, effect order, and leak-proof `ReservedId<T>`
 
-- **One task-local arrangement tree holds all spatial structure.** It is an arena of rows, one per
-  layout item, holding the item's parent or anchor, its ordered children, its arrangement rule, its
-  measured size, its placed size, and its scene location. It is the only copy of that structure
-  (P3). The control tree and the arrangement tree are independent, so a control builds whatever
-  layout items it needs and hangs them anywhere. Layout is not a change processor (P11).
-- **Controls change the tree directly through handles.** A `LayoutItem` owns one row, and dropping
-  it removes the row. A `Leaf` states its own size, an `Arrangement<L>` arranges children with a
-  rule of type `L`, a `LayoutItemRef` names an item without owning it, and an `ArrangementRef<L>`
-  lets another control insert into an arrangement. Every call reaches the tree through
-  `current_layout`, the task-local the desktop installs, because a handle's `Drop` has no other way
-  to reach it. Every call changes the tree at once, so a read sees every earlier write. A call that
-  names a dropped item or would close a cycle panics where it is made.
+- **One task-local arrangement tree holds all spatial structure.** It is an arena of item records (a
+  `slotmap::SlotMap` keyed by `ItemKey`), one per layout item, holding the item's parent or anchor,
+  its ordered children, its arrangement rule, its measured size, its placed size, and its scene
+  location. It is the only copy of that structure (P3). The control tree and the arrangement tree
+  are independent, so a control builds whatever layout items it needs and hangs them anywhere.
+  Layout is not a change processor (P11).
+- **Controls change the tree directly through handles.** A `LayoutItem` owns one item record, and
+  dropping it removes the record. A `Leaf` states its own size, an `Arrangement<L>` arranges
+  children with a rule of type `L`, a `LayoutItemRef` names an item without owning it, and an
+  `ArrangementRef<L>` lets another control insert into an arrangement. Every call reaches the tree
+  through `current_layout`, the task-local the desktop installs, because a handle's `Drop` has no
+  other way to reach it. Every call changes the tree at once, so a read sees every earlier write. A
+  call that names a dropped item or would close a cycle panics where it is made.
 - **A handle that cannot reach its tree does nothing when it drops.** That happens to a control
   the movement runtime still keeps when the task ends, because the tree drops first, and to every
   handle a panic unwinds through. A second panic there would abort the process and hide the first
-  panic's message.
+  panic's message. A handle that drops inside the closure of `Arrangement::update` or
+  `Arrangement::read` panics instead, unless a panic unwinds, because the tree is borrowed there
+  and the item would stay in its arrangement with no control owning it.
 - **Two relations place a layout item:**
-  - **Containment:** `Arrangement::insert_at(position, &mut child, input)` makes the item a child,
+  - **Containment:** `Arrangement::insert_at(index, &mut child, input)` makes the item a child,
     which its arrangement's rule places. An item has one parent, so inserting it elsewhere moves
     it.
   - **Anchoring:** `anchor_to(anchor, anchoring)` makes the item a root that follows its
@@ -319,17 +328,19 @@ An item is **shown** once a layout run has placed it visible.
   `massive-layout` next to `Layouter`) declares the input it keeps for each child, such as a
   `SlotPosition` and the slot kind in `Matrix`, or a panel descriptor in `Visor`. A child enters
   only through its parent's typed handle, which demands the input, and
-  `Arrangement::set_child_input` changes it later. A child's position is its place in the child
+  `Arrangement::set_child_input` changes it later. A child's `ChildIndex` is its place in the child
   order, which a rule whose inputs place the children, such as `Matrix` with its `SlotPosition`s,
   may ignore. The tree calls `child_removed` on every way a
   child leaves: `detach`, `anchor_to`, `fade_out`, an insert elsewhere, or a drop. It keeps each
-  rule behind a type-erased trait that every `ArrangementRule` implements, so it can call
+  rule as an `AnyRule`, a trait that every `ArrangementRule` implements, so it can call
   `child_removed` when a child drops without knowing the rule's type. The inputs and the children
   therefore never differ, and no control keeps them in step itself. `Arrangement::update(|rule|
   ..)` changes a rule's other inputs in place and always marks the arrangement as changed, so a
-  caller calls it only when an input changed. The closure must only set inputs, because the tree
-  is borrowed while it runs, and touching a layout item inside it panics with a message that names
-  the cause.
+  caller calls it only when an input changed. The closure must only set inputs, and the closure of
+  `Arrangement::read` must only read, because the tree is borrowed while they run. Touching,
+  creating, or dropping a layout item inside them panics with a message that names the cause. The
+  handle's `Drop` is the only one that may panic, because otherwise the item would stay in its
+  arrangement with no control owning it. While a panic unwinds, the drop does nothing.
 - **Owners and outposts.** An item's **owner** is the layout item that its resizes and hits go to
   next, and the chain of owners is followed to its end. By default the owner is the item's parent
   or anchor. An **outpost** is an item whose owner is neither, because it is placed away from the
@@ -362,10 +373,11 @@ An item is **shown** once a layout run has placed it visible.
   that fade out and outposts of a hidden owner are exempt.
 - **A dropped parent or anchor detaches what hangs from it.** The next run hides a detached item at
   alpha 0 under the world root, so the dropped parent's location can end. A detached item has no
-  settled transform and is not hit. When it is attached again, it shows at once. A stale
-  `LayoutItemRef` returns `None` from reads and panics in `anchor_to` and `insert_at`, because
-  naming a dropped item there is the caller's bug. Its generation tells it from the item that
-  reuses its row.
+  settled transform and is not hit. Nothing below it is placed or resized until it is attached
+  again, and then it counts as shown again: its `Entry` applies again. A stale `LayoutItemRef`
+  returns `None` from reads and panics in `anchor_to` and `insert_at`, because naming a dropped
+  item there is the caller's bug. The version in its `ItemKey` tells it from the item that reuses
+  its slot.
 - **Layout runs in the transaction that changed it.** `current_layout::lay_out()` runs in the
   desktop's `Layout` effect:
   1. It returns at once when nothing changed since the last run.
@@ -386,8 +398,8 @@ An item is **shown** once a layout run has placed it visible.
      visuals refer to it from this transaction on (ADR 0040), except for items that fade out,
      because their control drops before any run shows them.
 
-  Between runs, the tree keeps only flags on its rows and the lists of changed items, which each
-  run empties. Its working memory is reused, so a run allocates nothing in steady state.
+  Between runs, the tree keeps only flags on its item records and the lists of changed items, which
+  each run empties. Its working memory is reused, so a run allocates nothing in steady state.
 - **Effect order in ADR 0043 and window resize:** In the desktop, `current_layout::lay_out` and
   `DesktopControl::apply_layout` run inside a single subject-less `DesktopEffect::Layout` rank.
   - `Layout` declares `reads: &[RefreshColumnCount, RefreshMcpIndicators]`, so column count updates
@@ -417,7 +429,10 @@ An item is **shown** once a layout run has placed it visible.
     emits one `LocationTransition::Animate` carrying both the new parent and the new presence.
   - `Entry::Following(leader)` names a `LayoutItemRef`, and the run sends the follow after placing
     the follower's subtree, so `Following` works even when the leader was added in the same
-    transaction.
+    transaction. A leader that dropped or is not below the follower makes it enter at once, as
+    view transitions, shared element transitions, and CSS anchor positioning fall back when a
+    counterpart is missing. At the follower's first placement, the first time any run places it,
+    a leader that is not below is also logged as an error.
   - **`Ungroup`:** The moved slot leaves the removed project's matrix for the project's former
     place in the parent arrangement, and the removed project exits like any other control (see
     below). Its header fades out where it was while the slot moves, so `exit` never depends on how
@@ -438,11 +453,11 @@ An item is **shown** once a layout run has placed it visible.
     The tree never holds a control.
   - When the item was never shown, or the transaction snaps, `exit` drops the control at once,
     because a fade would show nothing.
-  - The movement runtime drops the control while the task's animation state is borrowed. A
-    control's `Drop` therefore must not read the animation mode, modify a movement, or open a snap
-    scope, which would panic. The drop removes only rows that no longer take part in layout, so it
-    leaves no layout work outside a transaction. The movement runtime also requires a
-    `Send + Sync` control.
+  - The movement runtime drops the control while the task's animation state is borrowed. A control's
+    `Drop` therefore must not read the animation mode, modify a movement, or open a snap scope,
+    which would panic. The drop removes only item records that no longer take part in layout, so it
+    leaves no layout work outside a transaction. The movement runtime also requires a `Send + Sync`
+    control.
   - An item created under a control in the transaction the control exits stays hidden, because a
     run does not lay out a subtree that fades out.
 - **`massive-scene::Location` stays unchanged (16 B) and `TransitionKind::AnimateFrom` is deleted:**
@@ -471,7 +486,7 @@ An item is **shown** once a layout run has placed it visible.
   - *Parent placement before children:* The layout run places top-down and creates parent
     `Location`s before child `Location`s, requiring no effect-order sorting in ADR 0043.
 - **Leak-proof and race-free `ReservedId<T>` (`massive-scene`, amending ADR 0040):**
-  - Creating a `LayoutItem` acquires `ReservedId<Location>::new()`. The item's row keeps the
+  - Creating a `LayoutItem` acquires `ReservedId<Location>::new()`. The item's record keeps the
     `ReservedId<Location>` until a run submits it, and `LayoutItem::location` returns its copyable
     `Id<Location>` for controls to attach visuals and child locations.
   - `ReservedId<T>` is not `Clone`. Calling `reserved.submit(value)` transfers ownership into a live
@@ -560,8 +575,8 @@ custom `Movement`s while animation control lives outside `Control`:
   along the item's parent and anchor links. It uses the values the item's scene locations were last
   placed at, which are settled target values only, matching ADR 0050's rule that clicks during a
   move land on targets. No table of settled transforms is stored, so moving an arrangement changes
-  one location and touches no row below it. Invisible layout items, layout items under an invisible
-  ancestor, and items whose owner chain is invisible are skipped immediately, preserving
+  one location and touches no record below it. Invisible layout items, layout items under an
+  invisible ancestor, and items whose owner chain is invisible are skipped immediately, preserving
   visibility-gated hit testing. A ray meets only items that have a hit target. `Matrix` and `Visor`
   have none, so clicking a project's empty matrix hits `ProjectControl`'s `VStack` and selects the
   project ([ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md), the
@@ -584,8 +599,8 @@ custom `Movement`s while animation control lives outside `Control`:
   rather than calling `sort_by` with a tolerance comparator, because a tolerance comparison is not
   a total order, which `sort_by` requires and may panic without. When two candidates differ in
   `t` by more than `COPLANAR_T_EPSILON` (`1e-9`), the smaller `t` wins. When `|a.t - b.t| <=
-  COPLANAR_T_EPSILON`, ties break by `(Reverse(hit_layer), Reverse(scene_depth))`, where
-  `scene_depth` counts the parent and anchor links from the layout item to its space (`0` for an
+  COPLANAR_T_EPSILON`, ties break by `(Reverse(hit_layer), Reverse(link_count))`, where
+  `link_count` counts the parent and anchor links from the layout item to its space (`0` for an
   item anchored to a space), so an item anchored to another item wins ties with what it covers.
   Equal layers and depths fall back to paint order, where a later sibling wins, so the result never
   depends on the order of the walk. This
@@ -746,8 +761,9 @@ pub enum TransitionKind {
 
 `Layouter`, `ArrangementRule`, and the 3D layouters (`VStack`, `HStack`, `Layered`) live in
 `massive-layout`. An arrangement rule keeps its per-child inputs next to the fields they change.
-The layout crate already orders children by position in its child slices, so the positions that
-`child_inserted` and `child_removed` take add no concept to it.
+The layout crate already orders children by their index in its child slices. `ChildIndex` names
+that index in the rule's hooks and in `insert_at`, so it cannot be mixed up with a rule's child
+input, such as a matrix's `SlotPosition`.
 
 ```rust
 /// 3D arrangement rule that computes from its inputs alone. `Send`, because the arrangement tree
@@ -767,8 +783,8 @@ pub trait ArrangementRule: Layouter {
     /// treats its children alike.
     type ChildInput;
     /// Has no default, so a rule with a real per-child input cannot drop it by accident.
-    fn child_inserted(&mut self, position: usize, input: Self::ChildInput);
-    fn child_removed(&mut self, position: usize);
+    fn child_inserted(&mut self, index: ChildIndex, input: Self::ChildInput);
+    fn child_removed(&mut self, index: ChildIndex);
 }
 
 /// Buffers a layout run lends to every layouter call, so a layouter that needs intermediate
@@ -782,7 +798,7 @@ pub struct LayoutScratch { /* reused typed buffers */ }
 pub enum LayerSizing {
     MaxOfChildren,
     /// Uses one designated child's measured size (such as `LauncherFace` in `LauncherControl`).
-    PrimaryChild(usize),
+    PrimaryChild(ChildIndex),
 }
 ```
 
@@ -793,20 +809,6 @@ The arrangement tree, its handles, and `Control` start in a desktop-agnostic mod
 application outside the desktop builds controls in its own view.
 
 ```rust
-/// Names a layout item without owning it. A control hands one out so other controls can anchor
-/// to its item or read its settled transform. A read through a reference to a dropped item
-/// returns `None`, and a structural call with one panics.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct LayoutItemRef { index: u32, generation: u32 }
-
-impl LayoutItemRef {
-    /// Composes where the last layout run placed the item, or returns `None` while no run shows
-    /// it.
-    pub fn settled(self) -> Option<Settled>;
-    /// Finds the nearest hit target of type `T` at the item or along its owner chain.
-    pub fn nearest_target<T: Any + Clone>(self) -> Option<T>;
-}
-
 /// One layout item, held by the control it belongs to. Dropping it removes the item and detaches
 /// what hangs from it.
 pub struct LayoutItem { item: LayoutItemRef }
@@ -842,24 +844,39 @@ impl LayoutItem {
     /// Sets whether hits on the items it contains count only inside its box.
     pub fn set_clips(&mut self, clips: bool);
     /// Returns the size the item last measured, such as for a selection outline over a matrix.
-    pub fn measured(&self) -> MeasuredLayout<3>;
+    /// `None` for an arrangement no layout run has measured yet.
+    pub fn measured(&self) -> Option<MeasuredLayout<3>>;
     /// Takes the size the last run gave the item, if its control has not taken it yet.
     pub fn take_resize(&mut self) -> Option<Resize>;
     /// Returns whether the last run resized the item or anything it owns.
     pub fn resized_below(&self) -> bool;
-    /// Returns `Snap` until a layout run has shown the item, then the task's animation mode.
-    /// Setters that should animate only on screen queue their modifications in it.
+    /// Returns `Snap` while no layout run shows the item, and the task's animation mode while one
+    /// does. Setters that should animate only on screen queue their modifications in it.
     pub fn animation_mode(&self) -> AnimationMode;
+}
+
+/// Names a layout item without owning it. A control hands one out so other controls can anchor
+/// to its item or read its settled transform. A read through a reference to a dropped item
+/// returns `None`, and a structural call with one panics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LayoutItemRef(ItemKey);
+
+impl LayoutItemRef {
+    /// Composes where the last layout run placed the item, or returns `None` while no run shows
+    /// it.
+    pub fn settled(self) -> Option<Settled>;
+    /// Finds the nearest hit target of type `T` at the item or along its owner chain.
+    pub fn nearest_target<T: Any + Clone>(self) -> Option<T>;
 }
 
 /// A size a layout run gave a layout item, which its control applies.
 #[must_use]
-pub struct Resize { size: Size3, first_size_snaps: Option<SnapScope> }
+pub struct Resize { size: Size3, first_size: bool }
 
 impl Resize {
     /// Applies the size, inside a snap scope when it is the item's first size, so no control has
-    /// code of its own for its first appearance (P7). The scope ends with `apply`, so it neither
-    /// drops before the size is applied nor reaches the child controls.
+    /// code of its own for its first appearance (P7). `apply` opens the scope and ends it, so it
+    /// covers neither code between `take_resize` and `apply` nor the child controls.
     pub fn apply<R>(self, apply: impl FnOnce(Size3) -> R) -> R;
 }
 
@@ -879,18 +896,20 @@ pub struct Arrangement<L> { item: LayoutItem, rule: PhantomData<fn(L)> }
 impl<L: ArrangementRule + Any> Arrangement<L> {
     pub fn new(rule: L) -> Self;
     /// Changes the rule's inputs in place and marks the arrangement as changed. `change` runs
-    /// while the tree is borrowed, so it must only set inputs, and touching a layout item inside
-    /// it panics.
+    /// while the tree is borrowed, so it must only set inputs, and touching, creating, or dropping
+    /// a layout item inside it panics.
     pub fn update(&mut self, change: impl FnOnce(&mut L));
-    /// Reads the rule and its children's measured sizes, such as for `matrix_area_box`.
+    /// Reads the rule and its children's measured sizes, such as for `matrix_area_box`. `read`
+    /// runs while the tree is borrowed, so touching, creating, or dropping a layout item inside it
+    /// panics.
     pub fn read<R>(&self, read: impl FnOnce(&L, &[MeasuredLayout<3>]) -> R) -> R;
     /// Makes `child` the child at `position`, counted after the child left its old place, and
     /// returns its owner to the default. Panics if that would close a cycle.
-    pub fn insert_at(&mut self, position: usize, child: &mut LayoutItem, input: L::ChildInput);
+    pub fn insert_at(&mut self, index: ChildIndex, child: &mut LayoutItem, input: L::ChildInput);
     /// Inserts an outpost and names its owner in one call.
     pub fn insert_owned(
         &mut self,
-        position: usize,
+        index: ChildIndex,
         child: &mut LayoutItem,
         input: L::ChildInput,
         owner: &LayoutItem,
@@ -906,11 +925,11 @@ impl<L: ArrangementRule + Any> Arrangement<L> {
 pub struct ArrangementRef<L> { item: LayoutItemRef, rule: PhantomData<fn(L)> }
 
 impl<L: ArrangementRule + Any> ArrangementRef<L> {
-    pub fn insert_at(self, position: usize, child: &mut LayoutItem, input: L::ChildInput);
+    pub fn insert_at(self, index: ChildIndex, child: &mut LayoutItem, input: L::ChildInput);
     /// Inserts an outpost and names its owner in one call.
     pub fn insert_owned(
         self,
-        position: usize,
+        index: ChildIndex,
         child: &mut LayoutItem,
         input: L::ChildInput,
         owner: &LayoutItem,
@@ -939,16 +958,17 @@ pub struct Anchoring {
     pub visible: bool,
 }
 
-/// How a layout item's scene location enters at its first placement.
+/// How a layout item's scene location enters each time a run shows it, the first time included.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Entry {
     #[default]
     AtOnce,
-    /// Animates from `origin` (pivoted at origin, relative to parent) at first placement's alpha.
+    /// Animates from `origin` (pivoted at origin, relative to parent) at the alpha it is shown at.
     From(Transform),
     /// Follows the structural animation of `leader`, a layout item placed below this one. A
-    /// leader that was dropped falls back to `AtOnce`, and one that is not below makes the run
-    /// panic.
+    /// leader that was dropped or is not below falls back to `AtOnce`, because following only
+    /// shapes an animation. One that is not below at the item's first placement, the first time
+    /// any run places it, is also logged as an error.
     Following(LayoutItemRef),
 }
 
@@ -970,6 +990,7 @@ pub struct Settled {
 pub struct Hit {
     pub item: LayoutItemRef,
     pub local_pos: Vector3,
+    /// The hit's distance along the world ray, which orders hits front to back (see `RayHit::t`).
     pub t: f64,
     pub space: LocationSpace,
 }
@@ -1089,7 +1110,7 @@ superseded by the layout run and skipped.)*
     or its anchoring changes;
   - `Entry::From`, also on a location an earlier run created at alpha 0, and `Entry::Following`
     with a leader added in the same transaction, with a dropped leader, and with a leader that is
-    not below the follower;
+    not below the follower at its first placement and when it is shown again;
   - an exited control leaving its arrangement and hit testing at once, fading where it was placed,
     and dropping when its fade has ended, also when an ancestor moves during the fade;
   - an exit before any run showed the control, and an exit in a snapping transaction, dropping the
@@ -1106,7 +1127,7 @@ superseded by the layout run and skipped.)*
   - a run panicking on an outpost that outlived its owner, and `check_taken` panicking on a leaf's
     resize that no control took;
   - `insert_at`, `anchor_to`, and `owned_by` panicking when they would close a cycle;
-  - a stale `LayoutItemRef` whose row another item reuses returning `None`;
+  - a stale `LayoutItemRef` whose record another item reuses returning `None`;
   - a dropped parent or anchor detaching and hiding what hangs from it;
   - `Arrangement::update` panicking with a message that names the cause when its closure touches a
     layout item;
@@ -1114,7 +1135,7 @@ superseded by the layout run and skipped.)*
   - the `Layout` loop panicking past its bound when an applied size changes a measurement on every
     round;
   - 3D AABB and planar ray hit testing at deep scale (`1e-8`), `COPLANAR_T_EPSILON` tie-breaking by
-    `hit_layer` and `scene_depth`, the ray passing items without a hit target, a popover anchored
+    `hit_layer` and `link_count`, the ray passing items without a hit target, a popover anchored
     inside a clipped list hit outside the list and winning coplanar ties, `hit_test_plane`, and
     camera-space hit precedence.
 
@@ -1266,8 +1287,8 @@ tree never coexist half-migrated.
   once, but a control's fields drop in declaration order, so every control with outposts would have
   to declare them before its own item. Rejected in favor of checking at the next run, after the
   whole control has dropped.
-- **Taking a rule out of its row while `Arrangement::update` runs.** The closure could then touch
-  other layout items, but a row would have a state without a rule, and re-entering the same
+- **Taking a rule out of its record while `Arrangement::update` runs.** The closure could then touch
+  other layout items, but a record would have a state without a rule, and re-entering the same
   arrangement would need its own panic. Rejected, because a closure only needs to set inputs, and
   values it would read belong to measured sizes or anchoring.
 - **An exit holder that drops exited controls on a completion event.** The desktop would keep
@@ -1300,7 +1321,7 @@ tree never coexist half-migrated.
   that owns the item, so every control would move its size-dependent state into shared cells.
   Rejected in favor of `take_resize` in `Control::apply_layout`.
 - **A stored table of settled transforms.** A read costs a few nanoseconds instead of composing
-  along the parent links, but moving an arrangement then rewrites the row of every item below it.
+  along the parent links, but moving an arrangement then rewrites the record of every item below it.
   Rejected, because reads happen only per pointer move or camera framing, while a move-only run
   should touch one location.
 - **`Control` + `Control::Scene` with `mount`/`update` state-to-scene diffing (earlier ADR 0052 draft).**
@@ -1371,7 +1392,7 @@ tree never coexist half-migrated.
   which stay scale-invariant and full-precision.
 - **Ordering 3D ray hits by exact float `t` first.** Coplanar layout items compute `t` through
   different `(projection * model).inverse()` transforms, so 1-ULP rounding can let a backdrop beat
-  a coplanar foreground control before `hit_layer` or `scene_depth` breaks the tie. Replaced by a
+  a coplanar foreground control before `hit_layer` or `link_count` breaks the tie. Replaced by a
   best-hit fold with `COPLANAR_T_EPSILON` (`1e-9`).
 - **Splitting startup into multiple transactions, or ordering `ApplyPlacement` top-down.** Rejected
   for violating P8 and ADR 0043's order independence.
