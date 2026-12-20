@@ -20,9 +20,16 @@ impl LayoutAxis {
 }
 
 mod geometry_interop {
-    use massive_geometry::{PointPx, RectPx, SizePx};
+    use massive_geometry::{PointPx, RectPx, Size3, SizePx, Vector3};
 
     use crate::{Offset, Rect, Size};
+
+    impl From<Size<3>> for Size3 {
+        fn from(value: Size<3>) -> Self {
+            let [width, height, depth] = value.0.map(f64::from);
+            Size3::new(Vector3::new(width, height, depth))
+        }
+    }
 
     impl From<SizePx> for Size<2> {
         fn from(value: SizePx) -> Self {
