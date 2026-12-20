@@ -40,16 +40,18 @@ when.
 
 ### P11: A change processor is one thing
 
-- **Wanted:** A change processor is a step that re-processes a stream of changes on its way to the
-  renderer and knows only what flows through it, as the lifetime processor does
-  ([ADR 0040][adr-0040]). Layout is done by such a step. A design has to say which stream it
-  re-processes and where it sits, also inside the desktop's own task.
+- **Wanted:** A change processor is a step between a task and the renderer that re-processes a
+  stream of changes and knows only what flows through it, as the lifetime processor does
+  ([ADR 0040][adr-0040]). Layout is not one, because the arrangement tree it lays out is the one
+  source of spatial structure (P3).
 - **Today:** [ADR 0045][adr-0045] originally called such a step a stage, and an earlier draft of
   [ADR 0046][adr-0046] used the same word for a member of a tree whose members called each other
   directly. In code, layout is still driven by desktop effects (`Measure`, `Place`,
-  `ApplyPlacement`) rather than a change processor.
+  `ApplyPlacement`).
 - **Source:** 2026-12-16, design session, which also chose the name "change processor" over
-  "stage". [ADR 0040][adr-0040], 2026-11-10. [ADR 0045][adr-0045], 2026-11-14.
+  "stage". 2026-12-19, design session, which took layout out of the change processors, because a
+  layout built as a change processor had to copy the control tree it received as changes.
+  [ADR 0040][adr-0040], 2026-11-10. [ADR 0045][adr-0045], 2026-11-14.
 
 ### P12: Whether a change animates is decided once per transaction (solved)
 
@@ -165,12 +167,12 @@ when.
 | ADR | Status | Should solve | What is open |
 | --- | --- | --- | --- |
 | [0045 A visor is an arc of panels][adr-0045] | proposed, amended by ADR 0046 | P1 | |
-| [0046 Projects and launchers are arrangements laid out by a layout processor][adr-0046] | proposed | P1, P2, P3, P4, P11 | Before Step 3: primary-view panel ownership, multi-panel `Instance` representation, multi-panel collapsed-visor rules, and panel layouter. Before Step 4: connector live-position tracking under ADR 0050. |
+| [0046 Projects and launchers are arrangements in one arrangement tree][adr-0046] | proposed | P1, P2, P3, P4, P11 | Before Step 3: primary-view panel ownership, multi-panel `Instance` representation, multi-panel collapsed-visor rules, and panel layouter. Before Step 4: connector live-position tracking under ADR 0050. |
 | [0054 The desktop finder searches what views show][adr-0054] | proposed | P15 | All of it. Phase 1 waits for ADR 0052's Phase 4 and for the ADR that solves P14. |
-| [0052 Controls][adr-0052] | proposed | P6, P7, P8, P9 (partly solved), P10 (partly), P11, P12 (solved) | Phase 2 onward (reserved ids, layout processor, controls, and 3D ray hit testing). `Anchored` placement is deferred. |
+| [0052 Controls][adr-0052] | proposed | P6, P7, P8, P9 (partly solved), P10 (partly), P11, P12 (solved) | Phase 3 onward (the arrangement tree, controls, and 3D ray hit testing). Three kinds of anchors are deferred. |
 | None yet, see the [plan][out-of-process] | draft | P5 | |
 | None yet | | P14 | Depends on P6. ADR 0046 and ADR 0052 now settle controls and arrangements, so a text box ADR can build on them. |
-| None yet | | P13 | ADR 0052 makes `DesktopControl` a composite control over the desktop-agnostic layout processor and 3D hit testing. Moving camera and command orchestration out of `DesktopSystem` stays open. |
+| None yet | | P13 | ADR 0052 makes `DesktopControl` a composite control over the desktop-agnostic arrangement tree and 3D hit testing. Moving camera and command orchestration out of `DesktopSystem` stays open. |
 
 P2, P3 and P6 to P11 depend on each other, so ADR 0046 and ADR 0052 solve them with one design.
 P13 and P14 build on P6, so that design keeps layout, controls and hit testing independent of the

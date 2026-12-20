@@ -1,29 +1,29 @@
 # Controls
 
-**Solves:** What the desktop draws and arranges, from a title bar up to the desktop itself, becomes
-a reusable 3D control that first appears at its laid-out place and follows transaction-wide
-animation decisions without per-control first-appearance workarounds.
+**Solves:** Everything the desktop draws, from a title bar up to the desktop itself, is a reusable
+3D control that first becomes visible where layout puts it.
 
 ## Status: proposed
 
-Phase 1 (snap scopes and 3D box/ray geometry) is implemented. Designed together with
-[ADR 0046](0046-projects-and-launchers-are-layout-stages.md) (proposed), where both ADRs define one
-unified architecture for controls, arrangements, pure 3D layouters, the in-task layout processor,
-and non-hierarchical 3D ray hit testing. Amends
+Phase 1 (snap scopes and 3D box/ray geometry) and Phase 2 (reserved ids) are implemented.
+Designed together with [ADR 0046](0046-projects-and-launchers-are-layout-stages.md) (proposed),
+where both ADRs define one unified architecture for controls, arrangements, pure 3D layouters, the
+task-local arrangement tree, and non-hierarchical 3D ray hit testing. Amends
 [ADR 0011](0011-desktop-is-a-fractal-of-projects-in-slots.md), replacing `Aggregates`' flat
 presenter maps with a recursive control tree and adding a content-to-slot index on
 `RuntimeConfiguration`. Amends
 [ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md), moving the title bar
-inside `PanelControl` while preserving its click selection on the instance via
-`PanelControl::target_at`. Amends
+inside `PanelControl` while preserving its click selection on the instance through the hit target
+`PanelControl` gives the title bar. Amends
 [ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md), moving
-desktop, project, and launcher key handlers into the desktop core keyed by target. Amends
+desktop, project, and launcher key handlers into the
+[desktop core](0046-projects-and-launchers-are-layout-stages.md#terms) keyed by target. Amends
 [ADR 0022](archive/0022-presenters-own-the-layout-of-their-targets.md) and
 [ADR 0045](0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md), replacing presenters and visor
-stages with recursive controls and `LayoutProcessor`. Amends
+stages with recursive controls and the arrangement tree. Amends
 [ADR 0040](archive/0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md),
-adding `ReservedId<T>`, `Change::Discard`, and end-of-batch validation of same-batch
-retain-before-create in `LifetimeProcessor`. Amends
+adding `ReservedId<T>`, `Change::Discard`, and validation at the end of a scene change batch that
+accepts a retain before its create in `LifetimeProcessor`. Amends
 [ADR 0043](archive/0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md),
 replacing `Measure`, `Place`, `ApplyPlacement`, and `LayoutZoomLevelIndicator` with
 `DesktopEffect::Layout`. Amends
@@ -38,10 +38,12 @@ limitation, replacing its root snap and `SnapPresentation` effect with snap scop
 
 P6 to P12 of the [roadmap](../../ROADMAP.md), together with
 [ADR 0046](0046-projects-and-launchers-are-layout-stages.md). Phase 1 has solved P12 and, partly,
-P9. P10 is solved partly (`Direct` placement lands in Phase 3, while `Anchored` placement for
-popovers and tooltips is deferred). This design also keeps layout, controls, and hit testing
-independent of the desktop so it prepares for P13 (the desktop as a control) and P14 (focusable
-controls that take keys and IME input).
+P9. P10 is solved partly. Anchoring a layout item to a coordinate space or to another layout item
+lands in Phase 3, while three kinds of anchors are deferred (see Follow-ups). P11 is solved by
+keeping layout out of the change processors, because the arrangement tree is the one copy of
+spatial structure and controls change it directly. This design also keeps layout, controls, and
+hit testing independent of the desktop so it prepares for P13 (the desktop as a control) and P14
+(focusable controls that take keys and IME input).
 
 ## Context
 
@@ -100,13 +102,16 @@ splitting every control into state and a mounted `Control::Scene` updated by dif
   state, turned one-shot animations (`fade_in`, `Badge::show`) into sticky flags, and did not scale
   to controls with many visuals (such as a multi-line text control).
 - **P11 (a change processor is one thing):** Layout remained three desktop effects (`Measure`,
-  `Place`, `ApplyPlacement`) instead of one change processor over layout changes.
+  `Place`, `ApplyPlacement`) instead of one step over one structure.
+
+A later draft made layout a change processor over a queue of layout changes, which kept a second
+copy of the arrangement tree (P3). Considered options says why it was rejected.
 
 At the same time, massive is heading in three architectural directions that shape the unified
 solution:
 
 - **Composite reusable controls decoupled from animation control and pure layouters.** Controls
-  (from `TitleBar`, `LauncherTile`, `HostedView`, and `Badge` up to `PanelControl`,
+  (from `TitleBar`, `LauncherFace`, `HostedView`, and `Badge` up to `PanelControl`,
   `LauncherControl`, `ProjectControl`, and `DesktopControl`) bundle their state, visuals, movements,
   arrangements, and child controls behind one interface, with no `Control::Scene` split and no
   `animate: bool` or `snap()` methods.
@@ -127,35 +132,29 @@ solution:
 ### Terms
 
 The [glossary](../../GLOSSARY.md) defines **control**, **control tree**, **arrangement**,
-**arrangement tree**, **layouter**, **layout item**, **layout change**, **layout events**,
-**placement mode**, **settled transform**, **layout processor**, **target tree**, **structural
-change**, **structural location**, **reserved id**, **entry**, and **snap scope**.
-`Entry` already exists on `StructuralLocation`
-([structural_location.rs](../../desktop/src/structural_location.rs#L40-L55)) and moves to
-`LayoutItemHandle` here, referencing `Id<LayoutItem>` instead of `Id<Location>`.
+**arrangement tree**, **layouter**, **arrangement rule**, **layout item**, **detached item**,
+**layout run**, **anchor**, **anchoring**, **owner**, **outpost**, **hit target**, **settled
+transform**, **target tree**, **structural change**, **structural location**, **reserved id**,
+**entry**, and **snap scope**. `Entry` already exists on `StructuralLocation`
+([structural_location.rs](../../desktop/src/structural_location.rs#L40-L55)) and moves to the
+layout item here, where `Entry::Following` names a `LayoutItemRef` instead of an `Id<Location>`.
+An item is **shown** once a layout run has placed it visible.
 
 ### Composite controls in a recursive owned tree and derived `DesktopTopology`
 
 - A control is not restricted to leaves. A control owns its state, visuals, custom `Movement`s,
   arrangements, and child controls directly.
-- Controls form a **recursive owned Rust tree** (the **control tree**). `DesktopControl` owns its
-  root arrangement, its root `ProjectControl`, its camera-space `Badge` (`Direct`), and its
-  `HoverOutline` (a non-hittable `Direct` layout item at a fixed root placement whose rect and
-  transform move in its own client-side movement because `UpdateHover` runs after `Layout`).
-  `ProjectControl` owns its `TitleBar` and its child slot controls (`LauncherControl` and nested
-  `ProjectControl`s). `LauncherControl` owns its `LauncherTile`, its `PanelControl`s (each owning a
-  `TitleBar` and, in Phase 4, one `HostedView`), and its connector overlay in Phase 6.
-  `StartInstance` immediately creates the instance's primary `PanelControl`, reserving the default
-  panel size with its `TitleBar` visible showing the launcher's title before `CreateView` arrives
-  ([instance_presenter.rs](../../desktop/src/instance_presenter.rs#L160-L162),
-  [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs#L133-L151)).
-- Fixed internal controls (`TitleBar` inside `ProjectControl` and `PanelControl`, `LauncherTile`
+- Controls form a **recursive owned Rust tree** (the **control tree**), from `DesktopControl` down
+  to `TitleBar`, `LauncherFace`, `HostedView`, and `Badge`. "Concrete desktop controls" below
+  lists what each control owns.
+- Fixed internal controls (`TitleBar` inside `ProjectControl` and `PanelControl`, `LauncherFace`
   inside `LauncherControl`, `Badge` and `HoverOutline` inside `DesktopControl`) live inline in their
   parent struct with zero boxing, zero downcasting, and static dispatch. Dropping a control
-  automatically drops its subtree and releases every `LayoutItemHandle`, `Visual`, and `Movement`.
+  automatically drops its subtree and releases every `LayoutItem`, `Visual`, and `Movement`.
 - Moving slots across projects (`MoveSlot`, `Group`, `Ungroup`) takes the child control out of the
   source `ProjectControl` and inserts it into the destination `ProjectControl`, avoiding dual-borrow
-  conflicts on flat project maps.
+  conflicts on flat project maps. Inserting its layout item into the destination's `Matrix` takes
+  it out of the source's in the same call.
 - `DesktopTarget` and `FocusableTarget` collapse into one 5-variant enum naming addressable targets
   only: `Desktop`, `Project(ProjectId)`, `Launcher(LaunchProfileId)`, `Instance(InstanceId)`, and
   `View(InstanceId, ViewId)`. `ProjectPart`, `InstancePart`, `OrderedHierarchy<DesktopTarget>`,
@@ -164,7 +163,9 @@ change**, **structural location**, **reserved id**, **entry**, and **snap scope*
 - `DesktopTopology<'a>` becomes a zero-storage borrowed view over `(&'a RuntimeConfiguration,
   &'a InstanceStore)`, where `InstanceStore` holds `Map<InstanceId, InstanceState>`,
   `Map<LaunchProfileId, Vec<InstanceId>>`, and per-launcher `center_visor_view` (so focus on
-  re-entry reads desktop-core state). `InstanceState` holds non-visual per-instance and per-view
+  re-entry reads desktop-core state). The desktop core also keeps each project's
+  `last_focused_slot`, keyed by `ProjectId`, because only navigation and event forwarding read it.
+  `InstanceState` holds non-visual per-instance and per-view
   state: `launcher: LaunchProfileId`, views and their per-view state (creation info, title, cursor,
   IME area, view size, held keys), `KeyHandler` for instance shortcuts (`Cmd+T`, `Cmd+W`,
   `Cmd+Enter`), `pacing`, `parameters`, `full_screen`, `nested_instances`, `parent_instance`, and
@@ -176,239 +177,312 @@ change**, **structural location**, **reserved id**, **entry**, and **snap scope*
 - `RuntimeConfiguration` maintains an O(1) content-to-slot reverse index (replacing the linear scan
   in [runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs#L868-L875)), and
   `InstanceState` stores its `launcher`. Structural changes mutate domain state
-  (`RuntimeConfiguration` or `InstanceStore`) and `DesktopControl` together in one handler. Startup
+  (`RuntimeConfiguration` or `InstanceStore`) and `DesktopControl` together in one handler.
+  Effects never make structural changes, because one made after `Layout` would leave layout work
+  behind. Startup
   keeps the command replay and `RuntimeConfiguration`'s duplicate-id tolerance
   ([runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs#L171-L177)).
   Planning's two liveness checks
   ([configuration_planning.rs](../../desktop/src/desktop_system/configuration_planning.rs#L223) and
   [line 425](../../desktop/src/desktop_system/configuration_planning.rs#L425)) ask `DesktopControl`
-  whether a control for the target exists. Outside boot replay, a debug check at transaction end
-  verifies that the control tree matches the derived topology.
-- **Pointer hits and target mapping stay in `DesktopControl`, keeping `EventRouter<DesktopTarget>`
-  unchanged:**
-  - `LayoutProcessor` stays non-generic and geometry-only (no `DesktopTarget`, no marks, no reverse
-    target map). On a hit, `LayoutProcessor::hit_test` returns `Option<HitResult>` (`item:
-    Id<LayoutItem>`, `local_pos: Vector3`, `t: f64`, `space: LocationSpace`), and
-    `LayoutProcessor::item_path(item, &mut path)` fills the ancestor layout item path from root to
-    hit.
-  - `DesktopControl` owns both desktop-target mappings (outside the generic `Control` trait, so
-    `TitleBar`, `LauncherTile`, `HostedView`, and `Badge` never know `DesktopTarget` exists).
-    `DesktopControl::target_at(&path)` maps the hit layout item path to its `DesktopTarget` (with
-    `PanelControl::target_at` mapping `TitleBar` hits to `DesktopTarget::Instance(id)`, preserving
-    ADR 0019). `DesktopControl::layout_item_of(&target, config, instances)` resolves a target to its
-    `Id<LayoutItem>` for drag-capture plane hits (`LayoutProcessor::hit_test_plane`), hover outline
-    bounds, camera framing, and tests, and the same lookup reaches `TitleBar` and `Matrix`.
+  whether a control for the target exists. A debug check at the end of every transaction, `Setup`
+  included, verifies that the control tree matches the derived topology. The boot replay ends
+  inside `Setup`, so the check holds there too.
+- **Pointer hits route through hit targets, keeping `EventRouter<DesktopTarget>` unchanged:**
+  - The arrangement tree stays non-generic and geometry-only. A control gives the layout items it
+    wants hit a **hit target**, an opaque value the tree only stores and returns, such as a
+    `DesktopTarget`. `current_layout::hit_test` returns `Option<Hit>` (`item: LayoutItemRef`,
+    `local_pos: Vector3`, `t: f64`, `space: LocationSpace`), and
+    `hit.item.nearest_target::<DesktopTarget>()` walks from the hit item along its owner chain
+    until it finds a target of that type. A ray does not meet an item without a hit target, such
+    as `Matrix` or `Visor`, so a hit lands on the item behind it.
+  - The desktop controls give each item its target, passing it into the constructor of a child
+    control, so `TitleBar`, `LauncherFace`, `HostedView`, and `Badge` never know `DesktopTarget`
+    exists. `PanelControl` gives its `TitleBar` the target `DesktopTarget::Instance(id)`,
+    preserving ADR 0019.
+    `DesktopControl::layout_item_of(&target, config, instances)` resolves a target to its
+    `LayoutItemRef` for drag-capture plane hits (`current_layout::hit_test_plane`), hover outline
+    bounds, camera framing, and tests. Internal parts that no target names, such as a project's
+    `Matrix` or a panel's `TitleBar`, are reached through typed accessors, such as
+    `DesktopControl::project(id).matrix()` and `PanelControl::title_bar()`, for the title bar's
+    scale in camera framing and the reads of `matrix_area_box`. A drag reports every position,
+    its first included, through `hit_test_plane` on the captured target's item, so one gesture
+    keeps one frame.
   - `EventRouter<DesktopTarget>` therefore stays unchanged across drag capture, hover outlines,
-    modifier forwarding, subtree removal cleanup, `HostedView` forwarding, and `LauncherTile`
+    modifier forwarding, subtree removal cleanup, `HostedView` forwarding, and `LauncherFace`
     clicks. `Control` omits `deliver_event`, `handle_event`, and `Action` until a control actually
     needs pointer handling of its own.
-- Spatial arrangement rules stay in pure, stateless 3D `Layouter`s
+- Spatial arrangement rules stay in pure 3D `Layouter`s
   ([ADR 0046](0046-projects-and-launchers-are-layout-stages.md)). `SharedColumnCounts` and
   `DesktopEffect::RefreshColumnCount` stay because
   [configuration_planning.rs](../../desktop/src/desktop_system/configuration_planning.rs) and
   [selection.rs](../../desktop/src/desktop_system/selection.rs) read shared column counts before
   layout runs, and `RefreshColumnCount` pushes the updated `shared_column_count` into each affected
-  `ProjectControl`'s `Matrix` layouter. `selection_outline` and `selection_camera` compute selected
-  slot bounds through a pure `matrix_area_box(matrix_inputs, matrix_measured_size, child_sizes,
-  matrix_settled_box, rect)` helper shared with the `Matrix` layouter
-  ([matrix_layout.rs](../../desktop/src/projects/matrix_layout.rs#L100-L104)). `InstanceStore`
-  pushes `center_visor_view` into `LauncherControl`, and `LauncherControl` pushes focus and (in
-  Phase 6) `connector_lanes` into its `Visor` layouter before layout runs.
+  `ProjectControl`'s `Matrix` rule through `Arrangement::update`. `selection_outline` and
+  `selection_camera` compute selected slot bounds through a pure `matrix_area_box(matrix_inputs,
+  matrix_measured_size, child_sizes, matrix_settled_box, rect)` helper shared with the `Matrix`
+  layouter ([matrix_layout.rs](../../desktop/src/projects/matrix_layout.rs#L100-L104)).
+  `InstanceStore` pushes `center_visor_view` into `LauncherControl`, and `LauncherControl` pushes
+  focus and (in Phase 6) `connector_lanes` into its `Visor` rule before layout runs.
 
 ### Single-struct controls with no `Control::Scene`, no `mount`/`update`, and no diffing
 
 - Every control is **one plain Rust struct**. There is no `Control::Scene` associated type, no
   `ControlNode<C>` wrapper, no mounted-versus-unmounted split, and no state-to-scene diffing.
-- A control creates its `LayoutItemHandle`, its `Handle<Visual>`s, any internal child
-  `Handle<Location>`s (such as `TitleBar`'s `fade_location` and `text_location`, or
-  `LauncherTile`'s `fade_location`), and its `Movement`s directly in `new()`. It attaches those
-  scene objects to `self.item.location_id()`, the pre-acquired `Id<Location>` reserved by its
-  `LayoutItemHandle`.
-- **One size hook (`set_size`) with zero per-control first-appearance code (P7):**
-  `Control::apply_layout(&mut self, events)` has a provided default body. It looks up
-  `events.size_update(self.layout_item())`, opens a `SnapScope` around `self.set_size(size)` on
-  the first placement, and then calls `self.apply_children_layout(events)`. A control names only
-  its layout item id and what it does with a size, so no control carries first-appearance code of
-  its own, and the trait needs no access to the control's `LayoutItemHandle`.
+- A control creates its layout items (`Leaf` or `Arrangement<L>`), its `Handle<Visual>`s, any
+  internal child `Handle<Location>`s (such as `TitleBar`'s `fade_location` and `text_location`, or
+  `LauncherFace`'s `fade_location`), and its `Movement`s directly in `new()`. It attaches those
+  scene objects to `self.item.location()`, the `Id<Location>` its layout item reserved when it was
+  created.
+- **One size hook with zero per-control first-appearance code (P7):** After a layout run, the
+  desktop calls `Control::apply_layout` on its root control. A control takes the size the run gave
+  its layout item with `self.item.take_resize()`, applies it inside `Resize::apply`, and calls
+  `apply_layout` on its child controls. `Resize::apply` snaps an item's first size, so no control
+  carries first-appearance code of its own. A leaf's resize has to be taken. An arrangement's
+  resize may be taken by a control that draws at the arrangement's size, because the arrangement's
+  rule already placed its children with it.
   - Inside `TitleBar::set_size`, `m.size.animate_with(a, RatioSize(size.xy()), ...)` snaps directly
     to the real first size with zero animation time allocated, and animates smoothly on every later
     resize using the exact same code path. `Option<Animated<RatioSizedRect>>` and
     `available_width: Option<u32>` go away.
-  - Because `MovementRuntime::run_actions()` runs in `Frame::submission()` after `LayoutProcessor`
+  - Because `MovementRuntime::run_actions()` runs in `Frame::submission()` after the layout run
     and `apply_layout` finish, empty initial `Visual`s created in `new()` receive their real shapes
     before the scene change batch is submitted and never flash on screen.
 - **Setters versus explicit entry and one-shot animations:**
   - Setters whose transitions should animate only after the control has appeared on screen
-    (`TitleBar::set_background_color`, `LauncherTile::fade_out`, `LauncherTile::fade_in`,
-    `LauncherTile::set_mcp_activation`) queue modifications through
-    `self.movement.queue_modification(self.item.animation_mode(), ...)`. While the item is not
-    placed yet, `LayoutItemHandle::animation_mode` returns `AnimationMode::Snap`, so values set
+    (`TitleBar::set_background_color`, `LauncherFace::fade_out`, `LauncherFace::fade_in`,
+    `LauncherFace::set_mcp_activation`) queue modifications through
+    `self.movement.queue_modification(self.item.animation_mode(), ...)`. Until a layout run has
+    shown the item, `LayoutItem::animation_mode` returns `AnimationMode::Snap`, so values set
     during the creation transaction (such as `AddProject` plus `ConfigureMcp`, or `AddLauncher`
     plus `StartInstance`) start at their final value instead of animating out of constructor
-    defaults. Once placed, it returns `task_context::animation_mode()`.
-  - An item is not placed yet exactly while its `LayoutChange::Create` waits in the task's layout
-    change queue, because the layout pass that takes a `Create` places the item. The queue counts
-    the passes that take its changes, and the handle stores that count when it queues the
-    `Create`. The item is placed once the queue's count has grown past it. Nothing writes the
-    stored count after construction, so it cannot disagree with the queue, and queuing a `Create`
-    costs no bookkeeping.
+    defaults. Once shown, it returns `task_context::animation_mode()`. The handle reads whether a
+    run has shown the item from the arrangement tree, so no copy of that fact can disagree.
   - Explicit entry and one-shot animations (`TitleBar::fade_in`, `Badge::show`, and future flashes,
     shakes, or ripples) call `self.movement.modify(...)` directly. Because `TaskMovement::modify`
     captures `animation_mode()` when queued, `TitleBar::fade_in()` queued during `Group` keeps
-    `AnimationMode::Animate` and animates `0 → 1` even though `set_size` later runs inside its
-    first-placement `SnapScope`. Inside a `Setup` transaction, the transaction's own `SnapScope`
-    snaps it as expected. No sticky event flags are needed.
+    `AnimationMode::Animate` and animates `0 → 1` even though `set_size` later runs inside the snap
+    scope that `Resize::apply` opens for its first size. Inside a `Setup` transaction, the
+    transaction's own `SnapScope` snaps it as expected. No sticky event flags are needed.
 - **Incremental updates on complex controls:** Mutating state that does not change a control's size
   (such as editing one line in a multi-line text control, flashing a cursor, or fading a color)
-  updates only the affected `Handle<Visual>` or `Movement` directly. It never touches
-  `LayoutProcessor`, never diffs unrelated state, and never triggers a control-tree walk.
-- **Pruned resize delivery (`O(k × depth)`):** `LayoutEvents` lists only layout items that were
-  placed for the first time or whose `Size3` changed, together with `changed_children_of` markers.
-  On move-only layout passes (such as expanding or collapsing a visor), `LayoutEvents::is_empty()`
-  is true and `apply_layout` does not walk the control tree. On resizes, composite controls descend
-  only into arrangements with changed children, avoiding linear scans over unchanged siblings even
-  in large arrangements.
+  updates only the affected `Handle<Visual>` or `Movement` directly. It never touches the
+  arrangement tree, never diffs unrelated state, and never triggers a control-tree walk.
+- **The size walk skips what no run resized (`O(k × depth)`):** The **size walk** is the desktop's
+  call of `apply_layout` down the control tree after a run. A layout run sets a **resize stamp** on
+  every layout item it resizes and on every item along its owner chain (see "Owners and outposts"
+  below).
+  `LayoutItem::resized_below` reads that stamp, so a control skips its child controls when nothing
+  below its own item was resized. A move-only run, such as expanding or collapsing a visor, resizes
+  nothing, and the desktop does not walk the control tree at all. A resizing run walks only the
+  paths to the resized items, even in large arrangements.
 
-### Scene-driving `LayoutProcessor`, effect order, and leak-proof `ReservedId<T>`
+### The arrangement tree, the layout run, effect order, and leak-proof `ReservedId<T>`
 
-- `LayoutProcessor` ([ADR 0046](0046-projects-and-launchers-are-layout-stages.md)) sits inside the
-  desktop's task on a dedicated task-local `LayoutChange` queue separate from `SceneChange`. Every
-  `LayoutChange` captures `task_context::animation_mode()` at queue time, matching
-  `TaskMovement::modify`. A layout item with a queued change uses that captured mode, while a layout
-  item that moves only as a consequence of another layout item's change uses the task's
-  `AnimationMode` when `process` runs. Pure output and steady-state animation cycles skip
-  `LayoutProcessor` in one branch without scanning `Visual` scene changes.
-- **The pass that takes a layout item's `Create` places it.** "Not placed yet" follows from the
-  queue's count of taken passes (see the setters above), and every control that attaches scene
-  objects to its location needs that location created in the same scene change batch. An
-  `Arranged` item that no arrangement lists by the end of the pass is therefore a bug, and
-  `process()` asserts against it.
-  `process()` applies `Exit`s after top-down placement, so an item created under a control that is
-  parked in the same transaction is placed first and fades out with it. An item whose `Create` and
-  `Exit` reach the same pass never showed, so its location is created at alpha 0 and no fade runs.
-- **Facts that last one pass are stamps in the processor's dense per-item tables,** such as an
-  item's size update, its captured animation mode, or child membership while a `Children` update
-  is compared. A hash map or set built per pass would allocate on every pass.
-- **Effect order in ADR 0043 and window resize:** In the desktop, `LayoutProcessor::process` and
+- **One task-local arrangement tree holds all spatial structure.** It is an arena of rows, one per
+  layout item, holding the item's parent or anchor, its ordered children, its arrangement rule, its
+  measured size, its placed size, and its scene location. It is the only copy of that structure
+  (P3). The control tree and the arrangement tree are independent, so a control builds whatever
+  layout items it needs and hangs them anywhere. Layout is not a change processor (P11).
+- **Controls change the tree directly through handles.** A `LayoutItem` owns one row, and dropping
+  it removes the row. A `Leaf` states its own size, an `Arrangement<L>` arranges children with a
+  rule of type `L`, a `LayoutItemRef` names an item without owning it, and an `ArrangementRef<L>`
+  lets another control insert into an arrangement. Every call reaches the tree through
+  `current_layout`, the task-local the desktop installs, because a handle's `Drop` has no other way
+  to reach it. Every call changes the tree at once, so a read sees every earlier write. A call that
+  names a dropped item or would close a cycle panics where it is made.
+- **A handle that cannot reach its tree does nothing when it drops.** That happens to a control
+  the movement runtime still keeps when the task ends, because the tree drops first, and to every
+  handle a panic unwinds through. A second panic there would abort the process and hide the first
+  panic's message.
+- **Two relations place a layout item:**
+  - **Containment:** `Arrangement::insert_at(position, &mut child, input)` makes the item a child,
+    which its arrangement's rule places. An item has one parent, so inserting it elsewhere moves
+    it.
+  - **Anchoring:** `anchor_to(anchor, anchoring)` makes the item a root that follows its
+    **anchor**, a coordinate space (`Anchor::Space`) or another item's box (`Anchor::Item`). An
+    `Anchoring` pins a point of the item to a point of its anchor, with a transform and a
+    visibility, so a run derives the placement from it and the two sizes without calling into a
+    control. A space has no box, so an item anchored to a space is pinned to its origin. Anchoring
+    to a space covers `DesktopControl`'s root arrangement, its viewport leaf, the fixed-root
+    `HoverOutline`, command palettes, and free 3D objects. Anchoring to an item covers HUD controls
+    such as `Badge` on the viewport leaf, popovers, and tooltips (P10). An anchored item's location
+    is a child of its anchor's location, so it moves with its anchor, structural animations
+    included.
+
+  A new item is **detached**: no arrangement contains it and nothing anchors it. A value that
+  changes on every refresh cycle, such as the window size during a live resize, reaches layout only
+  as a leaf's measured size (`Leaf::set_measured`) or as an anchoring, where a run re-places only
+  the items that depend on it. The window size is the measured size of `DesktopControl`'s viewport
+  leaf, so a live resize re-places the items anchored to it and measures no arrangement.
+- **Per-child inputs stay in line with the children.** A rule (`ArrangementRule`, in
+  `massive-layout` next to `Layouter`) declares the input it keeps for each child, such as a
+  `SlotPosition` and the slot kind in `Matrix`, or a panel descriptor in `Visor`. A child enters
+  only through its parent's typed handle, which demands the input, and
+  `Arrangement::set_child_input` changes it later. A child's position is its place in the child
+  order, which a rule whose inputs place the children, such as `Matrix` with its `SlotPosition`s,
+  may ignore. The tree calls `child_removed` on every way a
+  child leaves: `detach`, `anchor_to`, `fade_out`, an insert elsewhere, or a drop. It keeps each
+  rule behind a type-erased trait that every `ArrangementRule` implements, so it can call
+  `child_removed` when a child drops without knowing the rule's type. The inputs and the children
+  therefore never differ, and no control keeps them in step itself. `Arrangement::update(|rule|
+  ..)` changes a rule's other inputs in place and always marks the arrangement as changed, so a
+  caller calls it only when an input changed. The closure must only set inputs, because the tree
+  is borrowed while it runs, and touching a layout item inside it panics with a message that names
+  the cause.
+- **Owners and outposts.** An item's **owner** is the layout item that its resizes and hits go to
+  next, and the chain of owners is followed to its end. By default the owner is the item's parent
+  or anchor. An **outpost** is an item whose owner is neither, because it is placed away from the
+  control it belongs to. It names its owner with `owned_by(&owner)`, and the helpers
+  `anchor_owned` and `insert_owned` take the owner as a parameter, so a caller cannot leave it out.
+  `insert_at`, `anchor_to`, and `detach` return an item's owner to the default, so an item dragged
+  into an arrangement belongs to it again. An item anchored to a space names its owner too, except
+  the root control's item. Outposts the desktop needs:
+  - a button's tooltip or menu in a camera-space overlay, above everything and unclipped, for a
+    button in camera space (a button in world space needs a deferred anchor, see Follow-ups);
+  - the IME candidate window, anchored to the caret of the focused control (P14);
+  - a connector between two instances, an instance dragged in a drag layer, an instance's HUD
+    badge, and a toast.
+
+  The resize stamp follows owners, so the size walk never skips an outpost's control. Hit routing
+  follows owners too, so a click on a tooltip reaches its button and not the overlay. An item is
+  visible and hittable only while its owner chain is, so an outpost fades out with a fading owner
+  and hides with a hidden or detached one. This matters for an outpost whose location is not below
+  its owner's, such as a badge or a tooltip in camera space, because an item anchored to an item
+  already inherits its anchor's alpha.
+- **Ownership and resizes are checked, and the order of a control's fields does not matter.** An
+  owner may drop before its outposts, as a struct's fields drop in declaration order. The next
+  layout run panics if an outpost outlived its owner, because its resizes and hits would have no
+  route. `insert_at` and `anchor_to` panic when they would close a cycle of parents, anchors, or
+  owners, and `owned_by` panics when it would close a cycle of owners. Each walks one or two chains
+  of a desktop's depth on a structural change, so the checks stay in release builds, where a cycle
+  would hang every later walk. After its `apply_layout` loop, the `Layout` effect calls
+  `current_layout::check_taken`, which panics when a leaf's resize was not taken. That catches an
+  outpost that never named its owner, because the size walk then never reaches its control. Items
+  that fade out and outposts of a hidden owner are exempt.
+- **A dropped parent or anchor detaches what hangs from it.** The next run hides a detached item at
+  alpha 0 under the world root, so the dropped parent's location can end. A detached item has no
+  settled transform and is not hit. When it is attached again, it shows at once. A stale
+  `LayoutItemRef` returns `None` from reads and panics in `anchor_to` and `insert_at`, because
+  naming a dropped item there is the caller's bug. Its generation tells it from the item that
+  reuses its row.
+- **Layout runs in the transaction that changed it.** `current_layout::lay_out()` runs in the
+  desktop's `Layout` effect:
+  1. It returns at once when nothing changed since the last run.
+  2. It reads the transaction's animation mode once (see "External animation control" below).
+  3. It measures from the changed items upward, deepest first, and stops at the first item whose
+     measured size stays the same. That item places its children again, and nothing above it is
+     touched.
+  4. It places top-down from there. It sends a scene change for an item only when its location's
+     parent, transform, or alpha differ, and a first placement creates the location from its
+     reserved id. When an item's size changed, the run stamps it and its owner chain for the size
+     walk. It places an anchored item again when its own size, its anchoring, or its anchor's box
+     changed. An unchanged child ends the descent. After an item's subtree, the run sends
+     `TransitionKind::Follow` for an `Entry::Following`, so the leader below is already placed. A
+     leader that was dropped falls back to `AtOnce`, and a leader that is not placed below the
+     follower makes the run panic.
+  5. It hides detached items and fades the items taken out with `fade_out` where they were placed.
+     It creates every reserved location that no run has created yet at alpha 0, because the item's
+     visuals refer to it from this transaction on (ADR 0040), except for items that fade out,
+     because their control drops before any run shows them.
+
+  Between runs, the tree keeps only flags on its rows and the lists of changed items, which each
+  run empties. Its working memory is reused, so a run allocates nothing in steady state.
+- **Effect order in ADR 0043 and window resize:** In the desktop, `current_layout::lay_out` and
   `DesktopControl::apply_layout` run inside a single subject-less `DesktopEffect::Layout` rank.
   - `Layout` declares `reads: &[RefreshColumnCount, RefreshMcpIndicators]`, so column count updates
     and MCP header text updates always finish before layout runs and mark `Layout` automatically.
     `ShowZoomLevel` is not in `Layout`'s reads because `Badge::show` changes neither size nor
     position ([zoom_level_indicator.rs](../../desktop/src/desktop_system/zoom_level_indicator.rs)).
-    Any pending `LayoutChange` queued during a transaction's changes also marks
+    A transaction whose changes left work for a run (`current_layout::needs_layout`) also marks
     `DesktopEffect::Layout` before effects run.
-  - `Layout` loops (`process` + `apply_layout`) until the layout change queue is empty, so any
-    layout changes queued by `Control::set_size` land in the same transaction. After the drain loop
-    finishes, the `Layout` effect sends any `ViewEvent::Resized` events recorded by `HostedView`
-    through `InstanceManager`
-    ([layout_effects.rs](../../desktop/src/desktop_system/layout_effects.rs#L166-L179)).
+  - `Layout` loops (`lay_out` + `apply_layout`) while `needs_layout` holds, so a size a control
+    applies that changes a measurement is laid out in the same transaction. The loop panics past a
+    bound, because a size that changes a measurement on every round never settles. `HostedView`
+    sends its `ViewEvent::Resized` itself when it takes its resize.
+  - A transaction asserts at its end that `needs_layout` is false, which catches an item attached
+    after the `Layout` effect ran.
   - `UpdateDesiredCamera` and `UpdateHover` declare `reads: &[Layout]`, so ADR 0043's automatic
     marking re-runs both right after layout, including in the `Setup` transaction.
-  - On window resize, `window_size` is pushed to `DesktopControl` inside the non-animating
-    transaction. Phase 4 wires this on today's `DesktopChange::WindowResized`
+  - On window resize, the non-animating transaction sets the window size as the measured size of
+    `DesktopControl`'s viewport leaf. Phase 4 wires this on today's `DesktopChange::WindowResized`
     ([command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs#L476-L499)), marking
     `DesktopEffect::Layout` and `DesktopEffect::UpdateDesiredCamera` in place of `Measure` and
     `LayoutZoomLevelIndicator`. When [ADR 0053](0053-a-window-resize-is-not-a-desktop-change.md)
     lands, `DesktopSystem::resize_window` marks the same two effects.
-- Every `LayoutItemHandle` carries one of two placement modes today (`Anchored` placement for
-  popovers and tooltips is deferred as a follow-up):
-  - **`Arranged`:** Positioned by whichever parent arrangement includes its `Id<LayoutItem>` via
-    `LayoutItemChange::Children`. `PlacementMode::Arranged` carries no parent field, so the
-    parent's child list is the sole source of arrangement edges. `LayoutItemChange::Children` and
-    `LayoutItemChange::Inputs` stay separate changes, and per-child metadata (such as sparse
-    `SlotPosition`s in `Matrix` or panel descriptors in `Visor`) travels inside the parent
-    arrangement's typed `Layouter` aligned with its child list.
-    A value that changes every frame, such as the window size during a live resize, reaches layout
-    only as `Measured` or as a placement, which are stored inline. As a layouter input it would
-    box the layouter again and re-measure its arrangement on every frame. Phase 4 decides which
-    arrangement holds the window size.
-  - **`Direct`:** Placed explicitly with `(LocationParent, Transform, visible)` without an
-    enclosing arrangement. Its content gives it its size, as for any layout item, so a direct item
-    may be a leaf or an arrangement. It covers camera-space HUD controls (`Badge`), fixed-root
-    `HoverOutline`, command palettes, and free 3D objects (P10).
-- **Each `LayoutItemChange` applies to the items it can describe, and `process()` asserts on any
-  other.** One `LayoutItemHandle::change` takes every variant, so the processor catches a mismatch
-  instead of the type system, and a silent no-op would leave a control that never resizes:
-
-  | Change | Applies to |
-  |---|---|
-  | `Measured` | leaves |
-  | `Children`, `Inputs` | arrangements |
-  | `PlacementMode` | direct items, as a new `Direct` placement |
-  | `Entry`, `HitTestable`, `HitLayer`, `Clip` | every item |
-
-  An item never switches between `Arranged` and `Direct`, because no control needs to and the
-  processor would have to take it out of, or put it into, a parent arrangement.
-- All structural wiring and removal paths use `Id<LayoutItem>`, not `Id<Location>`:
-  - Moving a control to another parent arrangement updates the source and destination arrangements'
-    child lists via `LayoutItemChange::Children` during the structural change. If the layout item
-    is still unplaced, `LayoutProcessor` creates its `Location` directly under the new parent. If
-    it is already placed, `LayoutProcessor` emits one `LocationTransition::Animate` carrying both
-    the new parent and the new presence.
-  - `Entry::Follow(leader_item)` names an `Id<LayoutItem>`. `LayoutProcessor` emits `Follow`
-    transitions in a tiny pass right after top-down location creation, so `Follow` works even when
-    the leader was added in the same transaction.
+- **Structural wiring and removal use layout items, not locations:**
+  - Moving a control to another parent arrangement inserts its layout item into the destination
+    during the structural change, which takes it out of the source. If no run has shown the item
+    yet, the run creates its `Location` directly under the new parent. If it is shown, the run
+    emits one `LocationTransition::Animate` carrying both the new parent and the new presence.
+  - `Entry::Following(leader)` names a `LayoutItemRef`, and the run sends the follow after placing
+    the follower's subtree, so `Following` works even when the leader was added in the same
+    transaction.
   - **`Ungroup`:** The moved slot leaves the removed project's matrix for the project's former
     place in the parent arrangement, and the removed project exits like any other control (see
-    below). Its header fades out where it was while the slot moves.
-- **Any removed control can fade out, with no exit code of its own (exiting controls):**
+    below). Its header fades out where it was while the slot moves, so `exit` never depends on how
+    an item is placed.
+- **Any removed control can fade out, with no exit code of its own:**
   - Whoever removes a control from the control tree, such as `DesktopSystem` closing an instance,
-    removing a launcher or a project, or running `Ungroup`, may hand it to
-    `ExitingControls::park(control)` instead of dropping it. The control stays alive unchanged
-    while it fades, so its child controls, visuals, movements, and their locations stay alive
-    with it.
-  - `park` drops the control at once only while the task snaps (`animation_mode()` is
-    `AnimationMode::Snap`). The fade would end at once, and a movement whose motions all start
-    inside a snap scope emits no completion event, so a parked control would never be dropped.
-  - A control created and parked in the same transaction is parked like any other, so every parked
-    control lives until its fade ends. Its location is created invisible (see the placement rule
-    above), and it is dropped when the completion movement ends.
-  - Otherwise `park` queues `LayoutChange::Exit` for the control's layout item. `LayoutProcessor`
-    removes the item and its subtree from arrangements, `LayoutEvents`, and hit testing in the
-    same pass, so the target is gone for input and focus in the same transaction. It keeps the
-    item's location at its settled transform and fades its alpha to 0 as a placement visibility
-    fade. Because location alphas multiply, the whole subtree fades with it.
-  - `park` also mounts a completion movement with the exit fade's duration. Its completion event
-    reaches the desktop task like any movement's, and `ExitingControls::complete` then drops the
-    control. Dropping it sends `LayoutChange::Drop` for its layout items, and `LayoutProcessor`
-    releases their locations. The drop happens on the desktop task in ordinary event handling, so
-    the control's handles reach the task-local queues as on any other drop.
+    removing a launcher or a project, or running `Ungroup`, may hand it to `exit(control)` instead
+    of dropping it. `exit` calls `fade_out` on the control's layout item, which takes the item and
+    its outposts out of their arrangements and out of hit testing in the same transaction, so the
+    control's target is gone for input and focus.
+  - When the item is shown and the transaction animates, the next run moves its location under
+    its space's root at its settled transform and fades it to alpha 0 there, as a placement
+    visibility fade. No later move of an ancestor can then retarget the fade and restart it, so it
+    ends when it was started to end. Because location alphas multiply, the whole subtree fades with
+    it, and its outposts fade with their owner. `exit` hands the control to
+    `Movement::release_when_settled` on a movement that animates a value for the fade's duration,
+    so its child controls, visuals, movements, and locations stay alive until the fade has ended.
+    The tree never holds a control.
+  - When the item was never shown, or the transaction snaps, `exit` drops the control at once,
+    because a fade would show nothing.
+  - The movement runtime drops the control while the task's animation state is borrowed. A
+    control's `Drop` therefore must not read the animation mode, modify a movement, or open a snap
+    scope, which would panic. The drop removes only rows that no longer take part in layout, so it
+    leaves no layout work outside a transaction. The movement runtime also requires a
+    `Send + Sync` control.
+  - An item created under a control in the transaction the control exits stays hidden, because a
+    run does not lay out a subtree that fades out.
 - **`massive-scene::Location` stays unchanged (16 B) and `TransitionKind::AnimateFrom` is deleted:**
-  - `LayoutProcessor` creates every laid-out `Location` top-down at its first placement at its real
+  - The layout run creates every laid-out `Location` top-down at its first placement at its real
     parent and real `Presence`. For an animated `Entry::From(origin)`, it creates `Location` at
     `Presence::new(origin, visible)` and immediately sends `TransitionKind::Animate` to
     `Presence::new(placement_transform, visible)`. Because the parent is already placed top-down,
     the renderer resolves `origin` under the parent cleanly without `TransitionKind::AnimateFrom` or
-    `StructuralUpdate::local_starts`.
+    `StructuralUpdate::local_starts`. When an earlier run already created the location at alpha 0,
+    such as for an item that was detached, the run first sends a plain update to its parent,
+    `origin`, and visibility, and then `TransitionKind::Animate`.
   - `Location`, `LocationParent`, `ResolvedLocation`, `Scene`, `LocationTransforms`, and
     `Renderer::render_pipeline_batches` gain zero `Option` wrappers and zero per-cycle branches.
 - **Answering ADR 0050's rejected objections to first-placement location creation:**
   [ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md) rejected creating a location
   at first placement for four reasons, and each is resolved here:
-  - *`Option<StructuralLocation>` and readers handling absence:* `LayoutItemHandle` provides a
+  - *`Option<StructuralLocation>` and readers handling absence:* `LayoutItem` provides a
     non-optional `Id<Location>` from construction via `ReservedId<Location>`, so no control holds an
     `Option` location.
   - *Re-parenting objects attached at construction:* Visuals and internal child locations attach to
-    `self.item.location_id()` once in `new()`, because `LifetimeProcessor` accepts same-batch
-    `retain` before `Create`.
+    `self.item.location()` once in `new()`, because `LifetimeProcessor` accepts a `retain` before
+    `Create` in the same scene change batch.
   - *Instance locations existing from spawn:* `InstanceRoot` keeps its spawn-time
     `view_parent_location` at `(LocationSpace::World, Transform::IDENTITY, alpha = 0.0)` and parents
-    it under `HostedView`'s `location_id()` when `HostedView::new` runs.
-  - *Parent placement before children:* `LayoutProcessor` runs the top-down placement pass itself and
-    creates parent `Location`s before child `Location`s inside that pass, requiring no effect-order
-    sorting in ADR 0043.
+    it under `HostedView`'s `location()` when `HostedView::new` runs.
+  - *Parent placement before children:* The layout run places top-down and creates parent
+    `Location`s before child `Location`s, requiring no effect-order sorting in ADR 0043.
 - **Leak-proof and race-free `ReservedId<T>` (`massive-scene`, amending ADR 0040):**
-  - `LayoutItemHandle::new_*` acquires `ReservedId<Location>::new()`, keeps the copyable
-    `Id<Location>` for controls to attach visuals and child locations, and moves `ReservedId<Location>`
-    by value inside `LayoutChange::Create` into `LayoutProcessor`.
+  - Creating a `LayoutItem` acquires `ReservedId<Location>::new()`. The item's row keeps the
+    `ReservedId<Location>` until a run submits it, and `LayoutItem::location` returns its copyable
+    `Id<Location>` for controls to attach visuals and child locations.
   - `ReservedId<T>` is not `Clone`. Calling `reserved.submit(value)` transfers ownership into a live
-    `Handle<T>` without running `Drop`. Dropping `ReservedId<T>` before `submit` (for example on a
-    same-transaction add and drop, a transaction error, or stack unwinding) emits
+    `Handle<T>` without running `Drop`. Dropping `ReservedId<T>` before `submit` (for example when
+    an item is created and dropped before any run, or on stack unwinding) emits
     `Change::Discard(id)` into the same `SceneChange` FIFO queue as `Handle::drop`.
   - `LifetimeProcessor` ([lifetime_processor.rs](../../scene/src/lifetime_processor.rs)) relaxes
-    same-batch reference ordering. `retain` increments `counts[id]` even if `Create(id)` comes later
-    in the same scene change batch (recording `id` in `pending_creates` only when `!is_alive`), and
-    `Create(id)` adds `+1` rather than assuming `0` while still asserting `!is_alive`.
+    reference ordering within a scene change batch. `retain` increments `counts[id]` even if
+    `Create(id)` comes later in the same scene change batch (recording `id` in `pending_creates`
+    only when `!is_alive`), and `Create(id)` adds `+1` rather than assuming `0` while still
+    asserting `!is_alive`.
   - `Change::Discard(id)` does not decrement `counts[id]` (since `Create` never ran). After
     `end_unreferenced` deletes any visuals dropped in the same scene change batch,
     `LifetimeProcessor` asserts `!is_alive(id) && !is_referenced(id)` for every discarded id and
@@ -419,9 +493,9 @@ change**, **structural location**, **reserved id**, **entry**, and **snap scope*
     ([scene_state.rs](../../renderer/src/scene/scene_state.rs#L39-L64)) only writes table rows for
     plain `Visual`, `Location`, and `Transform` object creates and updates without walking parent
     chains mid-batch (only `LocationTransition` walks parents in
-    `StructuralAnimations::apply_transition`, and `LayoutProcessor` emits `Create(Location)`
-    top-down before any transition on a layout item or its descendants), `massive-renderer` needs no
-    change for `Create(Visual)` preceding `Create(Location)` in one scene change batch.
+    `StructuralAnimations::apply_transition`, and the layout run emits `Create(Location)` top-down
+    before any transition on a layout item or its descendants), `massive-renderer` needs no change
+    for `Create(Visual)` preceding `Create(Location)` in one scene change batch.
 
 ### External animation control (snap scopes)
 
@@ -445,41 +519,54 @@ custom `Movement`s while animation control lives outside `Control`:
   the first change whether the transaction animates and opens one `SnapScope` for the whole
   transaction when it does not, replacing ADR 0050's `SnapPresentation` effect, root snap,
   `TransitionKind::SnapSubtree`, and per-presenter `animate: bool` flags.
-- **Structural location animations via `LayoutProcessor` (planned in Phases 3 and 4).**
-  `LayoutProcessor` will drive position, rotation, uniform scale, re-parenting, `Entry::From`,
-  `Entry::Follow`, and placement visibility fades in each location's root space
-  (`LocationSpace::World` or `LocationSpace::Camera`), honoring each layout item's resolved
-  `AnimationMode`. Moving across spaces uses a snap scope or a non-transition update.
+- **Layout animates in the mode of the transaction that lays it out (fixed rule).** The animation
+  mode belongs to the whole transaction, because `TransactionContext` opens at most one
+  `SnapScope`, which covers all of it. Layout runs in the transaction that changed it, so it reads
+  `task_context::animation_mode()` when it lays out, and nothing stores a mode with a layout
+  change. Today's effect-driven layout keeps this rule, because its `Measure`, `Place`, and
+  `ApplyPlacement` effects run inside the transaction. A layout item's first placement snaps
+  because it has nothing to animate from, and its `Entry` can choose another first appearance. A
+  later placement has no way yet to snap inside an animating transaction. Movements differ,
+  because `TaskMovement::modify` runs its actions after the transaction ends and so stores the
+  mode it was queued in.
+- **Structural animations via the layout run (planned in Phases 3 and 4).** The layout
+  run will drive position, rotation, uniform scale, re-parenting, `Entry::From`, `Entry::Following`,
+  and placement visibility fades in each location's root space (`LocationSpace::World` or
+  `LocationSpace::Camera`), in the `AnimationMode` of the transaction that lays them out. A move
+  across spaces is sent as a plain update, because a structural animation runs within one space.
 - **Client-side custom `Movement`s.** Local animations (`TitleBar`'s `RatioSize`, `fade_in`,
-  `fade_out`, `LauncherTile`'s fade and MCP color, `HostedView`'s `view_alpha`, `Badge`'s timeline,
+  `fade_out`, `LauncherFace`'s fade and MCP color, `HostedView`'s `view_alpha`, `Badge`'s timeline,
   `HoverOutline`, and future custom 3D animations) stay in `Movement`s so they move rigidly with a
   moving or `Follow`ing parent location without detaching into root space.
 
 ### Unified 3D geometry (`RANK = 3`) and precision-safe 3D ray hit testing
 
-- The layout processor, layouters, and controls speak 3D uniformly (`MeasuredLayout<3>`,
+- The arrangement tree, layouters, and controls speak 3D uniformly (`MeasuredLayout<3>`,
   `Placement<Transform, 3>`, `Size3`, `Bounds3`, `TransformedBox`). Planar 2D controls are the
   `depth = 0` subspace (`size.z == 0.0`, `expandable_axes[2] == false`), so 2D and 3D controls mix
   freely with no lifting adapters.
 - Every control draws in local `(0, 0, 0)..size` coordinates, where `+x` points right, `+y` points
-  down, and `+z` points toward the camera. `LayoutProcessor` places each `Location` at
+  down, and `+z` points toward the camera. The layout run places each `Location` at
   `placement.pivoted_at_origin()`. Because `Sim(3)` screw interpolation is right-invariant for any
   3D translation, placing a location at its local origin follows the exact same 3D trajectory as a
-  centered placement.
+  centered placement while the size stays the same. A move with a resize follows another path,
+  which stays consistent because every location uses the origin pivot at both ends.
 - **Non-hierarchical 3D ray hit testing:** Hit testing no longer walks `OrderedHierarchy`.
   `DesktopTarget::children_may_overflow()` and `HitTester::hit_test_overflow_overlays_with_depth()`
   ([target.rs](../../desktop/src/desktop_system/target.rs),
   [hit_tester.rs](../../desktop/src/hit_tester.rs)) are removed.
-- **Single settled-transform source and hit-testability:** Hit testing and IME coordinate mapping
-  read directly from `LayoutProcessor`'s dense settled-transform table (settled target values only,
-  matching ADR 0050's rule that clicks during a move land on targets). Invisible layout items (or
-  layout items under an invisible ancestor) are skipped immediately, preserving visibility-gated hit
-  testing. Every control's anchoring layout item is hit-testable by default. Only internal
-  arrangements `Matrix` and `Visor` set `hit_testable = false`, so clicking a project's empty matrix
-  hits `ProjectControl`'s `VStack` and selects the project
-  ([ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md),
-  [GLOSSARY.md](../../GLOSSARY.md#L148)), and a miss over empty window margins falls back to
-  `hit_test_plane` on `DesktopControl`'s root layout item
+- **Settled transforms and hit-testability:** Hit testing, camera framing, and IME coordinate
+  mapping read an item's settled transform from `LayoutItemRef::settled()`. It is composed on demand
+  along the item's parent and anchor links. It uses the values the item's scene locations were last
+  placed at, which are settled target values only, matching ADR 0050's rule that clicks during a
+  move land on targets. No table of settled transforms is stored, so moving an arrangement changes
+  one location and touches no row below it. Invisible layout items, layout items under an invisible
+  ancestor, and items whose owner chain is invisible are skipped immediately, preserving
+  visibility-gated hit testing. A ray meets only items that have a hit target. `Matrix` and `Visor`
+  have none, so clicking a project's empty matrix hits `ProjectControl`'s `VStack` and selects the
+  project ([ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md), the
+  glossary's hover target in [GLOSSARY.md](../../GLOSSARY.md)), and a miss over empty window margins
+  falls back to `hit_test_plane` on `DesktopControl`'s root layout item
   ([hit_tester.rs](../../desktop/src/hit_tester.rs#L38-L46)).
 - **Deep-nesting ray precision:** As [render_geometry.rs](../../renderer/src/render_geometry.rs#L134-L136)
   documents, mapping a single world-space `screen_ray` through `resolved_transform.inverse()` loses
@@ -493,20 +580,29 @@ custom `Movement`s while animation control lives outside `Control`:
   planned control is a box or a plane, so hit testing is purely geometric and needs no lookup from
   layout item to control.
 - **Coplanar-safe hit ordering and clipping:** Camera-space hits beat world-space hits. Within a
-  space, hit testing folds directly for the single best hit (`HitResult { item, local_pos, t,
-  space }`) rather than calling `sort_by` with a tolerance comparator. When two candidates differ in
+  space, hit testing folds directly for the single best hit (`Hit { item, local_pos, t, space }`)
+  rather than calling `sort_by` with a tolerance comparator, because a tolerance comparison is not
+  a total order, which `sort_by` requires and may panic without. When two candidates differ in
   `t` by more than `COPLANAR_T_EPSILON` (`1e-9`), the smaller `t` wins. When `|a.t - b.t| <=
   COPLANAR_T_EPSILON`, ties break by `(Reverse(hit_layer), Reverse(scene_depth))`, where
-  `scene_depth` is the layout item's nesting depth in the arrangement tree (`0` at root). This
+  `scene_depth` counts the parent and anchor links from the layout item to its space (`0` for an
+  item anchored to a space), so an item anchored to another item wins ties with what it covers.
+  Equal layers and depths fall back to paint order, where a later sibling wins, so the result never
+  depends on the order of the walk. This
   ensures 1-ULP rounding across distinct `(projection * model).inverse()` transforms never lets a
   coplanar backdrop beat a foreground control (such as `TitleBar` over `ProjectControl`, a future
-  button or text box on `TitleBar`, or a panel over `LauncherTile`). Clipping is explicit via
-  optional clip volumes on layout items checked along the ancestor chain in `LayoutProcessor`.
-- **Scaling and IME (P14):** Linear scanning over `LayoutProcessor`'s dense `Vec` stays fast at
-  desktop scale and can drop in a Bounding Volume Hierarchy (BVH) later without changing `Control`
-  or `LayoutItemHandle`. IME coordinate mapping (`to_surface`) looks up any control's settled 3D
-  transform by `Id<LayoutItem>`, so future editable controls work inline on the desktop, in a
-  camera-space overlay, or inside an application view (P14).
+  button or text box on `TitleBar`, or a panel over `LauncherFace`). Clipping is explicit. An item
+  set to clip (`set_clips`) limits hits on the items it contains to its own box, following
+  containment and not anchoring, so a popover anchored inside a clipped list stays hittable.
+- **Scaling and IME (P14):** Hit testing walks the arrangement tree from every anchored item, each
+  at its composed settled transform, camera space first. The tree keeps a list of anchored items,
+  so the walk reaches an item anchored inside a clipped list without descending through the list.
+  The walk skips invisible subtrees, and a clip skips only the items it contains. A pointer move
+  costs O(n) in the visible items that have a hit target, one 4×4 inverse each, and allocates
+  nothing. A Bounding Volume Hierarchy (BVH) can come later without changing
+  `Control` or `LayoutItem`. IME coordinate mapping (`to_surface`) reads any control's settled 3D
+  transform through its `LayoutItemRef`, so future editable controls work inline on the desktop, in
+  a camera-space overlay, or inside an application view (P14).
 - **Camera framing:** `PixelCamera::fit_distance_for_points` uses the 8 corners of `(0, 0, 0)..size`
   (4 corners when `size.z == 0.0`).
 
@@ -529,25 +625,30 @@ custom `Movement`s while animation control lives outside `Control`:
   [line 495](../../desktop/src/instance_presenter.rs#L495-L498),
   [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs#L133-L151)), and
   keep `InstanceRoot` on `InstanceState` until `CreateView` arrives. `HostedView::new` will take
-  `InstanceRoot` over, call `view_parent_location.set_parent(self.item.location_id())` (plain
-  update, working identically in `World` or `Camera` space), create today's `InstanceBackground`
-  under `background_location` (replaced per view by
-  [ADR 0041](0041-a-view-requests-its-background-and-the-desktop-draws-it.md) in Phase 5),
-  and start its `view_alpha` movement (`0.0 → 1.0`) on `view_parent_location` (fading both
-  `view_location` and `background_location` together).
+  `InstanceRoot` over, create its own `fade_location` under `self.item.location()`, call
+  `view_parent_location.set_parent(fade_location)` (plain update, working identically in `World`
+  or `Camera` space), create today's `InstanceBackground` under `background_location` (replaced
+  per view by [ADR 0041](0041-a-view-requests-its-background-and-the-desktop-draws-it.md) in
+  Phase 5), and start its `view_alpha` movement (`0.0 → 1.0`) on `fade_location` (fading both
+  `view_location` and `background_location` together). The movement owns `fade_location`, and
+  `HostedView` keeps `view_parent_location`, because a `Handle<Location>` has one owner and `drop`
+  must reset it.
 - **Same-transaction drop safety (`HostedView::drop`):** Dropping a `HostedView` resets
-  `view_parent_location` back to `(LocationSpace::World, alpha = 0.0)` before `self.item` drops.
-  If a `HostedView` is dropped in its creating transaction before `LayoutProcessor` ever submits its
-  `Location`, resetting the parent releases the reference to `self.item.location_id()` in the same
-  scene change batch, so `LifetimeProcessor`'s `Discard` check sees zero live references.
-- `HostedView::set_size(size)` updates `view_transform` to `Transform::from_translation(size.center())`,
-  resizes `InstanceBackground` to `Rect::from_size(size.xy())`, and records a `ViewEvent::Resized`
-  when `size` differs from `self.view_size`. After `DesktopControl::apply_layout` finishes, the
-  `Layout` effect drains recorded `ViewEvent::Resized` events and sends them through
-  `InstanceManager`.
+  `view_parent_location` back to `(LocationSpace::World, alpha = 0.0)` before `fade_location` and
+  `self.item` drop. If a `HostedView` is dropped in its creating transaction before a layout run
+  submits its `Location`, resetting the parent releases the last reference below
+  `self.item.location()` in the same scene change batch, so `LifetimeProcessor`'s `Discard` check
+  sees zero live references.
+- `HostedView::apply_layout` takes its resize, updates `view_transform` to
+  `Transform::from_translation(size.center())`, resizes `InstanceBackground` to
+  `Rect::from_size(size.xy())`, and sends `ViewEvent::Resized` through a sender for its instance's
+  view events when `size` differs from `self.view_size`. The sender keeps only the latest size per
+  view until the transaction ends, so a size that a later round of the `Layout` loop replaces never
+  reaches the application. A send to an instance that has ended
+  fails, and `HostedView` ignores it, because the instance no longer has a view to resize.
 - In Phase 4, each instance has one `PanelControl` laid out as a `VStack` over its `TitleBar` and
   its single `HostedView`, and `Visor` drives collapsed-visor placement visibility on each
-  `PanelControl`'s `Location` (never conflicting with `view_parent_location`'s `view_alpha` because
+  `PanelControl`'s `Location` (never conflicting with `fade_location`'s `view_alpha` because
   `Location::resolve` multiplies parent and child alphas). Multi-panel collapsed-visor rules are
   deferred to Phase 5 ([ADR 0046](0046-projects-and-launchers-are-layout-stages.md), Open questions).
 
@@ -557,7 +658,7 @@ custom `Movement`s while animation control lives outside `Control`:
   primary instance's `StartInstance`, and its `initial_submission` stay in one `Setup` transaction.
   Its structural changes build `DesktopControl`, `ProjectControl`s, `LauncherControl`s,
   `PanelControl`, `TitleBar`, and `HostedView`, and immediately call `launcher.fade_out()`,
-  `present_view()`, and `set_view_title()`. `DesktopEffect::Layout` drains `LayoutProcessor` and
+  `present_view()`, and `set_view_title()`. `DesktopEffect::Layout` runs the layout run and
   `apply_layout` inside the `Setup` snap scope, creating all `Location`s at their real presences,
   and `UpdateDesiredCamera` and `UpdateHover` then run automatically from `reads: &[Layout]`, so
   everything appears at once with zero animation time allocated.
@@ -565,31 +666,34 @@ custom `Movement`s while animation control lives outside `Control`:
 ### Concrete desktop controls
 
 - **`DesktopControl` (replaces `DesktopPresenter` and desktop layout wiring).** Owns its root
-  arrangement, its root `ProjectControl`, its `Direct` camera-space `Badge`, and its non-hittable
-  `Direct` `HoverOutline` (at a fixed root placement, animating its rect and transform in its own
-  client-side `HoverMovement`). Implements `target_at(&path)` and `layout_item_of(&target, config,
-  instances)`.
+  arrangement (anchored to world space), a viewport leaf anchored to camera space and measured at
+  the window size, its root `ProjectControl`, its `Badge` anchored to the viewport leaf, and its
+  `HoverOutline`. The `HoverOutline` is anchored to world space and owned by the root arrangement,
+  without a hit target, and it animates its rect and transform in its own client-side
+  `HoverMovement`, because `UpdateHover` runs after `Layout`. Implements `layout_item_of(&target,
+  config, instances)`, and reaches internal parts through typed accessors such as
+  `project(id).matrix()`.
 - **`ProjectControl` (replaces `ProjectPresenter` and `ProjectMatrixPresenter`).** Owns a `VStack`
-  arrangement over its inline `TitleBar` header and its `Matrix` arrangement (`hit_testable =
-  false`), owns its child slot controls (`LauncherControl` and nested `ProjectControl`s), receives
-  `shared_column_count` updates from `RefreshColumnCount`, and holds `last_focused_slot`.
+  arrangement over its inline `TitleBar` header and its `Matrix` arrangement (without a hit
+  target), owns its child slot controls (`LauncherControl` and nested `ProjectControl`s), and
+  receives `shared_column_count` updates from `RefreshColumnCount`.
 - **`LauncherControl` (replaces `LauncherPresenter`).** Owns a `Layered` arrangement (with
-  `LayerSizing::PrimaryChild(0)`) over its inline `LauncherTile` control (clickable backdrop, name
-  visual, `EventManager`, `LauncherMovement` for `fader` and MCP `background_color`) and its `Visor`
-  arrangement (`hit_testable = false`), owns its `PanelControl`s (creating panel 0 on
-  `StartInstance`) and (in Phase 6) connector overlay, and receives `center_visor_view` from
-  `InstanceStore`.
-- **`PanelControl` and `HostedView` (replace `InstancePresenter`'s visuals and layout).** In
-  Phase 4, `PanelControl` on the `Visor` arrangement owns a `VStack` arrangement over its inline
-  `TitleBar` and its `HostedView` (with no separate `content_location`). `PanelControl::target_at`
-  maps hits on `TitleBar` to `DesktopTarget::Instance(id)` per
-  [ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md). Each `HostedView`
-  owns its `InstanceRoot` and `view_alpha` movement over `view_parent_location`. `InstanceState` in
-  `InstanceStore` keeps non-visual per-instance and per-view state (`launcher`, views and per-view
-  state, `KeyHandler`, `pacing`, `parameters`, `full_screen`, `nested_instances`, `parent_instance`,
-  unattached `InstanceRoot`s) keyed by `InstanceId`.
-- **`TitleBar` (replaces `TitleBarPresenter`).** One struct holding `item: LayoutItemHandle`,
-  `fade_location: Handle<Location>` (owned internally because `LayoutProcessor` writes the alpha of
+  `LayerSizing::PrimaryChild(0)`) over its inline `LauncherFace` control and its `Visor`
+  arrangement (without a hit target), owns its `PanelControl`s (creating the primary one on
+  `StartInstance`, see "External scene roots") and (in Phase 6) connector overlay, and receives
+  `center_visor_view` from `InstanceStore`.
+- **`LauncherFace` (replaces the launcher's backdrop in `LauncherPresenter`).** The side of the
+  launcher that its slot shows while no instance covers it: a clickable backdrop, the launcher's
+  name, an `EventManager`, and a `LauncherMovement` for `fader` and MCP `background_color`.
+- **`PanelControl` and `HostedView` (replace `InstancePresenter`'s visuals and layout).** In Phase
+  4, `PanelControl` on the `Visor` arrangement owns a `VStack` arrangement over its inline
+  `TitleBar` and its `HostedView` (with no separate `content_location`). `PanelControl` gives its
+  `TitleBar` the hit target `DesktopTarget::Instance(id)` per [ADR
+  0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md). Each `HostedView` owns
+  its `InstanceRoot`, `view_parent_location`, and `view_alpha` movement over `fade_location`. The
+  instance's non-visual state stays in `InstanceState` (see "Composite controls" above).
+- **`TitleBar` (replaces `TitleBarPresenter`).** One struct holding `item: Leaf`,
+  `fade_location: Handle<Location>` (owned internally because the layout run writes the alpha of
   `item`'s own location, matching
   [title_bar_presenter.rs](../../desktop/src/projects/title_bar_presenter.rs#L43-L61)), `style`,
   `content`, `size`, `measured_size`, `movement: Movement<TitleBarMovement>` (with `size:
@@ -597,9 +701,9 @@ custom `Movement`s while animation control lives outside `Control`:
   `text_location: Handle<Location>`, `text_transform: Handle<Transform>`, and `text:
   Handle<Visual>`. Drops `scene_transform`, `RatioSizedRect`, `placement: Option<_>`, and
   `available_width: Option<u32>`.
-- **`Badge` (replaces `ZoomLevelIndicatorPresenter`).** One struct holding a `Direct` camera-space
-  `LayoutItemHandle` and `Movement<ZoomLevelIndicatorMovement>`. `show(level, depth)` queues the
-  timeline directly via `self.movement.modify(...)`.
+- **`Badge` (replaces `ZoomLevelIndicatorPresenter`).** One struct holding a `Leaf` anchored to
+  `DesktopControl`'s viewport leaf and `Movement<ZoomLevelIndicatorMovement>`. `show(level, depth)`
+  queues the timeline directly via `self.movement.modify(...)`.
 
 ## Structures and API
 
@@ -638,237 +742,300 @@ pub enum TransitionKind {
 }
 ```
 
-### `Layouter`, `LayoutItemHandle`, `LayoutChange`, and `LayoutProcessor`
+### `Layouter`, `ArrangementRule`, and the 3D layouters (`massive-layout`)
 
-`Layouter` and 3D layout primitives (`VStack`, `HStack`, `Layered`) live in
-`massive-layout`. `LayoutProcessor`, `LayoutItemHandle`, `LayoutChange`, and `Control` start in a
-desktop-agnostic module inside `massive-desktop` (with zero desktop imports) and extract into a
-shared UI crate once an application outside the desktop builds controls in its own view.
+`Layouter`, `ArrangementRule`, and the 3D layouters (`VStack`, `HStack`, `Layered`) live in
+`massive-layout`. An arrangement rule keeps its per-child inputs next to the fields they change.
+The layout crate already orders children by position in its child slices, so the positions that
+`child_inserted` and `child_removed` take add no concept to it.
 
 ```rust
-/// Stateless 3D arrangement rule (`massive-layout`). `Send`, because layouters travel in the
-/// layout change queue of a task that may move between threads.
+/// 3D arrangement rule that computes from its inputs alone. `Send`, because the arrangement tree
+/// that holds rules belongs to a task that may move between threads.
 pub trait Layouter: fmt::Debug + Send {
     fn measure(&self, children: &[MeasuredLayout<3>], scratch: &mut LayoutScratch)
         -> MeasuredLayout<3>;
     fn place(&self, children: ChildPlacement<'_, Transform, 3>, scratch: &mut LayoutScratch);
 }
 
-/// Buffers the layout processor lends to every layouter call, so a layouter that needs
-/// intermediate arrays allocates none per pass. One set serves all arrangements, and it keeps
-/// nothing between calls, so a layouter computes again in `place` what `measure` derived. Its
-/// buffers are added with the first layouter that needs them (`Matrix`).
+/// A layouter as an arrangement uses it, together with the input it keeps for each child.
+///
+/// The arrangement tree calls it on every way a child enters or leaves, so the inputs stay in line
+/// with the children without the control keeping the two in step.
+pub trait ArrangementRule: Layouter {
+    /// What the rule keeps for each child, such as a matrix's slot position. `()` for a rule that
+    /// treats its children alike.
+    type ChildInput;
+    /// Has no default, so a rule with a real per-child input cannot drop it by accident.
+    fn child_inserted(&mut self, position: usize, input: Self::ChildInput);
+    fn child_removed(&mut self, position: usize);
+}
+
+/// Buffers a layout run lends to every layouter call, so a layouter that needs intermediate
+/// arrays allocates none per run. One set serves all arrangements, and it keeps nothing between
+/// calls, so a layouter computes again in `place` what `measure` derived. Its buffers are added
+/// with the first layouter that needs them (`Matrix`).
 pub struct LayoutScratch { /* reused typed buffers */ }
 
 /// How `Layered` computes its measured size from its children.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerSizing {
     MaxOfChildren,
-    /// Uses one designated child's measured size (such as `LauncherTile` in `LauncherControl`).
+    /// Uses one designated child's measured size (such as `LauncherFace` in `LauncherControl`).
     PrimaryChild(usize),
 }
+```
 
-/// How a layout item's scene location enters on its first animated placement.
+### The arrangement tree and its handles (`massive-desktop`)
+
+The arrangement tree, its handles, and `Control` start in a desktop-agnostic module inside
+`massive-desktop` (with zero desktop imports) and extract into a shared UI crate once an
+application outside the desktop builds controls in its own view.
+
+```rust
+/// Names a layout item without owning it. A control hands one out so other controls can anchor
+/// to its item or read its settled transform. A read through a reference to a dropped item
+/// returns `None`, and a structural call with one panics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LayoutItemRef { index: u32, generation: u32 }
+
+impl LayoutItemRef {
+    /// Composes where the last layout run placed the item, or returns `None` while no run shows
+    /// it.
+    pub fn settled(self) -> Option<Settled>;
+    /// Finds the nearest hit target of type `T` at the item or along its owner chain.
+    pub fn nearest_target<T: Any + Clone>(self) -> Option<T>;
+}
+
+/// One layout item, held by the control it belongs to. Dropping it removes the item and detaches
+/// what hangs from it.
+pub struct LayoutItem { item: LayoutItemRef }
+
+impl LayoutItem {
+    pub fn to_ref(&self) -> LayoutItemRef;
+    /// Returns the item's scene location, reserved when the item was created (ADR 0040), so the
+    /// control attaches its visuals at once.
+    pub fn location(&self) -> Id<Location>;
+    /// Anchors the item, or changes how it is anchored. An item in an arrangement leaves it, and
+    /// its owner returns to the default. Panics if that would close a cycle.
+    pub fn anchor_to(&mut self, anchor: impl Into<Anchor>, anchoring: Anchoring);
+    /// Anchors an outpost and names its owner in one call.
+    pub fn anchor_owned(
+        &mut self,
+        anchor: impl Into<Anchor>,
+        anchoring: Anchoring,
+        owner: &LayoutItem,
+    );
+    /// Takes the item out of its arrangement or off its anchor, and returns its owner to the
+    /// default.
+    pub fn detach(&mut self);
+    /// Takes the item and its outposts out of their arrangements and out of hit testing, and lets
+    /// the next run fade them out where they were placed.
+    pub fn fade_out(&mut self);
+    /// Routes the item's resizes and hits to `owner` instead of its parent or anchor, which only
+    /// an outpost needs. Panics if that would close a cycle of owners.
+    pub fn owned_by(&mut self, owner: &LayoutItem);
+    pub fn set_entry(&mut self, entry: Entry);
+    /// Sets what a hit on the item means. A ray does not meet an item without one.
+    pub fn set_hit_target(&mut self, target: Option<HitTarget>);
+    pub fn set_hit_layer(&mut self, layer: i16);
+    /// Sets whether hits on the items it contains count only inside its box.
+    pub fn set_clips(&mut self, clips: bool);
+    /// Returns the size the item last measured, such as for a selection outline over a matrix.
+    pub fn measured(&self) -> MeasuredLayout<3>;
+    /// Takes the size the last run gave the item, if its control has not taken it yet.
+    pub fn take_resize(&mut self) -> Option<Resize>;
+    /// Returns whether the last run resized the item or anything it owns.
+    pub fn resized_below(&self) -> bool;
+    /// Returns `Snap` until a layout run has shown the item, then the task's animation mode.
+    /// Setters that should animate only on screen queue their modifications in it.
+    pub fn animation_mode(&self) -> AnimationMode;
+}
+
+/// A size a layout run gave a layout item, which its control applies.
+#[must_use]
+pub struct Resize { size: Size3, first_size_snaps: Option<SnapScope> }
+
+impl Resize {
+    /// Applies the size, inside a snap scope when it is the item's first size, so no control has
+    /// code of its own for its first appearance (P7). The scope ends with `apply`, so it neither
+    /// drops before the size is applied nor reaches the child controls.
+    pub fn apply<R>(self, apply: impl FnOnce(Size3) -> R) -> R;
+}
+
+/// A layout item that states its own size. It dereferences to its `LayoutItem`, mutably too.
+pub struct Leaf { item: LayoutItem }
+
+impl Leaf {
+    pub fn new(measured: impl Into<MeasuredLayout<3>>) -> Self;
+    /// Sets the size the leaf needs. A value that changes on every refresh cycle reaches layout
+    /// this way.
+    pub fn set_measured(&mut self, measured: impl Into<MeasuredLayout<3>>);
+}
+
+/// A layout item whose rule arranges children. It dereferences to its `LayoutItem`, mutably too.
+pub struct Arrangement<L> { item: LayoutItem, rule: PhantomData<fn(L)> }
+
+impl<L: ArrangementRule + Any> Arrangement<L> {
+    pub fn new(rule: L) -> Self;
+    /// Changes the rule's inputs in place and marks the arrangement as changed. `change` runs
+    /// while the tree is borrowed, so it must only set inputs, and touching a layout item inside
+    /// it panics.
+    pub fn update(&mut self, change: impl FnOnce(&mut L));
+    /// Reads the rule and its children's measured sizes, such as for `matrix_area_box`.
+    pub fn read<R>(&self, read: impl FnOnce(&L, &[MeasuredLayout<3>]) -> R) -> R;
+    /// Makes `child` the child at `position`, counted after the child left its old place, and
+    /// returns its owner to the default. Panics if that would close a cycle.
+    pub fn insert_at(&mut self, position: usize, child: &mut LayoutItem, input: L::ChildInput);
+    /// Inserts an outpost and names its owner in one call.
+    pub fn insert_owned(
+        &mut self,
+        position: usize,
+        child: &mut LayoutItem,
+        input: L::ChildInput,
+        owner: &LayoutItem,
+    );
+    /// Changes the input the rule keeps for `child`, such as a slot position after a swap.
+    pub fn set_child_input(&mut self, child: &LayoutItem, input: L::ChildInput);
+    pub fn len(&self) -> usize;
+    pub fn to_arrangement_ref(&self) -> ArrangementRef<L>;
+}
+
+/// Names another control's arrangement, so a control can insert children into it.
+#[derive(Clone, Copy)]
+pub struct ArrangementRef<L> { item: LayoutItemRef, rule: PhantomData<fn(L)> }
+
+impl<L: ArrangementRule + Any> ArrangementRef<L> {
+    pub fn insert_at(self, position: usize, child: &mut LayoutItem, input: L::ChildInput);
+    /// Inserts an outpost and names its owner in one call.
+    pub fn insert_owned(
+        self,
+        position: usize,
+        child: &mut LayoutItem,
+        input: L::ChildInput,
+        owner: &LayoutItem,
+    );
+}
+
+/// What an anchored layout item follows.
+pub enum Anchor {
+    /// The origin of a coordinate space. A space has no box, so an anchored item is pinned to
+    /// its origin.
+    Space(LocationSpace),
+    /// Another layout item's box, as for a popover, a tooltip, or a HUD control on the desktop's
+    /// viewport leaf.
+    Item(LayoutItemRef),
+}
+
+/// Where an anchored layout item sits relative to its anchor. It is plain data, so a layout run
+/// derives the item's placement without calling into the control.
+pub struct Anchoring {
+    /// The point of the anchor's box the item is pinned to, as a fraction of the anchor's size.
+    pub anchor_point: Vector3,
+    /// The point of the item's own box that lands on the anchor point, as a fraction of its size.
+    pub item_point: Vector3,
+    /// Moves, rotates, and scales the item around the pinned point.
+    pub transform: Transform,
+    pub visible: bool,
+}
+
+/// How a layout item's scene location enters at its first placement.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum Entry {
     #[default]
     AtOnce,
     /// Animates from `origin` (pivoted at origin, relative to parent) at first placement's alpha.
     From(Transform),
-    /// Follows the structural animation of `leader` (another layout item below this one).
-    Follow(Id<LayoutItem>),
+    /// Follows the structural animation of `leader`, a layout item placed below this one. A
+    /// leader that was dropped falls back to `AtOnce`, and one that is not below makes the run
+    /// panic.
+    Following(LayoutItemRef),
 }
 
-/// How a layout item is positioned by `LayoutProcessor`.
-pub enum PlacementMode {
-    /// Positioned by whichever parent arrangement includes this item's id via
-    /// `LayoutItemChange::Children`.
-    Arranged,
-    /// Sized by its content like any layout item. `transform` places its box, pivoted at the
-    /// center, in `parent`.
-    Direct { parent: LocationParent, transform: Transform, visible: bool },
+/// What a hit on a layout item means to the control that set it. The tree only stores and
+/// returns it, so it routes hits without knowing any control.
+#[derive(Clone)]
+pub struct HitTarget(Arc<dyn Any + Send + Sync>);
+
+/// A layout item's box in its coordinate space, as the last layout run placed it.
+pub struct Settled {
+    pub bounds: TransformedBox,
+    pub space: LocationSpace,
+    /// False when the item, an item above it, or its owner chain is placed invisibly.
+    pub visible: bool,
 }
 
-/// Queue entry sent from `LayoutItemHandle` into the task-local layout change queue.
-/// Each change captures `task_context::animation_mode()` at queue time.
-pub struct QueuedLayoutChange {
-    pub animation_mode: AnimationMode,
-    pub change: LayoutChange,
-}
-
-/// The layout changes a task has queued since its last layout pass (module-private, task-local).
-struct LayoutChangeQueue {
-    changes: Vec<QueuedLayoutChange>,
-    /// How many times a layout pass has taken `changes`. An item is placed once this exceeds the
-    /// count its handle stored when it queued the item's `Create`.
-    passes_taken: u64,
-    /// Hands out the task's dense layout item ids, which index the layout processor's tables. The
-    /// processor releases an id when it takes the item's `Drop`.
-    item_ids: IdGenerator<LayoutItem>,
-}
-
-pub enum LayoutChange {
-    Create {
-        id: Id<LayoutItem>,
-        location: ReservedId<Location>,
-        mode: PlacementMode,
-        content: LayoutItemContent,
-        entry: Entry,
-        hit_testable: bool,
-    },
-    Update { id: Id<LayoutItem>, change: LayoutItemChange },
-    /// Takes the item and its subtree out of layout and hit testing and fades its location out.
-    /// Its locations stay until the items drop.
-    Exit { id: Id<LayoutItem> },
-    Drop { id: Id<LayoutItem> },
-}
-
-/// A change to one layout item, sent through `LayoutItemHandle::change`.
-///
-/// It carries no id, so a control can change only the layout item its own handle owns. The
-/// lifecycle changes `Create`, `Exit`, and `Drop` stay in `LayoutChange`, because only the
-/// handle's constructor, `ExitingControls::park`, and the handle's `Drop` may send them.
-pub enum LayoutItemChange {
-    Measured(MeasuredLayout<3>),
-    Children(Vec<Id<LayoutItem>>),
-    Inputs(Box<dyn Layouter>),
-    PlacementMode(PlacementMode),
-    Entry(Entry),
-    HitTestable(bool),
-    HitLayer(i32),
-    Clip(Option<Bounds3>),
-}
-
-pub enum LayoutItemContent {
-    Leaf(MeasuredLayout<3>),
-    Arrangement { children: Vec<Id<LayoutItem>>, layouter: Box<dyn Layouter> },
-}
-
-/// Winning 3D ray hit returned by `LayoutProcessor::hit_test`.
+/// The layout item a ray meets first.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct HitResult {
-    pub item: Id<LayoutItem>,
+pub struct Hit {
+    pub item: LayoutItemRef,
     pub local_pos: Vector3,
     pub t: f64,
     pub space: LocationSpace,
 }
-
-/// Single-owner handle to one layout item in `LayoutProcessor`, emitting `LayoutChange`s on
-/// mutation and drop.
-#[derive(Debug)]
-pub struct LayoutItemHandle {
-    id: Id<LayoutItem>,
-    location_id: Id<Location>,
-    /// The queue's count of taken passes when the item's `Create` was queued.
-    created_in_pass: u64,
-}
-
-impl LayoutItemHandle {
-    pub fn new_leaf(measured: MeasuredLayout<3>) -> Self;
-    pub fn new_arrangement(
-        children: Vec<Id<LayoutItem>>,
-        layouter: impl Layouter + 'static,
-    ) -> Self;
-    pub fn new_direct(
-        parent: LocationParent,
-        transform: Transform,
-        visible: bool,
-        content: LayoutItemContent,
-    ) -> Self;
-
-    pub fn id(&self) -> Id<LayoutItem>;
-    /// Pre-acquired scene location id, valid for attaching visuals and child locations in `new()`.
-    pub fn location_id(&self) -> Id<Location>;
-
-    /// Queues `change` for this layout item as a `LayoutChange::Update`.
-    pub fn change(&mut self, change: LayoutItemChange);
-
-    /// Returns `AnimationMode::Snap` until a layout pass has placed this item, then the task's
-    /// animation mode. Setters that should animate only on screen queue their modifications in it.
-    pub fn animation_mode(&self) -> AnimationMode;
-}
-
-/// Compact output of one `LayoutProcessor::process` pass. The processor keeps it and lends it, so a
-/// pass allocates nothing: a size update is a stamp of the pass in a dense per-item table, and
-/// the changed children of all arrangements are ranges into one reused buffer.
-pub struct LayoutEvents { /* per-item pass stamps and sizes, changed child positions by range */ }
-
-impl LayoutEvents {
-    pub fn is_empty(&self) -> bool;
-    /// Returns the layout item's new integer size if it was placed for the first time or resized,
-    /// and whether this is its first placement.
-    pub fn size_update(&self, item: Id<LayoutItem>) -> Option<(LayoutSize<3>, bool)>;
-    /// Returns the positions in `arrangement`'s child list of the children that have a size update
-    /// in their subtree, so a composite control indexes its child controls without a lookup.
-    pub fn changed_children_of(&self, arrangement: Id<LayoutItem>) -> &[usize];
-}
-
-impl LayoutProcessor {
-    pub fn process(&mut self) -> &LayoutEvents;
-    /// Returns where the last pass placed `item`, composed into the item's root space
-    /// (`LocationSpace::World` or `LocationSpace::Camera`), with the transform pivoted at the box's
-    /// center. Running structural animations do not change it.
-    pub fn settled_box(&self, item: Id<LayoutItem>) -> Option<TransformedBox>;
-    /// Fills `out` with the ancestor path from root down to `item`. The hit tester owns `out` and
-    /// reuses it on every pointer move.
-    pub fn item_path(&self, item: Id<LayoutItem>, out: &mut Vec<Id<LayoutItem>>);
-    /// Precision-safe, coplanar-safe 3D ray hit test over visible hit-testable layout items.
-    pub fn hit_test(&self, geometry: &RenderGeometry, screen_point: Point) -> Option<HitResult>;
-    /// Projects `screen_point` onto `item`'s settled local `z = 0` plane (for drag capture and the
-    /// desktop-plane fallback).
-    pub fn hit_test_plane(
-        &self,
-        geometry: &RenderGeometry,
-        screen_point: Point,
-        item: Id<LayoutItem>,
-    ) -> Option<Vector3>;
-}
 ```
 
-### `Control`
+### `current_layout` and `Control`
 
 ```rust
+/// Runs `future` with an empty arrangement tree. A run animates its placements with `duration`
+/// and `interpolation`, and hit testing treats hits closer than `coplanar_t_epsilon` as coplanar.
+pub async fn install<F: Future>(
+    duration: Duration,
+    interpolation: Interpolation,
+    coplanar_t_epsilon: f64,
+    future: F,
+) -> F::Output;
+/// Returns whether a layout run has anything to do.
+pub fn needs_layout() -> bool;
+/// Lays out what changed since the last run, in the animation mode of the transaction that calls
+/// it. Returns whether any item got a new size.
+pub fn lay_out() -> bool;
+/// Panics if a leaf's resize was not taken, which catches an outpost without its owner. Items
+/// that fade out and outposts of a hidden owner are exempt.
+pub fn check_taken();
+/// Finds the hit-testable layout item that the ray under `screen_point` meets first.
+pub fn hit_test(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit>;
+/// Projects `screen_point` onto `item`'s settled local `z = 0` plane, also outside its box (for
+/// drag capture and the desktop-plane fallback).
+pub fn hit_test_plane(geometry: &RenderGeometry, screen_point: Point, item: LayoutItemRef)
+    -> Option<Vector3>;
+
 /// A self-contained, single-phase UI control. Controls may be leaves or composites that define
-/// arrangements and own child controls directly.
-pub trait Control: fmt::Debug {
-    /// Returns the layout item that anchors this control in `LayoutProcessor`.
-    fn layout_item(&self) -> Id<LayoutItem>;
+/// arrangements and own child controls directly. Layout never calls a control.
+pub trait Control {
+    /// Returns the outermost of the control's layout items.
+    fn layout_item(&self) -> &LayoutItem;
+    /// Applies the sizes the last layout run gave the control's layout items, and lets the child
+    /// controls below a resized item do the same.
+    fn apply_layout(&mut self) {}
+}
 
-    /// Applies a new 3D size from layout.
-    fn set_size(&mut self, size: Size3);
+/// Takes a control out of layout at once and lets it fade out where it was placed. A control that
+/// was never shown, or one that exits in a snapping transaction, drops at once.
+pub fn exit(control: impl Control + Any + Send + Sync);
+```
 
-    /// Overridden by composite controls to descend into child controls listed in
-    /// `events.changed_children_of(...)`.
-    fn apply_children_layout(&mut self, _events: &LayoutEvents) {}
+A leaf control's `apply_layout`, for `TitleBar`:
 
-    /// Delivers the sizes of one layout pass to this control and its changed subtrees.
-    fn apply_layout(&mut self, events: &LayoutEvents) {
-        if let Some((size, first_placement)) = events.size_update(self.layout_item()) {
-            // The first size snaps, so nothing animates out of what the constructor set (P7).
-            let _first_placement_snap = first_placement.then(task_context::snap_scope);
-            self.set_size(size.into());
-        }
-        self.apply_children_layout(events);
+```rust
+fn apply_layout(&mut self) {
+    if let Some(resize) = self.item.take_resize() {
+        resize.apply(|size| self.set_size(size));
     }
 }
 ```
 
-### `ExitingControls`
+A composite control's `apply_layout`, for a `PanelControl` with a title bar and a view. It does
+not take its `VStack`'s resize, because the `VStack` already placed its children with it:
 
 ```rust
-/// Keeps controls that were removed from the control tree alive while they fade out, so no
-/// control needs exit code of its own.
-pub struct ExitingControls { /* parked controls by layout item, completion event constructor */ }
-
-impl ExitingControls {
-    /// `completed` makes the completion event the owner's task receives when an exit fade ends.
-    pub fn new<E: Any + Send>(completed: impl Fn(Id<LayoutItem>) -> E + Send + Sync + 'static)
-        -> Self;
-    /// Takes `control` out of layout and hit testing and keeps it alive until its fade-out
-    /// completes. Drops it at once while the task snaps.
-    pub fn park(&mut self, control: Box<dyn Control>);
-    /// Drops the control whose exit fade completed.
-    pub fn complete(&mut self, item: Id<LayoutItem>);
+fn apply_layout(&mut self) {
+    if !self.item.resized_below() {
+        return;
+    }
+    self.title_bar.apply_layout();
+    self.view.apply_layout();
 }
 ```
 
@@ -881,90 +1048,130 @@ impl ExitingControls {
 2. **3D box and ray geometry** (`massive-geometry`, `massive-renderer`). Partly solves P9.
 
 *(The earlier Phase 1 step 3—top-down `ApplyPlacement` sorting and deferred reparenting—is
-superseded by `LayoutProcessor` and skipped.)*
+superseded by the layout run and skipped.)*
 
-### Phase 2: `ReservedId<T>` and `Change::Discard` (`massive-scene`)
+### Phase 2: `ReservedId<T>` and `Change::Discard` (`massive-scene`, implemented)
 
 - Add `ReservedId<T>` and `Change::Discard(Id<T>)` in `massive-scene`.
 - Update `LifetimeProcessor` ([lifetime_processor.rs](../../scene/src/lifetime_processor.rs)) to
-  allow same-batch `retain` before `create`, verify `pending_creates` at end-of-batch, and free
+  allow a `retain` before its `create` in the same scene change batch, verify `pending_creates` at
+  the end of each scene change batch, and free
   `Discard`ed IDs through `id_generator::release_all`.
 - *Verification:* unit tests in `massive-scene` covering `Create(Visual)` before `Create(Location)`
-  in one scene change batch, same-batch add and drop with and without visuals, dropped `ReservedId`
-  returning its ID without emitting `Delete`, and panic when a live visual references a discarded or
-  never-created ID.
+  in one scene change batch, an add and a drop in the same scene change batch with and without
+  visuals, dropped `ReservedId` returning its ID without emitting `Delete`, and panic when a live
+  visual references a discarded or never-created ID.
 
-### Phase 3: Pure 3D `Layouter`s, `LayoutProcessor`, and `Control` core (`massive-layout`, `massive-desktop`)
+### Phase 3: Pure 3D `Layouter`s, the arrangement tree, and `Control` core (`massive-layout`, `massive-desktop`)
 
-- Add the stateless 3D `Layouter` trait and reusable 3D layouters (`VStack`, `HStack`, and `Layered`
-  with `LayerSizing`) in `massive-layout`.
-- Build `LayoutItemHandle`, `QueuedLayoutChange` / `LayoutChange` task-local queue (counting the
-  passes that take it for the handles' creation stamps, capturing `animation_mode()` at queue time,
-  splitting `LayoutItemChange::Children` and `LayoutItemChange::Inputs`), `LayoutProcessor` (dense
-  `Vec`s, `Arranged` and `Direct` modes, top-down `Location` creation, `Follow` pass, `Exit`,
-  settled 3D transform table, `LayoutEvents` with `changed_children_of`, `item_path`,
-  `hit_test_plane`, and coplanar-safe 3D ray hit testing via `(projection * model).inverse()` with
-  `COPLANAR_T_EPSILON` best-hit fold), `Control`, and `ExitingControls` in a desktop-agnostic module
-  inside `massive-desktop`.
+- The `Layouter` trait with `LayoutScratch` and the 3D layouters `VStack`, `HStack`, and `Layered`
+  with `LayerSizing` are built in `massive-layout`. Add `ArrangementRule` next to them, with
+  `ChildInput = ()` for the three layouters.
+- Build the arrangement tree and its handles (`LayoutItem`, `LayoutItemRef`, `Leaf`,
+  `Arrangement<L>`, `ArrangementRef<L>`, `Resize`), `current_layout` (`install`, `needs_layout`,
+  `lay_out`, `check_taken`, `hit_test`, `hit_test_plane`), anchoring, owners with `owned_by` and
+  the ownership and cycle checks, `fade_out`, `exit`, `Control`, settled transforms composed on
+  demand, and coplanar-safe 3D ray hit testing via `(projection * model).inverse()` with the
+  `COPLANAR_T_EPSILON` best-hit fold, in a desktop-agnostic module inside `massive-desktop`.
+- The arrangement tree replaces what this phase first built. That is the layout change queue in
+  `current_layout.rs`, `layout_change.rs`, and `layout_item_handle.rs` in `massive-desktop`, and
+  `IdGenerator` and `IdSpace` in `massive-scene`, whose only user is that queue. The doc comments
+  that name the layout processor or the layout change queue change with it
+  ([layouters.rs](../../layout/src/layouters.rs), [id.rs](../../scene/src/id.rs), and
+  [controls.rs](../../desktop/src/controls.rs)).
 - Land a target-based test query facade on today's code before Phase 4 so behavioral desktop system
   tests decouple from deleted internal fields before the switch-over.
-- *Verification:* unit tests for incremental measure/place skipping, move-only layout passes
-  emitting empty `LayoutEvents`, `Entry::From` and same-transaction `Entry::Follow`, an exiting item
-  leaving hit testing in the same pass while its location stays until it drops, a control created
-  and parked in one transaction placing its location invisibly, `park` dropping at once a control
-  parked while the task snaps, a setter snapping before the first pass, queue-time vs consequential
-  snap mode rules, 3D AABB/planar ray hit testing at deep scale (`1e-8`), coplanar
-  `COPLANAR_T_EPSILON` tie-breaking by `hit_layer` and `scene_depth`, exclusion of non-hittable
-  arrangements, clip volumes, `hit_test_plane`, and camera-space hit precedence. A
-  counting-allocator test checks that a move-only pass and a resize pass allocate nothing after the
-  first pass.
+- *Verification:* unit tests for
+  - a run laying out only what its changes reach, and stopping at the first item whose size stays
+    the same;
+  - a move-only run changing one location and resizing nothing;
+  - an anchored item placed at its anchor, and placed again when its anchor's box, its own size,
+    or its anchoring changes;
+  - `Entry::From`, also on a location an earlier run created at alpha 0, and `Entry::Following`
+    with a leader added in the same transaction, with a dropped leader, and with a leader that is
+    not below the follower;
+  - an exited control leaving its arrangement and hit testing at once, fading where it was placed,
+    and dropping when its fade has ended, also when an ancestor moves during the fade;
+  - an exit before any run showed the control, and an exit in a snapping transaction, dropping the
+    control at once;
+  - a setter snapping before the first run, every item of a run taking the transaction's mode, and
+    a first `Resize` snapping while a later one animates;
+  - a rule's child inputs staying in line when a child drops itself, `set_child_input`, and a
+    reorder within one arrangement;
+  - a first size that snaps its own control while a child control's later resize in the same
+    `apply_layout` still animates;
+  - an outpost's resize reaching its owner's size walk, a hit on an outpost routing to its owner,
+    and an outpost fading out and hiding with its owner;
+  - `insert_at`, `anchor_to`, and `detach` returning an outpost's owner to the default;
+  - a run panicking on an outpost that outlived its owner, and `check_taken` panicking on a leaf's
+    resize that no control took;
+  - `insert_at`, `anchor_to`, and `owned_by` panicking when they would close a cycle;
+  - a stale `LayoutItemRef` whose row another item reuses returning `None`;
+  - a dropped parent or anchor detaching and hiding what hangs from it;
+  - `Arrangement::update` panicking with a message that names the cause when its closure touches a
+    layout item;
+  - a handle dropped after its tree, and one dropped while a panic unwinds, doing nothing;
+  - the `Layout` loop panicking past its bound when an applied size changes a measurement on every
+    round;
+  - 3D AABB and planar ray hit testing at deep scale (`1e-8`), `COPLANAR_T_EPSILON` tie-breaking by
+    `hit_layer` and `scene_depth`, the ray passing items without a hit target, a popover anchored
+    inside a clipped list hit outside the list and winning coplanar ties, `hit_test_plane`, and
+    camera-space hit precedence.
+
+  A counting-allocator test checks that a move-only run and a resize run allocate nothing after
+  the first run.
 
 ### Phase 4: Migrate desktop controls, 3D hit testing, and protocol cleanup (`massive-desktop`, `massive-motion`, `massive-scene`, `massive-renderer`)
 
 Phase 4 lands as a single switch-over pull request so `DesktopLayoutState` (today's layout state
-table in [layout_state.rs](../../desktop/src/desktop_system/layout_state.rs)) and `LayoutProcessor`
-never coexist half-migrated.
+table in [layout_state.rs](../../desktop/src/desktop_system/layout_state.rs)) and the arrangement
+tree never coexist half-migrated.
 
-- Install the layout change queue (`current_layout::install`) around everything in the desktop's
-  task context that can own a layout item handle, such as movement closures, so no handle drops
-  after its queue.
-- Decide how `HostedView` records its `ViewEvent::Resized` events, since `set_size` receives only
-  a size, and which buffer holds them between passes.
-- Implement pure 3D `Matrix` (plus shared `matrix_area_box` taking `matrix_measured_size`) and
-  `Visor` layouters (computing instance scale at place time and applying the hidden depth baseline).
-- Convert desktop presenters into recursive controls (`DesktopControl`, `ProjectControl`,
-  `LauncherControl`, `PanelControl`, `TitleBar` with `fade_location` and `text_location`,
-  `LauncherTile`, `HostedView` keeping today's instance background, `Badge`, `HoverOutline`), shrink
-  `InstanceRoot` (with `HostedView::drop` resetting `view_parent_location`), collapse
-  `DesktopTarget` and `FocusableTarget` into one 5-variant enum, add the content-to-slot index to
-  `RuntimeConfiguration`, move desktop/project/launcher key handling to the desktop core keyed by
-  target, store views and per-view state plus `launcher` in `InstanceState` and `center_visor_view`
-  in `InstanceStore`, and replace `OrderedHierarchy<DesktopTarget>`, `TopologyChange`,
+- Install the arrangement tree (`current_layout::install`) in the desktop's task, inside its scene
+  change queue, so a handle that drops sends its scene releases. Its duration, interpolation, and
+  `COPLANAR_T_EPSILON` are tuning values in [constants.rs](../../desktop/src/policy/constants.rs).
+- Give `HostedView` a sender for its instance's view events, so it sends `ViewEvent::Resized` when
+  it takes its resize.
+- Implement pure 3D `Matrix` (plus shared `matrix_area_box` taking `matrix_measured_size`, with
+  `SlotPosition` and the slot kind as its child input, so it scales only nested projects) and
+  `Visor` rules (with a panel descriptor as child input, computing instance scale at place time and
+  applying the hidden depth baseline).
+- Convert desktop presenters into recursive controls (`DesktopControl` with its viewport leaf,
+  `ProjectControl`, `LauncherControl`, `PanelControl`, `TitleBar` with `fade_location` and
+  `text_location`, `LauncherFace`, `HostedView` with `fade_location` and today's instance
+  background, `Badge`, `HoverOutline`), shrink `InstanceRoot` (with `HostedView::drop` resetting
+  `view_parent_location`), collapse `DesktopTarget` and `FocusableTarget` into one 5-variant enum,
+  add the content-to-slot index to `RuntimeConfiguration`, move desktop/project/launcher key
+  handling to the desktop core keyed by target, store views and per-view state plus `launcher` in
+  `InstanceState`, `center_visor_view` in `InstanceStore`, and `last_focused_slot` per project in
+  the desktop core, and replace `OrderedHierarchy<DesktopTarget>`, `TopologyChange`,
   `reparenting.rs`, `ProjectPart`, and `InstancePart` with derived `DesktopTopology<'a>`.
 - Switch [hit_tester.rs](../../desktop/src/hit_tester.rs) (keeping `EventRouter<DesktopTarget>` over
-  `LayoutProcessor` and `DesktopControl::target_at` / `layout_item_of`),
-  [coordinate_mapper.rs](../../desktop/src/coordinate_mapper.rs), and
-  [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs) to read
-  `LayoutProcessor`'s settled 3D table. Delete `children_may_overflow()`,
+  `current_layout::hit_test`, `nearest_target::<DesktopTarget>`, and
+  `DesktopControl::layout_item_of`), [coordinate_mapper.rs](../../desktop/src/coordinate_mapper.rs),
+  and [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs) to read
+  settled transforms through `LayoutItemRef::settled`. Delete `children_may_overflow()`,
   `hit_test_overflow_overlays_with_depth()`, `LayoutContext`, `TargetLayout`, `StructuralLocation`,
   and obsolete `DesktopEffect` variants (`Measure`, `Place`, `ApplyPlacement`,
-  `LayoutZoomLevelIndicator`), adding `DesktopEffect::Layout` (draining until empty, sending
-  `ViewEvent::Resized` via `InstanceManager`, keeping `RefreshColumnCount`) and wiring
+  `LayoutZoomLevelIndicator`). Add `DesktopEffect::Layout`, which loops while `needs_layout` holds
+  up to a bound and then calls `check_taken`, keeping `RefreshColumnCount`. Wire
   `DesktopChange::WindowResized`
-  ([command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs#L476-L499)) to push
-  `window_size` and mark `Layout` and `UpdateDesiredCamera`. Add the transaction-end debug check
-  that the control tree matches `DesktopTopology` (outside boot replay).
+  ([command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs#L476-L499)) to set the
+  viewport leaf's measured size and mark `Layout` and `UpdateDesiredCamera`. Add the transaction-end
+  checks that no layout work is left and that the control tree matches `DesktopTopology`.
 - Remove `TransitionKind::AnimateFrom` from `massive-scene` and `massive-renderer` (plus
   `local_starts` in `StructuralAnimations`), and replace `RatioSizedRect` with `RatioSize` in
   `massive-motion`.
 - *Verification:* full `just qa` and all behavioral desktop system tests (including
   `an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands` and `snap_scopes`).
-  About 70 test sites that reach into deleted internals (`system.placement`,
-  `DesktopTarget::title_bar`, `DesktopTarget::matrix`, `OrderedHierarchy`) migrate to the
-  target-based test query facade, and
+  `an_ungrouped_project_stays_on_its_content_while_it_fades_out`
+  ([configuration.rs](../../desktop/src/desktop_system/system_tests/configuration.rs#L394)) changes
+  to a header that fades out where it was. About 70 test sites that reach into deleted internals
+  (`system.placement`, `DesktopTarget::title_bar`, `DesktopTarget::matrix`, `OrderedHierarchy`)
+  migrate to the target-based test query facade, and
   `a_view_selects_itself_while_a_title_bar_selects_its_instance`
-  ([target.rs](../../desktop/src/desktop_system/target.rs#L157-L178)) becomes a
-  `PanelControl::target_at` test.
+  ([target.rs](../../desktop/src/desktop_system/target.rs#L157-L178)) becomes a test of the hit
+  targets `PanelControl` sets.
 
 ### Phases 5–7: Multi-view panels, connectors, and nested instances (ADR 0046 Steps 3–5)
 
@@ -979,16 +1186,23 @@ never coexist half-migrated.
 - **Phase 6:** Settle the Step 4 connector live-position and arc-crossing amendment, then implement
   the connector overlay and renderer connector shapes.
 - **Phase 7:** Nested instances, adding the `application` field to `StartInstance` and updating
-  `massive/docs/security.md` and the client's `docs/security.md` in the same change.
+  `docs/security.md` in the same change.
 
 ## Consequences
 
 - Controls are single-phase, reusable, and composable from leaf controls up to `DesktopControl`,
   with no `Control::Scene` split, no state-to-scene diffing, no per-control first-appearance
   workarounds (P7), and no per-control animation flags.
-- `LayoutProcessor` runs on dense `u32` `Vec`s in a dedicated `LayoutChange` queue, leaving 60–120
-  Hz output and steady-state animation cycles untouched and emitting zero control size callbacks on
-  move-only layout passes.
+- The arrangement tree holds the one copy of spatial structure in a dense arena that controls
+  change directly, with no queue and no copy to keep in step. It leaves 60–120 Hz output and
+  steady-state animation cycles untouched, and a move-only run walks no control.
+- Spatial structure and control ownership are independent, so a control can place an item
+  anywhere, such as a tooltip in a camera-space overlay, while the item's resizes and hits still
+  reach it through its owner. Each run checks ownership, so an outpost cannot outlive its owner
+  beyond one transaction.
+- Exits stay out of layout. `fade_out` is a placement visibility fade like any other, and the
+  movement runtime keeps an exited control until its fade has ended, so a control's `Drop` must not
+  touch the task's animation state.
 - `massive-scene::Location` stays 16 bytes with zero new branches in `Location::resolve`,
   `LocationTransforms`, or `Renderer::render_pipeline_batches`, while `StructuralLocation`,
   `TransitionKind::AnimateFrom`, and `StructuralUpdate::local_starts` are deleted.
@@ -999,8 +1213,8 @@ never coexist half-migrated.
   `UpdateHover`, and system effects, eliminating per-target `Measure`/`Place`/`ApplyPlacement`
   effects and top-down effect-ordering workarounds.
 - `OrderedHierarchy<DesktopTarget>`, `TopologyChange`, `ProjectPart`, and `InstancePart` go away,
-  replaced by derived `DesktopTopology<'a>` and `DesktopControl::target_at` / `layout_item_of`
-  keeping `EventRouter<DesktopTarget>` unchanged.
+  replaced by derived `DesktopTopology<'a>`, the hit targets controls set on their items, and
+  `DesktopControl::layout_item_of`, keeping `EventRouter<DesktopTarget>` unchanged.
 - Coplanar-safe 3D ray hit testing and IME coordinate mapping work uniformly across arranged
   controls, camera-space HUDs, and free 3D objects while maintaining sub-pixel precision under deep
   fractal nesting, leaving a clear path for P13 (desktop as a control) and P14 (editable controls
@@ -1013,19 +1227,82 @@ never coexist half-migrated.
 
 ## Follow-ups
 
-- **`Anchored` placement mode (P10):** Positioning popovers and tooltips relative to an anchor
-  layout item.
+- **Anchors the first version does not cover (P10):** An item in camera space that follows an item
+  in world space needs the camera on every refresh cycle, which layout must not take as an input. An
+  anchor that is a scene location that layout does not own would be an anchor of size zero. An item
+  sized by its anchor, such as a menu as wide as its button, needs the anchor's size as a
+  measurement input. Nothing needs any of the three yet.
 - **Hit testing shapes other than boxes:** A control such as a dial or a 3D mesh needs to refine or
-  reject a box hit. That needs a lookup from layout item to control, which nothing provides yet.
-- **A layout item handle belongs to its task's queue:** Layout item ids and the creation count a
-  handle stores are valid only in the layout change queue that issued them. Nothing checks that a
-  handle stays in its task, which matters once a second task installs a queue.
-- **Releasing an id twice:** `IdGenerator::release` checks that it issued the id, but not that the
-  id is still in use. A second release hands the id to two items. A check needs a lookup per
-  release, so it waits until a release path other than the layout processor's `Drop` exists.
+  reject a box hit. That needs a way from a layout item to its control, and a hit target names a
+  target, not a control.
+- **A layout item belongs to its task's tree:** A handle is valid only in the task whose tree
+  created it. Nothing checks that a handle stays in its task, which matters once a second task
+  installs a tree.
 
 ## Considered options
 
+- **Layout as a change processor over a queue of layout changes (an earlier revision of this
+  ADR).** Controls queued `LayoutChange`s through `LayoutItemHandle`s, and a `LayoutProcessor`
+  rebuilt the arrangement tree in dense tables. Because the controls held the child lists, the
+  processor kept a copy of them. It had to link children back to their arrangements, tolerate
+  stale back-references, check that every child stayed listed, assert which change applied to
+  which item, and stamp facts that last one pass. A built prototype needed several times the
+  concepts of today's layout for the same work, and its queue allocated on structural changes.
+  Rejected in favor of an arrangement tree that controls change directly (P3, P11).
+- **Layout walking the control tree.** Layout reads the controls' own tree through a trait, and a
+  `Child<C>` wrapper marks a child as touched whenever its parent borrows it mutably, so a run
+  descends only along touched paths. It keeps no copy of the tree. Rejected, because it ties
+  spatial structure to control ownership, so a tooltip cannot leave its button's subtree, and a
+  borrow that changes nothing still costs a descent.
+- **Skipping the size walk by a convention instead of owner links.** A control would hang its
+  items only at or below its own item, so the resize stamp could follow parents alone. Rejected,
+  because tooltips and menus in an overlay, the IME candidate window, connectors, and dragging all
+  place an item away from its control, and hit routing then reaches the wrong control.
+- **An owner given when every item is created.** It cannot be forgotten, but every control
+  constructor would take its parent's item, and a control moved to another parent would need its
+  owner changed by hand. Rejected in favor of an owner that defaults to the parent or anchor, which
+  follows moves without code.
+- **Panicking when an owner drops while it still owns outposts.** It reports a lost outpost at
+  once, but a control's fields drop in declaration order, so every control with outposts would have
+  to declare them before its own item. Rejected in favor of checking at the next run, after the
+  whole control has dropped.
+- **Taking a rule out of its row while `Arrangement::update` runs.** The closure could then touch
+  other layout items, but a row would have a state without a rule, and re-entering the same
+  arrangement would need its own panic. Rejected, because a closure only needs to set inputs, and
+  values it would read belong to measured sizes or anchoring.
+- **An exit holder that drops exited controls on a completion event.** The desktop would keep
+  exited controls and drop them inside a transaction when a movement as long as the fade completes.
+  No control needs its drop inside a transaction, and the holder costs a type, an event, and a
+  desktop handler. Rejected in favor of `Movement::release_when_settled`, with the rule that a
+  control's `Drop` does not touch the task's animation state.
+- **The arrangement tree keeping exited controls until their fade has ended.** The tree would then
+  hold controls and know about exits, and a control dropped by a run would drop while the tree is
+  borrowed. Rejected in favor of exits outside layout.
+- **Fading an exited control under its old parent.** The control would follow its old parent's
+  later moves, but the renderer restarts a fade whenever an ancestor's move changes the fading
+  location's target, so the control would drop at partial alpha. A client-side fade movement or a
+  report from the renderer at a fade's end would avoid that, at the cost of a location every
+  control needs, or a protocol from the renderer back to the task. Rejected in favor of fading
+  under the space's root.
+- **Keeping an exiting control anchored, so `Ungroup`'s header fades on the moved slot.** It keeps
+  the earlier behavior, but `exit` would then depend on how an item is placed. Rejected in favor of
+  fading where the control was.
+- **Hiding an outpost at once when its owner fades out.** It is simpler, but a HUD badge would pop
+  away while its instance fades. Making each control fade its own outposts would leave every control
+  a step to forget. Rejected in favor of visibility that follows the owner chain.
+- **A size for coordinate spaces.** `Anchor::Space(LocationSpace::Camera)` could carry the window's
+  box, but that adds a special case to anchoring and a second way for the window size to enter
+  layout. Rejected in favor of `DesktopControl`'s viewport leaf.
+- **A `Resize` that holds its snap scope while it lives.** Reading its size alone, such as
+  `take_resize().map(|r| r.size)`, would drop the scope before the size is applied, and holding it
+  across the child controls would snap theirs. Rejected in favor of `Resize::apply`.
+- **A size sink per layout item instead of pulling sizes.** A closure cannot borrow the control
+  that owns the item, so every control would move its size-dependent state into shared cells.
+  Rejected in favor of `take_resize` in `Control::apply_layout`.
+- **A stored table of settled transforms.** A read costs a few nanoseconds instead of composing
+  along the parent links, but moving an arrangement then rewrites the row of every item below it.
+  Rejected, because reads happen only per pointer move or camera framing, while a move-only run
+  should touch one location.
 - **`Control` + `Control::Scene` with `mount`/`update` state-to-scene diffing (earlier ADR 0052 draft).**
   Rejected. Funneling all changes through one blind `update(&mut scene, size)` forced duplicating
   state in `Scene`, turned one-shot animations (`fade_in`, `Badge::show`) into sticky flags, pushed
@@ -1035,32 +1312,31 @@ never coexist half-migrated.
   diffing, but still forces the mounted-versus-unmounted split and sticky event flags onto every
   control. Rejected in favor of single-struct controls with `ReservedId` and a provided
   `Control::apply_layout`.
-- **Generic `LayoutProcessor<T>` tagging layout items with `DesktopTarget` and maintaining a reverse
-  target index.** Would answer both hit-to-target and target-to-layout-item inside the processor,
-  but `tokio::task_local!` cannot be generic over `T` (breaking the concrete task-local
-  `LayoutChange` queue or forcing type erasure), and `DesktopControl` already has to resolve
-  controls by id for commands and non-target internals (`TitleBar`, `Matrix`). Rejected in favor of
-  a pure non-generic `LayoutProcessor` with `DesktopControl::target_at` and
-  `DesktopControl::layout_item_of`.
-- **Valueless mark in `LayoutProcessor` plus an external `Id<LayoutItem> → DesktopTarget` table.**
-  Duplicates both lookup directions outside the processor and requires dropped-id reporting so dense
-  `Id<LayoutItem>` reuse cannot alias stale target entries. Rejected.
-- **`EventRouter<Id<LayoutItem>>` with `Control::deliver_event` and bubbled actions.** Requires
-  solving six bridges upfront in Phase 4 (dropped-id reporting for dense ID reuse, drag-capture
+- **A generic arrangement tree tagging layout items with `DesktopTarget` and maintaining a reverse
+  target index.** Would answer both hit-to-target and target-to-layout-item inside the tree, but
+  `tokio::task_local!` cannot be generic over `T`, and `DesktopControl` already has to resolve
+  controls for commands and non-target internals (`TitleBar`, `Matrix`). Rejected in favor of
+  opaque hit targets that the tree only stores and returns, and `DesktopControl::layout_item_of`.
+- **Valueless mark in the arrangement tree plus an external `LayoutItemRef → DesktopTarget` table.**
+  Duplicates the lookup outside the tree, and its entries have to be dropped with their items.
+  Rejected.
+- **`EventRouter<LayoutItemRef>` with `Control::deliver_event` and bubbled actions.** Requires
+  solving six bridges upfront in Phase 4 (reporting dropped items to the router, drag-capture
   plane hits, `HostedView` to `InstanceManager` forwarding, hover target resolution, modifier-target
   comparison against keyboard `DesktopTarget`, and subtree removal cleanup) before any sub-control
   outside `DesktopTarget` exists. Rejected in favor of keeping `EventRouter<DesktopTarget>` over
-  `DesktopControl::target_at` / `layout_item_of` and deferring control-local pointer dispatch until
-  needed.
-- **Running `LayoutProcessor` outside ADR 0043's effect graph ("at the end of a transaction").**
+  hit targets and `DesktopControl::layout_item_of`, and deferring control-local pointer dispatch
+  until needed.
+- **Running layout outside ADR 0043's effect graph ("at the end of a transaction").**
   Running layout last leaves `UpdateDesiredCamera` and `UpdateHover` on the previous layout table
   (empty in `Setup`), while running layout before effects leaves `RefreshMcpIndicators` header text
   changes unlaid. Rejected in favor of a single subject-less `DesktopEffect::Layout` inside
   ADR 0043.
-- **Migrating desktop presenters incrementally with `DesktopLayoutState` and `LayoutProcessor`
+- **Migrating desktop presenters incrementally with `DesktopLayoutState` and the arrangement tree
   coexisting.** Rejected. Coexistence would require bridging two placement tables, two hit testers,
-  and two target-tree representations across half-migrated presenters. Phase 3 tests `LayoutProcessor`
-  and its layouters in isolation, and Phase 4 switches the desktop over in one pull request.
+  and two target-tree representations across half-migrated presenters. Phase 3 tests the
+  arrangement tree and its layouters in isolation, and Phase 4 switches the desktop over in one pull
+  request.
 - **`Location` with `presence: Option<LocationPresence>` in `massive-scene`.** Would let structural
   changes create `Location` upfront without a transform, matching the earlier glossary sketch.
   Rejected. It grows every `Location` (including non-layout locations in applications) from 16 B to
@@ -1079,15 +1355,15 @@ never coexist half-migrated.
   `O(1)` random-id and resize dispatch, but a closed enum breaks open reusable controls (P6) while a
   type-erased arena boxes every leaf control, requires `Any` downcasting and manual subtree drops,
   and creates Rust `&mut self` versus `&mut arena` borrow conflicts when a composite control mutates
-  its own child controls. Because `LayoutProcessor` already keeps all 60–120 Hz hot paths in dense
-  `Vec`s and `changed_children_of` gives `O(k × depth)` pruned resize walks, recursive owned structs
+  its own child controls. Because the arrangement tree already keeps all 60–120 Hz hot paths in a
+  dense arena and the size walk skips what no run resized (`O(k × depth)`), recursive owned structs
   match hot-path performance with far better Rust ergonomics. Rejected.
 - **Flat target-keyed `Aggregates` maps for controls.** Keeps `O(1)` hash lookup by target id, but
   prevents composite controls from owning or testing children standalone (P6, P13) and retains
   `ProjectMap` dual-borrow conflicts. Rejected.
-- **Non-layout items in a separate placement and hit-test registry outside `LayoutProcessor`.**
-  Duplicates location driving, settled-transform storage, and hit-test merging across two
-  subsystems. Rejected in favor of `PlacementMode::Direct` inside `LayoutProcessor`.
+- **Non-layout items in a separate placement and hit-test registry outside the arrangement
+  tree.** Duplicates location driving, settled transforms, and hit-test merging across two
+  subsystems. Rejected in favor of anchoring inside the arrangement tree.
 - **Transforming one world-space `screen_ray` per pointer event by `resolved_transform.inverse()`.**
   Loses ~0.1 px precision at deep fractal nesting (`1e-8` scale), as
   [render_geometry.rs](../../renderer/src/render_geometry.rs#L134-L136) already notes. Replaced by
@@ -1106,10 +1382,3 @@ never coexist half-migrated.
   or in `DesktopLayoutState`, or snapping the first `animate_with` in `massive-motion`.** Rejected
   for breaking hidden first placements into collapsed visors, scene change batch coalescing, or live
   initial animations.
-- **A `placed` flag in `LayoutItemHandle`, marked during the size walk.** The provided
-  `Control::apply_layout` can reach a field of the implementing control only through accessors on
-  the trait, through code in every control, or through a second owner of the flag that must be kept
-  in step. It also stays false for handles no walk reaches, such as a `Matrix` arrangement. Rejected
-  in favor of a count that the handle stores when it queues its `Create` and compares with the
-  queue's count of taken passes. Nothing writes that count after construction, so no walk has to
-  reach the handle.

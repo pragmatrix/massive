@@ -1,10 +1,18 @@
-# Projects and launchers are arrangements laid out by a layout processor, and instances may start nested instances
+# Projects and launchers are arrangements in one arrangement tree, and instances may start nested instances
 
 **Solves:** Every arrangement on the desktop is laid out the same way with exchangeable layout
 rules, so camera framing (outside selection), focus, hit testing, and MCP no longer depend on how a
 matrix or a visor arranges its children, and an instance can start nested instances.
 
 ## Status: proposed
+
+[ADR 0052](0052-controls.md) replaces this ADR's layout mechanism. Where this ADR names a layout
+processor, layout changes, layout events, `LayoutItemHandle`, `Direct` placement, `HitResult`,
+`item_path`, `target_at`, or `hit_testable`, ADR 0052's arrangement tree, anchoring, and hit
+targets apply instead. Its arrangement rules keep their per-child inputs themselves, where this ADR
+hands stateless layouters per-child metadata, and its `Layouter` signature with `LayoutScratch`
+holds. `HostedView` sends `ViewEvent::Resized` itself, where this ADR has the `Layout` effect send
+recorded resizes. The arrangements, layouters, controls, and steps of this ADR still hold.
 
 Amends [ADR 0011](0011-desktop-is-a-fractal-of-projects-in-slots.md), replacing `Aggregates`' flat
 presenter maps with a recursive control tree and adding a content-to-slot index on
@@ -90,18 +98,21 @@ entries kept in sync with the target tree by a `SyncChildren` effect. Two proble
   overloaded one word. A change processor re-processes a stream of changes on its way to the
   renderer and knows only what flows through it, as the lifetime processor does
   ([ADR 0040](archive/0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md)).
+  Layout is not one (P11), so it changes the arrangement tree directly
+  ([ADR 0052](0052-controls.md)).
 
 This revision replaces the stage tree with controls defining their own **arrangements**
-([ADR 0052](0052-controls.md)) and one in-task **layout processor** over a **layout change** queue.
+([ADR 0052](0052-controls.md)) in one task-local **arrangement tree** that controls change
+directly.
 
 ## Decision
 
 ### Terms
 
 The [glossary](../../GLOSSARY.md) defines **target**, **target tree**, **control tree**,
-**arrangement**, **arrangement tree**, **layouter**, **layout item**, **layout change**, **layout
-events**, **settled transform**, **change processor**, **layout processor**, **control**,
-**structural change**, and **structural location**. This ADR also uses the terms below.
+**arrangement**, **arrangement tree**, **layouter**, **arrangement rule**, **layout item**,
+**layout run**, **settled transform**, **change processor**, **control**, **structural change**,
+and **structural location**. This ADR also uses the terms below.
 
 - The **desktop core** is the part of the desktop outside the controls and layouters. It holds the
   camera, the focus, the selection, the configuration aggregate with its persistence, and MCP.
@@ -122,6 +133,12 @@ events**, **settled transform**, **change processor**, **layout processor**, **c
   arcs, computed from the route topology and the current positions of ports, views, and panels.
 
 ### Layout is an in-task change processor over layout changes
+
+[ADR 0052](0052-controls.md) replaces this section. Controls change the task-local arrangement tree
+directly through layout item handles, and a layout run lays it out in the transaction that
+changed it, so there
+is no layout processor, no layout change queue, and no captured animation mode. What this section
+says about where layout runs, its effect rank, and its reads still holds.
 
 - One **layout processor** (`LayoutProcessor`) runs inside the desktop's UI task. It starts in a
   desktop-agnostic module inside `massive-desktop` (with zero desktop imports) and extracts into a
@@ -198,8 +215,8 @@ events**, **settled transform**, **change processor**, **layout processor**, **c
   - `ProjectControl` owns a `VStack` arrangement over its `TitleBar` control and its `Matrix`
     arrangement, and owns its child slot controls (`LauncherControl` and nested `ProjectControl`s).
   - `LauncherControl` owns a `Layered` arrangement (configured with `LayerSizing::PrimaryChild(0)`
-    so the launcher always measures one slot extent from `LauncherTile`) over its clickable
-    `LauncherTile` control and its `Visor` arrangement, owns its `PanelControl`s (in Step 2, a
+    so the launcher always measures one slot extent from `LauncherFace`) over its clickable
+    `LauncherFace` control and its `Visor` arrangement, owns its `PanelControl`s (in Step 2, a
     `VStack` arrangement over a `TitleBar` control and one `HostedView` control), and owns its
     connector overlay in Step 4. `StartInstance` creates the instance's primary `PanelControl`
     immediately, reserving the default panel size with its `TitleBar` visible showing the launcher's
@@ -251,7 +268,7 @@ events**, **settled transform**, **change processor**, **layout processor**, **c
     `item_path(item, &mut path)` filling the ancestor path from root to hit layout item from its
     dense parent links, and `settled_box(item)`.
   - `DesktopControl` owns both desktop-target mappings (not on the generic `Control` trait, so
-    `TitleBar`, `LauncherTile`, `HostedView`, and `Badge` never know `DesktopTarget` exists).
+    `TitleBar`, `LauncherFace`, `HostedView`, and `Badge` never know `DesktopTarget` exists).
     `DesktopControl::target_at(&path)` walks the 3 to 6 layout item ids from root to hit control to
     produce the `DesktopTarget`. `DesktopControl::layout_item_of(&target, config, instances)` uses
     the content-to-slot index and `InstanceState::launcher` to resolve a target to its
@@ -259,7 +276,7 @@ events**, **settled transform**, **change processor**, **layout processor**, **c
     framing and `Matrix` for selection bounds).
   - `EventRouter<DesktopTarget>` therefore stays unchanged across drag-capture plane hits, hover
     outlines, modifier forwarding, subtree removal cleanup, `HostedView` forwarding, and
-    `LauncherTile` clicks. `Control` needs no `deliver_event`, `handle_event`, or `Action` until a
+    `LauncherFace` clicks. `Control` needs no `deliver_event`, `handle_event`, or `Action` until a
     control handles its own pointer input.
   - Every control's anchoring layout item is hit-testable by default. Only internal arrangements
     `Matrix` and `Visor` set `hit_testable = false`, preserving empty-matrix clicks selecting the
@@ -478,7 +495,7 @@ pub trait Layouter: fmt::Debug + Send {
    code ahead of Step 2 so behavioral system tests decouple from internal fields before the switch.
 2. Switch the desktop over in one pull request. Convert desktop presenters into recursive controls
    (`DesktopControl`, `ProjectControl`, `LauncherControl`, `PanelControl`, `TitleBar`,
-   `LauncherTile`, `HostedView`, `Badge`, `HoverOutline`) with pure `Matrix` and `Visor` layouters,
+   `LauncherFace`, `HostedView`, `Badge`, `HoverOutline`) with pure `Matrix` and `Visor` layouters,
    replace `OrderedHierarchy<DesktopTarget>` and `TopologyChange` with derived
    `DesktopTopology<'a>`, keep `EventRouter<DesktopTarget>` over `LayoutProcessor` and
    `DesktopControl::target_at` / `layout_item_of`, replace `Measure`/`Place`/`ApplyPlacement`/
@@ -609,8 +626,8 @@ pub trait Layouter: fmt::Debug + Send {
   instance inherits its parent's MCP root.
 - `desktop_describe` lists nested instances under their parent instance.
 - The glossary defines **control tree**, **arrangement**, **arrangement tree**, **layouter**,
-  **layout item**, **layout change**, **layout events**, **settled transform**, **layout
-  processor**, and **control**, and gains the panel, connector, and nested-instance terms as those
+  **arrangement rule**, **layout item**, **layout run**, **settled transform**, and **control**,
+  and gains the panel, connector, and nested-instance terms as those
   steps land. Layout focus is redefined to name a view in Step 3.
 
 ## Follow-ups

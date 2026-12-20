@@ -129,11 +129,11 @@ The logical hierarchy of all addressable targets, which carries focus, navigatio
 _Avoid_: node tree, scene tree
 
 **Control tree**:
-The recursive owned tree of controls rooted at the desktop control. Structural changes mutate the control tree directly alongside domain state, and each control emits layout changes for its own layout items and arrangements (ADR 0046, ADR 0052).
+The recursive owned tree of controls rooted at the desktop control. Structural changes mutate the control tree directly alongside domain state, and each control creates and changes its own layout items in the arrangement tree, which is independent of the control tree (ADR 0046, ADR 0052).
 _Avoid_: presenter tree, widget tree
 
 **Arrangement tree**:
-The tree of arrangements and layout items that the layout processor places, built directly from the layout changes controls emit. Structural changes update the control tree directly rather than copying the target tree into a second tree (ADR 0046, ADR 0052).
+The one tree of arrangements and layout items, which holds all spatial structure and which controls change directly. It is independent of the control tree, so a control can place its layout items anywhere (ADR 0046, ADR 0052).
 _Avoid_: node tree, layout tree, stage tree
 
 **Part**:
@@ -141,7 +141,7 @@ A target that belongs to a project or an instance and is laid out on its own in 
 _Avoid_: sub-target, component
 
 **Structural change**:
-A change that adds, removes, or moves a target or rearranges controls, such as moving a slot between projects or moving a view between panels. It updates domain state and the control tree together and emits the matching layout changes while the transaction applies its changes. Effects never make structural changes (ADR 0052).
+A change that adds, removes, or moves a target or rearranges controls, such as moving a slot between projects or moving a view between panels. It updates domain state, the control tree, and the matching layout items together while the transaction applies its changes. Effects never make structural changes (ADR 0052).
 _Avoid_: sync, structural effect
 
 **Zoom level**:
@@ -177,19 +177,19 @@ The project containing the keyboard-focused target. Project-relative paths and c
 _Avoid_: current project, camera project
 
 **Navigate**:
-Directional movement of keyboard focus one step from the current target, driven by an arrow key. It depends only on the keyboard-focused target, never on the zoom level. When the project's matrix has no neighbor in that direction, the search escapes to the slot hosting the project in its parent's matrix and retries from there, up to the root; with no neighbor at any level the key does nothing. Landing on a project slot enters the project through its focus slots down to a leaf, so moving back restores the focus; a project with no remembered focus slot is focused as a slot itself. Landing on a launcher slot focuses its instance anchor, else its directional edge instance.
+Directional movement of keyboard focus one step from the current target, driven by an arrow key. It depends only on the keyboard-focused target, never on the zoom level. When the project's matrix has no neighbor in that direction, the search escapes to the slot hosting the project in its parent's matrix and retries from there, up to the root; with no neighbor at any level the key does nothing. Landing on a project slot enters the project through its focus slots down to a leaf, so moving back restores the focus; a project with no remembered focus slot is focused as a slot itself. Landing on a launcher slot focuses its center visor instance, else its directional edge instance.
 _Avoid_: move, arrow
 
 **Escape**:
 Moving the keyboard focus one level out with Esc or Cmd+Esc, as **Navigate** escapes to the slot hosting a project. A launcher or a nested project hands the focus to the project whose matrix holds it; in the root project, the camera frames the whole root. Plain Esc leaves a focused instance to its application, while Cmd+Esc escapes the instance to its launcher. An extended selection collapses first.
-_Avoid_: leave, climb, exit
+_Avoid_: leave, climb, exit (a control's removal)
 
 **Navigate to target**:
 An explicit keyboard-focus change to a named target (or to nothing, which only removes focus and has no camera effect). It is the deferred outcome of a pointer click or a window focus change, applied as a command rather than mutated inline.
 _Avoid_: set focus, click focus
 
 **Focus suggestion**:
-A proposal from input processing that keyboard focus should change, instead of applying it directly: a pointer press reported by the event router, or the target a window focus change restores, decided by the keyboard focus beside the router (ADR 0021). It is lowered into a navigate-to-target command, which owns the actual focus change, focus-driven relayout, and anchor sync.
+A proposal from input processing that keyboard focus should change, instead of applying it directly: a pointer press reported by the event router, or the target a window focus change restores, decided by the keyboard focus beside the router (ADR 0021). It is lowered into a navigate-to-target command, which owns the actual focus change, focus-driven relayout, and the update of the center visor instance.
 _Avoid_: pending focus, focus request
 
 **Launcher**:
@@ -241,15 +241,15 @@ The single monotonic deadline that bounds graceful shutdown. Once it expires, th
 _Avoid_: per-instance timeout, forced-shutdown state
 
 **Layout**:
-The process that measures arrangements and layout items bottom-up and places them top-down in 3D. Under ADR 0046 and ADR 0052, the layout processor runs it inside the task from pending layout changes.
+The process that measures arrangements and layout items bottom-up and places them top-down in 3D. Under ADR 0046 and ADR 0052, a layout run does it inside the task, starting from the layout items that changed.
 _Avoid_: relayout pass
 
 **Placement**:
-A layout item's 3D box and transform relative to its parent, as layout computed them. Its visibility is separate (see placement visibility). The layout processor applies placements directly to scene locations and records their settled transforms (ADR 0046, ADR 0052).
+A layout item's 3D box and transform relative to its parent, as layout computed them. Its visibility is separate (see placement visibility). A layout run applies placements directly to scene locations (ADR 0046, ADR 0052).
 _Avoid_: layout, local layout, slot layout
 
 **Placement visibility**:
-A semantic flag on placement that states whether a layout item (such as an instance's panel) should be interactable and visually present in the current layout state. The layout processor writes it as the location's visibility alpha (ADR 0046, ADR 0052).
+A semantic flag on placement that states whether a layout item (such as an instance's panel) should be interactable and visually present in the current layout state. A layout run writes it as the location's visibility alpha (ADR 0046, ADR 0052).
 _Avoid_: hidden by alpha, render-only visibility
 
 **Collapsed visor**:
@@ -257,7 +257,7 @@ A launcher state where only the center visor instance remains visible while non-
 _Avoid_: minimized stack, folded carousel
 
 **Center visor instance**:
-The visor focus anchor the visor centers on and that stays visible during collapse: the most recently focused instance while no mouse button was pressed. The visor centers on this anchor independent of the live keyboard focus.
+The instance the visor centers on and keeps visible during collapse: the most recently focused instance while no mouse button was pressed, independent of the live keyboard focus.
 _Avoid_: active card, selected panel, currently focused instance
 
 **Layout focus**:
@@ -273,7 +273,7 @@ A location's animated move from the presence it is shown at toward its target pr
 _Avoid_: flight, fly, takeoff, land, ride, ride along, lift, lifted node, location animation, ad-hoc tween, per-feature animation
 
 **Structural location**:
-A scene location that layout places, together with its transform. Today presenters wrap it in `StructuralLocation`. Under ADR 0052, `StructuralLocation` is removed and the layout processor creates and drives each layout item's scene location directly (ADR 0050, ADR 0052).
+A scene location that layout places, together with its transform. Today presenters wrap it in `StructuralLocation`. Under ADR 0052, `StructuralLocation` is removed and the layout run creates and drives each layout item's scene location directly (ADR 0050, ADR 0052).
 _Avoid_: structural animator, managed location
 
 **Presence**:
@@ -453,15 +453,13 @@ _Avoid_: font settings, font config
 A task's shaping owner: it *is* the shaping session, holding the exclusive shaping scratch over the shared font manager's face authority and published registry. Every task context has exactly one; on the ambient path it is lent out by the `task_context::shaper` guard.
 
 **Task context**:
-The contexts installed for one Tokio task: its submission change queue, optional layout change queue, animation coordinator, movement runtime, and shaping context.
+The contexts installed for one Tokio task: its submission change queue, optional arrangement tree, animation coordinator, movement runtime, and shaping context.
 
 **Change queue**:
 The changes one task submits together, in the order their writers produced them. Each UI
 task owns one submission change queue whose type (`SceneChange` for a task that renders itself,
 such as the desktop's, `InstanceChange` for an instance's submission queue) is fixed at install
-time, and the frame drains that queue into a submission at animation-cycle end (ADR 0008). A task
-that runs a layout processor keeps a separate layout change queue alongside it (ADR 0046,
-ADR 0052).
+time, and the frame drains that queue into a submission at animation-cycle end (ADR 0008).
 _Avoid_: change stream
 
 **Change collector**:
@@ -481,15 +479,9 @@ _Avoid_: connect, enter
 **Change processor**:
 A step that takes the changes of one side, re-processes them, and sends them on to the other side,
 on their way from a task to the renderer. It knows only what flows through it. The lifetime
-processor and the layout processor are change processors (ADR 0040, ADR 0046).
+processor is one (ADR 0040). Layout is not, because the arrangement tree it lays out is the one
+source of spatial structure (ROADMAP P11).
 _Avoid_: stage, filter, pass
-
-**Layout processor**:
-The change processor that turns a task's layout changes into placements and structural location
-changes. It runs inside the task, knows only the layout items that flow through it, drives their
-scene locations, and holds their settled transforms for camera framing and hit testing (ADR 0046,
-ADR 0052).
-_Avoid_: layout stage, layout engine, layout service
 
 **Lifetime processor**:
 The step between the shell's hosted instance and its renderer that decides when scene objects end.
@@ -557,16 +549,48 @@ One use of a layouter on particular children, such as a project's matrix of slot
 _Avoid_: stage, layout stage, level, container, node
 
 **Layouter**:
-The pure, stateless rule of an arrangement, such as matrix, visor, or stack. It turns the children's sizes and the arrangement's inputs into the children's placements and the arrangement's own size in one pass (ADR 0046).
+The pure computation of an arrangement, such as matrix, visor, or stack. It turns the children's sizes and the arrangement's inputs into the children's placements and the arrangement's own size (ADR 0046, ADR 0052).
 _Avoid_: layout manager, arranger
 
-**Layout item**:
-Something that the layout processor places, either inside an arrangement or directly in a coordinate space. It states its own size, is an arrangement itself, or carries a direct placement, and it reserves a scene location id before its first placement (ADR 0046, ADR 0052).
-_Avoid_: item (alone), node, element
+**Arrangement rule**:
+A layouter as one arrangement uses it, together with the input it keeps for each child, such as a slot position (ADR 0052).
+_Avoid_: stage, rule set
 
-**Layout change**:
-A change that creates, updates, exits, or drops a layout item, as a scene change does for a scene object. It says what is laid out, how it participates in an arrangement or coordinate space, and how big it is or how it arranges its children (ADR 0046, ADR 0052).
-_Avoid_: declaration, layout request
+**Layout item**:
+Something the arrangement tree places, inside an arrangement, anchored, or detached. It states its own size or is an arrangement itself, and it belongs to one control (ADR 0046, ADR 0052).
+_Avoid_: node, element
+
+**Exit**:
+Removing a control so that it fades out where it was placed before it drops, instead of dropping it at once (ADR 0052).
+_Avoid_: retire, dismiss, fade out (which keeps the control)
+
+**Detached item**:
+A layout item that no arrangement contains and nothing anchors, such as a new one or one whose parent was dropped. It is not shown (ADR 0052).
+_Avoid_: orphan, loose item
+
+**Layout run**:
+Layout of what changed in the arrangement tree, done in the transaction that changed it and in that transaction's animation mode (ADR 0052).
+_Avoid_: layout pass, layout processor, relayout
+
+**Anchor**:
+What an anchored layout item follows: a coordinate space, or another layout item's box (ADR 0052).
+_Avoid_: leader (a follower's term), attachment point
+
+**Anchoring**:
+Where a layout item that no arrangement contains sits relative to its anchor: a point of the item pinned to a point of the anchor, with a transform and a visibility (ADR 0052).
+_Avoid_: direct placement, placement mode
+
+**Owner**:
+The layout item that a layout item's resizes and hits go to next. By default it is the item's parent or anchor (ADR 0052).
+_Avoid_: controller, holder
+
+**Outpost**:
+A layout item whose owner is neither its parent nor its anchor, because it is placed away from the control it belongs to, such as a button's tooltip in a camera-space overlay (ADR 0052).
+_Avoid_: portal, overlay item, floating item
+
+**Hit target**:
+What a hit on a layout item means to the control that set it, such as a desktop target. A layout item without one is not hit (ADR 0052).
+_Avoid_: hit tag, mark
 
 **Control**:
 A reusable UI unit that keeps its own state, visuals, movements, arrangements, and child controls behind one interface, such as a desktop, a project, a launcher, a title bar, a hosted view, or a badge. It defines its own arrangements and holds its child controls directly, with no separate mounted scene type (ADR 0052).
@@ -577,22 +601,14 @@ A linear, non-`Clone` owner of a pre-acquired scene object id that has not been 
 _Avoid_: pending id, unsubmitted handle
 
 **Id space**:
-The dense ids of one kind of thing, such as one scene object kind or the layout items of one task. A released id is reused first, so the ids stay small enough to index plain vectors (ADR 0040, ADR 0052).
+The dense ids of one kind of thing, such as one scene object kind. A released id is reused first, so the ids stay small enough to index plain vectors (ADR 0040).
 
 **Entry**:
-How a layout item's scene location enters on its first animated placement: `AtOnce`, `From(Transform)`, or `Follow(Id<LayoutItem>)` (ADR 0050, ADR 0052).
+How a layout item's scene location enters on its first animated placement: at once, from a given transform, or following another layout item (ADR 0050, ADR 0052).
 _Avoid_: arrival mode, spawn transform
 
-**Placement mode**:
-Whether a layout item is positioned by an enclosing arrangement (`Arranged`) or explicitly in a coordinate space (`Direct`) (ADR 0052).
-_Avoid_: positioning mode, layout kind
-
-**Layout events**:
-The compact output of one layout processor pass listing newly placed or resized layout items and the ancestor markers that prune control-tree size delivery (ADR 0052).
-_Avoid_: placement events, resize list
-
 **Settled transform**:
-A layout item's final resolved 3D transform in its coordinate space, stored by the layout processor and read by camera framing, hit testing, and IME coordinate mapping (ADR 0050, ADR 0052).
+A layout item's final resolved 3D transform in its coordinate space, from the values its scene location and those above it were last placed at. Camera framing, hit testing, and IME coordinate mapping read it (ADR 0050, ADR 0052).
 _Avoid_: target matrix, cached placement
 
 **Mounting**:

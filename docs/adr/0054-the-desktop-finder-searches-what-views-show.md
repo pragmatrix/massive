@@ -27,11 +27,11 @@ from:
   instance, an *attachment view*, that the desktop places next to the application's view. It
   searches only that view.
 
-Under [ADR 0052](0052-controls.md), a bar that the desktop draws in window space is a `Direct`
-control in camera space, as `Badge` (the zoom level indicator) is, so the desktop finder needs no
-mechanism of its own. An application find bar needs secondary views of an instance, moving the
-keyboard focus between the views of one instance, and views that declare which keys they capture,
-and none of these exists.
+Under [ADR 0052](0052-controls.md), a bar that the desktop draws in window space is a control
+anchored to the desktop's viewport leaf in camera space, as `Badge` (the zoom level indicator) is,
+so the desktop finder needs no mechanism of its own. An application find bar needs secondary views
+of an instance, moving the keyboard focus between the views of one instance, and views that declare
+which keys they capture, and none of these exists.
 
 The text a view shows belongs to its application. Only the application knows how that text maps to
 what it draws, such as lines that wrap, content scrolled out of sight, or lines that keep arriving
@@ -47,10 +47,10 @@ the highlights inside its **searchable views**. The two talk through a small sea
 
 ### The finder is a desktop control
 
-- `FinderControl` is a `Direct` control in camera space, like `Badge`. It sits at one of 8 points
-  around the window's edge (the four corners and the four edge centers), starting at the top right,
-  and it is regular-sized at every zoom level. It owns the query, the options (case, regex), and its
-  point, which it keeps for the session.
+- `FinderControl` is anchored to the desktop's viewport leaf in camera space, like `Badge`. It sits
+  at one of 8 points around the window's edge (the four corners and the four edge centers), starting
+  at the top right, and it is regular-sized at every zoom level. It owns the query, the options
+  (case, regex), and its point, which it keeps for the session.
 - Its query field is a text field control. It holds the input focus while the user types, so the
   editing keys reach it before desktop shortcuts, and the desktop places the IME area at its caret.
   How a control receives keys and the IME is P14's design. The finder only states the need.
