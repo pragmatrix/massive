@@ -1,7 +1,7 @@
 mod aggregates;
 mod application_registry;
 mod coordinate_mapper;
-// Nothing uses the layout item handles until the layout processor lands (ADR 0052, Phase 3).
+// Nothing uses the controls until the desktop migrates to them (ADR 0052, Phase 4).
 #[expect(dead_code, unused_imports)]
 mod controls;
 pub(crate) mod desktop;

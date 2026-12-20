@@ -1,131 +1,88 @@
-//! The task-local queue through which layout item handles reach their task's layout processor
-//! (ADR 0046, ADR 0052).
+//! The entry points through which the desktop runs a task's layout and hit tests its layout items
+//! (ADR 0052).
 
-use std::cell::RefCell;
 use std::future::Future;
-use std::mem;
-use std::thread;
+use std::time::Duration;
 
-use massive_applications::task_context;
-use massive_scene::Id;
-use massive_scene::id_generator::IdGenerator;
-use tokio::task_local;
+use massive_geometry::{Point, Vector3};
+use massive_motion::Interpolation;
+use massive_renderer::RenderGeometry;
+use massive_scene::LocationSpace;
 
-use massive_animation::AnimationMode;
+use super::LayoutItemRef;
+use super::arrangement_tree::{self, ArrangementTree};
 
-use super::{LayoutChange, LayoutItem};
-
-task_local! {
-    // A `RefCell`, because the task-local hands out a shared reference. Every access borrows it for
-    // one push, query, or drain only, so no handle code runs while it is borrowed.
-    static LAYOUT_CHANGES: RefCell<LayoutChangeQueue>;
+/// The layout item a ray meets first.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hit {
+    pub item: LayoutItemRef,
+    pub local_pos: Vector3,
+    pub t: f64,
+    pub space: LocationSpace,
 }
 
-/// The layout changes a task has queued since its last layout pass, and its layout item ids.
-#[derive(Debug, Default)]
-struct LayoutChangeQueue {
-    changes: Vec<QueuedLayoutChange>,
-    /// How many times a layout pass has taken `changes`. An item is placed once this exceeds the
-    /// count its handle stored at creation, so the queue tracks no items.
-    passes_taken: u64,
-    /// The ids of the task's layout items, which index the tables of the task's layout processor.
-    item_ids: IdGenerator<LayoutItem>,
+/// Runs `future` with an empty arrangement tree. A run animates its placements with `duration`
+/// and `interpolation`, and hit testing treats hits closer than `coplanar_t_epsilon` as coplanar.
+pub async fn install<F: Future>(
+    duration: Duration,
+    interpolation: Interpolation,
+    coplanar_t_epsilon: f64,
+    future: F,
+) -> F::Output {
+    let tree = ArrangementTree::new(duration, interpolation, coplanar_t_epsilon);
+    arrangement_tree::scope(tree, future).await
 }
 
-impl LayoutChangeQueue {
-    fn push(&mut self, change: LayoutChange) {
-        self.changes.push(QueuedLayoutChange {
-            animation_mode: task_context::animation_mode(),
-            change,
-        });
-    }
+/// Returns whether a layout run has anything to do.
+pub fn needs_layout() -> bool {
+    todo!()
 }
 
-/// A layout change with the animation mode its task had when the change was queued, so a change
-/// queued inside a snap scope still snaps when a later layout pass takes it (ADR 0052).
-#[derive(Debug)]
-pub struct QueuedLayoutChange {
-    pub animation_mode: AnimationMode,
-    pub change: LayoutChange,
+/// Lays out what changed since the last run, in the animation mode of the transaction that calls
+/// it. Returns whether any item got a new size.
+pub fn lay_out() -> bool {
+    todo!()
 }
 
-/// Runs `future` with an empty layout change queue installed for its task.
-///
-/// The task's layout item handles queue their changes there, and its layout processor takes them.
-/// It runs inside a task context, because every queued change reads the task's animation mode.
-pub async fn install<F: Future>(future: F) -> F::Output {
-    LAYOUT_CHANGES.scope(RefCell::default(), future).await
+/// Panics if a leaf's resize was not taken, which catches an outpost without its owner. Items
+/// that fade out and outposts of a hidden owner are exempt.
+pub fn check_taken() {
+    todo!()
 }
 
-/// Queues `change` with the task's current animation mode.
-///
-/// A change is lost without a panic only while a panic unwinds, because the handles an unwinding
-/// task drops may outlive its queue, and a second panic would abort the process. Anywhere else a
-/// lost change would leave its layout item and its location behind, so it panics.
-pub fn queue_change(change: LayoutChange) {
-    let reached = LAYOUT_CHANGES
-        .try_with(|queue| queue.borrow_mut().push(change))
-        .is_ok();
-    assert!(
-        reached || thread::panicking(),
-        "A layout item handle could not reach its task's layout change queue, so its change is \
-         lost; install one with `current_layout::install` (ADR 0052)"
-    );
+/// Finds the hit-testable layout item that the ray under `screen_point` meets first.
+pub fn hit_test(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit> {
+    let _ = (geometry, screen_point);
+    todo!()
 }
 
-/// Returns how many times a layout pass has taken the queued changes.
-pub fn passes_taken() -> u64 {
-    with_queue(|queue| queue.passes_taken)
+/// Projects `screen_point` onto `item`'s settled local `z = 0` plane, also outside its box, so a
+/// drag keeps reporting positions after the pointer left the item.
+pub fn hit_test_plane(
+    geometry: &RenderGeometry,
+    screen_point: Point,
+    item: LayoutItemRef,
+) -> Option<Vector3> {
+    let _ = (geometry, screen_point, item);
+    todo!()
 }
 
-/// Acquires the id of a new layout item in the current task.
-pub fn acquire_item_id() -> Id<LayoutItem> {
-    with_queue(|queue| queue.item_ids.acquire())
-}
-
-/// Moves the queued changes into `changes` and counts the pass that takes them.
-///
-/// The queue keeps the emptied buffer that `changes` held, so a layout pass allocates nothing in
-/// steady state.
-pub fn take_changes_into(changes: &mut Vec<QueuedLayoutChange>) {
-    assert!(
-        changes.is_empty(),
-        "The layout pass left changes it took unprocessed"
-    );
-    with_queue(|queue| {
-        mem::swap(&mut queue.changes, changes);
-        queue.passes_taken += 1;
-    });
-}
-
-/// Releases the id of a dropped layout item, so later items can reuse it.
-///
-/// The layout processor calls it when it takes the item's `Drop`, because changes queued before the
-/// `Drop` still name the id.
-pub fn release_item_id(item: Id<LayoutItem>) {
-    with_queue(|queue| queue.item_ids.release(item));
-}
-
-fn with_queue<R>(f: impl FnOnce(&mut LayoutChangeQueue) -> R) -> R {
-    LAYOUT_CHANGES
-        .try_with(|queue| f(&mut queue.borrow_mut()))
-        .expect("No layout change queue is installed; install one with `current_layout::install`")
-}
-
-/// A task to run the tests of the layout item handles and the layout processor in.
+/// A task to run the tests of the arrangement tree in.
 #[cfg(test)]
 pub mod test_task {
     use std::future::Future;
+    use std::time::Duration;
 
     use massive_animation::{AnimationCoordinator, MovementRuntime};
     use massive_applications::task_context::{self, TaskContext};
+    use massive_motion::Interpolation;
     use massive_renderer::FontManager;
     use massive_scene::{AnyCollector, SceneChange};
     use massive_shapes::ShapingEngineKind;
 
     use super::install;
 
-    /// Runs `future` with a task context and a layout change queue installed, as the desktop's task
+    /// Runs `future` with a task context and an arrangement tree installed, as the desktop's task
     /// runs.
     pub async fn with_layout_task<F: Future>(future: F) -> F::Output {
         let context = TaskContext::new(
@@ -135,6 +92,12 @@ pub mod test_task {
             // Any engine compiled into this build works, because the tests never shape.
             FontManager::bare(ShapingEngineKind::available()[0]).new_shaping_context(),
         );
-        task_context::with_context(context, install(future)).await
+        let layout = install(
+            Duration::from_millis(250),
+            Interpolation::CubicOut,
+            1e-6,
+            future,
+        );
+        task_context::with_context(context, layout).await
     }
 }
