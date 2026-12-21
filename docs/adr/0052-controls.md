@@ -345,12 +345,12 @@ shown, and showing it again counts as a first appearance.
   next, and the chain of owners is followed to its end. By default the owner is the item's parent
   or anchor. An **outpost** is an item whose owner is neither, because it is placed away from the
   control it belongs to. It names its owner with `owned_by(&owner)`, and the helpers
-  `anchor_owned` and `insert_owned` take the owner as a parameter, so a caller cannot leave it out.
-  `insert_at`, `anchor_to`, and `detach` return an item's owner to the default, so an item dragged
-  into an arrangement belongs to it again. The owner is part of the link that places the item, so
-  every new link starts with the default owner, and `owned_by` on a detached item panics. An item
-  anchored to a space names its owner too, except the root control's item. Outposts the desktop
-  needs:
+  `anchor_outpost` and `insert_outpost` take the owner as a parameter, so a caller cannot leave it
+  out. `insert_at`, `anchor_to`, and `detach` return an item's owner to the default, so an item
+  dragged into an arrangement belongs to it again. The owner is part of the link that places the
+  item, so every new link starts with the default owner, and `owned_by` on a detached item panics.
+  An item anchored to a space names its owner too, except the root control's item. Outposts the
+  desktop needs:
   - a button's tooltip or menu in a camera-space overlay, above everything and unclipped, for a
     button in camera space (a button in world space needs a deferred anchor, see Follow-ups);
   - the IME candidate window, anchored to the caret of the focused control (P14);
@@ -843,7 +843,7 @@ impl LayoutItem {
     /// its owner returns to the default. Panics if that would close a cycle.
     pub fn anchor_to(&mut self, anchor: impl Into<Anchor>, anchoring: Anchoring);
     /// Anchors an outpost and names its owner in one call.
-    pub fn anchor_owned(
+    pub fn anchor_outpost(
         &mut self,
         anchor: impl Into<Anchor>,
         anchoring: Anchoring,
@@ -928,7 +928,7 @@ impl<L: ArrangementRule + Any> Arrangement<L> {
     /// returns its owner to the default. Panics if that would close a cycle.
     pub fn insert_at(&mut self, index: ChildIndex, child: &mut LayoutItem, input: L::ChildInput);
     /// Inserts an outpost and names its owner in one call.
-    pub fn insert_owned(
+    pub fn insert_outpost(
         &mut self,
         index: ChildIndex,
         child: &mut LayoutItem,
@@ -948,7 +948,7 @@ pub struct ArrangementRef<L> { item: LayoutItemRef, rule: PhantomData<fn(L)> }
 impl<L: ArrangementRule + Any> ArrangementRef<L> {
     pub fn insert_at(self, index: ChildIndex, child: &mut LayoutItem, input: L::ChildInput);
     /// Inserts an outpost and names its owner in one call.
-    pub fn insert_owned(
+    pub fn insert_outpost(
         self,
         index: ChildIndex,
         child: &mut LayoutItem,
@@ -1287,7 +1287,7 @@ tree never coexist half-migrated.
   friction that waits until every increment works, because the controls of Phase 4 will show more.
   An append needs an index the control computes, so `push(child, input)` would cover the common
   case. `Anchoring` has no constructor, so every anchor spells out four fields, the space origin
-  included. A composite forwards `apply_layout` to each child control by hand. `insert_owned`
+  included. A composite forwards `apply_layout` to each child control by hand. `insert_outpost`
   takes five arguments, two of them layout items. Readers have to learn both `Arrangement` and
   `ArrangementRef`. That `set_entry` must come before the run that shows the item is not visible
   in the API.

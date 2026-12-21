@@ -50,7 +50,7 @@ impl<L: ArrangementRule + Any> Arrangement<L> {
     }
 
     /// Inserts an outpost and names its owner in one call.
-    pub fn insert_owned(
+    pub fn insert_outpost(
         &mut self,
         index: ChildIndex,
         child: &mut LayoutItem,
@@ -58,7 +58,7 @@ impl<L: ArrangementRule + Any> Arrangement<L> {
         owner: &LayoutItem,
     ) {
         self.to_arrangement_ref()
-            .insert_owned(index, child, input, owner);
+            .insert_outpost(index, child, input, owner);
     }
 
     /// Changes the input the rule keeps for `child`, such as a slot position after a swap.
@@ -107,7 +107,7 @@ impl<L: ArrangementRule + Any> ArrangementRef<L> {
     }
 
     /// Inserts an outpost and names its owner in one call.
-    pub fn insert_owned(
+    pub fn insert_outpost(
         self,
         index: ChildIndex,
         child: &mut LayoutItem,

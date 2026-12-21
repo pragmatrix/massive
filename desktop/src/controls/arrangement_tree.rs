@@ -411,7 +411,7 @@ impl ArrangementTree {
         assert!(
             !matches!(link, Link::Detached),
             "A detached layout item has no owner: insert or anchor it first, or name the owner \
-             with `insert_owned` or `anchor_owned` (ADR 0052)"
+             with `insert_outpost` or `anchor_outpost` (ADR 0052)"
         );
         assert_no_cycle(&self.records, key, link.item_above(), Some(owner));
         self.record_mut(key).link.set_owner(owner);

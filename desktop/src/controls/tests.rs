@@ -967,7 +967,7 @@ async fn an_outposts_resize_reaches_its_owners_size_walk() {
         let mut owner = leaf(10);
         let mut outpost = leaf(10);
         root.insert_at(0.into(), &mut owner, 0);
-        outpost.anchor_owned(
+        outpost.anchor_outpost(
             LocationSpace::World,
             pinned(Vector3::ZERO, Vector3::ZERO),
             &owner,
@@ -1003,7 +1003,7 @@ async fn a_resize_that_follows_a_dropped_owner_panics() {
         let mut owner = leaf(10);
         let mut outpost = leaf(10);
         root.insert_at(0.into(), &mut owner, 0);
-        outpost.anchor_owned(
+        outpost.anchor_outpost(
             LocationSpace::World,
             pinned(Vector3::ZERO, Vector3::ZERO),
             &owner,
@@ -1025,7 +1025,7 @@ async fn a_resize_of_an_outpost_whose_owner_hangs_from_a_detached_item_panics() 
         let mut owner = leaf(10);
         let mut outpost = leaf(10);
         detached.insert_at(0.into(), &mut owner, 0);
-        outpost.anchor_owned(
+        outpost.anchor_outpost(
             LocationSpace::World,
             pinned(Vector3::ZERO, Vector3::ZERO),
             &owner,

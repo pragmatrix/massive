@@ -43,7 +43,7 @@ impl LayoutItem {
     }
 
     /// Anchors an outpost and names its owner in one call.
-    pub fn anchor_owned(
+    pub fn anchor_outpost(
         &mut self,
         anchor: impl Into<Anchor>,
         anchoring: Anchoring,
