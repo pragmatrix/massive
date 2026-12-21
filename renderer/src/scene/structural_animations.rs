@@ -92,13 +92,22 @@ impl StructuralUpdate<'_> {
         match kind {
             TransitionKind::Animate(timing) => {
                 assert_same_root_space(self.scene, id, location.parent);
+                let alpha_changes = self.scene.location_unwrapped(id).alpha() != location.alpha();
                 match self.animations.locations.get_mut(&id) {
                     Some(animated) => {
                         animated.transitioned_at = version;
-                        // A follower has no animation to retime. Its new target reaches its
-                        // leader's animation through the values written below.
-                        if let MovedBy::OwnAnimation(animation) = &mut animated.moved_by {
-                            animation.retime(timing);
+                        match &mut animated.moved_by {
+                            MovedBy::OwnAnimation(animation) => animation.retime(timing),
+                            // The leader's animation has no alpha for its follower, so a follower
+                            // that fades needs an animation of its own.
+                            MovedBy::Leader(_) if alpha_changes => {
+                                let start = shown_presence(self.scene, id);
+                                animated.moved_by =
+                                    MovedBy::OwnAnimation(Animation::new(start, timing));
+                            }
+                            // Its new target reaches its leader's animation through the values
+                            // written below.
+                            MovedBy::Leader(_) => {}
                         }
                     }
                     None => {
@@ -275,9 +284,24 @@ impl StructuralUpdate<'_> {
                 Some(MovedBy::OwnAnimation(animation)) => Some(*animation.presence.latest()),
                 _ => None,
             };
-            match leader_presence
-                .and_then(|presence| presence_from_leader(self.scene, id, leader, presence))
-            {
+            let presence =
+                leader_presence.and_then(|leader_presence| {
+                    let transform =
+                        transform_from_leader(self.scene, id, leader, leader_presence.transform)?;
+                    // The leader's animation carries the leader's alpha, so the follower composes
+                    // its own with the animations above it.
+                    let location = self.scene.location_unwrapped(id);
+                    let local = self.scene.local_presence(location);
+                    let alpha = composed_under(self.scene, location.parent, local, |ancestor| {
+                        match &locations.get(&ancestor)?.moved_by {
+                            MovedBy::OwnAnimation(animation) => Some(*animation.presence.latest()),
+                            MovedBy::Leader(_) => None,
+                        }
+                    })
+                    .alpha;
+                    Some(Presence { transform, alpha })
+                });
+            match presence {
                 Some(presence) => {
                     self.scene
                         .update_animated_presence(id, Some(presence), &mut *version);
@@ -432,20 +456,18 @@ fn composed_under(
     }
 }
 
-/// Where `id` is shown so that `leader`, a location below it, appears at `leader_presence` when
-/// the scene composes the local transforms between the two. `None` when `leader` is not below `id`.
+/// Returns the transform at which `id` is shown so that `leader`, a location below it, appears at
+/// `leader_transform` when the scene composes the local transforms between the two. `None` when
+/// `leader` is not below `id`.
 ///
 /// Those transforms are the values last written to the scene objects, which are the final ones, so
-/// the follower shows its own presence exactly when the leader reaches its target.
-///
-/// The alpha is the follower's settled one, its own times those of its ancestors, because the
-/// leader's animation carries the leader's alpha.
-fn presence_from_leader(
+/// the follower is at its own place exactly when the leader reaches its target.
+fn transform_from_leader(
     scene: &Scene,
     id: Id<Location>,
     leader: Id<Location>,
-    leader_presence: Presence,
-) -> Option<Presence> {
+    leader_transform: Transform,
+) -> Option<Transform> {
     let mut location = scene.location_unwrapped(leader);
     let mut leader_in_follower = scene.transform(location.transform);
     loop {
@@ -458,13 +480,7 @@ fn presence_from_leader(
             LocationParent::Root(_) => return None,
         }
     }
-    Some(Presence {
-        transform: leader_presence.transform * leader_in_follower.inverse(),
-        alpha: scene
-            .self_and_ancestors(id)
-            .map(|id| scene.location_unwrapped(id).alpha())
-            .product(),
-    })
+    Some(leader_transform * leader_in_follower.inverse())
 }
 
 #[cfg(test)]
@@ -923,6 +939,43 @@ mod tests {
             animations.world(FOLLOWING_GROUP).transform,
             Transform::from_xy(40.0, 0.0)
         );
+    }
+
+    /// A follower that turns invisible, such as an exiting control, fades from where it is shown.
+    /// Its leader's animation has no alpha for it, so staying a follower would hide it at once.
+    #[test]
+    fn a_follower_that_turns_invisible_fades_from_where_it_is_shown() {
+        let mut animations = group_following_child();
+        let shown = animations.animated(FOLLOWING_GROUP);
+        let start = DURATION / 4;
+
+        let hidden = Presence::new(Transform::from_xy(40.0, 0.0), false);
+        animations.animate(FOLLOWING_GROUP, hidden, start);
+        animations.commit(start);
+        assert_eq!(animations.animated(FOLLOWING_GROUP), shown);
+
+        animations.commit(start + DURATION / 2);
+        let alpha = animations.animated(FOLLOWING_GROUP).alpha;
+        assert!(0.0 < alpha && alpha < 1.0);
+
+        animations.commit(start + DURATION);
+        assert_eq!(animations.world(FOLLOWING_GROUP), hidden);
+    }
+
+    /// A follower fades with a location above it, although its place comes from its leader.
+    #[test]
+    fn a_follower_fades_with_an_ancestor() {
+        let mut animations = group_following_child();
+        let start = DURATION / 4;
+
+        animations.animate(PARENT, Presence::new(Transform::IDENTITY, false), start);
+        animations.commit(start);
+        assert_eq!(animations.animated(FOLLOWING_GROUP).alpha, 1.0);
+
+        animations.commit(start + DURATION / 4);
+        let parent_alpha = animations.animated(PARENT).alpha;
+        assert!(0.0 < parent_alpha && parent_alpha < 1.0);
+        assert_eq!(animations.animated(FOLLOWING_GROUP).alpha, parent_alpha);
     }
 
     /// A [`SceneState`] driven with location transitions and frames, its locations named by

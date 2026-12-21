@@ -23,6 +23,9 @@ pub enum TransitionKind {
     /// the leader's animation and the local transforms between the two put it, so both stay
     /// attached through every interruption.
     ///
+    /// The leader's animation has no alpha for the location. An `Animate` that changes the
+    /// location's alpha therefore ends the following and starts an animation of its own.
+    ///
     /// It shows its own presence once the leader's animation has ended.
     Follow { leader: Id<Location> },
 }

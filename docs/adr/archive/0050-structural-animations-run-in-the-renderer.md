@@ -143,12 +143,14 @@ cannot drift apart.
 - **Presence.** From then on, the follower's presence is derived from the leader's animation
   presence and the local transforms between the two. Those are the final values, so the follower
   shows its own presence exactly when the leader reaches its target. The follower's alpha is its
-  settled one, its own times those of its ancestors, because the leader's animation carries the
-  leader's alpha.
+  own times that of what is above it, animations included, because the leader's animation carries
+  the leader's alpha.
 - **Below a follower.** A follower counts as animating for the locations below it while its
   leader's animation runs, so their animations do not end early.
-- **`Animate` on a follower** starts nothing and drops its timing. A follower has no motion of its
-  own, and its new values reach the leader's animation through the composition.
+- **`Animate` on a follower** that keeps its alpha starts nothing and drops its timing. A follower
+  has no motion of its own, and its new values reach the leader's animation through the composition.
+  When the alpha changes, the following ends, and the location animates on its own from where it is
+  shown. Otherwise a control that exits or turns invisible while it follows would vanish at once.
 - **Ending.** Following ends when the leader's animation ends, also when a write without a
   transition ends it early, and when the leader is no longer below the follower.
 

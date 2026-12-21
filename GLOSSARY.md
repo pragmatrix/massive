@@ -285,7 +285,7 @@ One scene change that writes a location and its transform and says how the rende
 _Avoid_: mark, transition flag, transitioned location
 
 **Follower**:
-A location that a location transition lets follow the structural animation of its leader. While the leader animates, the renderer derives the follower's presence from the leader's animation and the local transforms between the two, and the follower counts as animating for the locations below it. Its alpha does not animate. Following ends with the leader's animation, or when the leader is no longer below the follower. A new group follows the content of one of its slots, so the two cannot drift apart (ADR 0050).
+A location that a location transition lets follow the structural animation of its leader. While the leader animates, the renderer derives the follower's presence from the leader's animation and the local transforms between the two, and the follower counts as animating for the locations below it. It fades with the locations above it. Following ends with the leader's animation, when the leader is no longer below the follower, or when a location transition changes the follower's own alpha. A new group follows the content of one of its slots, so the two cannot drift apart (ADR 0050).
 _Avoid_: rider, tracker, attached location
 
 **Leader**:
