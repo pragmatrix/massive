@@ -27,6 +27,11 @@ that should solve them. Read it before writing or revising an ADR, and name in t
 it should solve. Add a problem on top when a plan, an ADR or a design session names one, and mark
 it solved in the change that solves it.
 
+## Incremental work
+
+Work after a change is proportional to what the change affects, never to how many items exist. A
+pass over all items of a kind is a design error, even when the items are few or it measures faster.
+
 ## Exceptional behaviors
 
 A guard, redirect, or fallback that users could expect to work differently is decided in
