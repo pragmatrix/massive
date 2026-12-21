@@ -134,7 +134,7 @@ solution:
 The [glossary](../../GLOSSARY.md) defines **control**, **control tree**, **arrangement**,
 **arrangement tree**, **layouter**, **arrangement rule**, **layout item**, **detached item**,
 **layout run**, **anchor**, **anchoring**, **owner**, **outpost**, **hit target**, **hit
-layer**, **link count**, **coordinate space**, **settled transform**, **target tree**,
+layer**, **link count**, **coordinate space**, **target box**, **target tree**,
 **structural change**, **structural location**, **reserved id**, **entry**, and **snap scope**.
 `Entry` already exists on `StructuralLocation`
 ([structural_location.rs](../../desktop/src/structural_location.rs#L40-L55)) and moves to the
@@ -331,7 +331,7 @@ shown, and showing it again counts as a first appearance.
   `Arrangement::set_child_input` changes it later. A child's `ChildIndex` is its place in the child
   order, which a rule whose inputs place the children, such as `Matrix` with its `SlotPosition`s,
   may ignore. The tree calls `child_removed` on every way a
-  child leaves: `detach`, `anchor_to`, `fade_out`, an insert elsewhere, or a drop. It keeps each
+  child leaves: `detach`, `anchor_to`, `exit`, an insert elsewhere, or a drop. It keeps each
   rule as an `AnyRule`, a trait that every `ArrangementRule` implements, so it can call
   `child_removed` when a child drops without knowing the rule's type. The inputs and the children
   therefore never differ, and no control keeps them in step itself. `Arrangement::update(|rule|
@@ -359,11 +359,11 @@ shown, and showing it again counts as a first appearance.
 
   The resize stamp follows owners, so the size walk never skips an outpost's control. Hit routing
   follows owners too, so a click on a tooltip reaches its button and not the overlay. An outpost
-  anchored at or below its owner hides with it through its location. `fade_out` also takes the
-  items whose owner chain leads to its item, found by one scan of the tree because exits are rare,
-  so an instance's HUD badge in camera space fades with its instance. Otherwise an outpost's
-  visibility does not follow its owner. A camera-space outpost of a world-space owner needs the
-  deferred anchor (see Follow-ups).
+  anchored at or below its owner hides with it through its location. `exit` also takes the
+  outposts whose owner chain leads to the control's item, found by one scan of the tree because
+  exits are rare, so an instance's HUD badge in camera space fades with its instance. Otherwise
+  an outpost's visibility does not follow its owner. A camera-space outpost of a world-space owner
+  needs the deferred anchor (see Follow-ups).
 
   An outpost belongs to its owner's control or a control above it, because the size walk reaches
   the outpost's control through its owner. It drops no later than its owner: with the owner's
@@ -377,10 +377,10 @@ shown, and showing it again counts as a first appearance.
   release builds, where a cycle would hang every later walk. After its `apply_layout` loop, the
   `Layout` effect calls `current_layout::check_taken`, which panics when a leaf's resize was not
   taken. That catches an outpost that never named its owner, because the size walk then never
-  reaches its control. Items that fade out are exempt.
+  reaches its control. A leaf that no run places is exempt, such as one of an exiting control.
 - **A dropped parent or anchor detaches what hangs from it.** The next run hides a detached item at
   alpha 0 under the world root, so the dropped parent's location can end, and marks every item
-  below it hidden too. A detached item has no settled transform and is not hit. Nothing below it
+  below it hidden too. A detached item has no target box and is not hit. Nothing below it
   is placed or resized until it is attached again. Then it counts as shown again, and so does
   every item hidden with it: their `Entry` applies again. An item moved out from below a hidden
   item enters too, while an item moved in from a shown place moves on, such as a slot that joins a
@@ -406,11 +406,12 @@ shown, and showing it again counts as a first appearance.
      anchored to a placed item, anchors first, so each one reads its anchor's final box. It does so
      in every run, so nothing has to record that an item's size, its anchoring, or its anchor's box
      changed.
-  5. It hides the relinked items that no run places, with everything below them, and fades the items
-     taken out with `fade_out` where they were placed. It creates every reserved location that no
-     run has created yet at alpha 0, because the item's visuals refer to it from this transaction on
-     (ADR 0040), except for items that fade out, because their control drops before any run shows
-     them.
+  5. It hides the relinked items that no run places, with everything below them. A location stays
+     only where the location above hides it, under the item its own item hangs from. Any other moves
+     under the world root at alpha 0, so an item detached below a hidden panel does not show again
+     with the panel. The location of an exiting item is left alone, because `exit` has already
+     started its fade. It creates every reserved location that no run has created yet at alpha 0,
+     because the item's visuals refer to it from this transaction on (ADR 0040).
 
   Between runs, the tree keeps only flags on its item records and the lists of changed items, which
   each run empties. Its working memory is reused, so a run allocates nothing in steady state.
@@ -454,26 +455,30 @@ shown, and showing it again counts as a first appearance.
 - **Any removed control can fade out, with no exit code of its own:**
   - Whoever removes a control from the control tree, such as `DesktopSystem` closing an instance,
     removing a launcher or a project, or running `Ungroup`, may hand it to `exit(control)` instead
-    of dropping it. `exit` calls `fade_out` on the control's layout item, which takes the item and
-    its outposts out of their arrangements and out of hit testing in the same transaction, so the
-    control's target is gone for input and focus.
-  - When the item is shown and the transaction animates, the next run moves its location under
-    its space's root at its settled transform and fades it to alpha 0 there, as a placement
-    visibility fade. No later move of an ancestor can then retarget the fade and restart it, so it
-    ends when it was started to end. Because location alphas multiply, the whole subtree fades with
-    it, and its outposts fade with their owner. `exit` hands the control to
+    of dropping it. `exit` takes the control's layout item and its outposts out of their
+    arrangements and out of hit testing at once, so the control's target is gone for input and
+    focus.
+  - When the item is shown and the transaction animates, `exit` moves its location under its
+    space's root at its target transform and fades it to alpha 0 there, as a placement visibility
+    fade. It starts the fade itself instead of leaving it to the next run, so no record has to
+    remember a fade that is still to start. No later move of an ancestor can then retarget the
+    fade and restart it, so it ends when it was started to end. Because location alphas multiply,
+    the whole subtree fades with it. An outpost placed below the item fades with it, and every
+    other outpost fades the same way as the item. `exit` hands the control to
     `Movement::release_when_settled` on a movement that animates a value for the fade's duration,
     so its child controls, visuals, movements, and locations stay alive until the fade has ended.
     The tree never holds a control.
-  - When the item was never shown, or the transaction snaps, `exit` drops the control at once,
-    because a fade would show nothing.
+  - When neither the item nor an outpost of it is shown, or the transaction snaps, `exit` drops the
+    control at once, because a fade would show nothing. An item that moved to another parent or
+    anchor since the last run, itself or with an item above it, counts as not shown, because no run
+    has placed it there yet.
   - The movement runtime drops the control while the task's animation state is borrowed. A control's
     `Drop` therefore must not read the animation mode, modify a movement, or open a snap scope,
     which would panic. The drop removes only item records that no longer take part in layout, so it
     leaves no layout work outside a transaction. The movement runtime also requires a `Send + Sync`
     control.
   - An item created under a control in the transaction the control exits stays hidden, because a
-    run does not lay out a subtree that fades out.
+    run places nothing below a detached item.
 - **`massive-scene::Location` stays unchanged (16 B) and `TransitionKind::AnimateFrom` is deleted:**
   - The layout run creates every laid-out `Location` top-down at its first placement at its real
     parent and real `Presence`. For an animated `Entry::From(origin)`, it creates `Location` at
@@ -584,11 +589,11 @@ custom `Movement`s while animation control lives outside `Control`:
   `DesktopTarget::children_may_overflow()` and `HitTester::hit_test_overflow_overlays_with_depth()`
   ([target.rs](../../desktop/src/desktop_system/target.rs),
   [hit_tester.rs](../../desktop/src/hit_tester.rs)) are removed.
-- **Settled transforms and hit-testability:** Hit testing, camera framing, and IME coordinate
-  mapping read an item's settled transform from `LayoutItemRef::settled()`. It is composed on demand
+- **Target boxes and hit-testability:** Hit testing, camera framing, and IME coordinate
+  mapping read an item's box from `LayoutItemRef::target_box()`. It is composed on demand
   along the item's parent and anchor links. It uses the values the item's scene locations were last
-  placed at, which are settled target values only, matching ADR 0050's rule that clicks during a
-  move land on targets. No table of settled transforms is stored, so moving an arrangement changes
+  placed at, which are target values only, matching ADR 0050's rule that clicks during a
+  move land on targets. No table of target boxes is stored, so moving an arrangement changes
   one location and touches no record below it. Invisible layout items, layout items under an
   invisible ancestor, and items whose owner chain is invisible are skipped immediately, preserving
   visibility-gated hit testing. A ray meets only items that have a hit target. `Matrix` and `Visor`
@@ -624,13 +629,13 @@ custom `Movement`s while animation control lives outside `Control`:
   set to clip (`set_clips`) limits hits on the items it contains to its own box, following
   containment and not anchoring, so a popover anchored inside a clipped list stays hittable.
 - **Scaling and IME (P14):** Hit testing walks the arrangement tree from every anchored item, each
-  at its composed settled transform, camera space first. The tree keeps a list of anchored items,
-  so the walk reaches an item anchored inside a clipped list without descending through the list.
+  at its composed target box, camera space first. The tree keeps a list of anchored items, so the
+  walk reaches an item anchored inside a clipped list without descending through the list.
   The walk skips invisible subtrees, and a clip skips only the items it contains. A pointer move
   costs O(n) in the visible items that have a hit target, one 4×4 inverse each, and allocates
   nothing. A Bounding Volume Hierarchy (BVH) can come later without changing
-  `Control` or `LayoutItem`. IME coordinate mapping (`to_surface`) reads any control's settled 3D
-  transform through its `LayoutItemRef`, so future editable controls work inline on the desktop, in
+  `Control` or `LayoutItem`. IME coordinate mapping (`to_surface`) reads any control's target
+  box through its `LayoutItemRef`, so future editable controls work inline on the desktop, in
   a camera-space overlay, or inside an application view (P14).
 - **Camera framing:** `PixelCamera::fit_distance_for_points` uses the 8 corners of `(0, 0, 0)..size`
   (4 corners when `size.z == 0.0`).
@@ -852,9 +857,6 @@ impl LayoutItem {
     /// Takes the item out of its arrangement or off its anchor, and returns its owner to the
     /// default.
     pub fn detach(&mut self);
-    /// Takes the item and its outposts out of their arrangements and out of hit testing, and lets
-    /// the next run fade them out where they were placed.
-    pub fn fade_out(&mut self);
     /// Routes the item's resizes and hits to `owner` instead of its parent or anchor, which only
     /// an outpost needs. Panics if the item is detached or that would close a cycle of owners.
     pub fn owned_by(&mut self, owner: &LayoutItem);
@@ -877,15 +879,16 @@ impl LayoutItem {
 }
 
 /// Names a layout item without owning it. A control hands one out so other controls can anchor
-/// to its item or read its settled transform. A read through a reference to a dropped item
+/// to its item or read its target box. A read through a reference to a dropped item
 /// returns `None`, and a structural call with one panics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct LayoutItemRef(ItemKey);
 
 impl LayoutItemRef {
-    /// Composes where the last layout run placed the item, or returns `None` while no run shows
-    /// it.
-    pub fn settled(self) -> Option<Settled>;
+    /// Composes where the last layout run placed the item, which a running animation still moves
+    /// toward. Returns `None` while no run places the item, and after it or an item above it moved
+    /// to another parent or anchor, until the next run.
+    pub fn target_box(self) -> Option<TargetBox>;
     /// Finds the nearest hit target of type `T` at the item or along its owner chain.
     pub fn nearest_target<T: Any + Clone>(self) -> Option<T>;
 }
@@ -1000,7 +1003,7 @@ pub enum Entry {
 pub struct HitTarget(Arc<dyn Any + Send + Sync>);
 
 /// A layout item's box in its coordinate space, as the last layout run placed it.
-pub struct Settled {
+pub struct TargetBox {
     pub bounds: TransformedBox,
     pub space: LocationSpace,
     /// False when the item or an item above it is placed invisibly.
@@ -1034,13 +1037,13 @@ pub fn needs_layout() -> bool;
 /// Lays out what changed since the last run, in the animation mode of the transaction that calls
 /// it. Returns whether any item got a new size.
 pub fn lay_out() -> bool;
-/// Panics if a leaf's resize was not taken, which catches an outpost without its owner. Items
-/// that fade out are exempt.
+/// Panics if a leaf's resize was not taken, which catches an outpost without its owner. A
+/// leaf that no run places is exempt, because its control may be exiting.
 pub fn check_taken();
 /// Finds the hit-testable layout item that the ray under `screen_point` meets first.
 pub fn hit_test(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit>;
-/// Projects `screen_point` onto `item`'s settled local `z = 0` plane, also outside its box (for
-/// drag capture and the desktop-plane fallback).
+/// Projects `screen_point` onto the local `z = 0` plane of `item`'s target box, also outside the
+/// box (for drag capture and the desktop-plane fallback).
 pub fn hit_test_plane(geometry: &RenderGeometry, screen_point: Point, item: LayoutItemRef)
     -> Option<Vector3>;
 
@@ -1054,8 +1057,9 @@ pub trait Control {
     fn apply_layout(&mut self) {}
 }
 
-/// Takes a control out of layout at once and lets it fade out where it was placed. A control that
-/// was never shown, or one that exits in a snapping transaction, drops at once.
+/// Takes a control out of layout at once and fades it out where the last run placed it. It drops at
+/// once when the transaction snaps or nothing of it is shown. An item that moved to another parent
+/// or anchor since the last run counts as not shown.
 pub fn exit(control: impl Control + Any + Send + Sync);
 ```
 
@@ -1113,7 +1117,7 @@ superseded by the layout run and skipped.)*
 - Build the arrangement tree and its handles (`LayoutItem`, `LayoutItemRef`, `Leaf`,
   `Arrangement<L>`, `ArrangementRef<L>`, `Resize`), `current_layout` (`install`, `needs_layout`,
   `lay_out`, `check_taken`, `hit_test`, `hit_test_plane`), anchoring, owners with `owned_by` and
-  the ownership and cycle checks, `fade_out`, `exit`, `Control`, settled transforms composed on
+  the ownership and cycle checks, `exit`, `Control`, target boxes composed on
   demand, and coplanar-safe 3D ray hit testing via `(projection * model).inverse()` with the
   `COPLANAR_T_EPSILON` best-hit fold, in a desktop-agnostic module inside `massive-desktop`.
 - The arrangement tree replaces what this phase first built. That is the layout change queue in
@@ -1135,8 +1139,8 @@ superseded by the layout run and skipped.)*
     not below the follower at its first placement and when it is shown again;
   - an exited control leaving its arrangement and hit testing at once, fading where it was placed,
     and dropping when its fade has ended, also when an ancestor moves during the fade;
-  - an exit before any run showed the control, and an exit in a snapping transaction, dropping the
-    control at once;
+  - an exit before any run showed the control, an exit in a snapping transaction, and an exit of a
+    control that moved since the last run, dropping the control at once;
   - a setter snapping before the first run, every item of a run taking the transaction's mode, and
     a first `Resize` snapping while a later one animates;
   - a rule's child inputs staying in line when a child drops itself, `set_child_input`, and a
@@ -1195,7 +1199,7 @@ tree never coexist half-migrated.
   `current_layout::hit_test`, `nearest_target::<DesktopTarget>`, and
   `DesktopControl::layout_item_of`), [coordinate_mapper.rs](../../desktop/src/coordinate_mapper.rs),
   and [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs) to read
-  settled transforms through `LayoutItemRef::settled`. Delete `children_may_overflow()`,
+  target boxes through `LayoutItemRef::target_box`. Delete `children_may_overflow()`,
   `hit_test_overflow_overlays_with_depth()`, `LayoutContext`, `TargetLayout`, `StructuralLocation`,
   and obsolete `DesktopEffect` variants (`Measure`, `Place`, `ApplyPlacement`,
   `LayoutZoomLevelIndicator`). Add `DesktopEffect::Layout`, which loops while `needs_layout` holds
@@ -1245,7 +1249,7 @@ tree never coexist half-migrated.
   anywhere, such as a tooltip in a camera-space overlay, while the item's resizes and hits still
   reach it through its owner. An outpost drops with its owner's control, so neither field order nor
   bookkeeping keeps the two in step.
-- Exits stay out of layout. `fade_out` is a placement visibility fade like any other, and the
+- Exits stay out of layout. An exit's fade is a placement visibility fade like any other, and the
   movement runtime keeps an exited control until its fade has ended, so a control's `Drop` must not
   touch the task's animation state.
 - `massive-scene::Location` stays 16 bytes with zero new branches in `Location::resolve`,
@@ -1347,12 +1351,12 @@ tree never coexist half-migrated.
   fading where the control was.
 - **Hiding an outpost at once when its owner fades out.** It is simpler, but a HUD badge would pop
   away while its instance fades. Making each control fade its own outposts would leave every control
-  a step to forget. Rejected in favor of `fade_out` taking the owner's outposts along.
+  a step to forget. Rejected in favor of `exit` taking the owner's outposts along.
 - **Visibility that follows the owner chain.** An outpost would also hide with a hidden or detached
   owner wherever it is placed, but that needs a visibility flag apart from the location's alpha, a
   set of outposts per owner, and an update in every run that shows or hides an item. An outpost
   anchored at or below its owner hides with it already, and the remaining case, a camera-space
-  outpost of a world-space owner, waits for the deferred anchor. Rejected in favor of `fade_out`
+  outpost of a world-space owner, waits for the deferred anchor. Rejected in favor of `exit`
   taking the outposts along.
 - **A size for coordinate spaces.** `Anchor::Space(LocationSpace::Camera)` could carry the window's
   box, but that adds a special case to anchoring and a second way for the window size to enter
@@ -1363,7 +1367,7 @@ tree never coexist half-migrated.
 - **A size sink per layout item instead of pulling sizes.** A closure cannot borrow the control
   that owns the item, so every control would move its size-dependent state into shared cells.
   Rejected in favor of `take_resize` in `Control::apply_layout`.
-- **A stored table of settled transforms.** A read costs a few nanoseconds instead of composing
+- **A stored table of target boxes.** A read costs a few nanoseconds instead of composing
   along the parent links, but moving an arrangement then rewrites the record of every item below it.
   Rejected, because reads happen only per pointer move or camera framing, while a move-only run
   should touch one location.
@@ -1426,7 +1430,7 @@ tree never coexist half-migrated.
   prevents composite controls from owning or testing children standalone (P6, P13) and retains
   `ProjectMap` dual-borrow conflicts. Rejected.
 - **Non-layout items in a separate placement and hit-test registry outside the arrangement
-  tree.** Duplicates location driving, settled transforms, and hit-test merging across two
+  tree.** Duplicates location driving, target boxes, and hit-test merging across two
   subsystems. Rejected in favor of anchoring inside the arrangement tree.
 - **Transforming one world-space `screen_ray` per pointer event by `resolved_transform.inverse()`.**
   Loses ~0.1 px precision at deep fractal nesting (`1e-8` scale), as

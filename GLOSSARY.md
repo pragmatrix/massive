@@ -562,7 +562,7 @@ _Avoid_: node, element
 
 **Exit**:
 Removing a control so that it fades out where it was placed before it drops, instead of dropping it at once (ADR 0052).
-_Avoid_: retire, dismiss, fade out (which keeps the control)
+_Avoid_: retire, dismiss, fade out (which is only the animation)
 
 **Detached item**:
 A layout item that no arrangement contains and nothing anchors, such as a new one or one whose parent or anchor was dropped. It is not shown (ADR 0052).
@@ -619,9 +619,9 @@ The dense ids of one kind of thing, such as one scene object kind. A released id
 How a layout item's scene location enters each time a layout run shows it again, the first time included: at once, from a given transform, or following another layout item (ADR 0050, ADR 0052).
 _Avoid_: arrival mode, spawn transform
 
-**Settled transform**:
-A layout item's final resolved 3D transform in its coordinate space, from the values its scene location and those above it were last placed at. Camera framing, hit testing, and IME coordinate mapping read it (ADR 0050, ADR 0052).
-_Avoid_: target matrix, cached placement
+**Target box**:
+A layout item's 3D box in its coordinate space, from the values its scene location and those above it were last placed at. A running structural animation still moves the item toward it. Camera framing, hit testing, and IME coordinate mapping read it (ADR 0050, ADR 0052).
+_Avoid_: settled transform, cached placement
 
 **Mounting**:
 Connecting a movement to its task's movement runtime, which only enqueues its actions and neither animates nor reads the animation clock.
