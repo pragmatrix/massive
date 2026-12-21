@@ -10,19 +10,21 @@ use std::num::NonZeroU32;
 use std::thread;
 use std::time::Duration;
 
+use massive_animation::AnimationMode;
+use massive_applications::task_context;
 use massive_geometry::{Size3, Transform, TransformedBox, Vector3};
 use massive_layout::{
     ArrangementRule, ChildIndex, Layouter, MeasuredLayout, Offset, Placement, Rect, Size,
 };
 use massive_motion::Interpolation;
 use massive_scene::prelude::*;
-use massive_scene::{LocationParent, Presence, ReservedId, TransitionKind};
+use massive_scene::{LocationParent, LocationSpace, Presence, ReservedId, TransitionKind};
 use slotmap::SlotMap;
 use tokio::task_local;
 
-use super::{Anchor, Anchoring, Entry, LayoutItemRef, Settled};
+use super::{Anchor, Anchoring, Entry, LayoutItemRef, TargetBox};
 use anchored_items::AnchoredItems;
-use layout_run::{RunScratch, TransitionStyle};
+use layout_run::{RunScratch, TransitionStyle, allocate_timing, replace_location};
 
 task_local! {
     // A `RefCell`, because the task-local hands out a shared reference. Every handle call borrows
@@ -146,12 +148,10 @@ fn borrow_tree(tree: &RefCell<ArrangementTree>) -> RefMut<'_, ArrangementTree> {
     })
 }
 
-/// Takes `item` and its outposts out of their arrangements and out of hit testing, and lets the
-/// next run fade them out. `LayoutItem::fade_out` and `exit` share it, because `exit` holds the
-/// control's item only through a shared reference.
-pub fn fade_out(item: LayoutItemRef) {
-    let _ = item;
-    todo!()
+/// Takes `item` and its outposts out of layout and fades out those that are shown. Returns how long
+/// the fade takes, or `None` when nothing fades.
+pub fn fade_out(item: LayoutItemRef) -> Option<Duration> {
+    with_tree(|tree| tree.fade_out(item))
 }
 
 /// Runs `future` with `tree` as its task's arrangement tree.
@@ -237,14 +237,15 @@ enum Link {
 
 /// A layout item's scene location, reserved when the item is created and created by the first
 /// run that places or hides it (ADR 0040), with the size the item was placed at. One state says
-/// whether a run places the item, so nothing below a hidden item is placed.
+/// whether a run places the item, so nothing below an unplaced item is placed.
 #[derive(Debug)]
 enum LocationState {
     Reserved(ReservedId<Location>),
-    /// No run places the item, because it was never placed, it was detached or moved below an item
-    /// no run places, or an item above it was hidden. Its location waits at alpha 0 under the world
-    /// root, or unchanged under the location of the hidden item above it, which hides it too.
-    Hidden {
+    /// No run places the item, because it was never placed, it was detached, or it is below another
+    /// unplaced item. Its location waits at alpha 0 under the world root, or unchanged under the
+    /// location of the unplaced item above it, which hides it too. The location of an exiting item
+    /// fades to alpha 0 under its space's root.
+    Unplaced {
         location: CreatedLocation,
         /// The size the item was last placed at, so attaching it again at that size is no resize.
         /// `None` before its first placement.
@@ -257,7 +258,7 @@ enum LocationState {
 }
 
 /// The handles of a created scene location. Their values are where the last run placed the item,
-/// which settled transforms read.
+/// which target boxes read.
 #[derive(Debug)]
 struct CreatedLocation {
     location: Handle<Location>,
@@ -541,36 +542,109 @@ impl ArrangementTree {
         }
     }
 
-    /// Composes where the last run placed `item`, or returns `None` for a dropped item and while
-    /// no run places it or an item above it.
-    pub fn settled(&self, item: LayoutItemRef) -> Option<Settled> {
-        let (location, size) = self.records.get(item.key())?.location.placed()?;
+    /// Returns the box `item` is heading for, or `None` for a dropped item and for one without a
+    /// target presence.
+    pub fn target_box(&self, item: LayoutItemRef) -> Option<TargetBox> {
+        let (_, size) = self.records.get(item.key())?.location.placed()?;
+        let (presence, space) = self.target_presence(item)?;
         let size = Size3::from(size);
-        let presence = location.presence();
-        let mut origin = presence.transform;
-        let mut visible = presence.alpha > 0.0;
-        let mut current = item.key();
-        let space = loop {
+        Some(TargetBox {
+            bounds: TransformedBox::new(presence.transform.pivoted_at(size.center()), size),
+            space,
+            visible: presence.alpha > 0.0,
+        })
+    }
+
+    /// Takes `item` and its outposts out of layout and fades out those that are shown. Returns how
+    /// long the fade takes, or `None` when nothing fades.
+    pub fn fade_out(&mut self, item: LayoutItemRef) -> Option<Duration> {
+        let item = self.live_key(item);
+        // Collected first, because taking an item out resets its owner.
+        let outposts = outposts_of(&self.records, item);
+        let mut fades = self.fade_item(item);
+        let mut taken_out = vec![item];
+        for outpost in outposts {
+            // An outpost below an item taken out fades with it. Taken out too, it would lose the
+            // location above it, and the next run would hide it at once.
+            if taken_out
+                .iter()
+                .any(|&upper| is_at_or_below(&self.records, outpost, upper))
+            {
+                continue;
+            }
+            fades |= self.fade_item(outpost);
+            taken_out.push(outpost);
+        }
+        fades.then_some(self.transition.duration)
+    }
+
+    /// Takes the item `key` names out of layout, and fades it out under the root of its space when
+    /// it is shown and the transaction animates. Returns whether it fades.
+    ///
+    /// The fade runs under the root, because the renderer restarts a fade whenever an item above
+    /// it moves, and the control would then drop before its fade has ended.
+    fn fade_item(&mut self, key: ItemKey) -> bool {
+        let item = LayoutItemRef::new(key);
+        // Read first, because a detached item has no target presence.
+        let target_presence = self.target_presence(item);
+        self.detach(item);
+        let Some((presence, space)) = target_presence.filter(|(presence, _)| presence.alpha > 0.0)
+        else {
+            return false;
+        };
+        match task_context::animation_mode() {
+            AnimationMode::Snap => return false,
+            AnimationMode::Animate => {}
+        }
+        let timing = allocate_timing(self.transition);
+        replace_location(&mut self.records, key, |location_state| {
+            let LocationState::Placed { mut location, size } = location_state else {
+                unreachable!("Only a placed item has a target presence");
+            };
+            let faded = Presence {
+                alpha: 0.0,
+                ..presence
+            };
+            location.transition(space.into(), faded, TransitionKind::Animate(timing));
+            let unplaced = LocationState::Unplaced {
+                location,
+                size: Some(size),
+            };
+            (unplaced, ())
+        });
+        true
+    }
+
+    /// Composes the presence `item` is heading for in its space, from where the last run placed it
+    /// and the items above it. Returns `None` for a dropped item and while no run places the item
+    /// or an item above it.
+    ///
+    /// It also returns `None` when one of them was linked to another parent or anchor since the
+    /// last run, because its location still sits in the old place.
+    fn target_presence(&self, item: LayoutItemRef) -> Option<(Presence, LocationSpace)> {
+        let mut record = self.records.get(item.key())?;
+        let (mut location, _) = record.location.placed()?;
+        let mut presence = location.presence();
+        loop {
             // An anchor's location is the parent of the anchored item's location.
-            let above = match &self.record(current).link {
+            let above = match &record.link {
                 Link::Detached => return None,
                 Link::Contained { parent, .. } => *parent,
                 Link::Anchored { to, .. } => match to.0 {
-                    Anchor::Space(space) => break space,
+                    Anchor::Space(space) => {
+                        return (location.parent() == space.into()).then_some((presence, space));
+                    }
                     Anchor::Item(anchor) => anchor.key(),
                 },
             };
-            let (above_location, _) = self.record(above).location.placed()?;
-            let above_presence = above_location.presence();
-            origin = above_presence.transform * origin;
-            visible &= above_presence.alpha > 0.0;
-            current = above;
-        };
-        Some(Settled {
-            bounds: TransformedBox::new(origin.pivoted_at(size.center()), size),
-            space,
-            visible,
-        })
+            record = self.record(above);
+            let (above_location, _) = record.location.placed()?;
+            if location.parent() != above_location.id().into() {
+                return None;
+            }
+            presence = above_location.presence() * presence;
+            location = above_location;
+        }
     }
 
     fn create_record(&mut self, kind: ItemKind) -> LayoutItemRef {
@@ -695,7 +769,7 @@ impl LocationState {
     fn id(&self) -> Id<Location> {
         match self {
             Self::Reserved(reserved) => reserved.id(),
-            Self::Hidden { location, .. } | Self::Placed { location, .. } => location.id(),
+            Self::Unplaced { location, .. } | Self::Placed { location, .. } => location.id(),
         }
     }
 
@@ -703,7 +777,7 @@ impl LocationState {
     /// places it.
     fn placed(&self) -> Option<(&CreatedLocation, Size<3>)> {
         match self {
-            Self::Reserved(_) | Self::Hidden { .. } => None,
+            Self::Reserved(_) | Self::Unplaced { .. } => None,
             Self::Placed { location, size } => Some((location, *size)),
         }
     }
@@ -817,6 +891,21 @@ fn leads_to(records: &SlotMap<ItemKey, ItemRecord>, from: ItemKey, to: ItemKey) 
         };
         current = next_owner;
     }
+}
+
+/// Returns the outposts whose owner chain leads to the item `item` names, wherever they are placed.
+fn outposts_of(records: &SlotMap<ItemKey, ItemRecord>, item: ItemKey) -> Vec<ItemKey> {
+    records
+        .iter()
+        .filter(|&(key, record)| {
+            let owner = match &record.link {
+                Link::Detached => None,
+                Link::Contained { owner, .. } | Link::Anchored { owner, .. } => *owner,
+            };
+            key != item && owner.is_some() && leads_to(records, key, item)
+        })
+        .map(|(key, _)| key)
+        .collect()
 }
 
 /// Panics when giving the item `key` names the parent or anchor `above` and the owner `owner`, the

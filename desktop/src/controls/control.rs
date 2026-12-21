@@ -1,5 +1,8 @@
 use std::any::Any;
 
+use massive_applications::task_context::{TaskMovement, movement};
+use massive_motion::{Animated, Interpolation};
+
 use super::{LayoutItem, arrangement_tree};
 
 /// A self-contained, single-phase UI control. Controls may be leaves or composites that define
@@ -16,11 +19,20 @@ pub trait Control {
     fn apply_layout(&mut self) {}
 }
 
-/// Takes a control out of layout at once and lets it fade out where it was placed.
+/// Takes a control out of layout at once and fades it out where the last run placed it.
 ///
-/// The control lives until its fade ends, so its visuals stay on screen while they fade. A control
-/// that was never shown, or one that exits in a snapping transaction, drops at once.
+/// The control lives until its fade ends, so its visuals stay on screen while they fade. It drops
+/// at once when the transaction snaps or nothing of it is shown. An item that moved to another
+/// parent or anchor since the last run counts as not shown.
 pub fn exit(control: impl Control + Any + Send + Sync) {
-    arrangement_tree::fade_out(control.layout_item().to_ref());
-    todo!("keep `control` alive until its fade ends")
+    let Some(duration) = arrangement_tree::fade_out(control.layout_item().to_ref()) else {
+        return;
+    };
+    // The movement shows nothing. It starts in the same animation cycle as the fade and takes as
+    // long, so releasing it drops the control when the fade has ended.
+    let fade = movement(Animated::new(0.0), |_, _| {}).mount();
+    fade.modify(move |progress: &mut Animated<f64>, context| {
+        progress.animate_with(context, 1.0, duration, Interpolation::Linear);
+    });
+    fade.release_when_settled(control);
 }

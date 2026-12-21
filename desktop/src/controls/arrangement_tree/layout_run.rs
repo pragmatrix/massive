@@ -252,10 +252,15 @@ impl ArrangementTree {
         resized
     }
 
-    /// Hides every relinked item that a run placed but that now hangs below an item no run places.
+    /// Hides every relinked item that hangs below an item no run places, and marks the items below
+    /// it unplaced, so showing one of them again, also elsewhere, enters it.
     ///
-    /// The location moves under the world root at alpha 0, so the location of a dropped parent can
-    /// end. Hiding follows placing, so an item moved into a placed arrangement is placed instead.
+    /// A location stays where it is only under the location of the item its link names, which hides
+    /// it, or at a root once its item is unplaced, where it is at alpha 0 or fades there. Any other
+    /// moves under the world root at alpha 0, because its old place may be shown, now or later, and
+    /// the location of a dropped parent has to end.
+    ///
+    /// Hiding follows placing, so an item moved into a placed arrangement is placed instead.
     fn hide_unplaced(&mut self) {
         let Self {
             records,
@@ -265,42 +270,40 @@ impl ArrangementTree {
         } = self;
         // Hiding is a structural change, not a per-frame one, so the walk below allocates.
         let mut below = Vec::new();
-        for key in next_run.relinked.drain(..) {
-            if !records.contains_key(key) || ancestors_are_placed(records, key) {
+        for listed in next_run.relinked.drain(..) {
+            if !records.contains_key(listed) || ancestors_are_placed(records, listed) {
                 continue;
             }
-            below.push(key);
-            while let Some(hidden) = below.pop() {
-                let was_placed = replace_location(records, hidden, |location_state| {
-                    match location_state {
-                        LocationState::Placed { mut location, size } => {
-                            // Only the listed item moves. The locations below it stay under its
-                            // location, which hides them, and their items count as hidden, so
-                            // showing one of them again, also elsewhere, enters it.
-                            if hidden == key {
-                                let presence = Presence {
-                                    transform: location.presence().transform,
-                                    alpha: 0.0,
-                                };
-                                location.show_at_once(LocationSpace::World.into(), presence);
-                            }
-                            let hidden_state = LocationState::Hidden {
-                                location,
-                                size: Some(size),
-                            };
-                            (hidden_state, true)
-                        }
-                        unplaced @ (LocationState::Reserved(_) | LocationState::Hidden { .. }) => {
-                            (unplaced, false)
-                        }
+            below.push(listed);
+            while let Some(key) = below.pop() {
+                let location_above = record_in(records, key)
+                    .link
+                    .item_above()
+                    .map(|above| LocationParent::from(record_in(records, above).location.id()));
+                let was_placed = replace_location(records, key, |location_state| {
+                    let (mut location, size, was_placed) = match location_state {
+                        reserved @ LocationState::Reserved(_) => return (reserved, false),
+                        LocationState::Unplaced { location, size } => (location, size, false),
+                        LocationState::Placed { location, size } => (location, Some(size), true),
+                    };
+                    let parent = location.parent();
+                    let waits_at_root = !was_placed && matches!(parent, LocationParent::Root(_));
+                    if Some(parent) != location_above && !waits_at_root {
+                        let presence = Presence {
+                            transform: location.presence().transform,
+                            alpha: 0.0,
+                        };
+                        location.show_at_once(LocationSpace::World.into(), presence);
                     }
+                    (LocationState::Unplaced { location, size }, was_placed)
                 });
-                // Nothing below an item that no run places is placed, contained or anchored.
-                if !was_placed {
+                // Nothing below an unplaced item is placed. Only an exiting item, which is always
+                // listed, is unplaced before the items below it.
+                if !was_placed && key != listed {
                     continue;
                 }
-                below.extend(record_in(records, hidden).kind.children());
-                below.extend(anchored.anchored_to(records, hidden));
+                below.extend(record_in(records, key).kind.children());
+                below.extend(anchored.anchored_to(records, key));
             }
         }
     }
@@ -322,7 +325,7 @@ impl ArrangementTree {
                             transform: Transform::IDENTITY,
                             alpha: 0.0,
                         };
-                        LocationState::Hidden {
+                        LocationState::Unplaced {
                             location: CreatedLocation::submit(
                                 reserved,
                                 LocationSpace::World.into(),
@@ -331,7 +334,7 @@ impl ArrangementTree {
                             size: None,
                         }
                     }
-                    existing @ (LocationState::Hidden { .. } | LocationState::Placed { .. }) => {
+                    existing @ (LocationState::Unplaced { .. } | LocationState::Placed { .. }) => {
                         existing
                     }
                 };
@@ -342,7 +345,7 @@ impl ArrangementTree {
 
     /// Panics when a leaf that a run resized since the last check still holds its size, because
     /// then the size walk never reached its control, which happens to an outpost that names no
-    /// owner.
+    /// owner. A leaf that no run places is exempt, because its control may be exiting.
     pub fn check_taken(&mut self) {
         let Self {
             records, scratch, ..
@@ -352,7 +355,7 @@ impl ArrangementTree {
                 continue;
             };
             assert!(
-                record.resize.is_none(),
+                record.resize.is_none() || !ancestors_are_placed(records, key),
                 "A layout run resized a leaf whose control did not take the size, because the \
                  size walk never reached the control, such as for an outpost that names no owner \
                  (ADR 0052)"
@@ -493,7 +496,7 @@ impl RunScratch {
             });
         }
         // An unchanged child ends the descent, unless its own rule or children changed. An item
-        // that enters counts as changed, so the items hidden below it enter too.
+        // that enters counts as changed, so the unplaced items below it enter too.
         match record_in(records, key).kind {
             ItemKind::Arrangement { needs_place, .. } if placed.changed || needs_place => {
                 self.steps.push(PlaceStep::PlaceChildren(key));
@@ -517,7 +520,7 @@ impl RunAnimation {
 }
 
 /// Places the item `key` names under `parent` at `placement`, and sends what changed of its
-/// location. The item enters when it is not placed, because no run placed it yet or it was hidden.
+/// location. The item enters when it is not placed, because no run placed it yet or a run hid it.
 /// Stamps the item and its owners when its size changed, and lists a resized leaf in
 /// `resized_leaves` for `check_taken`.
 fn place_item(
@@ -546,7 +549,7 @@ fn place_item(
     };
     let (last_size, entering) = match &record.location {
         LocationState::Reserved(_) => (None, true),
-        LocationState::Hidden { size, .. } => (*size, true),
+        LocationState::Unplaced { size, .. } => (*size, true),
         LocationState::Placed { size, .. } => (Some(*size), false),
     };
     // A size that shows the item is a first size, and a first size its control has not taken yet
@@ -558,7 +561,7 @@ fn place_item(
                 let moved = move_placed(&mut location, parent, presence, animation);
                 (location, moved, None)
             }
-            LocationState::Hidden { mut location, .. } => {
+            LocationState::Unplaced { mut location, .. } => {
                 let location = enter(origin, parent, presence, animation, |shown_at| {
                     location.show_at_once(parent, shown_at);
                     location
@@ -687,7 +690,7 @@ fn ancestors_are_placed(records: &SlotMap<ItemKey, ItemRecord>, key: ItemKey) ->
     loop {
         let record = record_in(records, current);
         match (&record.location, &record.link) {
-            (LocationState::Reserved(_) | LocationState::Hidden { .. }, _) => return false,
+            (LocationState::Reserved(_) | LocationState::Unplaced { .. }, _) => return false,
             (LocationState::Placed { .. }, Link::Contained { parent, .. }) => current = *parent,
             (LocationState::Placed { .. }, Link::Anchored { to, .. }) => match to.0 {
                 Anchor::Space(_) => return true,
@@ -744,7 +747,7 @@ fn ancestor_count_of(records: &SlotMap<ItemKey, ItemRecord>, key: ItemKey) -> An
 /// The record leaves the arena while its location moves into the next state by value, because a
 /// created location has no placeholder to leave behind. `SlotMap::detach` keeps the key, so the
 /// links and references that hold it stay valid.
-fn replace_location<R>(
+pub fn replace_location<R>(
     records: &mut SlotMap<ItemKey, ItemRecord>,
     key: ItemKey,
     replace: impl FnOnce(LocationState) -> (LocationState, R),
@@ -756,13 +759,15 @@ fn replace_location<R>(
     outcome
 }
 
-/// Allocates the timing of structural animations that start in the current animation cycle.
+/// Allocates the timing of structural animations that start in the current animation cycle. The
+/// caller has read that the transaction animates.
+///
 /// Allocating keeps the task's animation cycles running until they end.
-fn allocate_timing(style: TransitionStyle) -> TransitionTiming {
+pub fn allocate_timing(style: TransitionStyle) -> TransitionTiming {
     let AnimationAllocation::Animate(start_time) =
         task_context::allocate_animation_time(style.duration)
     else {
-        panic!("The transaction's animation mode changed during a layout run");
+        panic!("The transaction's animation mode changed after it was read");
     };
     TransitionTiming {
         start_time,

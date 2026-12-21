@@ -45,8 +45,8 @@ pub fn lay_out() -> bool {
     arrangement_tree::with_tree(ArrangementTree::lay_out)
 }
 
-/// Panics if a leaf's resize was not taken, which catches an outpost without its owner. Items
-/// that fade out are exempt.
+/// Panics if a leaf's resize was not taken, which catches an outpost without its owner. A
+/// leaf that no run places is exempt, because its control may be exiting.
 pub fn check_taken() {
     arrangement_tree::with_tree(ArrangementTree::check_taken);
 }
@@ -57,8 +57,8 @@ pub fn hit_test(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit> {
     todo!()
 }
 
-/// Projects `screen_point` onto `item`'s settled local `z = 0` plane, also outside its box, so a
-/// drag keeps reporting positions after the pointer left the item.
+/// Projects `screen_point` onto the local `z = 0` plane of `item`'s target box, also outside the
+/// box, so a drag keeps reporting positions after the pointer left the item.
 pub fn hit_test_plane(
     geometry: &RenderGeometry,
     screen_point: Point,

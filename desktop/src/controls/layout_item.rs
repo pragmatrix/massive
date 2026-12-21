@@ -59,12 +59,6 @@ impl LayoutItem {
         with_tree(|tree| tree.detach(self.item));
     }
 
-    /// Takes the item and its outposts out of their arrangements and out of hit testing, and lets
-    /// the next run fade them out where they were placed.
-    pub fn fade_out(&mut self) {
-        todo!()
-    }
-
     /// Routes the item's resizes and hits to `owner` instead of its parent or anchor, which only
     /// an outpost needs. Panics if the item is detached or that would close a cycle of owners.
     pub fn owned_by(&mut self, owner: &LayoutItem) {
@@ -137,7 +131,7 @@ impl Drop for LayoutItem {
 }
 
 /// Names a layout item without owning it. A control hands one out so other controls can anchor
-/// to its item or read its settled transform.
+/// to its item or read its target box.
 ///
 /// The item key tells a dropped item from a later one that reuses its slot, so a read through a
 /// reference to a dropped item returns `None`, and a structural call with one panics.
@@ -155,10 +149,11 @@ impl LayoutItemRef {
         self.0
     }
 
-    /// Composes where the last layout run placed the item, or returns `None` while no run shows
-    /// it.
-    pub fn settled(self) -> Option<Settled> {
-        with_tree(|tree| tree.settled(self))
+    /// Composes where the last layout run placed the item, which a running animation still moves
+    /// toward. Returns `None` while no run places the item, and after it or an item above it moved
+    /// to another parent or anchor, until the next run.
+    pub fn target_box(self) -> Option<TargetBox> {
+        with_tree(|tree| tree.target_box(self))
     }
 
     /// Finds the nearest hit target of type `T` at the item or along its owner chain.
@@ -292,7 +287,7 @@ impl fmt::Debug for HitTarget {
 
 /// A layout item's box in its coordinate space, as the last layout run placed it.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Settled {
+pub struct TargetBox {
     pub bounds: TransformedBox,
     pub space: LocationSpace,
     /// False when the item or an item above it is placed invisibly.

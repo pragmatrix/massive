@@ -2,8 +2,10 @@
 
 mod counting_allocator;
 
+use std::any::Any;
 use std::cell::Cell;
 use std::panic::{self, AssertUnwindSafe};
+use std::time::Duration;
 
 use massive_animation::AnimationMode;
 use massive_applications::begin_frame;
@@ -13,14 +15,16 @@ use massive_layout::{
     ArrangementRule, ChildIndex, ChildPlacement, LayoutScratch, Layouter, MeasuredLayout, Offset,
     Placement, Rect, Size,
 };
+use massive_motion::Instant;
 use massive_scene::{
-    Change, Id, Location, LocationParent, LocationSpace, SceneChange, TransitionKind,
+    Change, Id, Location, LocationParent, LocationSpace, LocationTransition, SceneChange,
+    TransitionKind,
 };
 use slotmap::Key;
 
 use super::current_layout::test_task::{with_layout_task, with_layout_task_collecting};
 use super::current_layout::{check_taken, lay_out, needs_layout};
-use super::{Anchoring, Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Leaf};
+use super::{Anchoring, Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Leaf, exit};
 use counting_allocator::allocations_of;
 
 #[tokio::test]
@@ -75,7 +79,7 @@ async fn a_move_only_run_changes_one_location_and_resizes_nothing() {
         assert!(!resized);
         assert_eq!(changes.len(), 1);
         assert_eq!(
-            transitions_to(&changes, moved.location()),
+            transitions_of(&changes, moved.location()),
             [(translation(50), Kind::Animate)]
         );
         for item in [&mut *root, &mut *moved, &mut *kept] {
@@ -103,7 +107,7 @@ async fn an_entry_from_creates_the_location_at_its_origin_and_animates_it_in() {
             Some(translation(-500))
         );
         assert_eq!(
-            transitions_to(&changes, entering.location()),
+            transitions_of(&changes, entering.location()),
             [(translation(40), Kind::Animate)]
         );
     })
@@ -130,7 +134,7 @@ async fn an_entry_from_animates_in_a_location_an_earlier_run_created_hidden() {
             Some(translation(-500))
         );
         assert_eq!(
-            transitions_to(&changes, entering.location()),
+            transitions_of(&changes, entering.location()),
             [(translation(40), Kind::Animate)]
         );
     })
@@ -181,7 +185,7 @@ async fn an_entry_following_a_dropped_leader_enters_at_once() {
         let changes = lay_out_animating();
 
         assert!(created_location(&changes, follower.location()).is_some());
-        assert!(transitions_to(&changes, follower.location()).is_empty());
+        assert!(transitions_of(&changes, follower.location()).is_empty());
     })
     .await;
 }
@@ -199,7 +203,7 @@ async fn an_entry_following_a_leader_not_below_its_follower_enters_at_once() {
         let changes = lay_out_animating();
 
         assert!(created_location(&changes, follower.location()).is_some());
-        assert!(transitions_to(&changes, follower.location()).is_empty());
+        assert!(transitions_of(&changes, follower.location()).is_empty());
     })
     .await;
 }
@@ -223,7 +227,7 @@ async fn an_item_shown_again_whose_leader_moved_out_from_below_it_enters_at_once
 
         let shown = updated_location(&changes, follower.location()).expect("is shown again");
         assert_eq!(shown.parent, LocationParent::Location(root.location()));
-        assert!(transitions_to(&changes, follower.location()).is_empty());
+        assert!(transitions_of(&changes, follower.location()).is_empty());
     })
     .await;
 }
@@ -276,7 +280,7 @@ async fn every_item_of_a_run_takes_the_transactions_mode() {
         );
         for item in [&first, &second] {
             assert_eq!(
-                transitions_to(&animated, item.location())[0].1,
+                transitions_of(&animated, item.location())[0].1,
                 Kind::Animate
             );
         }
@@ -395,7 +399,7 @@ async fn a_stale_layout_item_ref_whose_record_another_item_reuses_returns_none()
         root.insert_at(0.into(), &mut dropped, 0);
         lay_out_animating();
         let stale = dropped.to_ref();
-        assert!(stale.settled().is_some());
+        assert!(stale.target_box().is_some());
 
         drop(dropped);
         let mut reusing = leaf(10);
@@ -403,8 +407,8 @@ async fn a_stale_layout_item_ref_whose_record_another_item_reuses_returns_none()
         lay_out_animating();
 
         assert_eq!(slot_of(reusing.to_ref()), slot_of(stale));
-        assert!(reusing.to_ref().settled().is_some());
-        assert_eq!(stale.settled(), None);
+        assert!(reusing.to_ref().target_box().is_some());
+        assert_eq!(stale.target_box(), None);
     })
     .await;
 }
@@ -421,8 +425,8 @@ async fn a_dropped_parent_detaches_and_hides_what_hangs_from_it() {
         assert!(
             child
                 .to_ref()
-                .settled()
-                .is_some_and(|settled| settled.visible)
+                .target_box()
+                .is_some_and(|target| target.visible)
         );
 
         drop(parent);
@@ -432,8 +436,8 @@ async fn a_dropped_parent_detaches_and_hides_what_hangs_from_it() {
         let hidden = updated_location(&changes, child.location()).expect("is moved");
         assert_eq!(hidden.parent, LocationParent::Root(LocationSpace::World));
         assert_eq!(hidden.alpha(), 0.0);
-        assert!(transitions_to(&changes, child.location()).is_empty());
-        assert_eq!(child.to_ref().settled(), None);
+        assert!(transitions_of(&changes, child.location()).is_empty());
+        assert_eq!(child.to_ref().target_box(), None);
         assert_eq!(child.animation_mode(), AnimationMode::Snap);
     })
     .await;
@@ -532,7 +536,7 @@ async fn an_entry_applies_again_when_a_detached_item_is_attached_again() {
         let changes = lay_out_animating();
 
         assert_eq!(
-            transitions_to(&changes, item.location()),
+            transitions_of(&changes, item.location()),
             [(translation(40), Kind::Animate)]
         );
     })
@@ -569,7 +573,7 @@ async fn a_descendant_of_an_item_attached_again_enters_again_and_snaps_to_its_fi
             Some(translation(-500))
         );
         assert_eq!(
-            transitions_to(&changes, item.location()),
+            transitions_of(&changes, item.location()),
             [(translation(40), Kind::Animate)]
         );
         assert_eq!(applied_in, AnimationMode::Snap);
@@ -616,6 +620,51 @@ async fn an_item_moved_into_an_arrangement_that_no_run_places_is_hidden() {
         unplaced.insert_at(0.into(), &mut item, 0);
         let changes = lay_out_animating();
 
+        let hidden = updated_location(&changes, item.location()).expect("is moved");
+        assert_eq!(hidden.parent, LocationParent::Root(LocationSpace::World));
+        assert_eq!(hidden.alpha(), 0.0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_item_moved_into_an_arrangement_detached_before_it_is_hidden() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut detached = Arrangement::new(Probe::extent());
+        let mut item = leaf(10);
+        root.insert_at(0.into(), &mut detached, 0);
+        root.insert_at(1.into(), &mut item, 0);
+        lay_out_animating();
+
+        // The run hides the arrangement first, and its walk reaches the item from there.
+        detached.detach();
+        detached.insert_at(0.into(), &mut item, 0);
+        let changes = lay_out_animating();
+
+        let hidden = updated_location(&changes, item.location()).expect("is moved");
+        assert_eq!(hidden.parent, LocationParent::Root(LocationSpace::World));
+        assert_eq!(hidden.alpha(), 0.0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_item_detached_below_a_hidden_arrangement_leaves_its_location() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut item = leaf(10);
+        root.insert_at(0.into(), &mut panel, 0);
+        panel.insert_at(0.into(), &mut item, 0);
+        lay_out_animating();
+        panel.detach();
+        lay_out_animating();
+
+        item.detach();
+        let changes = lay_out_animating();
+
+        // Under the arrangement's location, it would show again together with the arrangement.
         let hidden = updated_location(&changes, item.location()).expect("is moved");
         assert_eq!(hidden.parent, LocationParent::Root(LocationSpace::World));
         assert_eq!(hidden.alpha(), 0.0);
@@ -807,7 +856,7 @@ async fn an_item_anchored_to_an_item_is_placed_again_when_its_anchor_resizes() {
         let changes = lay_out_animating();
 
         assert_eq!(
-            transitions_to(&changes, anchored.location()),
+            transitions_of(&changes, anchored.location()),
             [(translation(30), Kind::Animate)]
         );
     })
@@ -830,11 +879,11 @@ async fn an_item_anchored_to_an_item_is_placed_again_when_its_own_size_or_anchor
         let reanchored_changes = lay_out_animating();
 
         assert_eq!(
-            transitions_to(&resized_changes, anchored.location()),
+            transitions_of(&resized_changes, anchored.location()),
             [(translation(-10), Kind::Animate)]
         );
         assert_eq!(
-            transitions_to(&reanchored_changes, anchored.location()),
+            transitions_of(&reanchored_changes, anchored.location()),
             [(translation(10), Kind::Animate)]
         );
     })
@@ -856,7 +905,7 @@ async fn an_item_anchored_to_an_item_moves_with_its_anchor_without_a_change_of_i
 
         assert_eq!(changes.len(), 1);
         assert_eq!(
-            transitions_to(&changes, anchor.location()),
+            transitions_of(&changes, anchor.location()),
             [(translation(50), Kind::Animate)]
         );
     })
@@ -879,7 +928,7 @@ async fn an_anchor_is_placed_before_the_items_anchored_to_it() {
         let changes = lay_out_animating();
 
         assert_eq!(
-            transitions_to(&changes, anchored.location()),
+            transitions_of(&changes, anchored.location()),
             [(translation(30), Kind::Animate)]
         );
     })
@@ -902,7 +951,7 @@ async fn an_item_anchored_to_a_hidden_item_is_hidden_and_enters_with_it() {
         panel.detach();
         let hiding_changes = lay_out_animating();
 
-        assert_eq!(anchored.to_ref().settled(), None);
+        assert_eq!(anchored.to_ref().target_box(), None);
         assert_eq!(anchored.animation_mode(), AnimationMode::Snap);
         assert!(
             !hiding_changes
@@ -912,7 +961,7 @@ async fn an_item_anchored_to_a_hidden_item_is_hidden_and_enters_with_it() {
         root.insert_at(0.into(), &mut panel, 0);
         let changes = lay_out_animating();
         assert_eq!(
-            transitions_to(&changes, anchored.location()),
+            transitions_of(&changes, anchored.location()),
             [(translation(10), Kind::Animate)]
         );
     })
@@ -935,13 +984,13 @@ async fn a_dropped_anchor_detaches_and_hides_what_is_anchored_to_it() {
         let hidden = updated_location(&changes, anchored.location()).expect("is moved");
         assert_eq!(hidden.parent, LocationParent::Root(LocationSpace::World));
         assert_eq!(hidden.alpha(), 0.0);
-        assert_eq!(anchored.to_ref().settled(), None);
+        assert_eq!(anchored.to_ref().target_box(), None);
     })
     .await;
 }
 
 #[tokio::test]
-async fn settled_composes_along_an_anchor() {
+async fn a_target_box_composes_along_an_anchor() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
         let mut anchor = leaf(10);
@@ -950,12 +999,39 @@ async fn settled_composes_along_an_anchor() {
         anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
         lay_out_animating();
 
-        let settled = anchored.to_ref().settled().expect("is placed");
+        let target = anchored.to_ref().target_box().expect("is placed");
 
-        assert_eq!(settled.bounds.pivoted_at_origin(), translation(50));
-        assert_eq!(settled.bounds.size, Size3::from((20.0, 10.0, 0.0)));
-        assert_eq!(settled.space, LocationSpace::World);
-        assert!(settled.visible);
+        assert_eq!(target.bounds.pivoted_at_origin(), translation(50));
+        assert_eq!(target.bounds.size, Size3::from((20.0, 10.0, 0.0)));
+        assert_eq!(target.space, LocationSpace::World);
+        assert!(target.visible);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_moved_item_and_the_items_below_it_have_no_target_box_until_the_next_run() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut target = Arrangement::new(Probe::extent());
+        let mut moved = Arrangement::new(Probe::extent());
+        let mut child = leaf(10);
+        let mut anchored = leaf(10);
+        moved.insert_at(0.into(), &mut child, 0);
+        root.insert_at(0.into(), &mut target, 0);
+        root.insert_at(1.into(), &mut moved, 0);
+        root.insert_at(2.into(), &mut anchored, 0);
+        lay_out_animating();
+
+        target.insert_at(0.into(), &mut moved, 0);
+        anchored.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
+        let items = [moved.to_ref(), child.to_ref(), anchored.to_ref()];
+        let before_run = items.map(LayoutItemRef::target_box);
+        lay_out_animating();
+        let after_run = items.map(LayoutItemRef::target_box);
+
+        assert_eq!(before_run, [None, None, None]);
+        assert!(after_run.iter().all(Option::is_some));
     })
     .await;
 }
@@ -1127,6 +1203,320 @@ async fn check_taken_covers_every_run_since_the_last_check() {
     .await;
 }
 
+#[tokio::test]
+async fn check_taken_passes_for_a_resized_leaf_whose_control_exited() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut control = SizeRecorder::new(leaf(10));
+        root.insert_at(0.into(), &mut control.item, 0);
+        lay_out_animating();
+
+        exit_animating(control);
+
+        check_taken();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_exited_control_leaves_its_arrangement_at_once_and_fades_where_it_was_placed() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        // Hiding would move the location to the world's root, which only shows in another space.
+        root.anchor_to(LocationSpace::Camera, pinned(Vector3::ZERO, Vector3::ZERO));
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut control = SizeRecorder::new(leaf(10));
+        let mut kept = leaf(20);
+        root.insert_at(0.into(), &mut panel, 100);
+        panel.insert_at(0.into(), &mut control.item, 5);
+        panel.insert_at(1.into(), &mut kept, 30);
+        lay_out_animating();
+        let location = control.item.location();
+
+        let exit_changes = exit_animating(control);
+        let children = inputs_and_widths(&panel);
+        let run_changes = lay_out_animating();
+
+        assert_eq!(children, (vec![30], vec![20]));
+        assert_eq!(exit_changes.len(), 1);
+        assert_eq!(
+            fade_outs_of(&exit_changes, location),
+            [(LocationSpace::Camera, translation(105))]
+        );
+        assert!(!run_changes.iter().any(|change| names(change, location)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_exited_control_drops_when_its_fade_has_ended_also_when_an_item_above_moves() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut control = SizeRecorder::new(leaf(10));
+        root.insert_at(0.into(), &mut panel, 0);
+        panel.insert_at(0.into(), &mut control.item, 0);
+        lay_out_animating();
+        let location = control.item.location();
+
+        let mut changes = exit_animating(control);
+        let fade = changes
+            .iter()
+            .find_map(|change| match transition(change, location) {
+                Some((_, TransitionKind::Animate(timing))) => Some(timing),
+                _ => None,
+            })
+            .expect("the control fades");
+        let fade_end = fade.start_time + fade.duration;
+        changes.extend(refresh_at(fade.start_time + fade.duration / 2));
+        root.set_child_input(&panel, 50);
+        changes.extend(lay_out_animating());
+        changes.extend(refresh_at(fade_end - Duration::from_millis(1)));
+        let end_changes = refresh_at(fade_end);
+
+        assert_eq!(
+            transitions_of(&changes, panel.location()),
+            [(translation(50), Kind::Animate)]
+        );
+        // The fade is the only change of the location until its control drops.
+        assert_eq!(
+            changes
+                .iter()
+                .filter(|change| names(change, location))
+                .count(),
+            1
+        );
+        assert!(end_changes.iter().any(|change| ended(change, location)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_control_that_exits_before_a_run_showed_it_drops_at_once() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        lay_out_animating();
+        let mut control = SizeRecorder::new(leaf(10));
+        root.insert_at(0.into(), &mut control.item, 0);
+        let location = control.item.location();
+
+        let changes = exit_animating(control);
+
+        assert!(changes.iter().any(|change| ended(change, location)));
+        assert!(transitions_of(&changes, location).is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_control_that_exits_in_a_snap_scope_drops_at_once() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut control = SizeRecorder::new(leaf(10));
+        root.insert_at(0.into(), &mut control.item, 0);
+        lay_out_animating();
+        let location = control.item.location();
+
+        let changes = {
+            let _snap = task_context::snap_scope();
+            exit_animating(control)
+        };
+
+        assert!(changes.iter().any(|change| ended(change, location)));
+        assert!(transitions_of(&changes, location).is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_control_that_exits_after_a_move_that_no_run_placed_drops_at_once() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut target = Arrangement::new(Probe::extent());
+        let mut control = SizeRecorder::new(leaf(10));
+        root.insert_at(0.into(), &mut target, 0);
+        root.insert_at(1.into(), &mut control.item, 0);
+        lay_out_animating();
+        let location = control.item.location();
+
+        target.insert_at(0.into(), &mut control.item, 0);
+        let changes = exit_animating(control);
+
+        assert!(changes.iter().any(|change| ended(change, location)));
+        assert!(transitions_of(&changes, location).is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_outpost_in_another_space_fades_there_when_its_owner_exits() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut owner = Arrangement::new(Probe::extent());
+        let mut outpost = leaf(10);
+        root.insert_at(0.into(), &mut owner, 0);
+        outpost.anchor_outpost(
+            LocationSpace::Camera,
+            pinned(Vector3::ZERO, Vector3::X),
+            &owner,
+        );
+        lay_out_animating();
+        let location = outpost.location();
+
+        let changes = exit_animating(Composite {
+            item: owner,
+            leaves: vec![outpost],
+        });
+
+        assert_eq!(
+            fade_outs_of(&changes, location),
+            [(LocationSpace::Camera, translation(-10))]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_outpost_of_a_child_control_fades_when_the_control_above_exits() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut child = leaf(10);
+        let mut outpost = leaf(10);
+        root.insert_at(0.into(), &mut panel, 0);
+        panel.insert_at(0.into(), &mut child, 0);
+        outpost.anchor_outpost(
+            LocationSpace::World,
+            pinned(Vector3::ZERO, Vector3::X),
+            &child,
+        );
+        lay_out_animating();
+        let location = outpost.location();
+
+        let changes = exit_animating(Composite {
+            item: panel,
+            leaves: vec![child, outpost],
+        });
+
+        assert_eq!(
+            fade_outs_of(&changes, location),
+            [(LocationSpace::World, translation(-10))]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_outpost_placed_below_an_exiting_item_fades_with_it_and_gets_no_change_of_its_own() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut owner = Arrangement::new(Probe::extent());
+        let mut child = leaf(10);
+        let mut outpost = leaf(10);
+        root.insert_at(0.into(), &mut owner, 0);
+        owner.insert_at(0.into(), &mut child, 0);
+        outpost.anchor_outpost(child.to_ref(), pinned(Vector3::X, Vector3::ZERO), &owner);
+        lay_out_animating();
+        let (owner_location, outpost_location) = (owner.location(), outpost.location());
+
+        let mut changes = exit_animating(Composite {
+            item: owner,
+            leaves: vec![child, outpost],
+        });
+        changes.extend(lay_out_animating());
+
+        assert_eq!(
+            fade_outs_of(&changes, owner_location),
+            [(LocationSpace::World, translation(0))]
+        );
+        assert!(!changes.iter().any(|change| names(change, outpost_location)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_outpost_of_an_outpost_fades_when_the_first_owner_exits() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut owner = Arrangement::new(Probe::extent());
+        let mut outpost = leaf(10);
+        let mut outer_outpost = leaf(20);
+        root.insert_at(0.into(), &mut owner, 0);
+        let anchoring = pinned(Vector3::ZERO, Vector3::X);
+        outpost.anchor_outpost(LocationSpace::World, anchoring, &owner);
+        outer_outpost.anchor_outpost(LocationSpace::World, anchoring, &outpost);
+        lay_out_animating();
+        let locations = [outpost.location(), outer_outpost.location()];
+
+        let changes = exit_animating(Composite {
+            item: owner,
+            leaves: vec![outpost, outer_outpost],
+        });
+
+        assert_eq!(
+            locations.map(|location| fade_outs_of(&changes, location)),
+            [
+                [(LocationSpace::World, translation(-10))],
+                [(LocationSpace::World, translation(-20))]
+            ]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_item_inserted_again_below_an_item_that_then_exits_fades_with_it() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut child = leaf(10);
+        root.insert_at(0.into(), &mut panel, 0);
+        panel.insert_at(0.into(), &mut child, 0);
+        lay_out_animating();
+        let location = child.location();
+
+        panel.insert_at(0.into(), &mut child, 5);
+        let mut changes = exit_animating(Composite {
+            item: panel,
+            leaves: vec![child],
+        });
+        changes.extend(lay_out_animating());
+
+        assert!(!changes.iter().any(|change| names(change, location)));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_item_moved_out_from_below_an_exited_item_enters() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut item = leaf(10);
+        item.set_entry(Entry::From(Box::new(translation(-500))));
+        root.insert_at(0.into(), &mut panel, 0);
+        panel.insert_at(0.into(), &mut item, 0);
+        let first_changes = lay_out_animating();
+        let transform = created_location(&first_changes, item.location())
+            .expect("is created")
+            .transform;
+        exit_animating(Composite {
+            item: panel,
+            leaves: Vec::new(),
+        });
+        lay_out_animating();
+
+        root.insert_at(0.into(), &mut item, 40);
+        let changes = lay_out_animating();
+
+        assert_eq!(
+            transform_value(&changes, transform),
+            Some(translation(-500))
+        );
+    })
+    .await;
+}
+
 /// A rule that places each child at the x offset its input names and counts its calls, so a test
 /// sees which arrangements a run measured and placed.
 #[derive(Debug, Default)]
@@ -1249,6 +1639,20 @@ impl Control for Panel {
     }
 }
 
+/// A composite control that holds the leaves of its child controls and its outposts.
+#[derive(Debug)]
+struct Composite {
+    item: Arrangement<Probe>,
+    #[expect(dead_code, reason = "held so that they drop with the control")]
+    leaves: Vec<Leaf>,
+}
+
+impl Control for Composite {
+    fn layout_item(&self) -> &LayoutItem {
+        &self.item
+    }
+}
+
 /// A scene change type that keeps nothing, so a queue of it never allocates.
 #[derive(Debug)]
 struct DroppedChange;
@@ -1331,6 +1735,26 @@ fn lay_out_animating() -> Vec<SceneChange> {
     frame.submission::<SceneChange>().into_parts().0.release()
 }
 
+/// Exits `control` in a transaction of its own and returns the scene changes it sent.
+fn exit_animating(control: impl Control + Any + Send + Sync) -> Vec<SceneChange> {
+    take_scene_changes();
+    let frame = begin_frame();
+    exit(control);
+    frame.submission::<SceneChange>().into_parts().0.release()
+}
+
+/// Advances the task's movements to `time`, as the desktop's task does for a display refresh, and
+/// returns the scene changes of that refresh cycle.
+fn refresh_at(time: Instant) -> Vec<SceneChange> {
+    take_scene_changes();
+    task_context::with_animation_and_movement(|animation, movements| {
+        animation.upgrade_to_refresh_cycle(time);
+        movements.apply_animations(animation.animation_time());
+    });
+    let frame = begin_frame();
+    frame.submission::<SceneChange>().into_parts().0.release()
+}
+
 /// Runs layout in an animating transaction whose scene changes keep nothing.
 fn lay_out_dropping_changes() {
     let frame = begin_frame();
@@ -1353,9 +1777,9 @@ fn translation(x: i32) -> Transform {
     Transform::from_translation((f64::from(x), 0.0, 0.0))
 }
 
-/// Returns the transforms and kinds of the location transitions that `changes` send to
-/// `location`, in their order.
-fn transitions_to(changes: &[SceneChange], location: Id<Location>) -> Vec<(Transform, Kind)> {
+/// Returns the transforms and kinds of the location transitions of `location` in `changes`, in
+/// their order.
+fn transitions_of(changes: &[SceneChange], location: Id<Location>) -> Vec<(Transform, Kind)> {
     changes
         .iter()
         .filter_map(|change| transition(change, location))
@@ -1378,6 +1802,29 @@ fn transition(change: &SceneChange, location: Id<Location>) -> Option<(Transform
         }
         _ => None,
     }
+}
+
+/// Returns the space and the transform of each transition in `changes` that animates `location` to
+/// alpha 0 under a space's root.
+fn fade_outs_of(
+    changes: &[SceneChange],
+    location: Id<Location>,
+) -> Vec<(LocationSpace, Transform)> {
+    changes
+        .iter()
+        .filter_map(|change| match change {
+            SceneChange::LocationTransition(LocationTransition {
+                id,
+                location: target,
+                transform,
+                kind: TransitionKind::Animate(_),
+            }) if *id == location && target.alpha() == 0.0 => match target.parent {
+                LocationParent::Root(space) => Some((space, *transform)),
+                LocationParent::Location(_) => None,
+            },
+            _ => None,
+        })
+        .collect()
 }
 
 /// Returns the value `changes` create `location` with.
@@ -1411,6 +1858,14 @@ fn transform_value(changes: &[SceneChange], transform: Id<Transform>) -> Option<
 /// Returns whether `change` creates `location`.
 fn created(change: &SceneChange, location: Id<Location>) -> bool {
     matches!(change, SceneChange::Location(Change::Create(id, _)) if *id == location)
+}
+
+/// Returns whether `change` ends `location`, created or not, because its control dropped.
+fn ended(change: &SceneChange, location: Id<Location>) -> bool {
+    matches!(
+        change,
+        SceneChange::Location(Change::Release(id) | Change::Discard(id)) if *id == location
+    )
 }
 
 /// Returns whether `change` writes `location` or the transform it refers to.
