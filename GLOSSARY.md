@@ -562,7 +562,7 @@ _Avoid_: node, element
 
 **Exit**:
 Removing a control so that it fades out where it was placed before it drops, instead of dropping it at once (ADR 0052).
-_Avoid_: retire, dismiss, fade out (which is only the animation)
+_Avoid_: retire, dismiss, fade out (the animation of an exit)
 
 **Detached item**:
 A layout item that no arrangement contains and nothing anchors, such as a new one or one whose parent or anchor was dropped. It is not shown (ADR 0052).

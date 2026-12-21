@@ -22,8 +22,8 @@ pub trait Control {
 /// Takes a control out of layout at once and fades it out where the last run placed it.
 ///
 /// The control lives until its fade ends, so its visuals stay on screen while they fade. It drops
-/// at once when the transaction snaps or nothing of it is shown. An item that moved to another
-/// parent or anchor since the last run counts as not shown.
+/// at once when the transaction snaps, nothing of it is shown, or it moved to another parent or
+/// anchor since the last run.
 pub fn exit(control: impl Control + Any + Send + Sync) {
     let Some(duration) = arrangement_tree::fade_out(control.layout_item().to_ref()) else {
         return;

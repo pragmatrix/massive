@@ -46,7 +46,7 @@ pub fn lay_out() -> bool {
 }
 
 /// Panics if a leaf's resize was not taken, which catches an outpost without its owner. A
-/// leaf that no run places is exempt, because its control may be exiting.
+/// leaf that no run places is exempt, because it is resized again when it is shown.
 pub fn check_taken() {
     arrangement_tree::with_tree(ArrangementTree::check_taken);
 }

@@ -168,10 +168,11 @@ impl ArrangementTree {
     /// Hides every relinked item that hangs below an item no run places, and marks the items below
     /// it unplaced, so showing one of them again, also elsewhere, enters it.
     ///
-    /// A location stays where it is only under the location of the item its link names, which hides
-    /// it, or at a root once its item is unplaced, where it is at alpha 0 or fades there. Any other
-    /// moves under the world root at alpha 0, because its old place may be shown, now or later, and
-    /// the location of a dropped parent has to end.
+    /// A location stays where it is while the location of the item its link names hides it. An
+    /// unplaced item's location also stays at a root, where it is at alpha 0 or fades.
+    ///
+    /// Any other moves under the world root at alpha 0, because its old place may be shown and a
+    /// dropped parent's location has to end.
     ///
     /// Hiding follows placing, so an item moved into a placed arrangement is placed instead.
     fn hide_unplaced(&mut self) {
@@ -258,7 +259,7 @@ impl ArrangementTree {
 
     /// Panics when a leaf that a run resized since the last check still holds its size, because
     /// then the size walk never reached its control, which happens to an outpost that names no
-    /// owner. A leaf that no run places is exempt, because its control may be exiting.
+    /// owner. A leaf that no run places is exempt, because it is resized again when it is shown.
     pub fn check_taken(&mut self) {
         let Self {
             records, scratch, ..
@@ -460,7 +461,9 @@ impl LayoutRun<'_> {
         // A size that shows the item is a first size, and a first size its control has not taken
         // yet stays one.
         let first_size = entering || record.resize.is_some_and(|resize| resize.first_size);
-        let resized = last_size != Some(size);
+        // An item can be detached before its control took its size. Its old stamp leads no size
+        // walk to the control, so entering at the same size counts as a resize again.
+        let resized = last_size != Some(size) || (entering && record.resize.is_some());
 
         let animation = &mut self.animation;
         replace_location(self.records, key, |location_state| {

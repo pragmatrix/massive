@@ -470,14 +470,15 @@ shown, and showing it again counts as a first appearance.
     so its child controls, visuals, movements, and locations stay alive until the fade has ended.
     The tree never holds a control.
   - When neither the item nor an outpost of it is shown, or the transaction snaps, `exit` drops the
-    control at once, because a fade would show nothing. An item that moved to another parent or
-    anchor since the last run, itself or with an item above it, counts as not shown, because no run
-    has placed it there yet.
+    control at once, because a fade would show nothing. An item fades only if it is shown and still
+    where the last run placed it. One that moved to another parent or anchor since, itself or with
+    an item above it, has no place there yet at which it could fade.
   - The movement runtime drops the control while the task's animation state is borrowed. A control's
     `Drop` therefore must not read the animation mode, modify a movement, or open a snap scope,
-    which would panic. The drop removes only item records that no longer take part in layout, so it
-    leaves no layout work outside a transaction. The movement runtime also requires a `Send + Sync`
-    control.
+    which would panic. The drop removes item records outside a transaction. Most of them no longer
+    take part in layout. The exception is an outpost of the exiting control that a control above
+    placed below the exiting item, and the next transaction does the layout work its drop leaves.
+    The movement runtime also requires a `Send + Sync` control.
   - An item created under a control in the transaction the control exits stays hidden, because a
     run places nothing below a detached item.
 - **`massive-scene::Location` stays unchanged (16 B) and `TransitionKind::AnimateFrom` is deleted:**
@@ -1059,8 +1060,8 @@ pub trait Control {
 }
 
 /// Takes a control out of layout at once and fades it out where the last run placed it. It drops at
-/// once when the transaction snaps or nothing of it is shown. An item that moved to another parent
-/// or anchor since the last run counts as not shown.
+/// once when the transaction snaps, nothing of it is shown, or it moved to another parent or anchor
+/// since the last run.
 pub fn exit(control: impl Control + Any + Send + Sync);
 ```
 

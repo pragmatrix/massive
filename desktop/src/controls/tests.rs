@@ -4,6 +4,7 @@ mod counting_allocator;
 
 use std::any::Any;
 use std::cell::Cell;
+use std::mem;
 use std::panic::{self, AssertUnwindSafe};
 use std::time::Duration;
 
@@ -493,6 +494,25 @@ async fn an_item_attached_again_at_its_last_size_reports_no_resize() {
         assert!(item.take_resize().is_none());
         assert!(!root.resized_below());
         assert_eq!(item.animation_mode(), AnimationMode::Animate);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_item_detached_before_its_control_took_its_size_is_resized_when_attached_again() {
+    with_layout_task(async {
+        let mut root = root(Probe::fixed([1000, 100, 0]));
+        let mut item = leaf(10);
+        root.insert_at(0.into(), &mut item, 0);
+        lay_out_animating();
+        item.detach();
+        lay_out_animating();
+
+        root.insert_at(0.into(), &mut item, 0);
+        lay_out_animating();
+
+        assert!(root.resized_below());
+        assert!(item.take_resize().is_some());
     })
     .await;
 }
@@ -1417,6 +1437,26 @@ async fn a_control_that_exits_in_a_snap_scope_drops_at_once() {
 }
 
 #[tokio::test]
+async fn an_invisibly_placed_control_that_exits_drops_at_once() {
+    with_layout_task(async {
+        let mut control = SizeRecorder::new(leaf(10));
+        let invisible = Anchoring {
+            visible: false,
+            ..pinned(Vector3::ZERO, Vector3::ZERO)
+        };
+        control.item.anchor_to(LocationSpace::World, invisible);
+        lay_out_animating();
+        let location = control.item.location();
+
+        let changes = exit_animating(control);
+
+        assert!(changes.iter().any(|change| ended(change, location)));
+        assert!(transitions_of(&changes, location).is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn a_control_that_exits_after_a_move_that_no_run_placed_drops_at_once() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
@@ -1548,6 +1588,37 @@ async fn an_outpost_of_an_outpost_fades_when_the_first_owner_exits() {
                 [(LocationSpace::World, translation(-20))]
             ]
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_outpost_anchored_to_another_outpost_fades_with_it_whatever_was_created_first() {
+    with_layout_task(async {
+        for inner_first in [false, true] {
+            let mut root = root(Probe::extent());
+            let mut owner = Arrangement::new(Probe::extent());
+            let (mut upper, mut inner) = (leaf(10), leaf(10));
+            if inner_first {
+                mem::swap(&mut upper, &mut inner);
+            }
+            root.insert_at(0.into(), &mut owner, 0);
+            let anchoring = pinned(Vector3::ZERO, Vector3::X);
+            upper.anchor_outpost(LocationSpace::World, anchoring, &owner);
+            inner.anchor_outpost(upper.to_ref(), anchoring, &owner);
+            lay_out_animating();
+            let locations = [upper.location(), inner.location()];
+
+            let changes = exit_animating(Composite {
+                item: owner,
+                leaves: vec![upper, inner],
+            });
+
+            assert_eq!(
+                locations.map(|location| fade_outs_of(&changes, location).len()),
+                [1, 0]
+            );
+        }
     })
     .await;
 }
@@ -1956,7 +2027,8 @@ fn ended(change: &SceneChange, location: Id<Location>) -> bool {
     )
 }
 
-/// Returns whether `change` writes `location` or the transform it refers to.
+/// Returns whether `change` writes `location`, or updates any transform. A transform update does
+/// not say which location refers to it, so it counts for every one.
 fn names(change: &SceneChange, location: Id<Location>) -> bool {
     match change {
         SceneChange::Location(
@@ -1966,6 +2038,7 @@ fn names(change: &SceneChange, location: Id<Location>) -> bool {
             | Change::Discard(id),
         ) => *id == location,
         SceneChange::LocationTransition(transition) => transition.id == location,
+        SceneChange::Transform(Change::Update(..)) => true,
         SceneChange::Transform(_) | SceneChange::Visual(_) => false,
     }
 }

@@ -244,9 +244,10 @@ enum Link {
 enum LocationState {
     Reserved(ReservedId<Location>),
     /// No run places the item, because it was never placed, it was detached, or it is below another
-    /// unplaced item. Its location waits at alpha 0 under the world root, or unchanged under the
-    /// location of the unplaced item above it, which hides it too. The location of an exiting item
-    /// fades to alpha 0 under its space's root.
+    /// unplaced item.
+    ///
+    /// Its location waits at alpha 0 under the world root, stays under the location of the unplaced
+    /// item above it, or fades under its space's root while its control exits.
     Unplaced {
         location: CreatedLocation,
         /// The size the item was last placed at, so attaching it again at that size is no resize.
@@ -561,20 +562,26 @@ impl ArrangementTree {
     pub fn fade_out(&mut self, item: LayoutItemRef) -> Option<Duration> {
         let item = self.live_key(item);
         // Collected first, because taking an item out resets its owner.
-        let outposts = self.outposts_of(item);
-        let mut fades = self.fade_item(item);
-        let mut taken_out = vec![item];
-        for outpost in outposts {
-            // An outpost below an item taken out fades with it. Taken out too, it would lose the
-            // location above it, and the next run would hide it at once.
-            if taken_out
-                .iter()
-                .any(|&upper| is_at_or_below(&self.records, outpost, upper))
-            {
-                continue;
-            }
-            fades |= self.fade_item(outpost);
-            taken_out.push(outpost);
+        let mut taken_out = self.outposts_of(item);
+        taken_out.push(item);
+        // An outpost below another item taken out fades with it. Taken out too, it would lose the
+        // location above it, and the next run would hide it at once.
+        let topmost: Vec<ItemKey> = taken_out
+            .iter()
+            .copied()
+            .filter(|&key| {
+                let above = self.record(key).link.item_above();
+                key == item
+                    || !above.is_some_and(|above| {
+                        taken_out
+                            .iter()
+                            .any(|&upper| is_at_or_below(&self.records, above, upper))
+                    })
+            })
+            .collect();
+        let mut fades = false;
+        for key in topmost {
+            fades |= self.fade_item(key);
         }
         fades.then_some(self.transition.duration)
     }
