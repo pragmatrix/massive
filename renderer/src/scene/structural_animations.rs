@@ -21,7 +21,7 @@ use crate::scene::Scene;
 /// An entry exists only while its location is animating or following.
 #[derive(Debug, Default)]
 pub struct StructuralAnimations {
-    locations: HashMap<Id<Location>, AnimatedLocation>,
+    locations: HashMap<Id<Location>, MovedBy>,
     /// Reusable buffer of locations whose entries end, collected while the entries are read,
     /// keeping the per-frame hot path allocation-free.
     ended: Vec<Id<Location>>,
@@ -68,6 +68,9 @@ impl StructuralUpdate<'_> {
 
     pub fn apply_location(&mut self, change: RenderChange<Location>, version: Version) {
         self.locations_changed = true;
+        if let RenderChange::Delete(id) = change {
+            self.end_animation(id, version);
+        }
         self.scene.apply_location(change, version);
     }
 
@@ -77,9 +80,6 @@ impl StructuralUpdate<'_> {
 
     /// Write a location transition to the scene at `version` and start, retime, follow or end the
     /// location's animation.
-    ///
-    /// The renderer calls it in the order of the scene changes, with a version of its own, so a
-    /// write without a transition that comes later gets a later version.
     pub fn apply_transition(&mut self, transition: LocationTransition, version: Version) {
         self.locations_changed = true;
         let LocationTransition {
@@ -90,27 +90,22 @@ impl StructuralUpdate<'_> {
         } = transition;
 
         match kind {
+            TransitionKind::AtOnce => {
+                self.end_animation(id, version);
+                self.scene
+                    .write_location_transition(id, location, transform, version);
+            }
             TransitionKind::Animate(timing) => {
                 assert_same_root_space(self.scene, id, location.parent);
                 let alpha_changes = self.scene.location_unwrapped(id).alpha() != location.alpha();
                 match self.animations.locations.get_mut(&id) {
-                    Some(animated) => {
-                        animated.transitioned_at = version;
-                        match &mut animated.moved_by {
-                            MovedBy::OwnAnimation(animation) => animation.retime(timing),
-                            // The leader's animation has no alpha for its follower, so a follower
-                            // that fades needs an animation of its own.
-                            MovedBy::Leader(_) if alpha_changes => {
-                                let start = shown_presence(self.scene, id);
-                                animated.moved_by =
-                                    MovedBy::OwnAnimation(Animation::new(start, timing));
-                            }
-                            // Its new target reaches its leader's animation through the values
-                            // written below.
-                            MovedBy::Leader(_) => {}
-                        }
-                    }
-                    None => {
+                    Some(MovedBy::OwnAnimation(animation)) => animation.retime(timing),
+                    // Its new target reaches its leader's animation through the values written
+                    // below.
+                    Some(MovedBy::Leader(_)) if !alpha_changes => {}
+                    // The leader's animation has no alpha for its follower, so a follower that
+                    // fades needs an animation of its own.
+                    Some(MovedBy::Leader(_)) | None => {
                         // The start is read before the write, because it is where the location is
                         // shown now.
                         let start = shown_presence(self.scene, id);
@@ -155,7 +150,6 @@ impl StructuralUpdate<'_> {
     /// `version` gives the version of every animation presence that changes.
     pub fn advance(mut self, animation_time: Instant, version: &mut impl FnMut() -> Version) {
         if self.locations_changed {
-            self.end_overwritten(version);
             self.start_at_local_starts();
         }
         self.step_animations(animation_time, version);
@@ -169,45 +163,32 @@ impl StructuralUpdate<'_> {
         id: Id<Location>,
         presence: Presence,
         moved_by: MovedBy,
-        transitioned_at: Version,
+        version: Version,
     ) {
-        self.animations.locations.insert(
-            id,
-            AnimatedLocation {
-                moved_by,
-                transitioned_at,
-            },
-        );
+        self.animations.locations.insert(id, moved_by);
         self.scene
-            .update_animated_presence(id, Some(presence), || transitioned_at);
+            .update_animated_presence(id, Some(presence), || version);
     }
 
-    /// End the animations whose location was deleted, or written without a transition after its
-    /// latest transition. A follower stops following by the same rule.
-    fn end_overwritten(&mut self, version: &mut impl FnMut() -> Version) {
-        let StructuralAnimations { locations, ended } = &mut *self.animations;
-        let scene = &*self.scene;
-        ended.extend(locations.iter().filter_map(|(&id, animated)| {
-            let overwritten = scene
-                .location_written_at(id)
-                .is_none_or(|written_at| written_at > animated.transitioned_at);
-            overwritten.then_some(id)
-        }));
-        self.end_collected(version);
+    /// Ends the animation of `id`, if it has one, and shows the location at its own values.
+    fn end_animation(&mut self, id: Id<Location>, version: Version) {
+        if self.animations.locations.remove(&id).is_none() {
+            return;
+        }
+        // The start of an ended `AnimateFrom` must not reach an animation that starts later in the
+        // batch.
+        self.local_starts.retain(|&(started, _)| started != id);
+        self.scene.update_animated_presence(id, None, || version);
     }
 
     /// Moves the animation of each location in `local_starts` to its start, composed with the
     /// values the scene change batch left above the location.
     ///
-    /// Runs after `end_overwritten`, so a start whose location the batch deleted or wrote again
-    /// finds no animation and is dropped. It reads only the scene, so an ancestor whose own start
-    /// waits here contributes where it was shown at its own transition.
+    /// It reads only the scene, so an ancestor whose own start waits here contributes where it was
+    /// shown at its own transition.
     fn start_at_local_starts(&mut self) {
         for (id, local_start) in self.local_starts.drain(..) {
-            let Some(AnimatedLocation {
-                moved_by: MovedBy::OwnAnimation(animation),
-                ..
-            }) = self.animations.locations.get_mut(&id)
+            let Some(MovedBy::OwnAnimation(animation)) = self.animations.locations.get_mut(&id)
             else {
                 continue;
             };
@@ -219,8 +200,8 @@ impl StructuralUpdate<'_> {
     /// Retarget animations whose target inputs changed, then advance every animation to
     /// `animation_time`.
     fn step_animations(&mut self, animation_time: Instant, version: &mut impl FnMut() -> Version) {
-        for (&id, animated) in &mut self.animations.locations {
-            let MovedBy::OwnAnimation(animation) = &mut animated.moved_by else {
+        for (&id, moved_by) in &mut self.animations.locations {
+            let MovedBy::OwnAnimation(animation) = moved_by else {
                 continue;
             };
             // A transition counts as a changed location, so every pending start is consumed here.
@@ -243,13 +224,13 @@ impl StructuralUpdate<'_> {
         let StructuralAnimations { locations, ended } = &mut *self.animations;
         let scene = &*self.scene;
         let is_animating = |id: Id<Location>| {
-            locations.get(&id).is_some_and(|animated| {
-                matches!(&animated.moved_by, MovedBy::OwnAnimation(animation)
+            locations.get(&id).is_some_and(|moved_by| {
+                matches!(moved_by, MovedBy::OwnAnimation(animation)
                     if animation.presence.is_animating())
             })
         };
-        ended.extend(locations.iter().filter_map(|(&id, animated)| {
-            let MovedBy::OwnAnimation(animation) = &animated.moved_by else {
+        ended.extend(locations.iter().filter_map(|(&id, moved_by)| {
+            let MovedBy::OwnAnimation(animation) = moved_by else {
                 return None;
             };
             if animation.presence.is_animating() {
@@ -259,7 +240,7 @@ impl StructuralUpdate<'_> {
             // animation does. The leader itself has settled here, so it never waits for its
             // follower.
             let has_animating_ancestor = scene.self_and_ancestors(id).skip(1).any(|ancestor| {
-                match locations.get(&ancestor).map(|animated| &animated.moved_by) {
+                match locations.get(&ancestor) {
                     Some(MovedBy::Leader(leader)) => is_animating(*leader),
                     _ => is_animating(ancestor),
                 }
@@ -276,11 +257,11 @@ impl StructuralUpdate<'_> {
     /// leader and ends in the same frame.
     fn step_followers(&mut self, version: &mut impl FnMut() -> Version) {
         let StructuralAnimations { locations, ended } = &mut *self.animations;
-        for (&id, animated) in locations.iter() {
-            let MovedBy::Leader(leader) = animated.moved_by else {
+        for (&id, moved_by) in locations.iter() {
+            let MovedBy::Leader(leader) = *moved_by else {
                 continue;
             };
-            let leader_presence = match locations.get(&leader).map(|led| &led.moved_by) {
+            let leader_presence = match locations.get(&leader) {
                 Some(MovedBy::OwnAnimation(animation)) => Some(*animation.presence.latest()),
                 _ => None,
             };
@@ -293,7 +274,7 @@ impl StructuralUpdate<'_> {
                     let location = self.scene.location_unwrapped(id);
                     let local = self.scene.local_presence(location);
                     let alpha = composed_under(self.scene, location.parent, local, |ancestor| {
-                        match &locations.get(&ancestor)?.moved_by {
+                        match locations.get(&ancestor)? {
                             MovedBy::OwnAnimation(animation) => Some(*animation.presence.latest()),
                             MovedBy::Leader(_) => None,
                         }
@@ -321,14 +302,6 @@ impl StructuralUpdate<'_> {
             self.scene.update_animated_presence(id, None, &mut *version);
         }
     }
-}
-
-/// A location that is animating or follows an animation.
-#[derive(Debug)]
-struct AnimatedLocation {
-    moved_by: MovedBy,
-    /// The version of the latest location transition. A later write ends the entry.
-    transitioned_at: Version,
 }
 
 /// What moves an animated location's presence.
@@ -590,18 +563,17 @@ mod tests {
         );
     }
 
-    /// A write without a location transition that follows a location transition in the same
-    /// scene change batch shows the location at once. One that comes before it does not end the
-    /// animation the transition starts, which starts from the values it wrote.
+    /// The transitions of one scene change batch apply in their order. `AtOnce` ends an animation
+    /// that starts before it, and an animation that starts after it starts from its values.
     #[test]
-    fn a_write_after_a_transition_ends_its_animation() {
+    fn at_once_applies_in_the_order_of_the_batch() {
         let mut animations = settled_pair(Transform::IDENTITY, Transform::IDENTITY);
         animations.insert(OTHER_PARENT, None, Transform::IDENTITY);
         animations.commit(Duration::ZERO);
 
         animations.animate(CHILD, Transform::from_xy(50.0, 0.0), Duration::ZERO);
-        animations.set(CHILD, Transform::from_xy(80.0, 0.0).into());
-        animations.set(OTHER_PARENT, Transform::from_xy(10.0, 0.0).into());
+        animations.show_at_once(CHILD, Transform::from_xy(80.0, 0.0).into());
+        animations.show_at_once(OTHER_PARENT, Transform::from_xy(10.0, 0.0).into());
         animations.animate(OTHER_PARENT, Transform::from_xy(20.0, 0.0), Duration::ZERO);
         animations.commit(Duration::ZERO);
 
@@ -615,16 +587,74 @@ mod tests {
         );
     }
 
-    /// A write without a location transition, such as a first placement, shows its location at
-    /// once. Content re-parented into it in the same scene change batch keeps animating from where
-    /// it was shown.
+    /// A location shown at once while it animates starts its next transition from there. An item
+    /// shown again while it still fades out then animates in from where its entry says.
     #[test]
-    fn a_write_without_a_transition_keeps_the_animations_below() {
+    fn a_transition_after_at_once_starts_where_the_location_was_shown_at_once() {
+        let mut animations = settled_pair(Transform::IDENTITY, Transform::IDENTITY);
+        let start = DURATION / 2;
+        let hidden = Presence::new(Transform::IDENTITY, false);
+        animations.animate(CHILD, hidden, Duration::ZERO);
+        animations.commit(Duration::ZERO);
+        animations.commit(start);
+
+        let written = Presence::from(Transform::from_xy(-500.0, 0.0));
+        let target = Transform::from_xy(20.0, 0.0);
+        animations.show_at_once(CHILD, written);
+        animations.animate(CHILD, target, start);
+        animations.commit(start);
+        assert_eq!(animations.animated(CHILD), written);
+
+        animations.commit(start + DURATION);
+        assert_eq!(animations.world(CHILD), Presence::from(target));
+    }
+
+    /// A transition also starts from there when a location above was shown at once.
+    #[test]
+    fn a_transition_below_a_location_shown_at_once_starts_under_its_new_place() {
+        let mut animations = settled_pair(Transform::IDENTITY, Transform::IDENTITY);
+        animations.animate(PARENT, Transform::from_xy(100.0, 0.0), Duration::ZERO);
+        animations.commit(Duration::ZERO);
+        let start = DURATION / 2;
+        animations.commit(start);
+
+        animations.show_at_once(PARENT, Transform::from_xy(-500.0, 0.0).into());
+        animations.animate(CHILD, Transform::from_xy(20.0, 0.0), start);
+        animations.commit(start);
+
+        assert_eq!(
+            animations.animated(CHILD),
+            Presence::from(Transform::from_xy(-500.0, 0.0))
+        );
+    }
+
+    /// A write without a location transition leaves an animation running, toward the new value.
+    #[test]
+    fn a_write_without_a_transition_retargets_a_running_animation() {
+        let mut animations = settled_pair(Transform::IDENTITY, Transform::IDENTITY);
+        animations.animate(CHILD, Transform::from_xy(50.0, 0.0), Duration::ZERO);
+        animations.commit(Duration::ZERO);
+
+        animations.write_transform(CHILD, Transform::from_xy(80.0, 0.0));
+        animations.commit(DURATION / 2);
+        assert!(animations.is_animating(CHILD));
+
+        animations.commit(DURATION / 2 + DURATION);
+        assert_eq!(
+            animations.world(CHILD).transform,
+            Transform::from_xy(80.0, 0.0)
+        );
+    }
+
+    /// Content re-parented into a location shown at once in the same scene change batch keeps
+    /// animating from where it was shown.
+    #[test]
+    fn at_once_keeps_the_animations_below() {
         let mut animations = settled_pair(Transform::IDENTITY, Transform::from_xy(10.0, 10.0));
         animations.insert(OTHER_PARENT, None, Transform::IDENTITY);
         animations.commit(Duration::ZERO);
 
-        animations.set(OTHER_PARENT, Transform::from_xy(300.0, 0.0).into());
+        animations.show_at_once(OTHER_PARENT, Transform::from_xy(300.0, 0.0).into());
         animations.reparent(CHILD, OTHER_PARENT, Duration::ZERO);
         animations.commit(Duration::ZERO);
 
@@ -638,17 +668,17 @@ mod tests {
         );
     }
 
-    /// A write without a location transition ends only its own location's animation. The animation
+    /// `AtOnce` ends only its own location's animation. The animation
     /// below it retargets and keeps animating.
     #[test]
-    fn a_write_without_a_transition_ends_only_its_own_animation() {
+    fn at_once_ends_only_its_own_animation() {
         let mut animations = settled_pair(Transform::IDENTITY, Transform::from_xy(10.0, 0.0));
         animations.animate(PARENT, Transform::from_xy(100.0, 0.0), Duration::ZERO);
         animations.animate(CHILD, Transform::from_xy(20.0, 0.0), Duration::ZERO);
         animations.commit(Duration::ZERO);
         animations.commit(DURATION / 4);
 
-        animations.set(PARENT, Transform::from_xy(200.0, 0.0).into());
+        animations.show_at_once(PARENT, Transform::from_xy(200.0, 0.0).into());
         animations.commit(DURATION / 4);
 
         assert_eq!(
@@ -743,7 +773,7 @@ mod tests {
                 leader: animations.id(CHILD),
             },
         );
-        animations.set(CHILD, child_in_group.into());
+        animations.show_at_once(CHILD, child_in_group.into());
         animations.reparent(CHILD, GROUP, DURATION / 4);
         animations.commit(DURATION / 4);
         assert_close(
@@ -813,7 +843,7 @@ mod tests {
                 timing: timing(Duration::ZERO),
             },
         );
-        animations.set(CHILD, moved_child.into());
+        animations.show_at_once(CHILD, moved_child.into());
         animations.commit(Duration::ZERO);
 
         assert_close(
@@ -919,12 +949,12 @@ mod tests {
         );
     }
 
-    /// Following ends with the leader's animation, also when a write without a transition ends
+    /// Following ends with the leader's animation, also when `AtOnce` ends
     /// that animation early, and when the leader moves out from below the follower.
     #[test]
     fn following_ends_when_the_leader_stops_or_leaves() {
         let mut animations = group_following_child();
-        animations.set(CHILD, Transform::from_xy(60.0, 0.0).into());
+        animations.show_at_once(CHILD, Transform::from_xy(60.0, 0.0).into());
         animations.commit(DURATION / 2);
         assert_eq!(
             animations.world(FOLLOWING_GROUP).transform,
@@ -1025,14 +1055,20 @@ mod tests {
             self.locations[&key].id
         }
 
-        /// Write a location's presence without a location transition.
-        fn set(&mut self, key: u32, presence: Presence) {
-            let entry = self.set_values(key, presence);
-            let (location, transform) = (entry.location, entry.transform);
-            self.pending
-                .push(object(RenderChange::Update(location.transform, transform)));
-            self.pending
-                .push(object(RenderChange::Update(self.id(key), location)));
+        /// Shows a location at `presence` at once.
+        fn show_at_once(&mut self, key: u32, presence: Presence) {
+            self.set_values(key, presence);
+            self.transition(key, TransitionKind::AtOnce);
+        }
+
+        /// Writes a location's transform without a location transition.
+        fn write_transform(&mut self, key: u32, transform: Transform) {
+            let entry = self.locations.get_mut(&key).unwrap();
+            entry.transform = transform;
+            self.pending.push(object(RenderChange::Update(
+                entry.location.transform,
+                transform,
+            )));
         }
 
         fn animate(&mut self, key: u32, presence: impl Into<Presence>, start: Duration) {

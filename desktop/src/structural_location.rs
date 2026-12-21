@@ -1,9 +1,8 @@
 //! The desktop's interface to a location that layout places (ADR 0050).
 //!
 //! A structural location owns its scene handles and writes its final values to them. It sends each
-//! change that animates as a location transition, whose kind tells the renderer how to show it,
-//! and writes every other change to its handles. The renderer runs the animations. The desktop
-//! keeps no model of the location tree.
+//! change as a location transition, whose kind tells the renderer how to show it. The renderer runs
+//! the animations. The desktop keeps no model of the location tree.
 
 use std::mem;
 
@@ -106,7 +105,7 @@ impl StructuralLocation {
     /// unless the location's `Entry` says otherwise. A later change animates the location from
     /// where it is shown. Inside a snap scope, every change shows the location at once and ends
     /// only its own animation, so the animations below it retarget and keep running (ADR 0052,
-    /// `a_write_without_a_transition_ends_only_its_own_animation`).
+    /// `at_once_ends_only_its_own_animation`).
     pub fn set_presence(&mut self, presence: Presence) {
         let stage = mem::replace(&mut self.stage, PlacementStage::Placed);
         let transition = match stage {
@@ -131,21 +130,20 @@ impl StructuralLocation {
         };
         match transition {
             Some(kind) => self.transition(presence, kind),
-            None => {
-                self.transform.update_if_changed(presence.transform);
-                self.location.set_alpha(presence.alpha);
-            }
+            None => self.show_at_once(self.parent(), presence),
         }
     }
 
     /// Moves the location under `new_parent` at `local` and shows it there at once.
     ///
-    /// Unlike [`Self::reparent`], it sends no location transition. The location's own animation
-    /// ends, and from then on it moves with its new parent. The ungrouped project moves with the
+    /// The location's own animation ends, and from then on it moves with its new parent. The ungrouped project moves with the
     /// content of one of its former slots this way.
     pub fn reparent_at_once(&mut self, new_parent: Id<Location>, local: Transform) {
-        self.location.set_parent(new_parent);
-        self.transform.update_if_changed(local);
+        let presence = Presence {
+            transform: local,
+            ..self.presence()
+        };
+        self.show_at_once(new_parent.into(), presence);
     }
 
     /// The transform relative to the parent that the location was last placed at. Before the first
@@ -166,7 +164,7 @@ impl StructuralLocation {
             PlacementStage::Placed => allocate_timing(),
         };
         let Some(timing) = timing else {
-            self.location.set_parent(new_parent);
+            self.show_at_once(new_parent.into(), self.presence());
             return;
         };
         let presence = self.presence();
@@ -191,6 +189,18 @@ impl StructuralLocation {
         Presence {
             transform: self.local_transform(),
             alpha: self.location.value().alpha(),
+        }
+    }
+
+    /// Shows the location under `parent` at `presence` at once, unless it is placed there already.
+    fn show_at_once(&mut self, parent: LocationParent, presence: Presence) {
+        if self.parent() != parent || self.presence() != presence {
+            self.location.transition(
+                &mut self.transform,
+                parent,
+                presence,
+                TransitionKind::AtOnce,
+            );
         }
     }
 

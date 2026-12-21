@@ -127,7 +127,7 @@ async fn an_entry_from_animates_in_a_location_an_earlier_run_created_hidden() {
         let changes = lay_out_animating();
 
         assert!(created_location(&changes, entering.location()).is_none());
-        let shown = updated_location(&changes, entering.location()).expect("is updated");
+        let shown = shown_at_once(&changes, entering.location()).expect("is updated");
         assert_eq!(shown.parent, LocationParent::Location(root.location()));
         assert_eq!(shown.alpha(), 1.0);
         assert_eq!(
@@ -226,7 +226,7 @@ async fn an_item_shown_again_whose_leader_moved_out_from_below_it_enters_at_once
         root.insert_at(0.into(), &mut follower, 0);
         let changes = lay_out_animating();
 
-        let shown = updated_location(&changes, follower.location()).expect("is shown again");
+        let shown = shown_at_once(&changes, follower.location()).expect("is shown again");
         assert_eq!(shown.parent, LocationParent::Location(root.location()));
         assert!(transitions_of(&changes, follower.location()).is_empty());
     })
@@ -268,18 +268,9 @@ async fn every_item_of_a_run_takes_the_transactions_mode() {
         root.set_child_input(&second, 120);
         let animated = lay_out_animating();
 
-        // A snapped move writes only the transform, which names no location.
-        let transform_updates = snapped
-            .iter()
-            .filter(|change| matches!(change, SceneChange::Transform(Change::Update(..))))
-            .count();
-        assert_eq!(transform_updates, 2);
-        assert!(
-            !snapped
-                .iter()
-                .any(|change| matches!(change, SceneChange::LocationTransition(_)))
-        );
         for item in [&first, &second] {
+            assert!(shown_at_once(&snapped, item.location()).is_some());
+            assert!(transitions_of(&snapped, item.location()).is_empty());
             assert_eq!(
                 transitions_of(&animated, item.location())[0].1,
                 Kind::Animate
@@ -434,7 +425,7 @@ async fn a_dropped_parent_detaches_and_hides_what_hangs_from_it() {
         assert!(needs_layout());
         let changes = lay_out_animating();
 
-        let hidden = updated_location(&changes, child.location()).expect("is moved");
+        let hidden = shown_at_once(&changes, child.location()).expect("is moved");
         assert_eq!(hidden.parent, LocationParent::Root(LocationSpace::World));
         assert_eq!(hidden.alpha(), 0.0);
         assert!(transitions_of(&changes, child.location()).is_empty());
@@ -669,7 +660,7 @@ async fn an_item_moved_into_an_arrangement_that_no_run_places_is_hidden() {
         unplaced.insert_at(0.into(), &mut item, 0);
         let changes = lay_out_animating();
 
-        let hidden = updated_location(&changes, item.location()).expect("is moved");
+        let hidden = shown_at_once(&changes, item.location()).expect("is moved");
         assert_eq!(hidden.parent, LocationParent::Root(LocationSpace::World));
         assert_eq!(hidden.alpha(), 0.0);
     })
@@ -691,7 +682,7 @@ async fn an_item_moved_into_an_arrangement_detached_before_it_is_hidden() {
         detached.insert_at(0.into(), &mut item, 0);
         let changes = lay_out_animating();
 
-        let hidden = updated_location(&changes, item.location()).expect("is moved");
+        let hidden = shown_at_once(&changes, item.location()).expect("is moved");
         assert_eq!(hidden.parent, LocationParent::Root(LocationSpace::World));
         assert_eq!(hidden.alpha(), 0.0);
     })
@@ -714,7 +705,7 @@ async fn an_item_detached_below_a_hidden_arrangement_leaves_its_location() {
         let changes = lay_out_animating();
 
         // Under the arrangement's location, it would show again together with the arrangement.
-        let hidden = updated_location(&changes, item.location()).expect("is moved");
+        let hidden = shown_at_once(&changes, item.location()).expect("is moved");
         assert_eq!(hidden.parent, LocationParent::Root(LocationSpace::World));
         assert_eq!(hidden.alpha(), 0.0);
     })
@@ -1089,7 +1080,7 @@ async fn a_dropped_anchor_detaches_and_hides_what_is_anchored_to_it() {
         drop(anchor);
         let changes = lay_out_animating();
 
-        let hidden = updated_location(&changes, anchored.location()).expect("is moved");
+        let hidden = shown_at_once(&changes, anchored.location()).expect("is moved");
         assert_eq!(hidden.parent, LocationParent::Root(LocationSpace::World));
         assert_eq!(hidden.alpha(), 0.0);
         assert_eq!(anchored.to_ref().target_box(), None);
@@ -1822,7 +1813,7 @@ impl From<SceneChange> for DroppedChange {
     }
 }
 
-/// The kind of a location transition, without its timing, which each run allocates anew.
+/// The kind of a location transition that animates, without its timing, which each run allocates anew.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
     Animate,
@@ -1937,18 +1928,19 @@ fn translation(x: i32) -> Transform {
 }
 
 /// Returns the transforms and kinds of the location transitions of `location` in `changes`, in
-/// their order.
+/// their order, without those that show it at once.
 fn transitions_of(changes: &[SceneChange], location: Id<Location>) -> Vec<(Transform, Kind)> {
     changes
         .iter()
         .filter_map(|change| transition(change, location))
-        .map(|(transform, kind)| {
+        .filter_map(|(transform, kind)| {
             let kind = match kind {
+                TransitionKind::AtOnce => return None,
                 TransitionKind::Animate(_) => Kind::Animate,
                 TransitionKind::Follow { .. } => Kind::Follow,
                 TransitionKind::AnimateFrom { .. } => panic!("The run never animates from"),
             };
-            (transform, kind)
+            Some((transform, kind))
         })
         .collect()
 }
@@ -1994,22 +1986,29 @@ fn created_location(changes: &[SceneChange], location: Id<Location>) -> Option<L
     })
 }
 
-/// Returns the last update `changes` send to `location`.
-fn updated_location(changes: &[SceneChange], location: Id<Location>) -> Option<Location> {
+/// Returns the last value `changes` show `location` at without an animation.
+fn shown_at_once(changes: &[SceneChange], location: Id<Location>) -> Option<Location> {
     changes.iter().rev().find_map(|change| match change {
-        SceneChange::Location(Change::Update(id, value)) if *id == location => Some(*value),
+        SceneChange::LocationTransition(LocationTransition {
+            id,
+            location: value,
+            kind: TransitionKind::AtOnce,
+            ..
+        }) if *id == location => Some(*value),
         _ => None,
     })
 }
 
-/// Returns the last value `changes` create or update `transform` with.
+/// Returns the last value `changes` create `transform` with or show its location at once with.
 fn transform_value(changes: &[SceneChange], transform: Id<Transform>) -> Option<Transform> {
     changes.iter().rev().find_map(|change| match change {
-        SceneChange::Transform(Change::Create(id, value) | Change::Update(id, value))
-            if *id == transform =>
-        {
-            Some(*value)
-        }
+        SceneChange::Transform(Change::Create(id, value)) if *id == transform => Some(*value),
+        SceneChange::LocationTransition(LocationTransition {
+            location,
+            transform: value,
+            kind: TransitionKind::AtOnce,
+            ..
+        }) if location.transform == transform => Some(*value),
         _ => None,
     })
 }

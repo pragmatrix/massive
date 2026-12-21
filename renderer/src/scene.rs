@@ -102,17 +102,6 @@ impl Scene {
         }
     }
 
-    /// The version at which the location at `id` or its local transform was last written, or
-    /// `None` if the location does not exist.
-    pub fn location_written_at(&self, id: Id<Location>) -> Option<Version> {
-        let location = self.locations.get(id)?.as_ref()?;
-        Some(
-            location
-                .updated_at
-                .max(self.transforms[location.transform].updated_at),
-        )
-    }
-
     /// The presence the location at `id` is shown at while it is animating or follows an
     /// animation. `None` when it composes its own values with its parent's.
     pub fn animated_presence(&self, id: Id<Location>) -> Option<Presence> {

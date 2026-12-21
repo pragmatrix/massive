@@ -868,11 +868,11 @@ impl CreatedLocation {
         }
     }
 
-    /// Shows the location under `parent` at `presence` at once, sending only what differs.
+    /// Shows the location under `parent` at `presence` at once, unless it is placed there already.
     fn show_at_once(&mut self, parent: LocationParent, presence: Presence) {
-        self.transform.update_if_changed(presence.transform);
-        self.location
-            .update_if_changed(Location::new(parent, &self.transform).with_alpha(presence.alpha));
+        if self.parent() != parent || self.presence() != presence {
+            self.transition(parent, presence, TransitionKind::AtOnce);
+        }
     }
 
     /// Moves the location under `parent` to `presence` with a structural animation of `kind`.

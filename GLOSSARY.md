@@ -281,7 +281,7 @@ A location's transform and visibility alpha, which a structural animation moves 
 _Avoid_: pose, placement (layout's term)
 
 **Location transition**:
-One scene change that writes a location and its transform and says how the renderer shows the new values. Today its kind animates from where the location is shown, animates from a given start, or makes the location a follower of a leader below it. ADR 0052 removes animating from a given start. The renderer reads where the location is shown, writes the values, and starts or ends the structural animation in one step, in the order of the scene changes (ADR 0050). A change without a location transition shows at once.
+One scene change that writes a location and its transform and says how the renderer shows the new values. Today its kind shows them at once, animates from where the location is shown, animates from a given start, or makes the location a follower of a leader below it. ADR 0052 removes animating from a given start. The renderer reads where the location is shown, writes the values, and starts or ends the structural animation in one step, in the order of the scene changes (ADR 0050). A change without a location transition leaves a running animation running, toward the new values.
 _Avoid_: mark, transition flag, transitioned location
 
 **Follower**:

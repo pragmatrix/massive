@@ -1,6 +1,6 @@
 use massive_applications::Frame;
 use massive_geometry::{Color, Size};
-use massive_scene::Change;
+use massive_scene::{Change, TransitionKind};
 use massive_shapes::{self as shapes, Shape};
 
 use super::rendered_scene::RenderedScene;
@@ -215,8 +215,9 @@ async fn a_transaction_that_resizes_after_a_reparent_reparents_without_animation
                 _ => None,
             });
         assert_eq!(
-            content_transition, None,
-            "the re-parent sends no location transition for the content"
+            content_transition,
+            Some(TransitionKind::AtOnce),
+            "the re-parent shows the content at once"
         );
         assert_eq!(pacing, RenderPacing::Fast);
         Ok(())

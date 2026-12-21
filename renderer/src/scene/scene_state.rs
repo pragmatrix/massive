@@ -32,8 +32,6 @@ impl SceneState {
     /// expensive value computation is done here. Nothing creates a new version unless the scene
     /// change batch changes something or an animation moved.
     pub fn apply_changes(&mut self, changes: Vec<RenderSceneChange>, animation_time: Instant) {
-        // After each location transition, a new version is created for the changes that follow it,
-        // so a structural animation can tell whether its location was written after its transition.
         let mut change_version = LazyVersion::default();
         let mut update = self.animations.update(&mut self.scene);
         for change in changes {
@@ -56,16 +54,14 @@ impl SceneState {
                     }
                 }
                 RenderSceneChange::LocationTransition(transition) => {
-                    change_version = LazyVersion::default();
-                    let version = self.transaction_manager.new_transaction().current_version();
+                    let version = change_version.get_or_create(&mut self.transaction_manager);
                     update.apply_transition(transition, version);
                 }
             }
         }
 
-        // An animation presence that changes takes the version of the changes since the latest
-        // location transition, so a step that moves nothing creates no version and the locations
-        // are not resolved again.
+        // Without changes, the first animation presence that changes creates the version, so a step
+        // that moves nothing creates none and the locations are not resolved again.
         let transaction_manager = &mut self.transaction_manager;
         update.advance(animation_time, &mut || {
             change_version.get_or_create(transaction_manager)

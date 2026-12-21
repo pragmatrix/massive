@@ -151,8 +151,8 @@ cannot drift apart.
   has no motion of its own, and its new values reach the leader's animation through the composition.
   When the alpha changes, the following ends, and the location animates on its own from where it is
   shown. Otherwise a control that exits or turns invisible while it follows would vanish at once.
-- **Ending.** Following ends when the leader's animation ends, also when a write without a
-  transition ends it early, and when the leader is no longer below the follower.
+- **Ending.** Following ends when the leader's animation ends, also when an `AtOnce` ends it early,
+  and when the leader is no longer below the follower.
 
 ### Location transitions in the scene protocol
 
@@ -176,6 +176,9 @@ pub struct LocationTransition {
 }
 
 pub enum TransitionKind {
+    /// The location shows its new presence at once, and its own animation ends. The animations
+    /// below it keep running.
+    AtOnce,
     /// The location animates from where it is shown to its new presence.
     Animate(TransitionTiming),
     /// The location animates to its new presence from `from_local`, relative to its parent, at the
@@ -198,15 +201,15 @@ takes one step for each location transition:
 1. The renderer reads where the location is shown, which is where an `Animate` starts.
 2. It writes both values.
 3. It starts, retimes, follows or ends the location's animation. `AnimateFrom` starts relative to
-   the new parent, composed up to the new parent's root. `SnapSubtree` ends the animations of the
+   the new parent, composed up to the new parent's root. `AtOnce` ends only the location's own
+   animation, and animations below it keep animating and retarget. `SnapSubtree` ends the animations of the
    location and of every location below it. A transition that comes later in the batch starts a
    new one.
 
-A change without a location transition takes effect at once for that location only. If it writes an
-animating location after the location's latest transition, the animation ends. Each location
-transition and the plain changes after it get versions of their own, so the renderer tells this from
-the versions of the location's values. Animations below it keep animating and retarget. Writers that
-know nothing about animations, such as instances, therefore never disturb them.
+A change without a location transition ends no animation. If its location is animating, the
+animation runs on toward the new values. Whoever moves a location that animates therefore sends
+every change of it as a transition, and writers that know nothing about animations, such as
+instances, never disturb them.
 
 The values and the kind travel in one change for three reasons:
 
@@ -529,8 +532,10 @@ step further, to the renderer.
 - **A change without a location transition snaps the subtree.** It matches today's non-animated
   target. But a first placement would need a transition of its own to snap only its location, and
   any plain write above an animation would end it.
-- **A change without a location transition retargets a running animation.** Behavior would then
-  depend on whether an animation happens to run, and nothing could snap without a transition.
+- **A change without a location transition ends the location's animation.** The renderer has to
+  infer that from the versions of the values after the batch, because a change of a transform names
+  no location. A later transition in the batch hides the change and starts from the old animation.
+  Rejected in favor of `AtOnce`, which names its location and applies in order.
 - **Send only the kind, as a change of its own after the writes.** The renderer would capture the
   start of every location that gets one before it applies a batch, and the kind would apply to
   whatever the batch writes. Rejected. The renderer would match kinds to writes over the whole
