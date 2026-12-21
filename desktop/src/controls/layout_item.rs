@@ -38,8 +38,8 @@ impl LayoutItem {
     /// Anchors the item, or changes how it is anchored. An item in an arrangement leaves it, and
     /// its owner returns to the default. Panics if that would close a cycle.
     pub fn anchor_to(&mut self, anchor: impl Into<Anchor>, anchoring: Anchoring) {
-        let _ = (anchor.into(), anchoring);
-        todo!()
+        let anchor = anchor.into();
+        with_tree(|tree| tree.anchor_to(self.item, anchor, anchoring, None));
     }
 
     /// Anchors an outpost and names its owner in one call.
@@ -49,8 +49,8 @@ impl LayoutItem {
         anchoring: Anchoring,
         owner: &LayoutItem,
     ) {
-        let _ = (anchor.into(), anchoring, owner);
-        todo!()
+        let anchor = anchor.into();
+        with_tree(|tree| tree.anchor_to(self.item, anchor, anchoring, Some(owner.to_ref())));
     }
 
     /// Takes the item out of its arrangement or off its anchor, and returns its owner to the
@@ -66,10 +66,9 @@ impl LayoutItem {
     }
 
     /// Routes the item's resizes and hits to `owner` instead of its parent or anchor, which only
-    /// an outpost needs. Panics if that would close a cycle of owners.
+    /// an outpost needs. Panics if the item is detached or that would close a cycle of owners.
     pub fn owned_by(&mut self, owner: &LayoutItem) {
-        let _ = owner;
-        todo!()
+        with_tree(|tree| tree.owned_by(self.item, owner.to_ref()));
     }
 
     pub fn set_entry(&mut self, entry: Entry) {
@@ -296,6 +295,6 @@ impl fmt::Debug for HitTarget {
 pub struct Settled {
     pub bounds: TransformedBox,
     pub space: LocationSpace,
-    /// False when the item, an item above it, or its owner chain is placed invisibly.
+    /// False when the item or an item above it is placed invisibly.
     pub visible: bool,
 }

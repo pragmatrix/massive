@@ -46,9 +46,9 @@ pub fn lay_out() -> bool {
 }
 
 /// Panics if a leaf's resize was not taken, which catches an outpost without its owner. Items
-/// that fade out and outposts of a hidden owner are exempt.
+/// that fade out are exempt.
 pub fn check_taken() {
-    todo!()
+    arrangement_tree::with_tree(ArrangementTree::check_taken);
 }
 
 /// Finds the hit-testable layout item that the ray under `screen_point` meets first.

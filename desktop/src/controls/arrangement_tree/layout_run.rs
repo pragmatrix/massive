@@ -9,15 +9,15 @@ use std::time::Duration;
 use massive_animation::AnimationMode;
 use massive_applications::task_context;
 use massive_geometry::{Size3, Transform};
-use massive_layout::{ChildPlacement, LayoutScratch, MeasuredLayout, Placement, Rect};
+use massive_layout::{ChildPlacement, LayoutScratch, MeasuredLayout, Placement, Rect, Size};
 use massive_motion::{AnimationAllocation, Interpolation};
 use massive_scene::{LocationParent, LocationSpace, Presence, TransitionKind, TransitionTiming};
 use slotmap::SlotMap;
 
 use super::{
     Anchor, ArrangementTree, CreatedLocation, Entry, ItemKey, ItemKind, ItemRecord, LIVE_RECORD,
-    LayoutItemRef, Link, LocationState, MEASURED, PendingResize, RunNumber, contains,
-    placement_at_space_origin, record_in, record_in_mut,
+    LayoutItemRef, Link, LocationState, MEASURED, PendingResize, RunNumber, anchored_placement,
+    is_at_or_below, record_in, record_in_mut,
 };
 
 /// How a run's structural animations move.
@@ -40,6 +40,9 @@ pub struct RunScratch {
     measurements: Vec<MeasuredLayout<3>>,
     placements: Vec<Placement<Transform, 3>>,
     layout: LayoutScratch,
+    /// The leaves the runs since the last `check_taken` resized. Unlike the other buffers,
+    /// `check_taken` empties it, so it covers every run of a transaction.
+    resized_leaves: Vec<ItemKey>,
 }
 
 /// How many arrangements sit above an item, so measuring reaches every child before its parent.
@@ -97,7 +100,8 @@ impl ArrangementTree {
             timing: None,
         };
         self.measure_changed();
-        let resized = self.place_from_roots(&mut animation, run);
+        let mut resized = self.place_from_roots(&mut animation, run);
+        resized |= self.place_anchored(&mut animation, run);
         self.hide_unplaced();
         self.create_unplaced();
         resized
@@ -126,7 +130,7 @@ impl ArrangementTree {
             let size_changed = scratch.measure(records, key);
             match record_in(records, key).link {
                 Link::Detached => {}
-                Link::Contained { parent } if size_changed => {
+                Link::Contained { parent, .. } if size_changed => {
                     let parent_record = record_in_mut(records, parent);
                     if !parent_record.needs_measure {
                         parent_record.needs_measure = true;
@@ -153,13 +157,23 @@ impl ArrangementTree {
         for &key in place_roots.iter().rev() {
             let record = record_in(records, key);
             match (&record.link, &record.kind) {
-                (Link::Anchored { anchor, anchoring }, _) => {
+                (Link::Anchored { anchored, .. }, _) => {
+                    let (anchor, anchoring) = &**anchored;
+                    // `place_anchored` places an item anchored to an item, after its anchor.
                     let Anchor::Space(space) = *anchor else {
-                        todo!("place an item anchored to a layout item");
+                        continue;
                     };
                     let size = record.measured().expect(MEASURED).size;
-                    let placement = placement_at_space_origin(anchoring, size);
-                    let placed = place_item(records, key, space.into(), placement, animation, run);
+                    let placement = anchored_placement(anchoring, Size::EMPTY, size);
+                    let placed = place_item(
+                        records,
+                        key,
+                        space.into(),
+                        placement,
+                        animation,
+                        run,
+                        &mut scratch.resized_leaves,
+                    );
                     resized |= placed.resized;
                     scratch.push_descent(records, key, placed);
                 }
@@ -185,13 +199,72 @@ impl ArrangementTree {
         resized
     }
 
+    /// Places every item anchored to an item whose anchor and everything above it are placed,
+    /// anchors first, after the arrangements are placed, so each one reads its anchor's final box.
+    /// Returns whether any item got a new size.
+    ///
+    /// It places each such item in every run, because `place_item` sends only what changed, and
+    /// an item's own size and anchoring then need no flag that says they changed.
+    fn place_anchored(&mut self, animation: &mut RunAnimation, run: RunNumber) -> bool {
+        let Self {
+            records,
+            anchored,
+            next_run,
+            scratch,
+            ..
+        } = self;
+        let mut resized = false;
+        for &key in anchored.in_link_count_order(records, !next_run.relinked.is_empty()) {
+            let record = record_in(records, key);
+            let Link::Anchored {
+                anchored: anchored_link,
+                ..
+            } = &record.link
+            else {
+                unreachable!("`anchored` lists only anchored items");
+            };
+            let (anchor, anchoring) = &**anchored_link;
+            // `place_from_roots` places an item anchored to a space.
+            let Anchor::Item(anchor) = *anchor else {
+                continue;
+            };
+            let anchor = anchor.key();
+            if !ancestors_are_placed(records, anchor) {
+                continue;
+            }
+            let (anchor_location, anchor_size) = record_in(records, anchor)
+                .location
+                .placed()
+                .expect("An item whose ancestors are placed is placed");
+            let parent = LocationParent::Location(anchor_location.id());
+            let size = record.measured().expect(MEASURED).size;
+            let placement = anchored_placement(anchoring, anchor_size, size);
+            let placed = place_item(
+                records,
+                key,
+                parent,
+                placement,
+                animation,
+                run,
+                &mut scratch.resized_leaves,
+            );
+            resized |= placed.resized;
+            scratch.push_descent(records, key, placed);
+            resized |= scratch.run_steps(records, animation, run);
+        }
+        resized
+    }
+
     /// Hides every relinked item that a run placed but that now hangs below an item no run places.
     ///
     /// The location moves under the world root at alpha 0, so the location of a dropped parent can
     /// end. Hiding follows placing, so an item moved into a placed arrangement is placed instead.
     fn hide_unplaced(&mut self) {
         let Self {
-            records, next_run, ..
+            records,
+            anchored,
+            next_run,
+            ..
         } = self;
         // Hiding is a structural change, not a per-frame one, so the walk below allocates.
         let mut below = Vec::new();
@@ -225,12 +298,12 @@ impl ArrangementTree {
                         }
                     }
                 });
-                // Nothing below an item that no run places is placed.
-                if was_placed
-                    && let ItemKind::Arrangement { children, .. } = &record_in(records, hidden).kind
-                {
-                    below.extend(children);
+                // Nothing below an item that no run places is placed, contained or anchored.
+                if !was_placed {
+                    continue;
                 }
+                below.extend(record_in(records, hidden).kind.children());
+                below.extend(anchored.anchored_to(records, hidden));
             }
         }
     }
@@ -267,6 +340,26 @@ impl ArrangementTree {
                 };
                 (created_state, ())
             });
+        }
+    }
+
+    /// Panics when a leaf that a run resized since the last check still holds its size, because
+    /// then the size walk never reached its control, which happens to an outpost that names no
+    /// owner.
+    pub fn check_taken(&mut self) {
+        let Self {
+            records, scratch, ..
+        } = self;
+        for key in scratch.resized_leaves.drain(..) {
+            let Some(record) = records.get(key) else {
+                continue;
+            };
+            assert!(
+                record.resize.is_none(),
+                "A layout run resized a leaf whose control did not take the size, because the \
+                 size walk never reached the control, such as for an outpost that names no owner \
+                 (ADR 0052)"
+            );
         }
     }
 }
@@ -380,6 +473,7 @@ impl RunScratch {
                 self.placements[position],
                 animation,
                 run,
+                &mut self.resized_leaves,
             );
             resized |= placed.resized;
             self.push_descent(records, child, placed);
@@ -427,7 +521,8 @@ impl RunAnimation {
 
 /// Places the item `key` names under `parent` at `placement`, and sends what changed of its
 /// location. The item enters when it is not placed, because no run placed it yet or it was hidden.
-/// Stamps the item and its owners when its size changed.
+/// Stamps the item and its owners when its size changed, and lists a resized leaf in
+/// `resized_leaves` for `check_taken`.
 fn place_item(
     records: &mut SlotMap<ItemKey, ItemRecord>,
     key: ItemKey,
@@ -435,6 +530,7 @@ fn place_item(
     placement: Placement<Transform, 3>,
     animation: &mut RunAnimation,
     run: RunNumber,
+    resized_leaves: &mut Vec<ItemKey>,
 ) -> PlacedItem {
     let size = placement.rect.size;
     let presence = Presence::new(
@@ -483,7 +579,12 @@ fn place_item(
     });
     let resized = last_size != Some(size);
     if resized {
-        record_in_mut(records, key).resize = Some(PendingResize { size, first_size });
+        let record = record_in_mut(records, key);
+        record.resize = Some(PendingResize { size, first_size });
+        match record.kind {
+            ItemKind::Leaf { .. } => resized_leaves.push(key),
+            ItemKind::Arrangement { .. } => {}
+        }
         stamp_owners(records, key, run);
     }
     let follow = follow.filter(|&leader| {
@@ -561,7 +662,7 @@ fn leader_is_below(
     leader: LayoutItemRef,
 ) -> bool {
     let leader = leader.key();
-    records.contains_key(leader) && leader != follower && contains(records, follower, leader)
+    records.contains_key(leader) && leader != follower && is_at_or_below(records, leader, follower)
 }
 
 /// Lets the location of the item `follower` names follow the structural animation of `leader`,
@@ -582,16 +683,19 @@ fn follow(records: &mut SlotMap<ItemKey, ItemRecord>, follower: ItemKey, leader:
     );
 }
 
-/// Returns whether the item `key` names and every arrangement above it are placed, so the
-/// item's children may be placed. Nothing below a detached item is placed.
+/// Returns whether the item `key` names and every item above it, through parents and anchors, are
+/// placed, so the items below it may be placed. Nothing below a detached item is placed.
 fn ancestors_are_placed(records: &SlotMap<ItemKey, ItemRecord>, key: ItemKey) -> bool {
     let mut current = key;
     loop {
         let record = record_in(records, current);
         match (&record.location, &record.link) {
             (LocationState::Reserved(_) | LocationState::Hidden { .. }, _) => return false,
-            (LocationState::Placed { .. }, Link::Contained { parent }) => current = *parent,
-            (LocationState::Placed { .. }, Link::Anchored { .. }) => return true,
+            (LocationState::Placed { .. }, Link::Contained { parent, .. }) => current = *parent,
+            (LocationState::Placed { .. }, Link::Anchored { anchored, .. }) => match anchored.0 {
+                Anchor::Space(_) => return true,
+                Anchor::Item(anchor) => current = anchor.key(),
+            },
             (LocationState::Placed { .. }, Link::Detached) => return false,
         }
     }
@@ -604,13 +708,19 @@ fn stamp_owners(records: &mut SlotMap<ItemKey, ItemRecord>, key: ItemKey, run: R
     loop {
         let record = record_in_mut(records, current);
         record.resized_in_run = Some(run);
-        let Link::Contained { parent } = record.link else {
+        let Some(next_owner) = record.link.next_owner() else {
             return;
         };
-        if record_in(records, parent).resized_in_run == Some(run) {
+        let next_record = records.get(next_owner).unwrap_or_else(|| {
+            panic!(
+                "An outpost's owner was dropped before the outpost: an outpost belongs to its \
+                 owner's control or a control above it (ADR 0052)"
+            )
+        });
+        if next_record.resized_in_run == Some(run) {
             return;
         }
-        current = parent;
+        current = next_owner;
     }
 }
 
@@ -618,7 +728,7 @@ fn stamp_owners(records: &mut SlotMap<ItemKey, ItemRecord>, key: ItemKey, run: R
 fn ancestor_count_of(records: &SlotMap<ItemKey, ItemRecord>, key: ItemKey) -> AncestorCount {
     let mut count = 0;
     let mut current = key;
-    while let Link::Contained { parent } = record_in(records, current).link {
+    while let Link::Contained { parent, .. } = record_in(records, current).link {
         count += 1;
         current = parent;
     }

@@ -103,7 +103,7 @@ pub struct ArrangementRef<L> {
 
 impl<L: ArrangementRule + Any> ArrangementRef<L> {
     pub fn insert_at(self, index: ChildIndex, child: &mut LayoutItem, input: L::ChildInput) {
-        with_tree(|tree| tree.insert_at::<L>(self.item, index, child.to_ref(), input));
+        with_tree(|tree| tree.insert_at::<L>(self.item, index, child.to_ref(), input, None));
     }
 
     /// Inserts an outpost and names its owner in one call.
@@ -114,8 +114,8 @@ impl<L: ArrangementRule + Any> ArrangementRef<L> {
         input: L::ChildInput,
         owner: &LayoutItem,
     ) {
-        let _ = (index, child, input, owner);
-        todo!()
+        let (child, owner) = (child.to_ref(), Some(owner.to_ref()));
+        with_tree(|tree| tree.insert_at::<L>(self.item, index, child, input, owner));
     }
 }
 

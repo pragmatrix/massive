@@ -8,7 +8,7 @@ use std::panic::{self, AssertUnwindSafe};
 use massive_animation::AnimationMode;
 use massive_applications::begin_frame;
 use massive_applications::task_context;
-use massive_geometry::{Transform, Vector3};
+use massive_geometry::{Size3, Transform, Vector3};
 use massive_layout::{
     ArrangementRule, ChildIndex, ChildPlacement, LayoutScratch, Layouter, MeasuredLayout, Offset,
     Placement, Rect, Size,
@@ -18,10 +18,9 @@ use massive_scene::{
 };
 use slotmap::Key;
 
-use super::arrangement_tree::with_tree;
 use super::current_layout::test_task::{with_layout_task, with_layout_task_collecting};
-use super::current_layout::{lay_out, needs_layout};
-use super::{Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Leaf};
+use super::current_layout::{check_taken, lay_out, needs_layout};
+use super::{Anchoring, Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Leaf};
 use counting_allocator::allocations_of;
 
 #[tokio::test]
@@ -769,6 +768,364 @@ async fn a_move_only_run_and_a_resize_run_allocate_nothing_once_warm() {
     .await;
 }
 
+#[tokio::test]
+async fn an_item_anchored_to_an_item_is_placed_at_its_anchor_point() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut anchor = leaf(10);
+        let mut anchored = leaf(20);
+        root.insert_at(0.into(), &mut anchor, 0);
+        anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
+
+        let changes = lay_out_animating();
+
+        let created = created_location(&changes, anchored.location()).expect("is created");
+        assert_eq!(created.parent, LocationParent::Location(anchor.location()));
+        assert_eq!(
+            transform_value(&changes, created.transform),
+            Some(translation(10))
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_item_anchored_to_an_item_is_placed_again_when_its_anchor_resizes() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut anchor = leaf(10);
+        let mut anchored = leaf(20);
+        root.insert_at(0.into(), &mut anchor, 0);
+        anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
+        lay_out_animating();
+
+        anchor.set_measured(Size([30, 10, 0]));
+        let changes = lay_out_animating();
+
+        assert_eq!(
+            transitions_to(&changes, anchored.location()),
+            [(translation(30), Kind::Animate)]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_item_anchored_to_an_item_is_placed_again_when_its_own_size_or_anchoring_changes() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut anchor = leaf(10);
+        let mut anchored = leaf(10);
+        root.insert_at(0.into(), &mut anchor, 0);
+        anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::X));
+        lay_out_animating();
+
+        anchored.set_measured(Size([20, 10, 0]));
+        let resized_changes = lay_out_animating();
+        anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
+        let reanchored_changes = lay_out_animating();
+
+        assert_eq!(
+            transitions_to(&resized_changes, anchored.location()),
+            [(translation(-10), Kind::Animate)]
+        );
+        assert_eq!(
+            transitions_to(&reanchored_changes, anchored.location()),
+            [(translation(10), Kind::Animate)]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_item_anchored_to_an_item_moves_with_its_anchor_without_a_change_of_its_own() {
+    with_layout_task(async {
+        let mut root = root(Probe::fixed([1000, 100, 0]));
+        let mut anchor = leaf(10);
+        let mut anchored = leaf(20);
+        root.insert_at(0.into(), &mut anchor, 0);
+        anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
+        lay_out_animating();
+
+        root.set_child_input(&anchor, 50);
+        let changes = lay_out_animating();
+
+        assert_eq!(changes.len(), 1);
+        assert_eq!(
+            transitions_to(&changes, anchor.location()),
+            [(translation(50), Kind::Animate)]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_anchor_is_placed_before_the_items_anchored_to_it() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut base = leaf(10);
+        let mut anchor = leaf(10);
+        let mut anchored = leaf(20);
+        root.insert_at(0.into(), &mut base, 0);
+        anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
+        anchor.anchor_to(base.to_ref(), pinned(Vector3::X, Vector3::ZERO));
+        lay_out_animating();
+
+        anchor.set_measured(Size([30, 10, 0]));
+        let changes = lay_out_animating();
+
+        assert_eq!(
+            transitions_to(&changes, anchored.location()),
+            [(translation(30), Kind::Animate)]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_item_anchored_to_a_hidden_item_is_hidden_and_enters_with_it() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut anchor = leaf(10);
+        let mut anchored = leaf(20);
+        anchored.set_entry(Entry::From(Box::new(translation(-500))));
+        panel.insert_at(0.into(), &mut anchor, 0);
+        root.insert_at(0.into(), &mut panel, 0);
+        anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
+        lay_out_animating();
+
+        panel.detach();
+        let hiding_changes = lay_out_animating();
+
+        assert_eq!(anchored.to_ref().settled(), None);
+        assert_eq!(anchored.animation_mode(), AnimationMode::Snap);
+        assert!(
+            !hiding_changes
+                .iter()
+                .any(|change| names(change, anchored.location()))
+        );
+        root.insert_at(0.into(), &mut panel, 0);
+        let changes = lay_out_animating();
+        assert_eq!(
+            transitions_to(&changes, anchored.location()),
+            [(translation(10), Kind::Animate)]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_dropped_anchor_detaches_and_hides_what_is_anchored_to_it() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut anchor = leaf(10);
+        let mut anchored = leaf(20);
+        root.insert_at(0.into(), &mut anchor, 0);
+        anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
+        lay_out_animating();
+
+        drop(anchor);
+        let changes = lay_out_animating();
+
+        let hidden = updated_location(&changes, anchored.location()).expect("is moved");
+        assert_eq!(hidden.parent, LocationParent::Root(LocationSpace::World));
+        assert_eq!(hidden.alpha(), 0.0);
+        assert_eq!(anchored.to_ref().settled(), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn settled_composes_along_an_anchor() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut anchor = leaf(10);
+        let mut anchored = leaf(20);
+        root.insert_at(0.into(), &mut anchor, 40);
+        anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
+        lay_out_animating();
+
+        let settled = anchored.to_ref().settled().expect("is placed");
+
+        assert_eq!(settled.bounds.pivoted_at_origin(), translation(50));
+        assert_eq!(settled.bounds.size, Size3::from((20.0, 10.0, 0.0)));
+        assert_eq!(settled.space, LocationSpace::World);
+        assert!(settled.visible);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_outposts_resize_reaches_its_owners_size_walk() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut owner = leaf(10);
+        let mut outpost = leaf(10);
+        root.insert_at(0.into(), &mut owner, 0);
+        outpost.anchor_owned(
+            LocationSpace::World,
+            pinned(Vector3::ZERO, Vector3::ZERO),
+            &owner,
+        );
+        lay_out_animating();
+
+        outpost.set_measured(Size([20, 10, 0]));
+        lay_out_animating();
+
+        assert!(owner.resized_below());
+        assert!(root.resized_below());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn insert_at_and_anchor_to_return_an_outposts_owner_to_the_default() {
+    with_layout_task(async {
+        let mut root = root(Probe::fixed([1000, 100, 0]));
+        let mut owner = leaf(10);
+        let mut parent = Arrangement::new(Probe::fixed([100, 10, 0]));
+        let mut anchor = leaf(10);
+        let mut outpost = leaf(10);
+        root.insert_at(0.into(), &mut owner, 0);
+        root.insert_at(1.into(), &mut parent, 100);
+        root.insert_at(2.into(), &mut anchor, 200);
+        outpost.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
+        outpost.owned_by(&owner);
+        lay_out_animating();
+
+        parent.insert_at(0.into(), &mut outpost, 0);
+        outpost.set_measured(Size([20, 10, 0]));
+        lay_out_animating();
+        let inserted = (parent.resized_below(), owner.resized_below());
+        outpost.owned_by(&owner);
+        outpost.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
+        outpost.set_measured(Size([30, 10, 0]));
+        lay_out_animating();
+        let anchored = (anchor.resized_below(), owner.resized_below());
+
+        assert_eq!(inserted, (true, false));
+        assert_eq!(anchored, (true, false));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "A detached layout item has no owner")]
+async fn owned_by_panics_on_a_detached_item() {
+    with_layout_task(async {
+        let mut outpost = leaf(10);
+        let owner = leaf(10);
+
+        outpost.owned_by(&owner);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "owner was dropped")]
+async fn a_resize_that_follows_a_dropped_owner_panics() {
+    with_layout_task(async {
+        let owner = leaf(10);
+        let mut outpost = leaf(10);
+        outpost.anchor_owned(
+            LocationSpace::World,
+            pinned(Vector3::ZERO, Vector3::ZERO),
+            &owner,
+        );
+        lay_out_animating();
+
+        drop(owner);
+        outpost.set_measured(Size([20, 10, 0]));
+        lay_out_animating();
+    })
+    .await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "would close a cycle")]
+async fn anchor_to_panics_when_it_would_close_a_cycle() {
+    with_layout_task(async {
+        let mut outer = Arrangement::new(Probe::extent());
+        let mut inner = leaf(10);
+        outer.insert_at(0.into(), &mut inner, 0);
+
+        outer.anchor_to(inner.to_ref(), pinned(Vector3::ZERO, Vector3::ZERO));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "would close a cycle")]
+async fn owned_by_panics_when_it_would_close_a_cycle_of_owners() {
+    with_layout_task(async {
+        let mut first = leaf(10);
+        let mut second = leaf(10);
+        first.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
+        second.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
+        first.owned_by(&second);
+
+        second.owned_by(&first);
+    })
+    .await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "would close a cycle")]
+async fn insert_at_panics_when_its_owner_chain_would_close_a_cycle() {
+    with_layout_task(async {
+        let mut arrangement = Arrangement::new(Probe::extent());
+        let mut owner = leaf(10);
+        arrangement.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
+        arrangement.owned_by(&owner);
+
+        arrangement.insert_at(0.into(), &mut owner, 0);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn check_taken_panics_on_a_leaf_resize_that_no_control_took() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut taken = leaf(10);
+        let mut untaken = leaf(10);
+        root.insert_at(0.into(), &mut taken, 0);
+        lay_out_animating();
+        let _first_size = taken.take_resize();
+        check_taken();
+
+        root.insert_at(1.into(), &mut untaken, 20);
+        lay_out_animating();
+        let unwound = panic::catch_unwind(check_taken);
+
+        let message = unwound.expect_err("the untaken resize panics");
+        let message = message.downcast_ref::<&str>().expect("a literal message");
+        assert!(message.contains("did not take the size"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "did not take the size")]
+async fn check_taken_covers_every_run_since_the_last_check() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut untaken = leaf(10);
+        let mut moved = leaf(10);
+        root.insert_at(0.into(), &mut untaken, 0);
+        root.insert_at(1.into(), &mut moved, 20);
+        lay_out_animating();
+        let _first_size = moved.take_resize();
+
+        root.set_child_input(&moved, 30);
+        lay_out_animating();
+
+        check_taken();
+    })
+    .await;
+}
+
 /// A rule that places each child at the x offset its input names and counts its calls, so a test
 /// sees which arrangements a run measured and placed.
 #[derive(Debug, Default)]
@@ -915,9 +1272,20 @@ fn leaf(width: u32) -> Leaf {
 
 /// Creates an arrangement anchored to the world's origin, from which a run places its children.
 fn root(rule: Probe) -> Arrangement<Probe> {
-    let root = Arrangement::new(rule);
-    with_tree(|tree| tree.anchor_to_space(root.to_ref(), LocationSpace::World));
+    let mut root = Arrangement::new(rule);
+    root.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
     root
+}
+
+/// Returns a visible anchoring that pins `item_point` of the item to `anchor_point` of its anchor,
+/// both as fractions of their sizes.
+fn pinned(anchor_point: Vector3, item_point: Vector3) -> Anchoring {
+    Anchoring {
+        anchor_point,
+        item_point,
+        transform: Transform::IDENTITY,
+        visible: true,
+    }
 }
 
 /// Creates a root with leaves whose widths are their offsets, so the rule's inputs and the
