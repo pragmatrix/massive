@@ -6,8 +6,8 @@
 use std::cell::RefCell;
 
 use massive_geometry::{
-    DepthRange, Matrix4, PerspectiveDivide, PixelCamera, Plane, Point, Ray, SizePx, Vector3,
-    Vector4,
+    Bounds3, DepthRange, Matrix4, PerspectiveDivide, PixelCamera, Plane, Point, Ray, RayHit,
+    SizePx, Vector3, Vector4,
 };
 use massive_scene::LocationSpace;
 
@@ -154,6 +154,24 @@ impl RenderGeometry {
         let ray = self.unproject_ray(pos_px, &inverted_mvp)?;
         let plane = Plane::new((0.0, 0.0, 0.0), (0.0, 0.0, 1.0));
         ray.intersect_plane(&plane)
+    }
+
+    /// Computes where the ray under the surface pixel `pos_px` first meets `bounds`, a box in the
+    /// local coordinates of `model`. Returns `None` when it misses the box or meets it beyond the far
+    /// plane.
+    ///
+    /// The hit's `t` runs from 0 on the near plane to 1 on the far plane, so it is comparable between
+    /// models of one `space` whatever their scale. It unprojects into the model directly, as
+    /// `unproject_to_model_z0` does, to stay precise at deep nesting.
+    pub fn intersect_model_box(
+        &self,
+        pos_px: Point,
+        model: &Matrix4,
+        bounds: Bounds3,
+        space: LocationSpace,
+    ) -> Option<RayHit> {
+        let _ = (pos_px, model, bounds, space);
+        todo!()
     }
 
     /// Computes the ray that starts on the near plane and passes through the surface pixel

@@ -71,20 +71,17 @@ impl LayoutItem {
 
     /// Sets what a hit on the item means. A ray does not meet an item without one.
     pub fn set_hit_target(&mut self, target: Option<HitTarget>) {
-        let _ = target;
-        todo!()
+        with_tree(|tree| tree.set_hit_target(self.item, target));
     }
 
     /// Breaks ties between coplanar hits, where the higher layer wins.
     pub fn set_hit_layer(&mut self, layer: i16) {
-        let _ = layer;
-        todo!()
+        with_tree(|tree| tree.set_hit_layer(self.item, layer));
     }
 
     /// Sets whether hits on the items it contains count only inside its box.
-    pub fn set_clips(&mut self, clips: bool) {
-        let _ = clips;
-        todo!()
+    pub fn set_clips_contained_hits(&mut self, clips: bool) {
+        with_tree(|tree| tree.set_clips_contained_hits(self.item, clips));
     }
 
     /// Returns the size the item last measured, such as for a selection outline over a matrix.
@@ -158,7 +155,7 @@ impl LayoutItemRef {
 
     /// Finds the nearest hit target of type `T` at the item or along its owner chain.
     pub fn nearest_target<T: Any + Clone>(self) -> Option<T> {
-        todo!()
+        with_tree(|tree| tree.nearest_target(self))
     }
 }
 

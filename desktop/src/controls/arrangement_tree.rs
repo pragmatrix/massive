@@ -1,5 +1,6 @@
 //! The task-local arena of layout items that every handle of a task changes directly (ADR 0052).
 
+mod hit_testing;
 mod item_lists;
 mod layout_run;
 
@@ -19,12 +20,12 @@ use massive_layout::{
 use massive_motion::Interpolation;
 use massive_scene::prelude::*;
 use massive_scene::{LocationParent, LocationSpace, Presence, ReservedId, TransitionKind};
-use slotmap::SlotMap;
+use slotmap::{SecondaryMap, SlotMap};
 use tokio::task_local;
 
-use super::{Anchor, Anchoring, Entry, LayoutItemRef, TargetBox};
+use super::{Anchor, Anchoring, Entry, Hit, HitTarget, LayoutItemRef, TargetBox};
 use item_lists::ItemLists;
-use layout_run::{RunScratch, TransitionStyle, allocate_timing, replace_location};
+use layout_run::{Scratch, TransitionStyle, allocate_timing, replace_location};
 
 task_local! {
     // A `RefCell`, because the task-local hands out a shared reference. Every handle call borrows
@@ -53,13 +54,10 @@ pub struct ArrangementTree {
     /// `None` before the first run.
     last_run: Option<RunNumber>,
     transition: TransitionStyle,
-    /// Hit testing treats hits closer than this as coplanar.
-    ///
-    /// Architecture: Only hit testing reads this, so it may belong to `hit_test` as a parameter
-    /// or to the desktop's hit-test policy instead of the tree. Increment 4 decides.
-    coplanar_t_epsilon: f64,
-    /// The working memory of a run, kept between runs so a run allocates nothing once warm.
-    scratch: RunScratch,
+    /// The hit targets of the items that have one. They are few, so hit testing goes through this
+    /// table instead of the tree, and no record grows by one.
+    hit_targets: SecondaryMap<ItemKey, HitTarget>,
+    scratch: Scratch,
 }
 
 /// What handle calls changed since the last run, which the next run lays out.
@@ -182,6 +180,10 @@ struct ItemRecord {
     /// The run that last resized the item or an item it owns, so a run clears no stamps. `None`
     /// until a run resizes it.
     resized_in_run: Option<RunNumber>,
+    /// Breaks ties between coplanar hits, where the higher layer wins.
+    hit_layer: i16,
+    /// Whether hits on the items it contains count only inside its box.
+    clips_contained_hits: bool,
 }
 
 // Keeps an arena slot within four 64-byte cache lines. A slot is slotmap's private `Slot`, the
@@ -287,7 +289,7 @@ const MEASURED: &str = "A run measures an arrangement before reading its size";
 
 impl ArrangementTree {
     /// Creates an empty tree whose runs animate with `duration` and `interpolation`.
-    pub fn new(duration: Duration, interpolation: Interpolation, coplanar_t_epsilon: f64) -> Self {
+    pub fn new(duration: Duration, interpolation: Interpolation) -> Self {
         Self {
             records: SlotMap::with_key(),
             anchored: ItemLists::default(),
@@ -298,8 +300,8 @@ impl ArrangementTree {
                 duration,
                 interpolation,
             },
-            coplanar_t_epsilon,
-            scratch: RunScratch::default(),
+            hit_targets: SecondaryMap::new(),
+            scratch: Scratch::default(),
         }
     }
 
@@ -332,6 +334,7 @@ impl ArrangementTree {
         let key = self.live_key(item);
         self.unlink(key);
         let record = self.records.remove(key).expect(LIVE_RECORD);
+        self.hit_targets.remove(key);
         // An outpost keeps naming its dropped owner.
         self.outposts.take(key);
         let anchored = self.anchored.take(key);
@@ -663,6 +666,8 @@ impl ArrangementTree {
             entry: Entry::AtOnce,
             resize: None,
             resized_in_run: None,
+            hit_layer: 0,
+            clips_contained_hits: false,
         };
         let key = self.records.insert(record);
         self.next_run.created.push(key);

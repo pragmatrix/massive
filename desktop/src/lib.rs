@@ -2,7 +2,8 @@ mod aggregates;
 mod application_registry;
 mod coordinate_mapper;
 // Nothing uses the controls until the desktop migrates to them (ADR 0052, Phase 4).
-#[expect(dead_code, unused_imports)]
+#[expect(dead_code)]
+#[cfg_attr(not(test), expect(unused_imports))]
 mod controls;
 pub(crate) mod desktop;
 mod desktop_environment;

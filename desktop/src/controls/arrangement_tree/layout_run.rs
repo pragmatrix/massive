@@ -16,9 +16,9 @@ use slotmap::SlotMap;
 
 use super::item_lists::ItemLists;
 use super::{
-    Anchor, ArrangementTree, CreatedLocation, Entry, ItemKey, ItemKind, ItemRecord, LIVE_RECORD,
-    LayoutItemRef, Link, LocationState, MEASURED, PendingResize, RunNumber, anchored_placement,
-    is_at_or_below, record_in, record_in_mut,
+    Anchor, ArrangementTree, CreatedLocation, Entry, Hit, ItemKey, ItemKind, ItemRecord,
+    LIVE_RECORD, LayoutItemRef, Link, LocationState, MEASURED, PendingResize, RunNumber,
+    anchored_placement, is_at_or_below, record_in, record_in_mut,
 };
 
 /// How a run's structural animations move.
@@ -28,10 +28,10 @@ pub struct TransitionStyle {
     pub interpolation: Interpolation,
 }
 
-/// The working memory of a run. Each run empties what it fills, and the buffers keep their
-/// capacity, so a run allocates nothing once the tree stops growing.
+/// The working memory of runs and hit tests. Each empties what it fills, and the buffers keep their
+/// capacity, so neither allocates once the tree stops growing.
 #[derive(Debug, Default)]
-pub struct RunScratch {
+pub struct Scratch {
     /// The items to measure, those with the highest link count first.
     measure_order: BinaryHeap<(LinkCount, ItemKey)>,
     /// The items placing starts from, those with the lowest link count first: every item whose
@@ -46,6 +46,8 @@ pub struct RunScratch {
     /// The leaves the runs since the last `check_taken` resized. Unlike the other buffers,
     /// `check_taken` empties it, so it covers every run of a transaction.
     resized_leaves: Vec<ItemKey>,
+    /// The hits of one hit test.
+    pub hits: Vec<Hit>,
 }
 
 /// The number of parent and anchor links above an item (ADR 0052's link count).
@@ -75,7 +77,7 @@ enum PlaceStep {
 struct LayoutRun<'a> {
     records: &'a mut SlotMap<ItemKey, ItemRecord>,
     anchored: &'a ItemLists,
-    scratch: &'a mut RunScratch,
+    scratch: &'a mut Scratch,
     number: RunNumber,
     animation: RunAnimation,
     /// Whether any item got a new size.
@@ -278,7 +280,7 @@ impl ArrangementTree {
     }
 }
 
-impl RunScratch {
+impl Scratch {
     /// Returns the measured sizes of the children of the item `key` names, in its child order, or
     /// `None` while a child arrangement no run has measured yet is among them.
     pub fn child_measurements(

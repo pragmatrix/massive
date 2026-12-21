@@ -17,20 +17,20 @@ use super::arrangement_tree::{self, ArrangementTree};
 pub struct Hit {
     pub item: LayoutItemRef,
     pub local_pos: Vector3,
-    /// The hit's distance along the world ray, which orders hits front to back (see `RayHit::t`).
+    /// Where the ray meets the item between the near plane (0) and the far plane (1), which orders
+    /// the hits of one space front to back.
     pub t: f64,
     pub space: LocationSpace,
 }
 
 /// Runs `future` with an empty arrangement tree. A run animates its placements with `duration`
-/// and `interpolation`, and hit testing treats hits closer than `coplanar_t_epsilon` as coplanar.
+/// and `interpolation`.
 pub async fn install<F: Future>(
     duration: Duration,
     interpolation: Interpolation,
-    coplanar_t_epsilon: f64,
     future: F,
 ) -> F::Output {
-    let tree = ArrangementTree::new(duration, interpolation, coplanar_t_epsilon);
+    let tree = ArrangementTree::new(duration, interpolation);
     arrangement_tree::scope(tree, future).await
 }
 
@@ -51,14 +51,14 @@ pub fn check_taken() {
     arrangement_tree::with_tree(ArrangementTree::check_taken);
 }
 
-/// Finds the hit-testable layout item that the ray under `screen_point` meets first.
+/// Finds the visible layout item with a hit target that the ray under `screen_point` meets first.
 pub fn hit_test(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit> {
-    let _ = (geometry, screen_point);
-    todo!()
+    arrangement_tree::with_tree(|tree| tree.hit_test(geometry, screen_point))
 }
 
 /// Projects `screen_point` onto the local `z = 0` plane of `item`'s target box, also outside the
-/// box, so a drag keeps reporting positions after the pointer left the item.
+/// box, so a drag keeps reporting positions after the pointer left the item. Returns `None` for an
+/// invisible item.
 pub fn hit_test_plane(
     geometry: &RenderGeometry,
     screen_point: Point,
@@ -104,12 +104,7 @@ pub mod test_task {
             // Any engine compiled into this build works, because the tests never shape.
             FontManager::bare(ShapingEngineKind::available()[0]).new_shaping_context(),
         );
-        let layout = install(
-            Duration::from_millis(250),
-            Interpolation::CubicOut,
-            1e-6,
-            future,
-        );
+        let layout = install(Duration::from_millis(250), Interpolation::CubicOut, future);
         task_context::with_context(context, layout).await
     }
 }

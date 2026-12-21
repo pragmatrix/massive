@@ -591,18 +591,22 @@ custom `Movement`s while animation control lives outside `Control`:
   `DesktopTarget::children_may_overflow()` and `HitTester::hit_test_overflow_overlays_with_depth()`
   ([target.rs](../../desktop/src/desktop_system/target.rs),
   [hit_tester.rs](../../desktop/src/hit_tester.rs)) are removed.
-- **Target boxes and hit-testability:** Hit testing, camera framing, and IME coordinate
-  mapping read an item's box from `LayoutItemRef::target_box()`. It is composed on demand
-  along the item's parent and anchor links. It uses the values the item's scene locations were last
-  placed at, which are target values only, matching ADR 0050's rule that clicks during a
-  move land on targets. No table of target boxes is stored, so moving an arrangement changes
-  one location and touches no record below it. Invisible layout items, layout items under an
-  invisible ancestor, and items whose owner chain is invisible are skipped immediately, preserving
-  visibility-gated hit testing. A ray meets only items that have a hit target. `Matrix` and `Visor`
-  have none, so clicking a project's empty matrix hits `ProjectControl`'s `VStack` and selects the
-  project ([ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md), the
-  glossary's hover target in [GLOSSARY.md](../../GLOSSARY.md)), and a miss over empty window margins
-  falls back to `hit_test_plane` on `DesktopControl`'s root layout item
+- **Target boxes and hit-testability:** Hit testing, camera framing, and IME coordinate mapping read
+  an item's box from `LayoutItemRef::target_box()`. It is composed on demand along the item's parent
+  and anchor links. It uses the values the item's scene locations were last placed at, which are
+  target values only, matching ADR 0050's rule that clicks during a move land on targets. No table
+  of target boxes is stored, so moving an arrangement changes one location and touches no record
+  below it. Invisible layout items and layout items under an invisible ancestor are skipped
+  immediately, preserving visibility-gated hit testing. An outpost that is visible is hit even when
+  its owner is not, because a click that passes through something visible lands where the user
+  cannot expect it. A toast or a badge of an instance in a collapsed visor then leads to that
+  instance, so the desktop has to reveal it. An item that moved to another parent or anchor is not
+  hit until the next run has placed it there. A ray meets only items that have a hit target.
+  `Matrix` and `Visor` have none, so clicking a project's empty matrix hits `ProjectControl`'s
+  `VStack` and selects the project
+  ([ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md), the glossary's hover
+  target in [GLOSSARY.md](../../GLOSSARY.md)), and a miss over empty window margins falls back to
+  `hit_test_plane` on `DesktopControl`'s root layout item
   ([hit_tester.rs](../../desktop/src/hit_tester.rs#L38-L46)).
 - **Deep-nesting ray precision:** As [render_geometry.rs](../../renderer/src/render_geometry.rs#L134-L136)
   documents, mapping a single world-space `screen_ray` through `resolved_transform.inverse()` loses
@@ -615,30 +619,33 @@ custom `Movement`s while animation control lives outside `Control`:
   `(0, 0, 0)..size` box (collapsing to `z = 0` plane intersection for planar layout items). Every
   planned control is a box or a plane, so hit testing is purely geometric and needs no lookup from
   layout item to control.
-- **Coplanar-safe hit ordering and clipping:** Camera-space hits beat world-space hits. Within a
-  space, hit testing folds directly for the single best hit (`Hit { item, local_pos, t, space }`)
-  rather than calling `sort_by` with a tolerance comparator, because a tolerance comparison is not
-  a total order, which `sort_by` requires and may panic without. When two candidates differ in
-  `t` by more than `COPLANAR_T_EPSILON` (`1e-9`), the smaller `t` wins. When `|a.t - b.t| <=
-  COPLANAR_T_EPSILON`, ties break by `(Reverse(hit_layer), Reverse(link_count))`, where
-  `link_count` counts the parent and anchor links from the layout item to its space (`0` for an
-  item anchored to a space), so an item anchored to another item wins ties with what it covers.
-  Equal layers and depths fall back to paint order, where a later sibling wins, so the result never
-  depends on the order of the walk. This
-  ensures 1-ULP rounding across distinct `(projection * model).inverse()` transforms never lets a
-  coplanar backdrop beat a foreground control (such as `TitleBar` over `ProjectControl`, a future
-  button or text box on `TitleBar`, or a panel over `LauncherFace`). Clipping is explicit. An item
-  set to clip (`set_clips`) limits hits on the items it contains to its own box, following
-  containment and not anchoring, so a popover anchored inside a clipped list stays hittable.
-- **Scaling and IME (P14):** Hit testing walks the arrangement tree from every anchored item, each
-  at its composed target box, camera space first. The tree keeps a list of anchored items, so the
-  walk reaches an item anchored inside a clipped list without descending through the list.
-  The walk skips invisible subtrees, and a clip skips only the items it contains. A pointer move
-  costs O(n) in the visible items that have a hit target, one 4×4 inverse each, and allocates
-  nothing. A Bounding Volume Hierarchy (BVH) can come later without changing
-  `Control` or `LayoutItem`. IME coordinate mapping (`to_surface`) reads any control's target
-  box through its `LayoutItemRef`, so future editable controls work inline on the desktop, in
-  a camera-space overlay, or inside an application view (P14).
+- **Coplanar-safe hit ordering:** Camera-space hits beat world-space hits. Within a space, hits
+  whose `t` lies within `COPLANAR_T_EPSILON` (`1e-9`) of the smallest `t` count as coplanar with the
+  nearest one. Among those, the highest hit layer wins, then the highest link count, so an item
+  anchored to another item wins over what it covers. The last tie goes by item key, a fixed order
+  that means nothing but keeps the result from flickering. A control that overlaps its siblings on
+  purpose sets a hit layer, as it sets a decal order for drawing. Measuring from the smallest `t`
+  keeps the result independent of the order in which the items are tested. Comparing hits in pairs
+  does not, because the first can tie with the second and the second with the third while the first
+  and the third do not tie. 1-ULP rounding across distinct `(projection * model).inverse()`
+  transforms therefore never lets a coplanar backdrop beat a foreground control (such as `TitleBar`
+  over `ProjectControl`, a future button or text box on `TitleBar`, or a panel over
+  `LauncherFace`). The epsilon is a constant of hit testing, because `t` is a fraction between the
+  near and the far plane and the tolerance therefore depends on no scene.
+- **Clipping:** Clipping is explicit. An item set to clip (`set_clips_contained_hits`) limits hits on
+  the items it contains to its own box: such a hit counts only if the ray also meets the box of the
+  clipping item. It follows containment and not anchoring, so a popover anchored inside a clipped
+  list stays hittable.
+- **Scaling and IME (P14):** The tree keeps the hit targets in a table of their own, because few
+  items have one. Hit testing goes through that table and composes each item's target box upward, as
+  every other reader does, so it needs no walk down the tree and visits no item without a target. A
+  pointer move costs O(h · depth) for `h` hit targets, plus one 4×4 inverse for each visible one,
+  and allocates nothing once warm. For 1,000 targets nine levels deep, composing took about 90 µs
+  and the inverses about 35 µs (measured in December 2026). A walk down the tree would compose each
+  transform once, but needs its own stack of transforms and clips. A Bounding Volume Hierarchy (BVH)
+  can come later without changing `Control` or `LayoutItem`. IME coordinate mapping (`to_surface`)
+  reads any control's target box through its `LayoutItemRef`, so future editable controls work
+  inline on the desktop, in a camera-space overlay, or inside an application view (P14).
 - **Camera framing:** `PixelCamera::fit_distance_for_points` uses the 8 corners of `(0, 0, 0)..size`
   (4 corners when `size.z == 0.0`).
 
@@ -867,7 +874,7 @@ impl LayoutItem {
     pub fn set_hit_target(&mut self, target: Option<HitTarget>);
     pub fn set_hit_layer(&mut self, layer: i16);
     /// Sets whether hits on the items it contains count only inside its box.
-    pub fn set_clips(&mut self, clips: bool);
+    pub fn set_clips_contained_hits(&mut self, clips: bool);
     /// Returns the size the item last measured, such as for a selection outline over a matrix.
     /// `None` for an arrangement no layout run has measured yet.
     pub fn measured(&self) -> Option<MeasuredLayout<3>>;
@@ -1017,7 +1024,8 @@ pub struct TargetBox {
 pub struct Hit {
     pub item: LayoutItemRef,
     pub local_pos: Vector3,
-    /// The hit's distance along the world ray, which orders hits front to back (see `RayHit::t`).
+    /// Where the ray meets the item between the near plane (0) and the far plane (1), which orders
+    /// the hits of one space front to back.
     pub t: f64,
     pub space: LocationSpace,
 }
@@ -1027,11 +1035,10 @@ pub struct Hit {
 
 ```rust
 /// Runs `future` with an empty arrangement tree. A run animates its placements with `duration`
-/// and `interpolation`, and hit testing treats hits closer than `coplanar_t_epsilon` as coplanar.
+/// and `interpolation`.
 pub async fn install<F: Future>(
     duration: Duration,
     interpolation: Interpolation,
-    coplanar_t_epsilon: f64,
     future: F,
 ) -> F::Output;
 /// Returns whether a layout run has anything to do.
@@ -1040,12 +1047,12 @@ pub fn needs_layout() -> bool;
 /// it. Returns whether any item got a new size.
 pub fn lay_out() -> bool;
 /// Panics if a leaf's resize was not taken, which catches an outpost without its owner. A
-/// leaf that no run places is exempt, because its control may be exiting.
+/// leaf that no run places is exempt, because it is resized again when it is shown.
 pub fn check_taken();
-/// Finds the hit-testable layout item that the ray under `screen_point` meets first.
+/// Finds the visible layout item with a hit target that the ray under `screen_point` meets first.
 pub fn hit_test(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit>;
 /// Projects `screen_point` onto the local `z = 0` plane of `item`'s target box, also outside the
-/// box (for drag capture and the desktop-plane fallback).
+/// box (for drag capture and the desktop-plane fallback). Returns `None` for an invisible item.
 pub fn hit_test_plane(geometry: &RenderGeometry, screen_point: Point, item: LayoutItemRef)
     -> Option<Vector3>;
 
@@ -1121,7 +1128,7 @@ superseded by the layout run and skipped.)*
   `lay_out`, `check_taken`, `hit_test`, `hit_test_plane`), anchoring, owners with `owned_by` and
   the ownership and cycle checks, `exit`, `Control`, target boxes composed on
   demand, and coplanar-safe 3D ray hit testing via `(projection * model).inverse()` with the
-  `COPLANAR_T_EPSILON` best-hit fold, in a desktop-agnostic module inside `massive-desktop`.
+  `COPLANAR_T_EPSILON` tolerance, in a desktop-agnostic module inside `massive-desktop`.
 - The arrangement tree replaces what this phase first built. That is the layout change queue in
   `current_layout.rs`, `layout_change.rs`, and `layout_item_handle.rs` in `massive-desktop`, and
   `IdGenerator` and `IdSpace` in `massive-scene`, whose only user is that queue. The doc comments
@@ -1169,10 +1176,12 @@ superseded by the layout run and skipped.)*
   - 3D AABB and planar ray hit testing at deep scale (`1e-8`), `COPLANAR_T_EPSILON` tie-breaking by
     `hit_layer` and `link_count`, the ray passing items without a hit target, a popover anchored
     inside a clipped list hit outside the list and winning coplanar ties, `hit_test_plane`, and
-    camera-space hit precedence.
+    camera-space hit precedence;
+  - a visible outpost hit while its owner is invisible, an item not hit between its move and the
+    next run, and the winner among hits that are coplanar only in pairs.
 
-  A counting-allocator test checks that a move-only run and a resize run allocate nothing after
-  the first run.
+  A counting-allocator test checks that a move-only run, a resize run, and a hit test allocate
+  nothing after the first one.
 
 ### Phase 4: Migrate desktop controls, 3D hit testing, and protocol cleanup (`massive-desktop`, `massive-motion`, `massive-scene`, `massive-renderer`)
 
@@ -1181,8 +1190,8 @@ table in [layout_state.rs](../../desktop/src/desktop_system/layout_state.rs)) an
 tree never coexist half-migrated.
 
 - Install the arrangement tree (`current_layout::install`) in the desktop's task, inside its scene
-  change queue, so a handle that drops sends its scene releases. Its duration, interpolation, and
-  `COPLANAR_T_EPSILON` are tuning values in [constants.rs](../../desktop/src/policy/constants.rs).
+  change queue, so a handle that drops sends its scene releases. Its duration and interpolation
+  are tuning values in [constants.rs](../../desktop/src/policy/constants.rs).
 - Give `HostedView` a sender for its instance's view events, so it sends `ViewEvent::Resized` when
   it takes its resize.
 - Implement pure 3D `Matrix` (plus shared `matrix_area_box` taking `matrix_measured_size`, with
@@ -1443,8 +1452,8 @@ tree never coexist half-migrated.
   which stay scale-invariant and full-precision.
 - **Ordering 3D ray hits by exact float `t` first.** Coplanar layout items compute `t` through
   different `(projection * model).inverse()` transforms, so 1-ULP rounding can let a backdrop beat
-  a coplanar foreground control before `hit_layer` or `link_count` breaks the tie. Replaced by a
-  best-hit fold with `COPLANAR_T_EPSILON` (`1e-9`).
+  a coplanar foreground control before `hit_layer` or `link_count` breaks the tie. Replaced by
+  counting every hit within `COPLANAR_T_EPSILON` of the nearest one as coplanar.
 - **Splitting startup into multiple transactions, or ordering `ApplyPlacement` top-down.** Rejected
   for violating P8 and ADR 0043's order independence.
 - **Forbidding `Movement`s inside controls, movement groups, or keeping `animate: bool` / `Control::snap()`.**
