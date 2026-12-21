@@ -1017,6 +1017,40 @@ mod tests {
         pending: Vec<RenderSceneChange>,
     }
 
+    /// A layout run lets a location follow its leader before it creates the leader.
+    #[test]
+    fn a_follower_moves_with_a_leader_created_later_in_the_batch() {
+        const GROUP: u32 = 6;
+        let child_in_group = Transform::from_xy(10.0, 30.0);
+        let mut animations = Animations::default();
+        animations.insert(PARENT, None, Transform::from_xy(5.0, 0.0));
+        animations.insert(GROUP, Some(PARENT), Transform::from_xy(40.0, 20.0));
+        let mut changes = mem::take(&mut animations.pending);
+        animations.insert(CHILD, Some(GROUP), Transform::from_xy(-500.0, 0.0));
+        let child_created = mem::take(&mut animations.pending);
+        animations.transition(
+            GROUP,
+            TransitionKind::Follow {
+                leader: animations.id(CHILD),
+            },
+        );
+        changes.append(&mut animations.pending);
+        changes.extend(child_created);
+        animations.pending = changes;
+        animations.animate(CHILD, child_in_group, Duration::ZERO);
+        animations.commit(Duration::ZERO);
+
+        assert_close(
+            animations.animated(CHILD).transform,
+            Transform::from_xy(-455.0, 20.0),
+        );
+        animations.commit(DURATION / 4);
+        assert_close(
+            animations.animated(GROUP).transform * child_in_group,
+            animations.animated(CHILD).transform,
+        );
+    }
+
     /// A location's ids and the values last sent for it.
     struct TestLocation {
         id: Id<Location>,
