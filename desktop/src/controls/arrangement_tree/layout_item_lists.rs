@@ -2,22 +2,22 @@
 
 use slotmap::SecondaryMap;
 
-use super::ItemKey;
+use super::LayoutItemKey;
 
 /// For each layout item, a list of other layout items that depend on it, so a change of the item
 /// reaches them without a search. It is the counterpart of an arrangement's `children`, kept
 /// outside the records because few items have such a list.
 #[derive(Debug, Default)]
-pub struct ItemLists(SecondaryMap<ItemKey, Vec<ItemKey>>);
+pub struct LayoutItemLists(SecondaryMap<LayoutItemKey, Vec<LayoutItemKey>>);
 
-impl ItemLists {
+impl LayoutItemLists {
     /// Returns the list of the item `key` names, in no particular order.
-    pub fn of(&self, key: ItemKey) -> &[ItemKey] {
+    pub fn of(&self, key: LayoutItemKey) -> &[LayoutItemKey] {
         self.0.get(key).map_or(&[], Vec::as_slice)
     }
 
     /// Adds `dependent` to the list of the item `key` names.
-    pub fn push(&mut self, key: ItemKey, dependent: ItemKey) {
+    pub fn push(&mut self, key: LayoutItemKey, dependent: LayoutItemKey) {
         self.0
             .entry(key)
             .expect("Only a live item gets dependents")
@@ -27,7 +27,7 @@ impl ItemLists {
 
     /// Takes `dependent` off the list of the item `key` names. A dropped item has no list anymore,
     /// while a link may still name it.
-    pub fn remove(&mut self, key: ItemKey, dependent: ItemKey) {
+    pub fn remove(&mut self, key: LayoutItemKey, dependent: LayoutItemKey) {
         let Some(list) = self.0.get_mut(key) else {
             return;
         };
@@ -39,7 +39,7 @@ impl ItemLists {
     }
 
     /// Removes the list of the item `key` names and returns it.
-    pub fn take(&mut self, key: ItemKey) -> Vec<ItemKey> {
+    pub fn take(&mut self, key: LayoutItemKey) -> Vec<LayoutItemKey> {
         self.0.remove(key).unwrap_or_default()
     }
 }

@@ -286,10 +286,10 @@ shown, and showing it again counts as a first appearance.
 ### The arrangement tree, the layout run, effect order, and leak-proof `ReservedId<T>`
 
 - **One task-local arrangement tree holds all spatial structure.** It is an arena of item records (a
-  `slotmap::SlotMap` keyed by `ItemKey`), one per layout item, holding the item's parent or anchor,
-  its ordered children, its arrangement rule, its measured size, its placed size, and its scene
-  location. It is the only copy of that structure (P3). The control tree and the arrangement tree
-  are independent, so a control builds whatever layout items it needs and hangs them anywhere.
+  `slotmap::SlotMap` keyed by `LayoutItemKey`), one per layout item, holding the item's parent or
+  anchor, its ordered children, its arrangement rule, its measured size, its placed size, and its
+  scene location. It is the only copy of that structure (P3). The control tree and the arrangement
+  tree are independent, so a control builds whatever layout items it needs and hangs them anywhere.
   Layout is not a change processor (P11).
 - **Controls change the tree directly through handles.** A `LayoutItem` owns one item record, and
   dropping it removes the record. A `Leaf` states its own size, an `Arrangement<L>` arranges
@@ -309,8 +309,8 @@ shown, and showing it again counts as a first appearance.
     which its arrangement's rule places. An item has one parent, so inserting it elsewhere moves
     it.
   - **Anchoring:** `anchor_to(anchor, anchoring)` makes the item a root that follows its
-    **anchor**, a coordinate space (`Anchor::Space`) or another item's box (`Anchor::Item`). An
-    `Anchoring` pins a point of the item to a point of its anchor, with a transform and a
+    **anchor**, a coordinate space (`Anchor::Space`) or another item's box (`Anchor::LayoutItem`).
+    An `Anchoring` pins a point of the item to a point of its anchor, with a transform and a
     visibility, so a run derives the placement from it and the two sizes without calling into a
     control. A space has no box, so an item anchored to a space is pinned to its origin. Anchoring
     to a space covers `DesktopControl`'s root arrangement, its viewport leaf, the fixed-root
@@ -385,8 +385,8 @@ shown, and showing it again counts as a first appearance.
   item enters too, while an item moved in from a shown place moves on, such as a slot that joins a
   new project. A stale `LayoutItemRef`
   returns `None` from reads and panics in `anchor_to` and `insert_at`, because naming a dropped
-  item there is the caller's bug. The version in its `ItemKey` tells it from the item that reuses
-  its slot.
+  item there is the caller's bug. The version in its `LayoutItemKey` tells it from the item that
+  reuses its slot.
 - **Layout runs in the transaction that changed it.** `current_layout::lay_out()` runs in the
   desktop's `Layout` effect:
   1. It returns at once when nothing changed since the last run.
@@ -891,7 +891,7 @@ impl LayoutItem {
 /// to its item or read its target box. A read through a reference to a dropped item
 /// returns `None`, and a structural call with one panics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct LayoutItemRef(ItemKey);
+pub struct LayoutItemRef(LayoutItemKey);
 
 impl LayoutItemRef {
     /// Composes where the last layout run placed the item, which a running animation still moves
@@ -976,7 +976,7 @@ pub enum Anchor {
     Space(LocationSpace),
     /// Another layout item's box, as for a popover, a tooltip, or a HUD control on the desktop's
     /// viewport leaf.
-    Item(LayoutItemRef),
+    LayoutItem(LayoutItemRef),
 }
 
 /// Where an anchored layout item sits relative to its anchor. It is plain data, so a layout run

@@ -9,7 +9,7 @@ use massive_geometry::{Size3, Transform, TransformedBox, Vector3};
 use massive_layout::MeasuredLayout;
 use massive_scene::{Id, Location, LocationSpace};
 
-use super::arrangement_tree::{ItemKey, try_with_tree, with_tree};
+use super::arrangement_tree::{LayoutItemKey, try_with_tree, with_tree};
 
 /// One layout item, held by the control it belongs to. Dropping it removes the item and detaches
 /// what hangs from it.
@@ -133,16 +133,16 @@ impl Drop for LayoutItem {
 /// The item key tells a dropped item from a later one that reuses its slot, so a read through a
 /// reference to a dropped item returns `None`, and a structural call with one panics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct LayoutItemRef(ItemKey);
+pub struct LayoutItemRef(LayoutItemKey);
 
 impl LayoutItemRef {
     /// Creates a reference to the item whose record has `key`.
-    pub(super) fn new(key: ItemKey) -> Self {
+    pub(super) fn new(key: LayoutItemKey) -> Self {
         Self(key)
     }
 
     /// Returns the key of the named item's record, which names no record once the item dropped.
-    pub(super) fn key(self) -> ItemKey {
+    pub(super) fn key(self) -> LayoutItemKey {
         self.0
     }
 
@@ -222,7 +222,7 @@ pub enum Anchor {
     Space(LocationSpace),
     /// Another layout item's box, as for a popover, a tooltip, or a HUD control on the desktop's
     /// viewport leaf.
-    Item(LayoutItemRef),
+    LayoutItem(LayoutItemRef),
 }
 
 impl From<LocationSpace> for Anchor {
@@ -233,7 +233,7 @@ impl From<LocationSpace> for Anchor {
 
 impl From<LayoutItemRef> for Anchor {
     fn from(item: LayoutItemRef) -> Self {
-        Self::Item(item)
+        Self::LayoutItem(item)
     }
 }
 

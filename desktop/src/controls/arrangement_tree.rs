@@ -1,7 +1,7 @@
 //! The task-local arena of layout items that every handle of a task changes directly (ADR 0052).
 
 mod hit_testing;
-mod item_lists;
+mod layout_item_lists;
 mod layout_run;
 
 use std::any::Any;
@@ -24,7 +24,7 @@ use slotmap::{SecondaryMap, SlotMap};
 use tokio::task_local;
 
 use super::{Anchor, Anchoring, Entry, Hit, HitTarget, LayoutItemRef, TargetBox};
-use item_lists::ItemLists;
+use layout_item_lists::LayoutItemLists;
 use layout_run::{Scratch, TransitionStyle, allocate_timing, replace_location};
 
 task_local! {
@@ -44,19 +44,19 @@ task_local! {
 /// owner's control in any order of the control's fields (ADR 0052).
 #[derive(Debug)]
 pub struct ArrangementTree {
-    records: SlotMap<ItemKey, ItemRecord>,
+    records: SlotMap<LayoutItemKey, LayoutItemRecord>,
     /// The layout items anchored to each layout item. One anchored to a space is in no list,
     /// because a space never changes.
-    anchored: ItemLists,
+    anchored: LayoutItemLists,
     /// The outposts each layout item owns.
-    outposts: ItemLists,
+    outposts: LayoutItemLists,
     next_run: NextRun,
     /// `None` before the first run.
     last_run: Option<RunNumber>,
     transition: TransitionStyle,
     /// The hit targets of the items that have one. They are few, so hit testing goes through this
     /// table instead of the tree, and no record grows by one.
-    hit_targets: SecondaryMap<ItemKey, HitTarget>,
+    hit_targets: SecondaryMap<LayoutItemKey, HitTarget>,
     scratch: Scratch,
 }
 
@@ -68,19 +68,19 @@ pub struct ArrangementTree {
 #[derive(Debug, Default)]
 struct NextRun {
     /// The items whose measurement, rule, children, or anchoring changed.
-    changed: Vec<ItemKey>,
+    changed: Vec<LayoutItemKey>,
     /// The items created. The run creates the reserved location of each one it does not place,
     /// because the item's visuals already refer to it (ADR 0040).
-    created: Vec<ItemKey>,
+    created: Vec<LayoutItemKey>,
     /// The items whose parent or anchor changed, because they were detached, inserted, or
     /// anchored. The run hides each one that ends up below an item no run places.
-    relinked: Vec<ItemKey>,
+    relinked: Vec<LayoutItemKey>,
 }
 
 impl NextRun {
     /// Returns whether the next run has nothing to do. It ignores the keys of records dropped
     /// since they were listed, because dropping a control's items leaves no layout work.
-    fn is_empty(&self, records: &SlotMap<ItemKey, ItemRecord>) -> bool {
+    fn is_empty(&self, records: &SlotMap<LayoutItemKey, LayoutItemRecord>) -> bool {
         self.changed
             .iter()
             .chain(&self.created)
@@ -164,14 +164,14 @@ pub async fn scope<F: Future>(tree: ArrangementTree, future: F) -> F::Output {
 slotmap::new_key_type! {
     /// Names one layout item in the arrangement tree. Its version tells a dropped item from a
     /// later one that reuses the slot.
-    pub struct ItemKey;
+    pub struct LayoutItemKey;
 }
 
 /// A layout item's links, sizes, and scene location.
 #[derive(Debug)]
-struct ItemRecord {
+struct LayoutItemRecord {
     link: Link,
-    kind: ItemKind,
+    kind: LayoutItemKind,
     location: LocationState,
     /// How the location enters each time a run places the item while it is not placed.
     entry: Entry,
@@ -191,15 +191,15 @@ struct ItemRecord {
 // record, so a large value that few items set stays boxed, and a field added inline fails here
 // instead of growing every slot.
 const _: () = assert!(
-    (mem::size_of::<ItemRecord>() + mem::size_of::<u32>())
-        .next_multiple_of(mem::align_of::<ItemRecord>())
+    (mem::size_of::<LayoutItemRecord>() + mem::size_of::<u32>())
+        .next_multiple_of(mem::align_of::<LayoutItemRecord>())
         <= 4 * 64
 );
 
 /// Whether a layout item states its own size or arranges children, so a leaf has no rule and no
 /// children.
 #[derive(Debug)]
-enum ItemKind {
+enum LayoutItemKind {
     Leaf {
         measured: MeasuredLayout<3>,
     },
@@ -209,7 +209,7 @@ enum ItemKind {
         measured: Option<MeasuredLayout<3>>,
         rule: Box<dyn AnyRule>,
         /// The records the arrangement contains, in its child order.
-        children: Vec<ItemKey>,
+        children: Vec<LayoutItemKey>,
         /// Whether a run has to place the children again, because the rule or the children
         /// changed.
         needs_place: bool,
@@ -228,14 +228,14 @@ enum Link {
     Detached,
     /// The arrangement `parent` names contains the item, and its rule places it.
     Contained {
-        parent: ItemKey,
-        owner: Option<ItemKey>,
+        parent: LayoutItemKey,
+        owner: Option<LayoutItemKey>,
     },
     /// The item follows the anchor, and the anchoring says where it sits relative to it. Both are
     /// boxed, because few items are anchored and they would make every record larger.
     Anchored {
         to: Box<(Anchor, Anchoring)>,
-        owner: Option<ItemKey>,
+        owner: Option<LayoutItemKey>,
     },
 }
 
@@ -292,8 +292,8 @@ impl ArrangementTree {
     pub fn new(duration: Duration, interpolation: Interpolation) -> Self {
         Self {
             records: SlotMap::with_key(),
-            anchored: ItemLists::default(),
-            outposts: ItemLists::default(),
+            anchored: LayoutItemLists::default(),
+            outposts: LayoutItemLists::default(),
             next_run: NextRun::default(),
             last_run: None,
             transition: TransitionStyle {
@@ -312,13 +312,13 @@ impl ArrangementTree {
 
     /// Creates a detached leaf of size `measured`.
     pub fn create_leaf(&mut self, measured: MeasuredLayout<3>) -> LayoutItemRef {
-        self.create_record(ItemKind::Leaf { measured })
+        self.create_record(LayoutItemKind::Leaf { measured })
     }
 
     /// Creates a detached arrangement of `rule`, which the next run measures, so a control that
     /// inserts the children in the same transaction has it measured once, with them.
     pub fn create_arrangement(&mut self, rule: Box<dyn AnyRule>) -> LayoutItemRef {
-        let kind = ItemKind::Arrangement {
+        let kind = LayoutItemKind::Arrangement {
             measured: None,
             rule,
             children: Vec::new(),
@@ -392,7 +392,7 @@ impl ArrangementTree {
         let key = self.live_key(item);
         let anchor_key = match anchor {
             Anchor::Space(_) => None,
-            Anchor::Item(anchor_item) => Some(self.live_key(anchor_item)),
+            Anchor::LayoutItem(anchor_item) => Some(self.live_key(anchor_item)),
         };
         let owner = owner.map(|owner| self.live_key(owner));
         assert_no_cycle(&self.records, key, anchor_key, owner);
@@ -485,7 +485,7 @@ impl ArrangementTree {
     /// Sets the size `leaf` needs, and lists it for the next run when the size differs.
     pub fn set_measured(&mut self, leaf: LayoutItemRef, measured: MeasuredLayout<3>) {
         let key = self.live_key(leaf);
-        let ItemKind::Leaf { measured: current } = &mut self.record_mut(key).kind else {
+        let LayoutItemKind::Leaf { measured: current } = &mut self.record_mut(key).kind else {
             unreachable!("Only a `Leaf` handle sets a measured size");
         };
         if *current == measured {
@@ -541,7 +541,7 @@ impl ArrangementTree {
                 Link::Contained { parent, .. } => record = self.record(*parent),
                 Link::Anchored { to, .. } => match to.0 {
                     Anchor::Space(_) => return true,
-                    Anchor::Item(anchor) => record = self.record(anchor.key()),
+                    Anchor::LayoutItem(anchor) => record = self.record(anchor.key()),
                 },
             }
         }
@@ -569,7 +569,7 @@ impl ArrangementTree {
         taken_out.push(item);
         // An outpost below another item taken out fades with it. Taken out too, it would lose the
         // location above it, and the next run would hide it at once.
-        let topmost: Vec<ItemKey> = taken_out
+        let topmost: Vec<LayoutItemKey> = taken_out
             .iter()
             .copied()
             .filter(|&key| {
@@ -594,7 +594,7 @@ impl ArrangementTree {
     ///
     /// The fade runs under the root, because the renderer restarts a fade whenever an item above
     /// it moves, and the control would then drop before its fade has ended.
-    fn fade_item(&mut self, key: ItemKey) -> bool {
+    fn fade_item(&mut self, key: LayoutItemKey) -> bool {
         let item = LayoutItemRef::new(key);
         // Read first, because a detached item has no target presence.
         let target_presence = self.target_presence(item);
@@ -645,7 +645,7 @@ impl ArrangementTree {
                     Anchor::Space(space) => {
                         return (location.parent() == space.into()).then_some((presence, space));
                     }
-                    Anchor::Item(anchor) => anchor.key(),
+                    Anchor::LayoutItem(anchor) => anchor.key(),
                 },
             };
             record = self.record(above);
@@ -658,8 +658,8 @@ impl ArrangementTree {
         }
     }
 
-    fn create_record(&mut self, kind: ItemKind) -> LayoutItemRef {
-        let record = ItemRecord {
+    fn create_record(&mut self, kind: LayoutItemKind) -> LayoutItemRef {
+        let record = LayoutItemRecord {
             link: Link::Detached,
             kind,
             location: LocationState::Reserved(ReservedId::new()),
@@ -676,7 +676,7 @@ impl ArrangementTree {
 
     /// Takes the item `key` names out of its arrangement or off its anchor, and tells the
     /// arrangement's rule that the child left.
-    fn unlink(&mut self, key: ItemKey) {
+    fn unlink(&mut self, key: LayoutItemKey) {
         match self.replace_link(key, Link::Detached) {
             Link::Detached | Link::Anchored { .. } => {}
             Link::Contained { parent, .. } => {
@@ -691,7 +691,7 @@ impl ArrangementTree {
 
     /// Gives the item `key` names the link `link` and returns its old one. Every change of a link
     /// goes through here, because `anchored` and `outposts` hold the opposite direction.
-    fn replace_link(&mut self, key: ItemKey, link: Link) -> Link {
+    fn replace_link(&mut self, key: LayoutItemKey, link: Link) -> Link {
         if let Some(anchor) = link.anchor_item() {
             self.anchored.push(anchor, key);
         }
@@ -710,7 +710,7 @@ impl ArrangementTree {
 
     /// Returns the outposts whose owner chain leads to the item `item` names, wherever they are
     /// placed.
-    fn outposts_of(&self, item: ItemKey) -> Vec<ItemKey> {
+    fn outposts_of(&self, item: LayoutItemKey) -> Vec<LayoutItemKey> {
         let mut found = Vec::new();
         let mut owners = vec![item];
         while let Some(owner) = owners.pop() {
@@ -728,12 +728,12 @@ impl ArrangementTree {
     }
 
     /// Lists the item `key` names for the next run to measure.
-    fn mark_changed(&mut self, key: ItemKey) {
+    fn mark_changed(&mut self, key: LayoutItemKey) {
         self.next_run.changed.push(key);
     }
 
     /// Returns the key of `item`, which a structural call must not name after it dropped.
-    fn live_key(&self, item: LayoutItemRef) -> ItemKey {
+    fn live_key(&self, item: LayoutItemRef) -> LayoutItemKey {
         let key = item.key();
         assert!(
             self.records.contains_key(key),
@@ -743,47 +743,47 @@ impl ArrangementTree {
     }
 
     /// Returns the record `key` names, which a link or a live reference holds.
-    fn record(&self, key: ItemKey) -> &ItemRecord {
+    fn record(&self, key: LayoutItemKey) -> &LayoutItemRecord {
         record_in(&self.records, key)
     }
 
     /// Returns the record `key` names to change, which a link or a live reference holds.
-    fn record_mut(&mut self, key: ItemKey) -> &mut ItemRecord {
+    fn record_mut(&mut self, key: LayoutItemKey) -> &mut LayoutItemRecord {
         record_in_mut(&mut self.records, key)
     }
 }
 
-impl ItemRecord {
+impl LayoutItemRecord {
     /// Returns the item's measured size, `None` for an arrangement no run has measured yet.
     fn measured(&self) -> Option<MeasuredLayout<3>> {
         match &self.kind {
-            ItemKind::Leaf { measured } => Some(*measured),
-            ItemKind::Arrangement { measured, .. } => *measured,
+            LayoutItemKind::Leaf { measured } => Some(*measured),
+            LayoutItemKind::Arrangement { measured, .. } => *measured,
         }
     }
 }
 
 impl Link {
     /// Returns the parent, or the item the item is anchored to.
-    fn item_above(&self) -> Option<ItemKey> {
+    fn item_above(&self) -> Option<LayoutItemKey> {
         match self {
             Self::Detached => None,
             Self::Contained { parent, .. } => Some(*parent),
             Self::Anchored { to, .. } => match to.0 {
                 Anchor::Space(_) => None,
-                Anchor::Item(anchor) => Some(anchor.key()),
+                Anchor::LayoutItem(anchor) => Some(anchor.key()),
             },
         }
     }
 
     /// Returns the item that the item's resizes and hits go to next, its owner or else its parent
     /// or anchor. An owner may name a dropped item.
-    fn next_owner(&self) -> Option<ItemKey> {
+    fn next_owner(&self) -> Option<LayoutItemKey> {
         self.outpost_owner().or(self.item_above())
     }
 
     /// Returns the item the item is anchored to.
-    fn anchor_item(&self) -> Option<ItemKey> {
+    fn anchor_item(&self) -> Option<LayoutItemKey> {
         match self {
             Self::Detached | Self::Contained { .. } => None,
             Self::Anchored { .. } => self.item_above(),
@@ -791,7 +791,7 @@ impl Link {
     }
 
     /// Returns the owner of an outpost, `None` for any other item.
-    fn outpost_owner(&self) -> Option<ItemKey> {
+    fn outpost_owner(&self) -> Option<LayoutItemKey> {
         match self {
             Self::Detached => None,
             Self::Contained { owner, .. } | Self::Anchored { owner, .. } => *owner,
@@ -799,7 +799,7 @@ impl Link {
     }
 
     /// Sets the owner of a linked item.
-    fn set_owner(&mut self, owner: ItemKey) {
+    fn set_owner(&mut self, owner: LayoutItemKey) {
         let above = self.item_above();
         let (Self::Contained { owner: slot, .. } | Self::Anchored { owner: slot, .. }) = self
         else {
@@ -809,9 +809,9 @@ impl Link {
     }
 }
 
-impl ItemKind {
+impl LayoutItemKind {
     /// Returns the records the item contains, in its child order, which a leaf has none of.
-    fn children(&self) -> &[ItemKey] {
+    fn children(&self) -> &[LayoutItemKey] {
         match self {
             Self::Leaf { .. } => &[],
             Self::Arrangement { children, .. } => children,
@@ -883,10 +883,12 @@ impl CreatedLocation {
 }
 
 /// Returns the children and the rule of the arrangement `record`.
-fn children_and_rule(record: &mut ItemRecord) -> (&mut Vec<ItemKey>, &mut (dyn AnyRule + 'static)) {
+fn children_and_rule(
+    record: &mut LayoutItemRecord,
+) -> (&mut Vec<LayoutItemKey>, &mut (dyn AnyRule + 'static)) {
     match &mut record.kind {
-        ItemKind::Arrangement { rule, children, .. } => (children, rule.as_mut()),
-        ItemKind::Leaf { .. } => {
+        LayoutItemKind::Arrangement { rule, children, .. } => (children, rule.as_mut()),
+        LayoutItemKind::Leaf { .. } => {
             unreachable!("Arrangement handles and parent links name arrangements")
         }
     }
@@ -900,24 +902,37 @@ fn rule_as<'a, L: Any>(rule: &'a mut (dyn AnyRule + 'static)) -> &'a mut L {
 }
 
 /// Returns the record `key` names, which a link or a live reference holds.
-fn record_in(records: &SlotMap<ItemKey, ItemRecord>, key: ItemKey) -> &ItemRecord {
+fn record_in(
+    records: &SlotMap<LayoutItemKey, LayoutItemRecord>,
+    key: LayoutItemKey,
+) -> &LayoutItemRecord {
     records.get(key).expect(LIVE_RECORD)
 }
 
 /// Returns the record `key` names to change, which a link or a live reference holds.
-fn record_in_mut(records: &mut SlotMap<ItemKey, ItemRecord>, key: ItemKey) -> &mut ItemRecord {
+fn record_in_mut(
+    records: &mut SlotMap<LayoutItemKey, LayoutItemRecord>,
+    key: LayoutItemKey,
+) -> &mut LayoutItemRecord {
     records.get_mut(key).expect(LIVE_RECORD)
 }
 
 /// Returns the owner that a link to the parent or anchor `above` stores. The default owner, the
 /// parent or anchor, is stored as `None`, so only an outpost stores one.
-fn outpost_owner(owner: Option<ItemKey>, above: Option<ItemKey>) -> Option<ItemKey> {
+fn outpost_owner(
+    owner: Option<LayoutItemKey>,
+    above: Option<LayoutItemKey>,
+) -> Option<LayoutItemKey> {
     owner.filter(|&owner| Some(owner) != above)
 }
 
 /// Returns whether the item `key` names is the item `upper` names or sits below it through parents
 /// and anchors.
-fn is_at_or_below(records: &SlotMap<ItemKey, ItemRecord>, key: ItemKey, upper: ItemKey) -> bool {
+fn is_at_or_below(
+    records: &SlotMap<LayoutItemKey, LayoutItemRecord>,
+    key: LayoutItemKey,
+    upper: LayoutItemKey,
+) -> bool {
     let mut current = key;
     loop {
         if current == upper {
@@ -932,7 +947,11 @@ fn is_at_or_below(records: &SlotMap<ItemKey, ItemRecord>, key: ItemKey, upper: I
 
 /// Returns whether walking the owner chain from the item `from` names reaches the item `to` names,
 /// `from` included. A dropped owner ends the chain, because no cycle passes through a dropped item.
-fn leads_to(records: &SlotMap<ItemKey, ItemRecord>, from: ItemKey, to: ItemKey) -> bool {
+fn leads_to(
+    records: &SlotMap<LayoutItemKey, LayoutItemRecord>,
+    from: LayoutItemKey,
+    to: LayoutItemKey,
+) -> bool {
     let mut current = from;
     loop {
         if current == to {
@@ -952,10 +971,10 @@ fn leads_to(records: &SlotMap<ItemKey, ItemRecord>, from: ItemKey, to: ItemKey) 
 /// parent or anchor when `None`, would close a cycle, because every later walk up a cycle would
 /// hang.
 fn assert_no_cycle(
-    records: &SlotMap<ItemKey, ItemRecord>,
-    key: ItemKey,
-    above: Option<ItemKey>,
-    owner: Option<ItemKey>,
+    records: &SlotMap<LayoutItemKey, LayoutItemRecord>,
+    key: LayoutItemKey,
+    above: Option<LayoutItemKey>,
+    owner: Option<LayoutItemKey>,
 ) {
     if let Some(above) = above {
         assert!(
@@ -972,7 +991,7 @@ fn assert_no_cycle(
 }
 
 /// Returns the index of the key `child` among `children`.
-fn index_of(children: &[ItemKey], child: ItemKey) -> Option<ChildIndex> {
+fn index_of(children: &[LayoutItemKey], child: LayoutItemKey) -> Option<ChildIndex> {
     children
         .iter()
         .position(|&candidate| candidate == child)

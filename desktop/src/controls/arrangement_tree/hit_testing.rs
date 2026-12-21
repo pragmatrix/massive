@@ -6,7 +6,7 @@ use std::any::Any;
 use massive_geometry::Point;
 use massive_renderer::RenderGeometry;
 
-use super::{ArrangementTree, Hit, HitTarget, ItemKey, LayoutItemRef};
+use super::{ArrangementTree, Hit, HitTarget, LayoutItemKey, LayoutItemRef};
 
 /// How far the `t` of a hit may lie from the nearest one's to count as coplanar with it. Items in
 /// one plane compute `t` through different matrices, so it differs by rounding. `t` is a fraction
@@ -41,7 +41,12 @@ impl ArrangementTree {
 
     /// Returns whether an item that contains the item `key` names clips, and the ray under
     /// `screen_point` misses its box. An anchor does not contain what is anchored to it.
-    fn is_clipped(&self, geometry: &RenderGeometry, screen_point: Point, key: ItemKey) -> bool {
+    fn is_clipped(
+        &self,
+        geometry: &RenderGeometry,
+        screen_point: Point,
+        key: LayoutItemKey,
+    ) -> bool {
         let _ = (geometry, screen_point, key);
         todo!()
     }
