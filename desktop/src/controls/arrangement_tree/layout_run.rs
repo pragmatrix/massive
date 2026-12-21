@@ -55,7 +55,8 @@ enum PlaceStep {
     /// Places the children of the arrangement in the record.
     PlaceChildren(ItemKey),
     /// Lets the location of `follower` follow its leader. It runs after the follower's subtree,
-    /// so a leader placed in the same run is created first.
+    /// so a contained leader is placed first. A leader anchored below is placed later in the run,
+    /// which the renderer follows too.
     Follow {
         follower: ItemKey,
         leader: LayoutItemRef,
@@ -157,8 +158,8 @@ impl ArrangementTree {
         for &key in place_roots.iter().rev() {
             let record = record_in(records, key);
             match (&record.link, &record.kind) {
-                (Link::Anchored { anchored, .. }, _) => {
-                    let (anchor, anchoring) = &**anchored;
+                (Link::Anchored { to, .. }, _) => {
+                    let (anchor, anchoring) = &**to;
                     // `place_anchored` places an item anchored to an item, after its anchor.
                     let Anchor::Space(space) = *anchor else {
                         continue;
@@ -216,14 +217,10 @@ impl ArrangementTree {
         let mut resized = false;
         for &key in anchored.in_link_count_order(records, !next_run.relinked.is_empty()) {
             let record = record_in(records, key);
-            let Link::Anchored {
-                anchored: anchored_link,
-                ..
-            } = &record.link
-            else {
+            let Link::Anchored { to, .. } = &record.link else {
                 unreachable!("`anchored` lists only anchored items");
             };
-            let (anchor, anchoring) = &**anchored_link;
+            let (anchor, anchoring) = &**to;
             // `place_from_roots` places an item anchored to a space.
             let Anchor::Item(anchor) = *anchor else {
                 continue;
@@ -692,7 +689,7 @@ fn ancestors_are_placed(records: &SlotMap<ItemKey, ItemRecord>, key: ItemKey) ->
         match (&record.location, &record.link) {
             (LocationState::Reserved(_) | LocationState::Hidden { .. }, _) => return false,
             (LocationState::Placed { .. }, Link::Contained { parent, .. }) => current = *parent,
-            (LocationState::Placed { .. }, Link::Anchored { anchored, .. }) => match anchored.0 {
+            (LocationState::Placed { .. }, Link::Anchored { to, .. }) => match to.0 {
                 Anchor::Space(_) => return true,
                 Anchor::Item(anchor) => current = anchor.key(),
             },
@@ -708,13 +705,19 @@ fn stamp_owners(records: &mut SlotMap<ItemKey, ItemRecord>, key: ItemKey, run: R
     loop {
         let record = record_in_mut(records, current);
         record.resized_in_run = Some(run);
+        assert!(
+            !matches!(record.link, Link::Detached),
+            "An outpost was resized while its owner, or an item above its owner, is detached, so \
+             the size walk cannot reach the outpost's control: attach the owner before the \
+             outpost is shown (ADR 0052)"
+        );
         let Some(next_owner) = record.link.next_owner() else {
             return;
         };
         let next_record = records.get(next_owner).unwrap_or_else(|| {
             panic!(
-                "An outpost's owner was dropped before the outpost: an outpost belongs to its \
-                 owner's control or a control above it (ADR 0052)"
+                "An outpost's owner was dropped before the outpost: an outpost drops no later than \
+                 its owner (ADR 0052)"
             )
         });
         if next_record.resized_in_run == Some(run) {

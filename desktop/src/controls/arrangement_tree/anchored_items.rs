@@ -40,7 +40,7 @@ impl AnchoredItems {
     }
 
     /// Returns every listed item, sorted by link count. It sorts only when `links_changed`,
-    /// because only a link change changes a link count, and anchoring an item is one.
+    /// because only a link change alters a link count or appends an item out of order.
     pub fn in_link_count_order(
         &mut self,
         records: &SlotMap<ItemKey, ItemRecord>,

@@ -219,8 +219,8 @@ enum ItemKind {
 /// neither its parent nor its anchor, and it may name a dropped item (see `ArrangementTree`).
 #[derive(Debug)]
 enum Link {
-    /// No arrangement contains the item and nothing anchors it, so no run shows it, and nothing
-    /// reaches it that it could pass on to an owner.
+    /// No arrangement contains the item and nothing anchors it, so no run shows it and it has no
+    /// owner.
     Detached,
     /// The arrangement `parent` names contains the item, and its rule places it.
     Contained {
@@ -230,7 +230,7 @@ enum Link {
     /// The item follows the anchor, and the anchoring says where it sits relative to it. Both are
     /// boxed, because few items are anchored and they would make every record larger.
     Anchored {
-        anchored: Box<(Anchor, Anchoring)>,
+        to: Box<(Anchor, Anchoring)>,
         owner: Option<ItemKey>,
     },
 }
@@ -333,7 +333,7 @@ impl ArrangementTree {
         }
         // Dropping the record releases its location, or discards the location's reserved id.
         drop(record);
-        // Each detach takes the item off the list, so the next search starts from a shorter one.
+        // The search starts over after each detach, because the detach changes the searched list.
         loop {
             let Some(anchored) = self.anchored.anchored_to(&self.records, key).next() else {
                 break;
@@ -368,12 +368,10 @@ impl ArrangementTree {
         );
         children.insert(*index, child);
         rule_as::<L>(rule).child_inserted(index, input);
-        let link = &mut self.record_mut(child).link;
-        *link = Link::Contained {
+        self.record_mut(child).link = Link::Contained {
             parent,
-            owner: None,
+            owner: outpost_owner(owner, Some(parent)),
         };
-        link.set_owner(owner);
         self.next_run.relinked.push(child);
         self.mark_changed(parent);
     }
@@ -395,12 +393,10 @@ impl ArrangementTree {
         let owner = owner.map(|owner| self.live_key(owner));
         assert_no_cycle(&self.records, key, anchor_key, owner);
         self.unlink(key);
-        let link = &mut self.record_mut(key).link;
-        *link = Link::Anchored {
-            anchored: Box::new((anchor, anchoring)),
-            owner: None,
+        self.record_mut(key).link = Link::Anchored {
+            to: Box::new((anchor, anchoring)),
+            owner: outpost_owner(owner, anchor_key),
         };
-        link.set_owner(owner);
         self.anchored.push(key);
         self.next_run.relinked.push(key);
         self.mark_changed(key);
@@ -418,7 +414,7 @@ impl ArrangementTree {
              with `insert_owned` or `anchor_owned` (ADR 0052)"
         );
         assert_no_cycle(&self.records, key, link.item_above(), Some(owner));
-        self.record_mut(key).link.set_owner(Some(owner));
+        self.record_mut(key).link.set_owner(owner);
     }
 
     /// Takes `item` out of its arrangement or off its anchor.
@@ -537,7 +533,7 @@ impl ArrangementTree {
             match &record.link {
                 Link::Detached => return false,
                 Link::Contained { parent, .. } => record = self.record(*parent),
-                Link::Anchored { anchored, .. } => match anchored.0 {
+                Link::Anchored { to, .. } => match to.0 {
                     Anchor::Space(_) => return true,
                     Anchor::Item(anchor) => record = self.record(anchor.key()),
                 },
@@ -559,7 +555,7 @@ impl ArrangementTree {
             let above = match &self.record(current).link {
                 Link::Detached => return None,
                 Link::Contained { parent, .. } => *parent,
-                Link::Anchored { anchored, .. } => match anchored.0 {
+                Link::Anchored { to, .. } => match to.0 {
                     Anchor::Space(space) => break space,
                     Anchor::Item(anchor) => anchor.key(),
                 },
@@ -655,7 +651,7 @@ impl Link {
         match self {
             Self::Detached => None,
             Self::Contained { parent, .. } => Some(*parent),
-            Self::Anchored { anchored, .. } => match anchored.0 {
+            Self::Anchored { to, .. } => match to.0 {
                 Anchor::Space(_) => None,
                 Anchor::Item(anchor) => Some(anchor.key()),
             },
@@ -674,14 +670,13 @@ impl Link {
     }
 
     /// Sets the owner of a linked item.
-    fn set_owner(&mut self, owner: Option<ItemKey>) {
+    fn set_owner(&mut self, owner: ItemKey) {
         let above = self.item_above();
         let (Self::Contained { owner: slot, .. } | Self::Anchored { owner: slot, .. }) = self
         else {
             unreachable!("Only a linked item has an owner");
         };
-        // The default owner, the parent or anchor, stays `None`, so only an outpost stores one.
-        *slot = owner.filter(|&owner| Some(owner) != above);
+        *slot = outpost_owner(Some(owner), above);
     }
 }
 
@@ -783,6 +778,12 @@ fn record_in(records: &SlotMap<ItemKey, ItemRecord>, key: ItemKey) -> &ItemRecor
 /// Returns the record `key` names to change, which a link or a live reference holds.
 fn record_in_mut(records: &mut SlotMap<ItemKey, ItemRecord>, key: ItemKey) -> &mut ItemRecord {
     records.get_mut(key).expect(LIVE_RECORD)
+}
+
+/// Returns the owner that a link to the parent or anchor `above` stores. The default owner, the
+/// parent or anchor, is stored as `None`, so only an outpost stores one.
+fn outpost_owner(owner: Option<ItemKey>, above: Option<ItemKey>) -> Option<ItemKey> {
+    owner.filter(|&owner| Some(owner) != above)
 }
 
 /// Returns whether the item `key` names is the item `upper` names or sits below it through parents

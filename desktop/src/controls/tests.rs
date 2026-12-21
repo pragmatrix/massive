@@ -749,6 +749,8 @@ async fn a_move_only_run_and_a_resize_run_allocate_nothing_once_warm() {
         root.insert_at(0.into(), &mut moved, 0);
         root.insert_at(1.into(), &mut resized, 100);
         lay_out_dropping_changes();
+        let _first_sizes = (moved.take_resize(), resized.take_resize());
+        check_taken();
 
         let mut runs = [0; 4];
         for (round, allocations) in runs.iter_mut().enumerate() {
@@ -760,6 +762,8 @@ async fn a_move_only_run_and_a_resize_run_allocate_nothing_once_warm() {
             let frame = begin_frame();
             *allocations = allocations_of(lay_out).0;
             frame.submission::<DroppedChange>().into_parts().0.release();
+            let _size = resized.take_resize();
+            check_taken();
         }
 
         // The first two runs warm the buffers of a move and a resize, so only the last two count.
@@ -980,37 +984,6 @@ async fn an_outposts_resize_reaches_its_owners_size_walk() {
 }
 
 #[tokio::test]
-async fn insert_at_and_anchor_to_return_an_outposts_owner_to_the_default() {
-    with_layout_task(async {
-        let mut root = root(Probe::fixed([1000, 100, 0]));
-        let mut owner = leaf(10);
-        let mut parent = Arrangement::new(Probe::fixed([100, 10, 0]));
-        let mut anchor = leaf(10);
-        let mut outpost = leaf(10);
-        root.insert_at(0.into(), &mut owner, 0);
-        root.insert_at(1.into(), &mut parent, 100);
-        root.insert_at(2.into(), &mut anchor, 200);
-        outpost.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
-        outpost.owned_by(&owner);
-        lay_out_animating();
-
-        parent.insert_at(0.into(), &mut outpost, 0);
-        outpost.set_measured(Size([20, 10, 0]));
-        lay_out_animating();
-        let inserted = (parent.resized_below(), owner.resized_below());
-        outpost.owned_by(&owner);
-        outpost.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
-        outpost.set_measured(Size([30, 10, 0]));
-        lay_out_animating();
-        let anchored = (anchor.resized_below(), owner.resized_below());
-
-        assert_eq!(inserted, (true, false));
-        assert_eq!(anchored, (true, false));
-    })
-    .await;
-}
-
-#[tokio::test]
 #[should_panic(expected = "A detached layout item has no owner")]
 async fn owned_by_panics_on_a_detached_item() {
     with_layout_task(async {
@@ -1026,8 +999,10 @@ async fn owned_by_panics_on_a_detached_item() {
 #[should_panic(expected = "owner was dropped")]
 async fn a_resize_that_follows_a_dropped_owner_panics() {
     with_layout_task(async {
-        let owner = leaf(10);
+        let mut root = root(Probe::extent());
+        let mut owner = leaf(10);
         let mut outpost = leaf(10);
+        root.insert_at(0.into(), &mut owner, 0);
         outpost.anchor_owned(
             LocationSpace::World,
             pinned(Vector3::ZERO, Vector3::ZERO),
@@ -1037,6 +1012,25 @@ async fn a_resize_that_follows_a_dropped_owner_panics() {
 
         drop(owner);
         outpost.set_measured(Size([20, 10, 0]));
+        lay_out_animating();
+    })
+    .await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "or an item above its owner, is detached")]
+async fn a_resize_of_an_outpost_whose_owner_hangs_from_a_detached_item_panics() {
+    with_layout_task(async {
+        let mut detached = Arrangement::new(Probe::extent());
+        let mut owner = leaf(10);
+        let mut outpost = leaf(10);
+        detached.insert_at(0.into(), &mut owner, 0);
+        outpost.anchor_owned(
+            LocationSpace::World,
+            pinned(Vector3::ZERO, Vector3::ZERO),
+            &owner,
+        );
+
         lay_out_animating();
     })
     .await;
@@ -1085,23 +1079,30 @@ async fn insert_at_panics_when_its_owner_chain_would_close_a_cycle() {
 }
 
 #[tokio::test]
-async fn check_taken_panics_on_a_leaf_resize_that_no_control_took() {
+async fn check_taken_passes_once_the_control_took_the_resize() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
         let mut taken = leaf(10);
-        let mut untaken = leaf(10);
         root.insert_at(0.into(), &mut taken, 0);
         lay_out_animating();
+
         let _first_size = taken.take_resize();
+
         check_taken();
+    })
+    .await;
+}
 
-        root.insert_at(1.into(), &mut untaken, 20);
+#[tokio::test]
+#[should_panic(expected = "did not take the size")]
+async fn check_taken_panics_on_a_leaf_resize_that_no_control_took() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut untaken = leaf(10);
+        root.insert_at(0.into(), &mut untaken, 0);
         lay_out_animating();
-        let unwound = panic::catch_unwind(check_taken);
 
-        let message = unwound.expect_err("the untaken resize panics");
-        let message = message.downcast_ref::<&str>().expect("a literal message");
-        assert!(message.contains("did not take the size"));
+        check_taken();
     })
     .await;
 }

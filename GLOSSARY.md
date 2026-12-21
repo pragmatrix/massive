@@ -565,7 +565,7 @@ Removing a control so that it fades out where it was placed before it drops, ins
 _Avoid_: retire, dismiss, fade out (which keeps the control)
 
 **Detached item**:
-A layout item that no arrangement contains and nothing anchors, such as a new one or one whose parent was dropped. It is not shown (ADR 0052).
+A layout item that no arrangement contains and nothing anchors, such as a new one or one whose parent or anchor was dropped. It is not shown (ADR 0052).
 _Avoid_: orphan, loose item
 
 **Layout run**:

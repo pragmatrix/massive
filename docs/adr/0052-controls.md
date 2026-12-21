@@ -366,9 +366,11 @@ shown, and showing it again counts as a first appearance.
   deferred anchor (see Follow-ups).
 
   An outpost belongs to its owner's control or a control above it, because the size walk reaches
-  the outpost's control through its owner. It therefore drops with its owner's control, whatever
-  the order of the control's fields. A resize stamp or hit that follows a dropped owner panics
-  with a message that names the cause.
+  the outpost's control through its owner. It drops no later than its owner: with the owner's
+  control, whatever the order of the control's fields, or by a control above that drops it together
+  with the owner's control. A resize stamp or hit that follows a dropped owner panics with a
+  message that names the cause. So does a resize of an outpost whose owner, or an item above its
+  owner, is detached, because the stamp then ends before it reaches the root control.
 - **Ownership and resizes are checked.** `insert_at` and `anchor_to` panic when they would close a
   cycle of parents, anchors, or owners, and `owned_by` panics when it would close a cycle of owners.
   Each walks one or two chains of a desktop's depth on a structural change, so the checks stay in
@@ -396,11 +398,14 @@ shown, and showing it again counts as a first appearance.
   4. It places top-down from there. It sends a scene change for an item only when its location's
      parent, transform, or alpha differ, and a first placement creates the location from its
      reserved id. When an item's size changed, the run stamps it and its owner chain for the size
-     walk. It places an anchored item again when its own size, its anchoring, or its anchor's box
-     changed. An unchanged child ends the descent. After an item's subtree, the run sends
-     `TransitionKind::Follow` for an `Entry::Following`, so the leader below is already placed. A
-     leader that was dropped or is not below the follower falls back to `AtOnce`, which is logged
-     as an error at the follower's first placement.
+     walk. An unchanged child ends the descent. After an item's subtree, the run sends
+     `TransitionKind::Follow` for an `Entry::Following`, so a contained leader is already placed. A
+     leader anchored below is placed later in the run, which the renderer follows too. A leader
+     that was dropped or is not below the follower falls back to `AtOnce`, which is logged as an
+     error at the follower's first placement. After the arrangements, the run places every item
+     anchored to a placed item, anchors first, so each one reads its anchor's final box. It does so
+     in every run, so nothing has to record that an item's size, its anchoring, or its anchor's box
+     changed.
   5. It hides the relinked items that no run places, with everything below them, and fades the items
      taken out with `fade_out` where they were placed. It creates every reserved location that no
      run has created yet at alpha 0, because the item's visuals refer to it from this transaction on
@@ -851,7 +856,7 @@ impl LayoutItem {
     /// the next run fade them out where they were placed.
     pub fn fade_out(&mut self);
     /// Routes the item's resizes and hits to `owner` instead of its parent or anchor, which only
-    /// an outpost needs. Panics if that would close a cycle of owners.
+    /// an outpost needs. Panics if the item is detached or that would close a cycle of owners.
     pub fn owned_by(&mut self, owner: &LayoutItem);
     pub fn set_entry(&mut self, entry: Entry);
     /// Sets what a hit on the item means. A ray does not meet an item without one.
@@ -998,7 +1003,7 @@ pub struct HitTarget(Arc<dyn Any + Send + Sync>);
 pub struct Settled {
     pub bounds: TransformedBox,
     pub space: LocationSpace,
-    /// False when the item, an item above it, or its owner chain is placed invisibly.
+    /// False when the item or an item above it is placed invisibly.
     pub visible: bool,
 }
 
@@ -1139,9 +1144,9 @@ superseded by the layout run and skipped.)*
   - a first size that snaps its own control while a child control's later resize in the same
     `apply_layout` still animates;
   - an outpost's resize reaching its owner's size walk, a hit on an outpost routing to its owner,
-    an outpost fading out with its exiting owner, and a resize or hit that follows a dropped owner
-    panicking;
-  - `insert_at`, `anchor_to`, and `detach` returning an outpost's owner to the default;
+    an outpost fading out with its exiting owner, a resize or hit that follows a dropped owner
+    panicking, and a resize of an outpost whose owner hangs from a detached item panicking;
+  - `owned_by` panicking on a detached item;
   - `check_taken` panicking on a leaf's resize that no control took;
   - `insert_at`, `anchor_to`, and `owned_by` panicking when they would close a cycle;
   - a stale `LayoutItemRef` whose record another item reuses returning `None`;
