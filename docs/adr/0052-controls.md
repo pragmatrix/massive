@@ -347,8 +347,10 @@ shown, and showing it again counts as a first appearance.
   control it belongs to. It names its owner with `owned_by(&owner)`, and the helpers
   `anchor_owned` and `insert_owned` take the owner as a parameter, so a caller cannot leave it out.
   `insert_at`, `anchor_to`, and `detach` return an item's owner to the default, so an item dragged
-  into an arrangement belongs to it again. An item anchored to a space names its owner too, except
-  the root control's item. Outposts the desktop needs:
+  into an arrangement belongs to it again. The owner is part of the link that places the item, so
+  every new link starts with the default owner, and `owned_by` on a detached item panics. An item
+  anchored to a space names its owner too, except the root control's item. Outposts the desktop
+  needs:
   - a button's tooltip or menu in a camera-space overlay, above everything and unclipped, for a
     button in camera space (a button in world space needs a deferred anchor, see Follow-ups);
   - the IME candidate window, anchored to the caret of the focused control (P14);
