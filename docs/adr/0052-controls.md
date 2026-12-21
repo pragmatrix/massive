@@ -360,10 +360,9 @@ shown, and showing it again counts as a first appearance.
   The resize stamp follows owners, so the size walk never skips an outpost's control. Hit routing
   follows owners too, so a click on a tooltip reaches its button and not the overlay. An outpost
   anchored at or below its owner hides with it through its location. `exit` also takes the
-  outposts whose owner chain leads to the control's item, found by one scan of the tree because
-  exits are rare, so an instance's HUD badge in camera space fades with its instance. Otherwise
-  an outpost's visibility does not follow its owner. A camera-space outpost of a world-space owner
-  needs the deferred anchor (see Follow-ups).
+  outposts whose owner chain leads to the control's item, so an instance's HUD badge in camera space
+  fades with its instance. Otherwise an outpost's visibility does not follow its owner. A
+  camera-space outpost of a world-space owner needs the deferred anchor (see Follow-ups).
 
   An outpost belongs to its owner's control or a control above it, because the size walk reaches
   the outpost's control through its owner. It drops no later than its owner: with the owner's
@@ -395,17 +394,19 @@ shown, and showing it again counts as a first appearance.
   3. It measures from the changed items upward, deepest first, and stops at the first item whose
      measured size stays the same. That item places its children again, and nothing above it is
      touched.
-  4. It places top-down from there. It sends a scene change for an item only when its location's
-     parent, transform, or alpha differ, and a first placement creates the location from its
-     reserved id. When an item's size changed, the run stamps it and its owner chain for the size
-     walk. An unchanged child ends the descent. After an item's subtree, the run sends
-     `TransitionKind::Follow` for an `Entry::Following`, so a contained leader is already placed. A
-     leader anchored below is placed later in the run, which the renderer follows too. A leader
-     that was dropped or is not below the follower falls back to `AtOnce`, which is logged as an
-     error at the follower's first placement. After the arrangements, the run places every item
-     anchored to a placed item, anchors first, so each one reads its anchor's final box. It does so
-     in every run, so nothing has to record that an item's size, its anchoring, or its anchor's box
-     changed.
+  4. It places from there, those with the lowest link count first. An item that enters or gets a new
+     size has the items it contains and the items anchored to it placed again. A move alone takes
+     them along. An anchor therefore has its final box before the items anchored to it read it, and
+     a changed subtree is placed after everything above it, so each subtree is placed once. It sends
+     a scene change for an item only when its location's parent, transform, or alpha differ, and a
+     first placement creates the location from its reserved id. When an item's size changed, the run
+     stamps it and its owner chain for the size walk. An unchanged child ends the descent. After an
+     item's subtree, the run sends `TransitionKind::Follow` for an `Entry::Following`, so a
+     contained leader is already placed. A leader anchored below is placed later in the run, which
+     the renderer follows too. A leader that was dropped or is not below the follower falls back to
+     `AtOnce`, which is logged as an error at the follower's first placement. Each anchor lists the
+     items anchored to it, as an arrangement lists its children, so a run touches no anchored item
+     that nothing reached.
   5. It hides the relinked items that no run places, with everything below them. A location stays
      only where the location above hides it, under the item its own item hangs from. Any other moves
      under the world root at alpha 0, so an item detached below a hidden panel does not show again
@@ -1134,6 +1135,8 @@ superseded by the layout run and skipped.)*
   - a move-only run changing one location and resizing nothing;
   - an anchored item placed at its anchor, and placed again when its anchor's box, its own size,
     or its anchoring changes;
+  - a change below an arrangement that moves into a new popup in the same transaction reaching its
+    item, and a run placing each arrangement below an anchored item once;
   - `Entry::From`, also on a location an earlier run created at alpha 0, and `Entry::Following`
     with a leader added in the same transaction, with a dropped leader, and with a leader that is
     not below the follower at its first placement and when it is shown again;
@@ -1353,8 +1356,8 @@ tree never coexist half-migrated.
   away while its instance fades. Making each control fade its own outposts would leave every control
   a step to forget. Rejected in favor of `exit` taking the owner's outposts along.
 - **Visibility that follows the owner chain.** An outpost would also hide with a hidden or detached
-  owner wherever it is placed, but that needs a visibility flag apart from the location's alpha, a
-  set of outposts per owner, and an update in every run that shows or hides an item. An outpost
+  owner wherever it is placed, but that needs a visibility flag apart from the location's alpha and
+  an update in every run that shows or hides an item. An outpost
   anchored at or below its owner hides with it already, and the remaining case, a camera-space
   outpost of a world-space owner, waits for the deferred anchor. Rejected in favor of `exit`
   taking the outposts along.

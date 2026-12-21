@@ -609,6 +609,35 @@ async fn a_change_below_an_unchanged_arrangement_is_placed_when_its_detached_anc
 }
 
 #[tokio::test]
+async fn a_change_below_an_unchanged_arrangement_is_placed_when_its_panel_moves_into_a_new_popup() {
+    with_layout_task(async {
+        let mut root = root(Probe::fixed([1000, 100, 0]));
+        let mut anchor = leaf(10);
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut body = Arrangement::new(Probe::extent());
+        let mut title = Arrangement::new(Probe::fixed([100, 10, 0]));
+        let mut text = leaf(10);
+        title.insert_at(0.into(), &mut text, 0);
+        body.insert_at(0.into(), &mut title, 0);
+        panel.insert_at(0.into(), &mut body, 0);
+        root.insert_at(0.into(), &mut anchor, 0);
+        root.insert_at(1.into(), &mut panel, 10);
+        lay_out_animating();
+        let _first_size = text.take_resize();
+
+        let mut popup = Arrangement::new(Probe::extent());
+        popup.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
+        popup.insert_at(0.into(), &mut panel, 0);
+        text.set_measured(Size([20, 10, 0]));
+        lay_out_animating();
+
+        let new_size = text.take_resize().map(|resize| resize.apply(|size| size));
+        assert_eq!(new_size, Some(Size3::from((20.0, 10.0, 0.0))));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_item_moved_into_an_arrangement_that_no_run_places_is_hidden() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
@@ -797,8 +826,19 @@ async fn a_move_only_run_and_a_resize_run_allocate_nothing_once_warm() {
         let mut resized = leaf(10);
         root.insert_at(0.into(), &mut moved, 0);
         root.insert_at(1.into(), &mut resized, 100);
+        let mut space_anchored = leaf(10);
+        let mut item_anchored = leaf(10);
+        space_anchored.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
+        item_anchored.anchor_to(resized.to_ref(), pinned(Vector3::X, Vector3::ZERO));
         lay_out_dropping_changes();
-        let _first_sizes = (moved.take_resize(), resized.take_resize());
+        for item in [
+            &mut moved,
+            &mut resized,
+            &mut space_anchored,
+            &mut item_anchored,
+        ] {
+            let _first_size = item.take_resize();
+        }
         check_taken();
 
         let mut runs = [0; 4];
@@ -913,12 +953,33 @@ async fn an_item_anchored_to_an_item_moves_with_its_anchor_without_a_change_of_i
 }
 
 #[tokio::test]
+async fn a_moved_arrangement_does_not_place_its_children_again() {
+    with_layout_task(async {
+        let mut root = root(Probe::fixed([1000, 100, 0]));
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut inner = leaf(10);
+        panel.insert_at(0.into(), &mut inner, 0);
+        root.insert_at(0.into(), &mut panel, 0);
+        lay_out_animating();
+        let calls = calls_of(&panel);
+
+        root.set_child_input(&panel, 50);
+        lay_out_animating();
+
+        assert_eq!(calls_of(&panel), calls);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_anchor_is_placed_before_the_items_anchored_to_it() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
-        let mut base = leaf(10);
-        let mut anchor = leaf(10);
+        // Equal link counts would place the items in creation order, so the last item to place is
+        // created first.
         let mut anchored = leaf(20);
+        let mut anchor = leaf(10);
+        let mut base = leaf(10);
         root.insert_at(0.into(), &mut base, 0);
         anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
         anchor.anchor_to(base.to_ref(), pinned(Vector3::X, Vector3::ZERO));
@@ -936,6 +997,30 @@ async fn an_anchor_is_placed_before_the_items_anchored_to_it() {
 }
 
 #[tokio::test]
+async fn an_arrangement_below_an_item_anchored_arrangement_is_placed_once_when_both_change() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut anchor = leaf(10);
+        let mut popup = Arrangement::new(Probe::extent());
+        let mut nested = Arrangement::new(Probe::fixed([100, 10, 0]));
+        let mut inner = leaf(10);
+        root.insert_at(0.into(), &mut anchor, 0);
+        nested.insert_at(0.into(), &mut inner, 0);
+        popup.insert_at(0.into(), &mut nested, 0);
+        popup.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
+        lay_out_animating();
+        let (_, places) = calls_of(&nested);
+
+        inner.set_measured(Size([20, 10, 0]));
+        popup.set_child_input(&nested, 50);
+        lay_out_animating();
+
+        assert_eq!(calls_of(&nested).1, places + 1);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_item_anchored_to_a_hidden_item_is_hidden_and_enters_with_it() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
@@ -947,6 +1032,9 @@ async fn an_item_anchored_to_a_hidden_item_is_hidden_and_enters_with_it() {
         root.insert_at(0.into(), &mut panel, 0);
         anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
         lay_out_animating();
+        // Entering at the same size is then no resize.
+        let _panel_size = panel.take_resize();
+        let _anchor_size = anchor.take_resize();
 
         panel.detach();
         let hiding_changes = lay_out_animating();

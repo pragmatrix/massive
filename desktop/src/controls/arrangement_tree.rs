@@ -1,6 +1,6 @@
 //! The task-local arena of layout items that every handle of a task changes directly (ADR 0052).
 
-mod anchored_items;
+mod item_lists;
 mod layout_run;
 
 use std::any::Any;
@@ -23,7 +23,7 @@ use slotmap::SlotMap;
 use tokio::task_local;
 
 use super::{Anchor, Anchoring, Entry, LayoutItemRef, TargetBox};
-use anchored_items::AnchoredItems;
+use item_lists::ItemLists;
 use layout_run::{RunScratch, TransitionStyle, allocate_timing, replace_location};
 
 task_local! {
@@ -44,7 +44,11 @@ task_local! {
 #[derive(Debug)]
 pub struct ArrangementTree {
     records: SlotMap<ItemKey, ItemRecord>,
-    anchored: AnchoredItems,
+    /// The layout items anchored to each layout item. One anchored to a space is in no list,
+    /// because a space never changes.
+    anchored: ItemLists,
+    /// The outposts each layout item owns.
+    outposts: ItemLists,
     next_run: NextRun,
     /// `None` before the first run.
     last_run: Option<RunNumber>,
@@ -178,8 +182,6 @@ struct ItemRecord {
     /// The run that last resized the item or an item it owns, so a run clears no stamps. `None`
     /// until a run resizes it.
     resized_in_run: Option<RunNumber>,
-    /// Whether the item waits in `changed` or in the run's measure order, so it is listed once.
-    needs_measure: bool,
 }
 
 // Keeps an arena slot within four 64-byte cache lines. A slot is slotmap's private `Slot`, the
@@ -287,7 +289,8 @@ impl ArrangementTree {
     pub fn new(duration: Duration, interpolation: Interpolation, coplanar_t_epsilon: f64) -> Self {
         Self {
             records: SlotMap::with_key(),
-            anchored: AnchoredItems::default(),
+            anchored: ItemLists::default(),
+            outposts: ItemLists::default(),
             next_run: NextRun::default(),
             last_run: None,
             transition: TransitionStyle {
@@ -328,20 +331,15 @@ impl ArrangementTree {
         let key = self.live_key(item);
         self.unlink(key);
         let record = self.records.remove(key).expect(LIVE_RECORD);
-        for &child in record.kind.children() {
-            self.record_mut(child).link = Link::Detached;
-            self.next_run.relinked.push(child);
+        // An outpost keeps naming its dropped owner.
+        self.outposts.take(key);
+        let anchored = self.anchored.take(key);
+        for &below in record.kind.children().iter().chain(&anchored) {
+            self.replace_link(below, Link::Detached);
+            self.next_run.relinked.push(below);
         }
         // Dropping the record releases its location, or discards the location's reserved id.
         drop(record);
-        // The search starts over after each detach, because the detach changes the searched list.
-        loop {
-            let Some(anchored) = self.anchored.anchored_to(&self.records, key).next() else {
-                break;
-            };
-            self.unlink(anchored);
-            self.next_run.relinked.push(anchored);
-        }
     }
 
     /// Makes `child` the child of `arrangement` at `index`, counted after the child left its old
@@ -369,10 +367,11 @@ impl ArrangementTree {
         );
         children.insert(*index, child);
         rule_as::<L>(rule).child_inserted(index, input);
-        self.record_mut(child).link = Link::Contained {
+        let link = Link::Contained {
             parent,
             owner: outpost_owner(owner, Some(parent)),
         };
+        self.replace_link(child, link);
         self.next_run.relinked.push(child);
         self.mark_changed(parent);
     }
@@ -394,11 +393,11 @@ impl ArrangementTree {
         let owner = owner.map(|owner| self.live_key(owner));
         assert_no_cycle(&self.records, key, anchor_key, owner);
         self.unlink(key);
-        self.record_mut(key).link = Link::Anchored {
+        let link = Link::Anchored {
             to: Box::new((anchor, anchoring)),
             owner: outpost_owner(owner, anchor_key),
         };
-        self.anchored.push(key);
+        self.replace_link(key, link);
         self.next_run.relinked.push(key);
         self.mark_changed(key);
     }
@@ -415,7 +414,9 @@ impl ArrangementTree {
              with `insert_outpost` or `anchor_outpost` (ADR 0052)"
         );
         assert_no_cycle(&self.records, key, link.item_above(), Some(owner));
-        self.record_mut(key).link.set_owner(owner);
+        let mut link = self.replace_link(key, Link::Detached);
+        link.set_owner(owner);
+        self.replace_link(key, link);
     }
 
     /// Takes `item` out of its arrangement or off its anchor.
@@ -560,7 +561,7 @@ impl ArrangementTree {
     pub fn fade_out(&mut self, item: LayoutItemRef) -> Option<Duration> {
         let item = self.live_key(item);
         // Collected first, because taking an item out resets its owner.
-        let outposts = outposts_of(&self.records, item);
+        let outposts = self.outposts_of(item);
         let mut fades = self.fade_item(item);
         let mut taken_out = vec![item];
         for outpost in outposts {
@@ -655,7 +656,6 @@ impl ArrangementTree {
             entry: Entry::AtOnce,
             resize: None,
             resized_in_run: None,
-            needs_measure: false,
         };
         let key = self.records.insert(record);
         self.next_run.created.push(key);
@@ -665,8 +665,8 @@ impl ArrangementTree {
     /// Takes the item `key` names out of its arrangement or off its anchor, and tells the
     /// arrangement's rule that the child left.
     fn unlink(&mut self, key: ItemKey) {
-        match mem::replace(&mut self.record_mut(key).link, Link::Detached) {
-            Link::Detached => {}
+        match self.replace_link(key, Link::Detached) {
+            Link::Detached | Link::Anchored { .. } => {}
             Link::Contained { parent, .. } => {
                 let (children, rule) = children_and_rule(self.record_mut(parent));
                 let index = index_of(children, key).expect("A parent lists its children");
@@ -674,17 +674,49 @@ impl ArrangementTree {
                 rule.child_removed(index);
                 self.mark_changed(parent);
             }
-            Link::Anchored { .. } => self.anchored.remove(key),
         }
+    }
+
+    /// Gives the item `key` names the link `link` and returns its old one. Every change of a link
+    /// goes through here, because `anchored` and `outposts` hold the opposite direction.
+    fn replace_link(&mut self, key: ItemKey, link: Link) -> Link {
+        if let Some(anchor) = link.anchor_item() {
+            self.anchored.push(anchor, key);
+        }
+        if let Some(owner) = link.outpost_owner() {
+            self.outposts.push(owner, key);
+        }
+        let old = mem::replace(&mut self.record_mut(key).link, link);
+        if let Some(anchor) = old.anchor_item() {
+            self.anchored.remove(anchor, key);
+        }
+        if let Some(owner) = old.outpost_owner() {
+            self.outposts.remove(owner, key);
+        }
+        old
+    }
+
+    /// Returns the outposts whose owner chain leads to the item `item` names, wherever they are
+    /// placed.
+    fn outposts_of(&self, item: ItemKey) -> Vec<ItemKey> {
+        let mut found = Vec::new();
+        let mut owners = vec![item];
+        while let Some(owner) = owners.pop() {
+            let below = self.record(owner).kind.children().iter();
+            // An outpost below belongs to the owner it names instead.
+            owners.extend(
+                below
+                    .chain(self.anchored.of(owner))
+                    .filter(|&&key| self.record(key).link.outpost_owner().is_none()),
+            );
+            found.extend(self.outposts.of(owner));
+            owners.extend(self.outposts.of(owner));
+        }
+        found
     }
 
     /// Lists the item `key` names for the next run to measure.
     fn mark_changed(&mut self, key: ItemKey) {
-        let record = self.record_mut(key);
-        if record.needs_measure {
-            return;
-        }
-        record.needs_measure = true;
         self.next_run.changed.push(key);
     }
 
@@ -735,11 +767,22 @@ impl Link {
     /// Returns the item that the item's resizes and hits go to next, its owner or else its parent
     /// or anchor. An owner may name a dropped item.
     fn next_owner(&self) -> Option<ItemKey> {
+        self.outpost_owner().or(self.item_above())
+    }
+
+    /// Returns the item the item is anchored to.
+    fn anchor_item(&self) -> Option<ItemKey> {
+        match self {
+            Self::Detached | Self::Contained { .. } => None,
+            Self::Anchored { .. } => self.item_above(),
+        }
+    }
+
+    /// Returns the owner of an outpost, `None` for any other item.
+    fn outpost_owner(&self) -> Option<ItemKey> {
         match self {
             Self::Detached => None,
-            Self::Contained { owner, .. } | Self::Anchored { owner, .. } => {
-                owner.or(self.item_above())
-            }
+            Self::Contained { owner, .. } | Self::Anchored { owner, .. } => *owner,
         }
     }
 
@@ -891,21 +934,6 @@ fn leads_to(records: &SlotMap<ItemKey, ItemRecord>, from: ItemKey, to: ItemKey) 
         };
         current = next_owner;
     }
-}
-
-/// Returns the outposts whose owner chain leads to the item `item` names, wherever they are placed.
-fn outposts_of(records: &SlotMap<ItemKey, ItemRecord>, item: ItemKey) -> Vec<ItemKey> {
-    records
-        .iter()
-        .filter(|&(key, record)| {
-            let owner = match &record.link {
-                Link::Detached => None,
-                Link::Contained { owner, .. } | Link::Anchored { owner, .. } => *owner,
-            };
-            key != item && owner.is_some() && leads_to(records, key, item)
-        })
-        .map(|(key, _)| key)
-        .collect()
 }
 
 /// Panics when giving the item `key` names the parent or anchor `above` and the owner `owner`, the
