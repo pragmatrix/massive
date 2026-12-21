@@ -6,26 +6,23 @@ mod layout_run;
 
 use std::any::Any;
 use std::cell::{RefCell, RefMut};
+use std::iter;
 use std::mem;
 use std::num::NonZeroU32;
 use std::thread;
 use std::time::Duration;
 
-use massive_animation::AnimationMode;
-use massive_applications::task_context;
 use massive_geometry::{Size3, Transform, TransformedBox, Vector3};
-use massive_layout::{
-    ArrangementRule, ChildIndex, Layouter, MeasuredLayout, Offset, Placement, Rect, Size,
-};
+use massive_layout::{ArrangementRule, ChildIndex, MeasuredLayout, Size};
 use massive_motion::Interpolation;
 use massive_scene::prelude::*;
 use massive_scene::{LocationParent, LocationSpace, Presence, ReservedId, TransitionKind};
 use slotmap::{SecondaryMap, SlotMap};
 use tokio::task_local;
 
-use super::{Anchor, Anchoring, Entry, Hit, HitTarget, LayoutItemRef, TargetBox};
+use super::{Anchor, Anchoring, Entry, Hit, HitTarget, LayoutItemRef, Resize, TargetBox};
 use layout_item_lists::LayoutItemLists;
-use layout_run::{Scratch, TransitionStyle, allocate_timing, replace_location};
+use layout_run::{Scratch, TransitionStyle, replace_location, transition_timing};
 
 task_local! {
     // A `RefCell`, because the task-local hands out a shared reference. Every handle call borrows
@@ -69,12 +66,9 @@ pub struct ArrangementTree {
 struct NextRun {
     /// The items whose measurement, rule, children, or anchoring changed.
     changed: Vec<LayoutItemKey>,
-    /// The items created. The run creates the reserved location of each one it does not place,
-    /// because the item's visuals already refer to it (ADR 0040).
-    created: Vec<LayoutItemKey>,
-    /// The items whose parent or anchor changed, because they were detached, inserted, or
-    /// anchored. The run hides each one that ends up below an item no run places.
-    relinked: Vec<LayoutItemKey>,
+    /// The items that were created, detached, inserted, or anchored. The run hides each one that
+    /// ends up below an item no run places.
+    created_or_relinked: Vec<LayoutItemKey>,
 }
 
 impl NextRun {
@@ -83,8 +77,7 @@ impl NextRun {
     fn is_empty(&self, records: &SlotMap<LayoutItemKey, LayoutItemRecord>) -> bool {
         self.changed
             .iter()
-            .chain(&self.created)
-            .chain(&self.relinked)
+            .chain(&self.created_or_relinked)
             .all(|&key| !records.contains_key(key))
     }
 }
@@ -92,24 +85,11 @@ impl NextRun {
 /// Counts layout runs. A record's resize stamp names the run that last resized the item or an
 /// item it owns.
 ///
-/// It starts at 1 and skips 0 when it wraps, so an `Option<RunNumber>` takes 4 bytes. Wrapping is
-/// safe, because a stamp is only compared for equality with the current run. A stale stamp that
-/// matches again after 2^32 runs makes the size walk visit one control for nothing and never skip
-/// one.
+/// It starts at 1 and wraps back to 1, so an `Option<RunNumber>` takes 4 bytes. After wrapping, an
+/// old stamp could count as the current run's and make the size walk skip a control, but at 120
+/// runs per second that takes more than a year.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RunNumber(NonZeroU32);
-
-/// An arrangement rule of any child input type, so the tree can hold rules of every type
-/// and still tell one that a child left when the child's handle drops.
-pub trait AnyRule: Layouter + Any {
-    fn child_removed(&mut self, index: ChildIndex);
-}
-
-impl<L: ArrangementRule + Any> AnyRule for L {
-    fn child_removed(&mut self, index: ChildIndex) {
-        ArrangementRule::child_removed(self, index);
-    }
-}
 
 /// Runs `f` with the current task's tree.
 ///
@@ -150,12 +130,6 @@ fn borrow_tree(tree: &RefCell<ArrangementTree>) -> RefMut<'_, ArrangementTree> {
     })
 }
 
-/// Takes `item` and its outposts out of layout and fades out those that are shown. Returns how long
-/// the fade takes, or `None` when nothing fades.
-pub fn fade_out(item: LayoutItemRef) -> Option<Duration> {
-    with_tree(|tree| tree.fade_out(item))
-}
-
 /// Runs `future` with `tree` as its task's arrangement tree.
 pub async fn scope<F: Future>(tree: ArrangementTree, future: F) -> F::Output {
     TREE.scope(RefCell::new(tree), future).await
@@ -176,7 +150,7 @@ struct LayoutItemRecord {
     /// How the location enters each time a run places the item while it is not placed.
     entry: Entry,
     /// `None` until a run resizes the item, and again once its control took the size.
-    resize: Option<PendingResize>,
+    resize: Option<Resize>,
     /// The run that last resized the item or an item it owns, so a run clears no stamps. `None`
     /// until a run resizes it.
     resized_in_run: Option<RunNumber>,
@@ -207,7 +181,7 @@ enum LayoutItemKind {
         /// `None` until the first run measures the arrangement, so no size is read before it is
         /// real.
         measured: Option<MeasuredLayout<3>>,
-        rule: Box<dyn AnyRule>,
+        rule: Box<dyn ArrangementRule>,
         /// The records the arrangement contains, in its child order.
         children: Vec<LayoutItemKey>,
         /// Whether a run has to place the children again, because the rule or the children
@@ -270,15 +244,6 @@ struct CreatedLocation {
     transform: Handle<Transform>,
 }
 
-/// A size a run gave a layout item that its control has not taken yet.
-#[derive(Debug, Clone, Copy)]
-pub struct PendingResize {
-    pub size: Size<3>,
-    /// Whether the item was not placed before this size, also after it was detached, so the
-    /// control applies the size at once.
-    pub first_size: bool,
-}
-
 /// The invariant behind every lookup of a record through a link, because a record unlinks itself
 /// before it is removed.
 const LIVE_RECORD: &str = "Records link only to live records";
@@ -317,7 +282,7 @@ impl ArrangementTree {
 
     /// Creates a detached arrangement of `rule`, which the next run measures, so a control that
     /// inserts the children in the same transaction has it measured once, with them.
-    pub fn create_arrangement(&mut self, rule: Box<dyn AnyRule>) -> LayoutItemRef {
+    pub fn create_arrangement(&mut self, rule: Box<dyn ArrangementRule>) -> LayoutItemRef {
         let kind = LayoutItemKind::Arrangement {
             measured: None,
             rule,
@@ -340,7 +305,7 @@ impl ArrangementTree {
         let anchored = self.anchored.take(key);
         for &below in record.kind.children().iter().chain(&anchored) {
             self.replace_link(below, Link::Detached);
-            self.next_run.relinked.push(below);
+            self.next_run.created_or_relinked.push(below);
         }
         // Dropping the record releases its location, or discards the location's reserved id.
         drop(record);
@@ -349,7 +314,7 @@ impl ArrangementTree {
     /// Makes `child` the child of `arrangement` at `index`, counted after the child left its old
     /// place, and makes `owner` its owner, the arrangement when `None`. Panics if that would close
     /// a cycle.
-    pub fn insert_at<L: ArrangementRule + Any>(
+    pub fn insert_at<L: ArrangementRule>(
         &mut self,
         arrangement: LayoutItemRef,
         index: ChildIndex,
@@ -376,7 +341,7 @@ impl ArrangementTree {
             owner: outpost_owner(owner, Some(parent)),
         };
         self.replace_link(child, link);
-        self.next_run.relinked.push(child);
+        self.next_run.created_or_relinked.push(child);
         self.mark_changed(parent);
     }
 
@@ -402,7 +367,7 @@ impl ArrangementTree {
             owner: outpost_owner(owner, anchor_key),
         };
         self.replace_link(key, link);
-        self.next_run.relinked.push(key);
+        self.next_run.created_or_relinked.push(key);
         self.mark_changed(key);
     }
 
@@ -430,11 +395,11 @@ impl ArrangementTree {
             return;
         }
         self.unlink(key);
-        self.next_run.relinked.push(key);
+        self.next_run.created_or_relinked.push(key);
     }
 
     /// Changes the input that `arrangement`'s rule keeps for `child`.
-    pub fn set_child_input<L: ArrangementRule + Any>(
+    pub fn set_child_input<L: ArrangementRule>(
         &mut self,
         arrangement: LayoutItemRef,
         child: LayoutItemRef,
@@ -513,7 +478,7 @@ impl ArrangementTree {
     }
 
     /// Takes the size the last run gave `item`, if its control has not taken it yet.
-    pub fn take_resize(&mut self, item: LayoutItemRef) -> Option<PendingResize> {
+    pub fn take_resize(&mut self, item: LayoutItemRef) -> Option<Resize> {
         let key = self.live_key(item);
         self.record_mut(key).resize.take()
     }
@@ -603,11 +568,9 @@ impl ArrangementTree {
         else {
             return false;
         };
-        match task_context::animation_mode() {
-            AnimationMode::Snap => return false,
-            AnimationMode::Animate => {}
-        }
-        let timing = allocate_timing(self.transition);
+        let Some(timing) = transition_timing(self.transition) else {
+            return false;
+        };
         replace_location(&mut self.records, key, |location_state| {
             let LocationState::Placed { mut location, size } = location_state else {
                 unreachable!("Only a placed item has a target presence");
@@ -617,11 +580,10 @@ impl ArrangementTree {
                 ..presence
             };
             location.transition(space.into(), faded, TransitionKind::Animate(timing));
-            let unplaced = LocationState::Unplaced {
+            LocationState::Unplaced {
                 location,
                 size: Some(size),
-            };
-            (unplaced, ())
+            }
         });
         true
     }
@@ -670,7 +632,7 @@ impl ArrangementTree {
             clips_contained_hits: false,
         };
         let key = self.records.insert(record);
-        self.next_run.created.push(key);
+        self.next_run.created_or_relinked.push(key);
         LayoutItemRef::new(key)
     }
 
@@ -828,6 +790,52 @@ impl LocationState {
         }
     }
 
+    /// Shows the location under `parent` at `presence` at once, and creates it when it is reserved.
+    fn into_shown_at(self, parent: LocationParent, presence: Presence) -> CreatedLocation {
+        match self {
+            Self::Reserved(reserved) => CreatedLocation::submit(reserved, parent, presence),
+            Self::Unplaced { mut location, .. } | Self::Placed { mut location, .. } => {
+                location.show_at_once(parent, presence);
+                location
+            }
+        }
+    }
+
+    /// Hides the location of an item that no run places. `location_above` is the location of the
+    /// item its link names.
+    ///
+    /// The location stays where it is while `location_above` hides it. An unplaced item's location
+    /// also stays at a root, where it is at alpha 0 or fades.
+    ///
+    /// Any other moves under the world root at alpha 0, because its old place may be shown and a
+    /// dropped parent's location has to end. A reserved one is created there, because the item's
+    /// visuals already refer to it (ADR 0040).
+    fn into_unplaced(self, location_above: Option<LocationParent>) -> Self {
+        let world = LocationSpace::World.into();
+        let (mut location, size, waits_at_root) = match self {
+            Self::Reserved(reserved) => {
+                let hidden = Presence::new(Transform::IDENTITY, false);
+                return Self::Unplaced {
+                    location: CreatedLocation::submit(reserved, world, hidden),
+                    size: None,
+                };
+            }
+            Self::Unplaced { location, size } => {
+                let at_root = matches!(location.parent(), LocationParent::Root(_));
+                (location, size, at_root)
+            }
+            Self::Placed { location, size } => (location, Some(size), false),
+        };
+        if Some(location.parent()) != location_above && !waits_at_root {
+            let hidden = Presence {
+                alpha: 0.0,
+                ..location.presence()
+            };
+            location.show_at_once(world, hidden);
+        }
+        Self::Unplaced { location, size }
+    }
+
     /// Returns the location and the size the last run placed the item at, or `None` while no run
     /// places it.
     fn placed(&self) -> Option<(&CreatedLocation, Size<3>)> {
@@ -885,7 +893,10 @@ impl CreatedLocation {
 /// Returns the children and the rule of the arrangement `record`.
 fn children_and_rule(
     record: &mut LayoutItemRecord,
-) -> (&mut Vec<LayoutItemKey>, &mut (dyn AnyRule + 'static)) {
+) -> (
+    &mut Vec<LayoutItemKey>,
+    &mut (dyn ArrangementRule + 'static),
+) {
     match &mut record.kind {
         LayoutItemKind::Arrangement { rule, children, .. } => (children, rule.as_mut()),
         LayoutItemKind::Leaf { .. } => {
@@ -895,7 +906,7 @@ fn children_and_rule(
 }
 
 /// Returns `rule` as the type its arrangement's handle names.
-fn rule_as<'a, L: Any>(rule: &'a mut (dyn AnyRule + 'static)) -> &'a mut L {
+fn rule_as<'a, L: Any>(rule: &'a mut (dyn ArrangementRule + 'static)) -> &'a mut L {
     let rule: &mut dyn Any = rule;
     rule.downcast_mut()
         .expect("An arrangement's rule has the type its handle names")
@@ -926,6 +937,18 @@ fn outpost_owner(
     owner.filter(|&owner| Some(owner) != above)
 }
 
+/// Returns the item `key` names and the items above it through parents and anchors, each with its
+/// record.
+fn records_upward(
+    records: &SlotMap<LayoutItemKey, LayoutItemRecord>,
+    key: LayoutItemKey,
+) -> impl Iterator<Item = (LayoutItemKey, &LayoutItemRecord)> {
+    let with_record = |key| (key, record_in(records, key));
+    iter::successors(Some(with_record(key)), move |(_, record)| {
+        record.link.item_above().map(with_record)
+    })
+}
+
 /// Returns whether the item `key` names is the item `upper` names or sits below it through parents
 /// and anchors.
 fn is_at_or_below(
@@ -933,16 +956,7 @@ fn is_at_or_below(
     key: LayoutItemKey,
     upper: LayoutItemKey,
 ) -> bool {
-    let mut current = key;
-    loop {
-        if current == upper {
-            return true;
-        }
-        let Some(above) = record_in(records, current).link.item_above() else {
-            return false;
-        };
-        current = above;
-    }
+    records_upward(records, key).any(|(key, _)| key == upper)
 }
 
 /// Returns whether walking the owner chain from the item `from` names reaches the item `to` names,
@@ -952,19 +966,7 @@ fn leads_to(
     from: LayoutItemKey,
     to: LayoutItemKey,
 ) -> bool {
-    let mut current = from;
-    loop {
-        if current == to {
-            return true;
-        }
-        let Some(next_owner) = records
-            .get(current)
-            .and_then(|record| record.link.next_owner())
-        else {
-            return false;
-        };
-        current = next_owner;
-    }
+    iter::successors(Some(from), |&key| records.get(key)?.link.next_owner()).any(|key| key == to)
 }
 
 /// Panics when giving the item `key` names the parent or anchor `above` and the owner `owner`, the
@@ -998,22 +1000,13 @@ fn index_of(children: &[LayoutItemKey], child: LayoutItemKey) -> Option<ChildInd
         .map(Into::into)
 }
 
-/// Returns the placement of an item of `size` that `anchoring` pins to an anchor box of
-/// `anchor_size`. A space anchors with a box of size zero, so the item is pinned to its origin.
-fn anchored_placement(
-    anchoring: &Anchoring,
-    anchor_size: Size<3>,
-    size: Size<3>,
-) -> Placement<Transform, 3> {
-    let size3 = Size3::from(size);
+/// Returns where and how visibly an item of `size` sits when `anchoring` pins it to an anchor box
+/// of `anchor_size`. A space anchors with a box of size zero, so the item is pinned to its origin.
+fn anchored_presence(anchoring: &Anchoring, anchor_size: Size<3>, size: Size<3>) -> Presence {
     let anchor_point = anchoring.anchor_point * Vector3::from(Size3::from(anchor_size));
-    let pinned_point = anchoring.item_point * Vector3::from(size3);
-    let origin = Transform::from_translation(anchor_point)
+    let pinned_point = anchoring.item_point * Vector3::from(Size3::from(size));
+    let transform = Transform::from_translation(anchor_point)
         * anchoring.transform
         * Transform::from_translation(-pinned_point);
-    Placement::new(
-        origin.pivoted_at(size3.center()),
-        Rect::new(Offset::ZERO, size),
-    )
-    .with_visibility(anchoring.visible)
+    Presence::new(transform, anchoring.visible)
 }

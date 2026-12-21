@@ -6,7 +6,7 @@ use std::sync::Arc;
 use massive_animation::AnimationMode;
 use massive_applications::task_context;
 use massive_geometry::{Size3, Transform, TransformedBox, Vector3};
-use massive_layout::MeasuredLayout;
+use massive_layout::{MeasuredLayout, Size};
 use massive_scene::{Id, Location, LocationSpace};
 
 use super::arrangement_tree::{LayoutItemKey, try_with_tree, with_tree};
@@ -92,11 +92,7 @@ impl LayoutItem {
 
     /// Takes the size the last run gave the item, if its control has not taken it yet.
     pub fn take_resize(&mut self) -> Option<Resize> {
-        let resize = with_tree(|tree| tree.take_resize(self.item))?;
-        Some(Resize {
-            size: resize.size.into(),
-            first_size: resize.first_size,
-        })
+        with_tree(|tree| tree.take_resize(self.item))
     }
 
     /// Returns whether the last run resized the item or anything it owns.
@@ -163,8 +159,10 @@ impl LayoutItemRef {
 #[must_use]
 #[derive(Debug)]
 pub struct Resize {
-    size: Size3,
-    first_size: bool,
+    pub size: Size<3>,
+    /// Whether the item was not placed before this size, also after it was detached, so the
+    /// control applies the size at once.
+    pub first_size: bool,
 }
 
 impl Resize {
@@ -174,7 +172,7 @@ impl Resize {
     /// child controls.
     pub fn apply<R>(self, apply: impl FnOnce(Size3) -> R) -> R {
         let _first_size_snaps = self.first_size.then(task_context::snap_scope);
-        apply(self.size)
+        apply(self.size.into())
     }
 }
 

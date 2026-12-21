@@ -1,4 +1,3 @@
-use std::any::Any;
 use std::fmt;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
@@ -18,7 +17,7 @@ pub struct Arrangement<L> {
     rule: PhantomData<fn(L)>,
 }
 
-impl<L: ArrangementRule + Any> Arrangement<L> {
+impl<L: ArrangementRule> Arrangement<L> {
     pub fn new(rule: L) -> Self {
         Self {
             item: LayoutItem::owning(with_tree(|tree| tree.create_arrangement(Box::new(rule)))),
@@ -101,7 +100,7 @@ pub struct ArrangementRef<L> {
     rule: PhantomData<fn(L)>,
 }
 
-impl<L: ArrangementRule + Any> ArrangementRef<L> {
+impl<L: ArrangementRule> ArrangementRef<L> {
     pub fn insert_at(self, index: ChildIndex, child: &mut LayoutItem, input: L::ChildInput) {
         with_tree(|tree| tree.insert_at::<L>(self.item, index, child.to_ref(), input, None));
     }

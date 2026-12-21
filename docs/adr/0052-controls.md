@@ -332,8 +332,8 @@ shown, and showing it again counts as a first appearance.
   order, which a rule whose inputs place the children, such as `Matrix` with its `SlotPosition`s,
   may ignore. The tree calls `child_removed` on every way a
   child leaves: `detach`, `anchor_to`, `exit`, an insert elsewhere, or a drop. It keeps each
-  rule as an `AnyRule`, a trait that every `ArrangementRule` implements, so it can call
-  `child_removed` when a child drops without knowing the rule's type. The inputs and the children
+  rule as a `dyn ArrangementRule`, so it can call `child_removed` when a child drops without knowing
+  the rule's type. The inputs and the children
   therefore never differ, and no control keeps them in step itself. `Arrangement::update(|rule|
   ..)` changes a rule's other inputs in place and always marks the arrangement as changed, so a
   caller calls it only when an input changed. The closure must only set inputs, and the closure of
@@ -390,7 +390,7 @@ shown, and showing it again counts as a first appearance.
 - **Layout runs in the transaction that changed it.** `current_layout::lay_out()` runs in the
   desktop's `Layout` effect:
   1. It returns at once when nothing changed since the last run.
-  2. It reads the transaction's animation mode once (see "External animation control" below).
+  2. It lays out in the transaction's animation mode (see "External animation control" below).
   3. It measures from the changed items upward, deepest first, and stops at the first item whose
      measured size stays the same. That item places its children again, and nothing above it is
      touched.
@@ -400,10 +400,10 @@ shown, and showing it again counts as a first appearance.
      a changed subtree is placed after everything above it, so each subtree is placed once. It sends
      a scene change for an item only when its location's parent, transform, or alpha differ, and a
      first placement creates the location from its reserved id. When an item's size changed, the run
-     stamps it and its owner chain for the size walk. An unchanged child ends the descent. After an
-     item's subtree, the run sends `TransitionKind::Follow` for an `Entry::Following`, so a
-     contained leader is already placed. A leader anchored below is placed later in the run, which
-     the renderer follows too. A leader that was dropped or is not below the follower falls back to
+     stamps it and its owner chain for the size walk. An unchanged child ends the descent. For an
+     `Entry::Following`, the run sends `TransitionKind::Follow` when the follower enters. The leader
+     is placed later in the run, which works because the renderer looks it up only after the whole
+     transaction. A leader that was dropped or is not below the follower falls back to
      `AtOnce`, which is logged as an error at the follower's first placement. Each anchor lists the
      items anchored to it, as an arrangement lists its children, so a run touches no anchored item
      that nothing reached.
@@ -443,8 +443,8 @@ shown, and showing it again counts as a first appearance.
     during the structural change, which takes it out of the source. If no run has shown the item
     yet, the run creates its `Location` directly under the new parent. If it is shown, the run
     emits one `LocationTransition::Animate` carrying both the new parent and the new presence.
-  - `Entry::Following(leader)` names a `LayoutItemRef`, and the run sends the follow after placing
-    the follower's subtree, so `Following` works even when the leader was added in the same
+  - `Entry::Following(leader)` names a `LayoutItemRef`, whose location has its id from the item's
+    creation on, so `Following` works even when the leader was added in the same
     transaction. A leader that dropped or is not below the follower makes it enter at once, as
     view transitions, shared element transitions, and CSS anchor positioning fall back when a
     counterpart is missing. At the follower's first placement, the first time any run places it,
@@ -806,12 +806,16 @@ pub trait Layouter: fmt::Debug + Send {
 ///
 /// The arrangement tree calls it on every way a child enters or leaves, so the inputs stay in line
 /// with the children without the control keeping the two in step.
-pub trait ArrangementRule: Layouter {
+pub trait ArrangementRule: Layouter + Any {
     /// What the rule keeps for each child, such as a matrix's slot position. `()` for a rule that
     /// treats its children alike.
-    type ChildInput;
+    type ChildInput
+    where
+        Self: Sized;
     /// Has no default, so a rule with a real per-child input cannot drop it by accident.
-    fn child_inserted(&mut self, index: ChildIndex, input: Self::ChildInput);
+    fn child_inserted(&mut self, index: ChildIndex, input: Self::ChildInput)
+    where
+        Self: Sized;
     fn child_removed(&mut self, index: ChildIndex);
 }
 
@@ -904,7 +908,7 @@ impl LayoutItemRef {
 
 /// A size a layout run gave a layout item, which its control applies.
 #[must_use]
-pub struct Resize { size: Size3, first_size: bool }
+pub struct Resize { size: Size<3>, first_size: bool }
 
 impl Resize {
     /// Applies the size, inside a snap scope when it is the item's first size, so no control has
@@ -926,7 +930,7 @@ impl Leaf {
 /// A layout item whose rule arranges children. It dereferences to its `LayoutItem`, mutably too.
 pub struct Arrangement<L> { item: LayoutItem, rule: PhantomData<fn(L)> }
 
-impl<L: ArrangementRule + Any> Arrangement<L> {
+impl<L: ArrangementRule> Arrangement<L> {
     pub fn new(rule: L) -> Self;
     /// Changes the rule's inputs in place and marks the arrangement as changed. `change` runs
     /// while the tree is borrowed, so it must only set inputs, and touching, creating, or dropping
@@ -957,7 +961,7 @@ impl<L: ArrangementRule + Any> Arrangement<L> {
 #[derive(Clone, Copy)]
 pub struct ArrangementRef<L> { item: LayoutItemRef, rule: PhantomData<fn(L)> }
 
-impl<L: ArrangementRule + Any> ArrangementRef<L> {
+impl<L: ArrangementRule> ArrangementRef<L> {
     pub fn insert_at(self, index: ChildIndex, child: &mut LayoutItem, input: L::ChildInput);
     /// Inserts an outpost and names its owner in one call.
     pub fn insert_outpost(

@@ -4,6 +4,7 @@
 mod layered;
 mod stack;
 
+use std::any::Any;
 use std::fmt;
 
 use derive_more::{Deref, From, Into};
@@ -38,15 +39,23 @@ pub trait Layouter: fmt::Debug + Send {
 ///
 /// The arrangement tree calls it on every way a child enters or leaves, so the inputs stay in line
 /// with the children without the control keeping the two in step.
-pub trait ArrangementRule: Layouter {
+///
+/// The tree holds rules of every type as `dyn ArrangementRule`. What names the child input needs a
+/// sized rule, because a trait object has no single input type, and `Any` turns the rule back into
+/// the type its arrangement's handle names.
+pub trait ArrangementRule: Layouter + Any {
     /// What the rule keeps for each child, such as a matrix's slot position. `()` for a rule that
     /// treats its children alike.
-    type ChildInput;
+    type ChildInput
+    where
+        Self: Sized;
 
     /// Records the input of a child that entered at `index`.
     ///
     /// It has no default, so a rule with a real per-child input cannot drop it by accident.
-    fn child_inserted(&mut self, index: ChildIndex, input: Self::ChildInput);
+    fn child_inserted(&mut self, index: ChildIndex, input: Self::ChildInput)
+    where
+        Self: Sized;
 
     /// Forgets the input of the child that left `index`.
     fn child_removed(&mut self, index: ChildIndex);

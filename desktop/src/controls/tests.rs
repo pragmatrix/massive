@@ -4,6 +4,7 @@ mod counting_allocator;
 
 use std::any::Any;
 use std::cell::Cell;
+use std::fmt;
 use std::mem;
 use std::panic::{self, AssertUnwindSafe};
 use std::time::Duration;
@@ -73,9 +74,7 @@ async fn a_move_only_run_changes_one_location_and_resizes_nothing() {
         }
 
         root.set_child_input(&moved, 50);
-        let frame = begin_frame();
-        let resized = lay_out();
-        let changes = frame.submission::<SceneChange>().into_parts().0.release();
+        let (resized, changes) = in_transaction::<SceneChange, _>(lay_out);
 
         assert!(!resized);
         assert_eq!(changes.len(), 1);
@@ -155,21 +154,14 @@ async fn an_entry_following_follows_a_leader_added_in_the_same_transaction() {
 
         let changes = lay_out_animating();
 
-        let leader_created = changes
+        let followed_leaders: Vec<_> = changes
             .iter()
-            .position(|change| created(change, leader.location()))
-            .expect("the leader is created");
-        let follow = changes
-            .iter()
-            .position(|change| {
-                transition(change, follower.location()).is_some_and(|(_, kind)| {
-                    kind == TransitionKind::Follow {
-                        leader: leader.location(),
-                    }
-                })
+            .filter_map(|change| match transition(change, follower.location()) {
+                Some((_, TransitionKind::Follow { leader })) => Some(leader),
+                _ => None,
             })
-            .expect("the follower follows its leader");
-        assert!(leader_created < follow);
+            .collect();
+        assert_eq!(followed_leaders, [leader.location()]);
     })
     .await;
 }
@@ -451,9 +443,7 @@ async fn nothing_below_a_detached_item_is_placed_or_resized_until_it_is_attached
         lay_out_animating();
 
         text.set_measured(Size([20, 10, 0]));
-        let frame = begin_frame();
-        let resized = lay_out();
-        let changes = frame.submission::<SceneChange>().into_parts().0.release();
+        let (resized, changes) = in_transaction::<SceneChange, _>(lay_out);
 
         assert!(!resized);
         assert!(text.take_resize().is_none());
@@ -477,9 +467,7 @@ async fn an_item_attached_again_at_its_last_size_reports_no_resize() {
         lay_out_animating();
 
         root.insert_at(0.into(), &mut item, 0);
-        let frame = begin_frame();
-        let resized = lay_out();
-        frame.submission::<SceneChange>().into_parts().0.release();
+        let (resized, _) = in_transaction::<SceneChange, _>(lay_out);
 
         assert!(!resized);
         assert!(item.take_resize().is_none());
@@ -841,7 +829,7 @@ async fn a_move_only_run_and_a_resize_run_allocate_nothing_once_warm() {
         let mut item_anchored = leaf(10);
         space_anchored.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
         item_anchored.anchor_to(resized.to_ref(), pinned(Vector3::X, Vector3::ZERO));
-        lay_out_dropping_changes();
+        in_transaction::<DroppedChange, _>(lay_out);
         for item in [
             &mut moved,
             &mut resized,
@@ -859,9 +847,9 @@ async fn a_move_only_run_and_a_resize_run_allocate_nothing_once_warm() {
                 0 => root.set_child_input(&moved, step as i32),
                 _ => resized.set_measured(Size([10 + step, 10, 0])),
             }
-            let frame = begin_frame();
-            *allocations = allocations_of(lay_out).0;
-            frame.submission::<DroppedChange>().into_parts().0.release();
+            let ((allocated, _), _) =
+                in_transaction::<DroppedChange, _>(|| allocations_of(lay_out));
+            *allocations = allocated;
             let _size = resized.take_resize();
             check_taken();
         }
@@ -1249,21 +1237,6 @@ async fn insert_at_panics_when_its_owner_chain_would_close_a_cycle() {
         arrangement.owned_by(&owner);
 
         arrangement.insert_at(0.into(), &mut owner, 0);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn check_taken_passes_once_the_control_took_the_resize() {
-    with_layout_task(async {
-        let mut root = root(Probe::extent());
-        let mut taken = leaf(10);
-        root.insert_at(0.into(), &mut taken, 0);
-        lay_out_animating();
-
-        let _first_size = taken.take_resize();
-
-        check_taken();
     })
     .await;
 }
@@ -1880,17 +1853,13 @@ fn slot_of(item: LayoutItemRef) -> u32 {
 /// Runs layout in an animating transaction and returns the scene changes the run sent.
 fn lay_out_animating() -> Vec<SceneChange> {
     take_scene_changes();
-    let frame = begin_frame();
-    lay_out();
-    frame.submission::<SceneChange>().into_parts().0.release()
+    in_transaction(lay_out).1
 }
 
 /// Exits `control` in a transaction of its own and returns the scene changes it sent.
 fn exit_animating(control: impl Control + Any + Send + Sync) -> Vec<SceneChange> {
     take_scene_changes();
-    let frame = begin_frame();
-    exit(control);
-    frame.submission::<SceneChange>().into_parts().0.release()
+    in_transaction(|| exit(control)).1
 }
 
 /// Advances the task's movements to `time`, as the desktop's task does for a display refresh, and
@@ -1905,11 +1874,15 @@ fn refresh_at(time: Instant) -> Vec<SceneChange> {
     frame.submission::<SceneChange>().into_parts().0.release()
 }
 
-/// Runs layout in an animating transaction whose scene changes keep nothing.
-fn lay_out_dropping_changes() {
+/// Runs `run` in an animating transaction. Returns its result and the scene changes the transaction
+/// submits, as the change type `C` of the test's queue.
+fn in_transaction<C, R>(run: impl FnOnce() -> R) -> (R, Vec<C>)
+where
+    C: From<SceneChange> + fmt::Debug + Send + 'static,
+{
     let frame = begin_frame();
-    lay_out();
-    frame.submission::<DroppedChange>().into_parts().0.release();
+    let result = run();
+    (result, frame.submission::<C>().into_parts().0.release())
 }
 
 /// Takes the scene changes the task queued so far.

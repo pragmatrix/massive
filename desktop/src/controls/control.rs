@@ -3,7 +3,8 @@ use std::any::Any;
 use massive_applications::task_context::{TaskMovement, movement};
 use massive_motion::{Animated, Interpolation};
 
-use super::{LayoutItem, arrangement_tree};
+use super::LayoutItem;
+use super::arrangement_tree::with_tree;
 
 /// A self-contained, single-phase UI control. Controls may be leaves or composites that define
 /// arrangements and own child controls directly.
@@ -25,7 +26,8 @@ pub trait Control {
 /// at once when the transaction snaps, nothing of it is shown, or it moved to another parent or
 /// anchor since the last run.
 pub fn exit(control: impl Control + Any + Send + Sync) {
-    let Some(duration) = arrangement_tree::fade_out(control.layout_item().to_ref()) else {
+    let item = control.layout_item().to_ref();
+    let Some(duration) = with_tree(|tree| tree.fade_out(item)) else {
         return;
     };
     // The movement shows nothing. It starts in the same animation cycle as the fade and takes as
