@@ -1151,15 +1151,6 @@ impl Project {
             })
     }
 
-    /// The position of the slot whose ids match `content`.
-    pub fn position_of_content(&self, content: impl Into<SlotContent>) -> Option<SlotPosition> {
-        let content = content.into();
-        self.slots
-            .iter()
-            .find(|slot| slot.content() == content)
-            .map(|slot| slot.position)
-    }
-
     /// The launcher called `name` of this matrix, nearest first in position
     /// order — duplicates resolve to the first.
     pub fn launcher_by_name(&self, name: &str) -> Option<LaunchProfileId> {

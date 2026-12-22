@@ -12,7 +12,7 @@ use massive_geometry::Color;
 
 use crate::desktop_system::effects::DesktopEffect;
 use crate::desktop_system::{DesktopSystem, DesktopTarget};
-use crate::instance_presenter::InstanceKind;
+use crate::instance_store::InstanceKind;
 use crate::policy::colors;
 use crate::projects::{ProjectId, SlotContent};
 
@@ -53,17 +53,15 @@ impl DesktopSystem {
                     .get_mut(&launcher)
                     .expect("a configured launcher has a presenter")
                     .set_mcp_activation(mcp_activation);
-                let instances: Vec<_> = self
-                    .aggregates
-                    .hierarchy
-                    .launcher_instances(launcher)
-                    .collect();
-                for instance in instances {
+                for &instance in self.aggregates.instances.of_launcher(launcher) {
                     self.aggregates
-                        .instances
+                        .instance_presenters
                         .get_mut(&instance)
                         .expect("a running instance has a presenter")
-                        .set_mcp_activation(mcp_activation);
+                        .set_mcp_activation(
+                            mcp_activation,
+                            self.aggregates.instances[instance].kind(),
+                        );
                 }
             }
             SlotContent::Project(project) => {

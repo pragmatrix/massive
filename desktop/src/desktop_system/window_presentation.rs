@@ -1,7 +1,5 @@
 //! What the host's window shows of the desktop: its title, the cursor, and where the IME composes.
 
-use anyhow::Result;
-
 use massive_applications::ViewId;
 use massive_geometry::{BoxPx, Point, Rect, SizePx};
 use massive_renderer::RenderGeometry;
@@ -13,11 +11,8 @@ use crate::instance_presenter::TITLE_SEPARATOR;
 use crate::window_state::WindowPresentationState;
 
 impl DesktopSystem {
-    pub fn window_presentation_state(
-        &self,
-        surface_size: SizePx,
-    ) -> Result<WindowPresentationState> {
-        let (view_path, view_window_state) = self.focused_view_window_state()?.unzip();
+    pub fn window_presentation_state(&self, surface_size: SizePx) -> WindowPresentationState {
+        let (view_path, view_window_state) = self.focused_view_window_state().unzip();
         let view_window_state = view_window_state.unwrap_or_default();
         let (ime_view, input_area) =
             self.window_ime(view_path.zip(view_window_state.ime_area), surface_size);
@@ -25,13 +20,13 @@ impl DesktopSystem {
         let cursor = view_window_state.cursor;
         // Pointer-feedback state drives cursor visibility (hidden during keyboard navigation).
         let cursor_visible = self.event_router.pointer_focus().is_some();
-        Ok(WindowPresentationState {
+        WindowPresentationState {
             title,
             cursor_visible,
             cursor,
             ime_view,
             input_area,
-        })
+        }
     }
 
     /// The view the IME composes for, and where macOS places its text input UI. Only a focused
@@ -81,9 +76,10 @@ impl DesktopSystem {
     fn window_title(&self, terminal_title: String) -> String {
         // Window title suffixes are configuration names, read from the aggregate, not
         // from presenters.
-        let launcher = self
-            .focused_target()
-            .and_then(|target| self.aggregates.hierarchy.launcher_of_target(&target))
+        let topology = self.aggregates.topology();
+        let focused = self.keyboard_focus.focused();
+        let launcher = focused
+            .and_then(|target| topology.launcher_of_target(target))
             .map(|id| {
                 self.aggregates
                     .configuration
@@ -92,9 +88,8 @@ impl DesktopSystem {
                     .name
                     .as_str()
             });
-        let project = self
-            .focused_target()
-            .map(|target| self.aggregates.hierarchy.project_of_target(&target))
+        let project = focused
+            .map(|target| topology.project_of_target(target))
             .map(|id| {
                 self.aggregates
                     .configuration

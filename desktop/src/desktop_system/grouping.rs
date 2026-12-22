@@ -6,44 +6,27 @@
 
 use euclid::{point2, vec2};
 
-use super::change::{
-    Changes, ConfigurationChange, DesktopChange, TopologyChange, move_slots_within, set_focus,
-};
-use super::configuration_planning::plan_add_project_topology;
-use super::reparenting;
+use super::change::{Changes, ConfigurationChange, DesktopChange, move_slots_within, set_focus};
 use super::selection::Selection;
-use super::{DesktopTarget, FocusIntent, FocusableTarget, KeyboardFocusReason, ProjectPart};
+use super::{FocusIntent, FocusableTarget, KeyboardFocusReason};
 use crate::policy::when::UngroupingFocus;
 use crate::projects::{
     NamedProject, ProjectId, ProjectSlot, ProjectSlots, RuntimeConfiguration, SlotContent,
-    SlotMove, SlotPosition, matrix_bounding_box, slots_after_grouping,
+    SlotMove, SlotPosition, matrix_bounding_box,
 };
 
 /// Plans grouping the `selected_slots` into `into_project`, and focusing it when `focus` follows.
-///
-/// The changes run in this order, because each one needs what the one before it creates. The
-/// `Group` change creates the project and its presenter. The topology change adds the project's
-/// nodes under the parent's matrix. The re-parents then move each slot's node and presenter under
-/// the new project's matrix, which keeps its running instances and lets it animate into place.
 pub fn plan(
     selected_slots: ProjectSlots,
     into_project: NamedProject,
     focus: FocusIntent,
-    configuration: &RuntimeConfiguration,
 ) -> Changes {
-    let parent = selected_slots.project;
     let project = into_project.id;
-    let moves = slots_after_grouping(&selected_slots.positions).moves;
-
     let mut changes = Changes::Empty;
     changes <<= ConfigurationChange::Group {
         slots: selected_slots,
         into_project,
     };
-    changes += plan_add_project_topology(project, DesktopTarget::matrix(parent));
-    for SlotMove { from, .. } in moves {
-        changes += reparenting::plan(ProjectSlot::new(parent, from), project, configuration);
-    }
     if focus == FocusIntent::Follow {
         changes += set_focus(
             Some(FocusableTarget::Project(project)),
@@ -62,14 +45,8 @@ pub fn plan(
 ///    [`ungrouped_selection`]). The project's removal would otherwise move the focus to the parent
 ///    project.
 /// 2. Slots of the parent that are in the way are pushed aside.
-/// 3. Each of the project's slots is re-parented under the parent's matrix. This happens while the
-///    project is still placed, so the slots animate from where they are. It also comes before the
-///    `Ungroup` change attaches the project to the content of one of its slots, which would
-///    otherwise make the project and that content each other's parent in the scene.
-/// 4. The project's topology node is removed. Its slots are no longer below it.
-/// 5. The `Ungroup` change moves the slots into the parent's configuration and removes the
-///    project there.
-/// 6. When the focus moved, the selection reaches from the focused slot to the opposite corner. It
+/// 3. The `Ungroup` change moves the slots into the parent and removes the project.
+/// 4. When the focus moved, the selection reaches from the focused slot to the opposite corner. It
 ///    comes last, so that it survives the focus and configuration changes before it.
 pub fn plan_ungroup(
     project: ProjectId,
@@ -103,10 +80,6 @@ pub fn plan_ungroup(
         parent,
         configuration.ungroup_pushes(parent, slot, &destinations),
     );
-    for SlotMove { from, .. } in moves {
-        changes += reparenting::plan(ProjectSlot::new(project, from), parent, configuration);
-    }
-    changes <<= TopologyChange::Remove(DesktopTarget::Project(project, ProjectPart::Project));
     changes <<= ConfigurationChange::Ungroup { slot: project_slot };
     if let Some(ungrouped) = selection {
         changes <<= DesktopChange::SetSelection(ungrouped);

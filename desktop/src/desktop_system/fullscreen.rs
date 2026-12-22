@@ -21,8 +21,8 @@ impl DesktopSystem {
     pub(super) fn toggle_assistant_full_screen_mode(&mut self, instance: InstanceId) {
         self.aggregates
             .instances
-            .get_mut(&instance)
-            .expect("a toggled assistant instance has a presenter")
+            .get_mut(instance)
+            .expect("a toggled assistant instance runs")
             .toggle_full_screen_mode();
     }
 }

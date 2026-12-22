@@ -74,8 +74,8 @@ impl DesktopSystem {
     }
 
     /// Refreshes the shared column counts around `project`, whose slots changed, and measures the
-    /// matrices whose count changed. The topology already holds the transaction's changes, so it
-    /// names the project's current parent. A project the transaction removed loses its counts,
+    /// matrices whose count changed. The configuration already holds the transaction's changes, so
+    /// it names the project's current parent. A project the transaction removed loses its counts,
     /// and the refresh of the project that hosted it updates its former siblings (ADR 0035).
     fn refresh_column_count_effect(&mut self, project: ProjectId) {
         let aggregates = &mut self.aggregates;
@@ -83,10 +83,13 @@ impl DesktopSystem {
             aggregates.shared_column_counts.forget(project);
             return;
         }
-        let parent = aggregates.hierarchy.parent_project_of(project);
+        let parent = aggregates
+            .configuration
+            .slot_of_content(project)
+            .map(|slot| slot.project);
         assert!(
             parent.is_some() || project == ProjectId::ROOT,
-            "every configured project but the root sits in a matrix of the topology"
+            "every configured project but the root sits in a slot"
         );
         aggregates
             .shared_column_counts

@@ -25,9 +25,8 @@ use crate::desktop_system::{
     DesktopCommand, DesktopSystem, FocusIntent, Planned, StartInstance, TransactionEffectsMode,
 };
 use crate::instance_manager::{InstanceEnd, InstanceManager};
-use crate::instance_presenter::{
-    InstanceKind, InstanceRoot, InstanceTitleBarMetrics, instance_extent,
-};
+use crate::instance_presenter::{InstanceRoot, InstanceTitleBarMetrics, instance_extent};
+use crate::instance_store::InstanceKind;
 use crate::policy::colors;
 use crate::policy::constants::lifecycle;
 use crate::projects::persistence::{self, ConfigurationPersistence};
@@ -532,7 +531,7 @@ fn finalize_desktop_frame(
     submission.submit_to(window_context.renderer)?;
 
     window_context.presentation_state.sync(
-        system.window_presentation_state(window_context.renderer.geometry().surface_size())?,
+        system.window_presentation_state(window_context.renderer.geometry().surface_size()),
         window_context.window,
     );
     Ok(())

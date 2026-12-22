@@ -2,17 +2,20 @@ use anyhow::Result;
 use anyhow::bail;
 use log::warn;
 
-use massive_applications::{InstanceId, ViewCreationInfo};
+use massive_applications::{InstanceId, ViewCreationInfo, ViewRole};
 use massive_geometry::{Transform, Vector3};
 use massive_layout::Placement;
+use massive_renderer::RenderPacing;
 
-use super::change::{Changes, DesktopChange, InstancePresentation, TopologyChange};
-use super::command_dispatch::ChangeOutput;
+use super::change::InstancePresentation;
+use super::effects::DesktopEffect;
 use super::selection::Selection;
 use super::{DesktopLayoutState, DesktopTarget, FocusableTarget, LayoutContext};
-use crate::instance_manager::ViewPath;
+use crate::instance_manager::{InstanceManager, ViewPath};
 use crate::instance_presenter::InstancePresenter;
+use crate::instance_store::InstanceState;
 use crate::projects::{LaunchProfileId, matrix_area_placement};
+use crate::view_state::ViewState;
 
 use super::DesktopSystem;
 
@@ -23,9 +26,11 @@ pub struct OriginationDetails {
 }
 
 impl DesktopSystem {
-    pub(super) fn present_instance(&mut self, presentation: InstancePresentation) -> Result<()> {
+    /// Adds a started instance to its launcher, which fades out behind it.
+    pub fn present_instance(&mut self, presentation: InstancePresentation) -> Result<()> {
         let InstancePresentation {
             launcher: launcher_id,
+            position,
             initial_center_translation,
             instance,
             root,
@@ -34,8 +39,8 @@ impl DesktopSystem {
         } = presentation;
         let mcp_activation = self.mcp_activation(
             self.aggregates
-                .hierarchy
-                .project_of_target(&DesktopTarget::Launcher(launcher_id)),
+                .topology()
+                .project_of_target(FocusableTarget::Launcher(launcher_id)),
         );
         let launcher = self
             .aggregates
@@ -50,13 +55,10 @@ impl DesktopSystem {
             .name
             .clone();
 
-        // An assistant owns a temporary Full Screen Mode, starting regular; a
-        // primary instance is `None` and follows its launcher's mode (ADR 0014).
         let presenter = InstancePresenter::new(
             instance,
             initial_center_translation,
             root,
-            parameters,
             launcher.location(),
             kind,
             &launcher_name,
@@ -64,7 +66,25 @@ impl DesktopSystem {
             self.aggregates.instance_title_bar_metrics,
         );
 
-        self.aggregates.instances.insert(instance, presenter)?;
+        self.aggregates
+            .instance_presenters
+            .insert(instance, presenter)?;
+        self.aggregates.instances.insert(
+            instance,
+            position,
+            InstanceState {
+                launcher: launcher_id,
+                parameters,
+                full_screen: kind.into(),
+                pacing: RenderPacing::default(),
+                view: None,
+            },
+        );
+        let hierarchy = &mut self.aggregates.hierarchy;
+        hierarchy.insert_at(launcher_id.into(), position, instance.into())?;
+        // ADR 0019: The title bar exists with the instance, ahead of its view.
+        hierarchy.add(instance.into(), DesktopTarget::title_bar(instance))?;
+        DesktopEffect::Measure(launcher_id.into()).mark();
 
         // Architecture: This should be a kind of rule applied implicitly.
         // Inform the launcher to fade out.
@@ -74,6 +94,7 @@ impl DesktopSystem {
             .expect("Launcher not found")
             .fade_out();
 
+        self.aggregates.debug_assert_structure_matches();
         Ok(())
     }
 
@@ -82,18 +103,18 @@ impl DesktopSystem {
         launcher: LaunchProfileId,
         originator: InstanceId,
     ) -> OriginationDetails {
-        let originating_presenter = self.aggregates.instances.get(&originator);
+        let originating_presenter = self.aggregates.instance_presenters.get(&originator);
 
         let initial_center_translation =
             originating_presenter.map(|presenter| presenter.target_transform().translate);
 
-        let nested = self.aggregates.hierarchy.get_nested(&launcher.into());
+        let instances = self.aggregates.instances.of_launcher(launcher);
 
-        let insertion_pos = nested
+        let insertion_pos = instances
             .iter()
-            .position(|i| *i == originator.into())
+            .position(|i| *i == originator)
             .map(|i| i + 1)
-            .unwrap_or(nested.len());
+            .unwrap_or(instances.len());
 
         OriginationDetails {
             insertion_pos,
@@ -101,15 +122,23 @@ impl DesktopSystem {
         }
     }
 
-    pub fn hide_instance(&mut self, launcher: LaunchProfileId, instance: InstanceId) -> Result<()> {
-        self.aggregates.instances.remove(&instance)?;
+    /// Removes a stopped instance. Its launcher fades back in when it was the last one there.
+    pub fn hide_instance(
+        &mut self,
+        instance: InstanceId,
+        instance_manager: &InstanceManager,
+    ) -> Result<()> {
+        let launcher = self.aggregates.instances[instance].launcher;
+        self.move_focus_out_of(
+            instance.into(),
+            FocusableTarget::Launcher(launcher),
+            instance_manager,
+        )?;
+        self.remove_target(&instance.into())?;
+        self.aggregates.instance_presenters.remove(&instance)?;
+        self.aggregates.instances.remove(instance);
 
-        if !self
-            .aggregates
-            .hierarchy
-            .entry(&launcher.into())
-            .has_nested()
-        {
+        if self.aggregates.instances.of_launcher(launcher).is_empty() {
             self.aggregates
                 .launchers
                 .get_mut(&launcher)
@@ -117,48 +146,67 @@ impl DesktopSystem {
                 .fade_in();
         }
 
+        self.aggregates.debug_assert_structure_matches();
         Ok(())
     }
 
+    /// Shows the view the application of `instance` created. It fails when the instance shows one
+    /// already.
     pub fn present_view(
         &mut self,
         instance: InstanceId,
         view_creation_info: &ViewCreationInfo,
-    ) -> Result<ChangeOutput> {
-        let Some(instance_presenter) = self.aggregates.instances.get_mut(&instance) else {
+    ) -> Result<()> {
+        let Some(state) = self.aggregates.instances.get_mut(instance) else {
             bail!("Instance not found (present_view)");
         };
+        if view_creation_info.role != ViewRole::Primary {
+            bail!("Only primary views are supported yet");
+        }
+        if state.view.is_some() {
+            bail!("The instance already shows a primary view");
+        }
 
-        instance_presenter.present_view(view_creation_info)?;
+        let view = view_creation_info.id;
+        state.view = Some(ViewState::new(view));
+        self.aggregates
+            .instance_presenters
+            .get_mut(&instance)
+            .expect("a running instance has a presenter")
+            .present_view(view_creation_info.size());
+        self.aggregates
+            .hierarchy
+            .add(instance.into(), DesktopTarget::view(instance, view))?;
+        DesktopEffect::Measure(instance.into()).mark();
 
-        // Add the view to the hierarchy as a separate topology change.
-        let changes: Changes = DesktopChange::Topology(TopologyChange::Add {
-            what: DesktopTarget::view(instance, view_creation_info.id),
-            under: instance.into(),
-            after: None,
-        })
-        .into();
-
-        Ok(ChangeOutput::changes(changes))
+        self.aggregates.debug_assert_structure_matches();
+        Ok(())
     }
 
-    pub fn hide_view(&mut self, path: ViewPath) -> Result<ChangeOutput> {
-        let Some(instance_presenter) = self.aggregates.instances.get_mut(&path.instance) else {
+    /// Removes the view the application destroyed. It fails when the instance does not show it.
+    pub fn hide_view(&mut self, path: ViewPath, instance_manager: &InstanceManager) -> Result<()> {
+        let ViewPath { instance, view } = path;
+        if self.aggregates.instances.get(instance).is_none() {
             warn!("Can't hide view: Instance for view not found");
             // Robustness: Decide if this should return an error.
-            return Ok(ChangeOutput::default());
-        };
+            return Ok(());
+        }
+        let target = FocusableTarget::View(instance, view);
+        if !self.aggregates.topology().exists(target) {
+            bail!("Invalid view: The instance does not show it");
+        }
 
-        instance_presenter.hide_view(path.view)?;
+        // Feature: this should initiate a disappearing animation?
+        self.move_focus_out_of(target, instance.into(), instance_manager)?;
+        self.remove_target(&target.into())?;
+        self.aggregates
+            .instances
+            .get_mut(instance)
+            .expect("the instance was found above")
+            .view = None;
 
-        // Remove the view from the hierarchy as a separate topology change. The remove change
-        // also retargets focus away from the removed subtree.
-        let changes: Changes = DesktopChange::Topology(TopologyChange::Remove(
-            DesktopTarget::view(path.instance, path.view),
-        ))
-        .into();
-
-        Ok(ChangeOutput::changes(changes))
+        self.aggregates.debug_assert_structure_matches();
+        Ok(())
     }
 
     /// The hover outline follows pointer focus, or keyboard focus during keyboard navigation. A

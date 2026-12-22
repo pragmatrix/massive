@@ -1,79 +1,32 @@
 use std::sync::Arc;
 
-use anyhow::{Context, Result, bail};
-
+use anyhow::Result;
 use uuid::Uuid;
-use winit::keyboard::ModifiersState;
-use winit::window::CursorIcon;
 
 use massive_animation::Movement;
 use massive_applications::prelude::*;
-use massive_applications::{InstanceId, InstanceParameters, ViewCreationInfo, ViewId, ViewRole};
-use massive_geometry::{Quaternion, Rect, SizePx, Transform, TransformedRect, Vector3};
+use massive_applications::{InstanceId, InstanceParameters};
+use massive_geometry::{Quaternion, Rect, Size, SizePx, Transform, TransformedRect, Vector3};
 use massive_layout::{
     ChildPlacement, LayoutAxis, MeasuredLayout, Offset, Placement, Size as LayoutSize,
 };
 use massive_motion::Animated;
-use massive_renderer::RenderPacing;
 use massive_scene::prelude::*;
 use massive_scene::{Id, Presence};
 use massive_shapes::{self as shapes, Shape};
 
-use crate::desktop_system::McpActivation;
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
     AppliedPlacement, DesktopCommand, FocusIntent, InstancePart, KeyContext, KeyHandler, KeyInput,
-    KeyOutcome, LayoutContext, Shortcut, StartInstance, TargetLayout, fullscreen_scale,
-    place_container_children, view_size,
+    KeyOutcome, LayoutContext, McpActivation, Shortcut, StartInstance, TargetLayout,
+    fullscreen_scale, place_container_children, view_size,
 };
+use crate::instance_store::{InstanceFullScreen, InstanceKind};
 use crate::policy::colors;
 use crate::policy::constants::{instance_title_bar, structural_animation};
 use crate::policy::when::{self, PressingCommandEnter};
 use crate::projects::{FullScreenMode, TitleBarPresenter, TitleBarStyle};
 use crate::structural_location::{Entry, StructuralLocation};
-use crate::view_presenter::ViewPresenter;
-
-/// What an instance was started as (ADR 0014). A `Primary` instance presents in
-/// its launcher's persisted Full Screen Mode; an `Assistant` instance carries
-/// its own temporary mode.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum InstanceKind {
-    #[default]
-    Primary,
-    Assistant,
-}
-
-impl InstanceKind {
-    /// Shift starts an assistant (ADR 0014).
-    pub fn from_modifiers(modifiers: ModifiersState) -> Self {
-        if modifiers.shift_key() {
-            Self::Assistant
-        } else {
-            Self::Primary
-        }
-    }
-
-    /// The Full Screen Mode a new instance of this kind starts in: an
-    /// assistant's temporary mode starts regular; a primary instance presents in
-    /// the launcher's mode.
-    pub fn initial_full_screen_mode(self, launcher_mode: FullScreenMode) -> FullScreenMode {
-        match self {
-            Self::Primary => launcher_mode,
-            Self::Assistant => FullScreenMode::Regular,
-        }
-    }
-}
-
-/// The Full Screen Mode state of an instance (ADR 0014), combining the two
-/// instance kinds with how each one's mode is determined: a `Primary` instance
-/// presents in its launcher's persisted mode, an `Assistant` owns a temporary
-/// mode of its own. Folding the kinds together keeps a primary instance with its
-/// own mode unrepresentable.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum InstanceFullScreen {
-    Primary,
-    Assistant(FullScreenMode),
-}
 
 #[derive(Debug)]
 pub struct InstanceRoot {
@@ -137,17 +90,9 @@ impl InstanceRoot {
     }
 }
 
-/// A view change arriving before the primary view appears or after the instance began to
-/// disappear.
-const NOT_PRESENTING: &str = "Instance presenter is not presenting a view";
-
 #[derive(Debug)]
 pub struct InstancePresenter {
     id: InstanceId,
-    state: InstancePresenterState,
-    parameters: InstanceParameters,
-    /// The instance's Full Screen presentation (ADR 0014).
-    full_screen: InstanceFullScreen,
     /// The instance's placement location, which animates in the renderer when it moves (ADR 0050).
     location: StructuralLocation,
     /// Fades the view in once it appears, through the alpha of the content location.
@@ -155,7 +100,6 @@ pub struct InstancePresenter {
     /// These hang under the placement location. Background and view move with that one location,
     /// so they cannot drift apart during an animation.
     locations: InstanceLocations,
-    pub pacing: RenderPacing,
     background: InstanceBackground,
     /// ADR 0019: Exists from construction on, so the instance's extent includes it from its first
     /// commit.
@@ -170,31 +114,12 @@ struct InstanceBackground {
     local_rect: Rect,
 }
 
-#[derive(Debug)]
-enum InstancePresenterState {
-    /// No view yet, animating in.
-    WaitingForPrimaryView,
-    Presenting {
-        view: ViewPresenter,
-    },
-    Disappearing,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct ViewWindowState {
-    pub title: String,
-    pub cursor: CursorIcon,
-    /// View-local text input area; `Some` enables the IME while the view is focused.
-    pub ime_area: Option<Rect>,
-}
-
 impl InstancePresenter {
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         id: InstanceId,
         initial_center_translation: Option<Vector3>,
         root: InstanceRoot,
-        parameters: InstanceParameters,
         parent: &StructuralLocation,
         kind: InstanceKind,
         launcher_name: &str,
@@ -238,61 +163,21 @@ impl InstancePresenter {
         })
         .mount();
 
-        let full_screen = match kind {
-            InstanceKind::Primary => InstanceFullScreen::Primary,
-            InstanceKind::Assistant => InstanceFullScreen::Assistant(FullScreenMode::Regular),
-        };
-
         Self {
             id,
-            state: InstancePresenterState::WaitingForPrimaryView,
-            parameters,
             location,
             view_alpha,
             locations,
-            pacing: RenderPacing::default(),
             background,
             title_bar,
             launcher_title,
-            full_screen,
         }
     }
 
-    pub fn parameters(&self) -> &InstanceParameters {
-        &self.parameters
-    }
-
-    /// Shows a changed MCP activation (ADR 0036).
-    pub fn set_mcp_activation(&mut self, mcp_activation: McpActivation) {
+    /// Shows a changed MCP activation of an instance of this `kind` (ADR 0036).
+    pub fn set_mcp_activation(&mut self, mcp_activation: McpActivation, kind: InstanceKind) {
         self.title_bar
-            .set_background_color(mcp_activation.instance_title_bar_background(self.kind()));
-    }
-
-    /// The instance's kind (ADR 0014): an assistant carries its own temporary
-    /// mode, a primary instance presents in its launcher's mode.
-    pub fn kind(&self) -> InstanceKind {
-        match self.full_screen {
-            InstanceFullScreen::Primary => InstanceKind::Primary,
-            InstanceFullScreen::Assistant(_) => InstanceKind::Assistant,
-        }
-    }
-
-    /// The instance's temporary Full Screen Mode, `None` for a primary instance
-    /// (a primary instance presents in its launcher's mode instead).
-    pub fn full_screen_mode(&self) -> Option<FullScreenMode> {
-        match self.full_screen {
-            InstanceFullScreen::Primary => None,
-            InstanceFullScreen::Assistant(mode) => Some(mode),
-        }
-    }
-
-    /// Flips the assistant's temporary Full Screen Mode. Panics for a base
-    /// instance, which presents in its launcher's mode and carries none.
-    pub fn toggle_full_screen_mode(&mut self) {
-        let InstanceFullScreen::Assistant(mode) = self.full_screen else {
-            panic!("a toggled instance is an assistant carrying a temporary mode");
-        };
-        self.full_screen = InstanceFullScreen::Assistant(mode.toggled());
+            .set_background_color(mcp_activation.instance_title_bar_background(kind));
     }
 
     /// Returns the instance's structural location, so system tests can find where the renderer
@@ -308,19 +193,8 @@ impl InstancePresenter {
         self.location.local_transform()
     }
 
-    pub fn present_view(&mut self, view_creation_info: &ViewCreationInfo) -> Result<()> {
-        if view_creation_info.role != ViewRole::Primary {
-            bail!("Only primary views are supported yet");
-        }
-
-        match self.state {
-            InstancePresenterState::WaitingForPrimaryView => {}
-            InstancePresenterState::Presenting { .. } | InstancePresenterState::Disappearing => {
-                bail!("Primary view is already presenting");
-            }
-        }
-
-        // Blend in.
+    /// Fades in a view the application created with `view_size`.
+    pub fn present_view(&mut self, view_size: SizePx) {
         self.view_alpha.modify(move |view_alpha, context| {
             view_alpha.snap(0.0);
             view_alpha.animate_with(
@@ -331,96 +205,27 @@ impl InstancePresenter {
             );
         });
 
-        let view_size = view_creation_info.size();
-
-        self.state = InstancePresenterState::Presenting {
-            view: ViewPresenter::new(view_creation_info),
-        };
-
         self.background.update_rect(Rect::from_size(view_size));
-
-        Ok(())
     }
 
-    pub fn hide_view(&mut self, view_id: ViewId) -> Result<()> {
-        match &self.state {
-            InstancePresenterState::WaitingForPrimaryView => {
-                bail!(
-                    "A view needs to be hidden, but instance presenter waits for a view with a primary role."
-                )
-            }
-            InstancePresenterState::Presenting { view } => {
-                if view.creation_info.id == view_id {
-                    // Feature: this should initiate a disappearing animation?
-                    self.state = InstancePresenterState::Disappearing;
-                    Ok(())
-                } else {
-                    bail!("Invalid view: It's not related to anything we present");
-                }
-            }
-            InstancePresenterState::Disappearing => {
-                // Ignored, we are already disappearing.
-                Ok(())
-            }
-        }
-    }
-
-    pub fn set_view_title(&mut self, view_id: ViewId, title: String) -> Result<()> {
-        let view = self.presented_view_mut(view_id).context(NOT_PRESENTING)?;
-        view.window_state.title = title.clone();
+    /// Shows the title of the instance's view in the title bar.
+    pub fn set_view_title(&mut self, title: &str) {
         self.title_bar
-            .set_text(&title_bar_text(&title, &self.launcher_title));
-        Ok(())
+            .set_text(&title_bar_text(title, &self.launcher_title));
     }
 
-    pub fn set_view_cursor(&mut self, view_id: ViewId, cursor: CursorIcon) -> Result<()> {
-        let view = self.presented_view_mut(view_id).context(NOT_PRESENTING)?;
-        view.window_state.cursor = cursor;
-        Ok(())
-    }
-
-    pub fn set_view_ime_area(&mut self, view_id: ViewId, area: Option<Rect>) -> Result<()> {
-        let view = self.presented_view_mut(view_id).context(NOT_PRESENTING)?;
-        view.window_state.ime_area = area;
-        Ok(())
-    }
-
-    /// This fails if the view is not presented.
-    pub fn view_window_state(&self, view_id: ViewId) -> Result<&ViewWindowState> {
-        self.presented_view(view_id)
-            .map(|view| &view.window_state)
-            .context(NOT_PRESENTING)
-    }
-
-    pub fn primary_view_id(&self) -> Option<ViewId> {
-        Some(self.state.view()?.id())
-    }
-
-    /// `None` while the instance presents no view, before it appears or while it disappears. An
-    /// instance presents at most one view, so asking for another one is a bug.
-    pub fn presented_view_mut(&mut self, view_id: ViewId) -> Option<&mut ViewPresenter> {
-        let view = self.state.view_mut()?;
-        assert_eq!(view.id(), view_id, "The instance presents another view");
-        Some(view)
-    }
-
-    pub fn set_view_placement(
-        &mut self,
-        view_id: ViewId,
-        placement: TransformedRect,
-    ) -> Result<Option<SizePx>> {
-        let view = self.presented_view_mut(view_id).context(NOT_PRESENTING)?;
-        let new_size = SizePx::new(placement.size.width as u32, placement.size.height as u32);
-        let resize = (view.view_size != new_size).then_some(new_size);
-        view.view_size = new_size;
+    /// Places the view, and returns its new size when that changed.
+    pub fn set_view_placement(&mut self, placement: TransformedRect) -> Option<SizePx> {
+        // The background always covers exactly the view.
+        let previous_size = pixel_size(self.background.local_rect.size());
+        let size = pixel_size(placement.size);
 
         self.locations
             .view_transform
             .update_if_changed(placement.transform);
-
         self.background.update_rect(placement.rect());
 
-        Ok(resize)
+        (size != previous_size).then_some(size)
     }
 
     pub fn set_title_bar_placement(&mut self, placement: TransformedRect) {
@@ -446,12 +251,6 @@ impl InstancePresenter {
         };
         self.location
             .set_presence(Presence::new(placement_transform, visible));
-    }
-
-    fn presented_view(&self, view_id: ViewId) -> Option<&ViewPresenter> {
-        let view = self.state.view()?;
-        assert_eq!(view.id(), view_id, "The instance presents another view");
-        Some(view)
     }
 }
 
@@ -537,7 +336,7 @@ impl TargetLayout for InstancePresenter {
             InstancePart::Instance => self.set_instance_placement(placement, visible),
             InstancePart::TitleBar => self.set_title_bar_placement(placement),
             InstancePart::View(view) => {
-                return Ok(match self.set_view_placement(view, placement)? {
+                return Ok(match self.set_view_placement(placement) {
                     Some(size) => AppliedPlacement::ViewResized { view, size },
                     None => AppliedPlacement::Applied,
                 });
@@ -601,26 +400,25 @@ impl InstancePresenter {
 
     /// An assistant presents in its own temporary mode, a primary instance in its launcher's.
     fn presented_full_screen_mode(&self, context: &LayoutContext) -> FullScreenMode {
-        self.full_screen_mode().unwrap_or_else(|| {
-            let launcher = context.hierarchy.launcher_of_instance(self.id);
-            context.configuration[launcher].full_screen_mode
-        })
+        let instance = &context.instances[self.id];
+        match instance.full_screen {
+            InstanceFullScreen::Primary => {
+                context.configuration[instance.launcher].full_screen_mode
+            }
+            InstanceFullScreen::Assistant(mode) => mode,
+        }
     }
-}
 
-impl InstancePresenter {
-    /// Starts an instance under the launcher of this one. `Shift` makes it an assistant: it
-    /// spawns without the launcher's configured parameters and carries its own temporary Full
-    /// Screen Mode (ADR 0014). A primary instance inherits the parameters of this one.
     fn start_instance(&self, input: &KeyInput, context: &KeyContext<'_>) -> DesktopCommand {
+        let instance = &context.topology.instances[self.id];
         let kind = InstanceKind::from_modifiers(input.modifiers);
         let parameters = match kind {
-            InstanceKind::Primary => self.parameters().clone(),
+            InstanceKind::Primary => instance.parameters.clone(),
             InstanceKind::Assistant => InstanceParameters::default(),
         };
 
         StartInstance {
-            launcher: context.hierarchy.launcher_of_instance(self.id),
+            launcher: instance.launcher,
             instance: Uuid::new_v4().into(),
             root: None,
             parameters,
@@ -655,22 +453,8 @@ impl InstanceBackground {
     }
 }
 
-impl InstancePresenterState {
-    fn view(&self) -> Option<&ViewPresenter> {
-        match self {
-            Self::WaitingForPrimaryView => None,
-            Self::Presenting { view } => Some(view),
-            Self::Disappearing => None,
-        }
-    }
-
-    fn view_mut(&mut self) -> Option<&mut ViewPresenter> {
-        match self {
-            Self::WaitingForPrimaryView => None,
-            Self::Presenting { view } => Some(view),
-            Self::Disappearing => None,
-        }
-    }
+fn pixel_size(size: Size) -> SizePx {
+    SizePx::new(size.width as u32, size.height as u32)
 }
 
 fn background_shape(rect: Rect) -> Shape {

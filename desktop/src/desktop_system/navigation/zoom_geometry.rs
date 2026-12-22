@@ -7,20 +7,18 @@ use massive_geometry::{Centroid, PixelCamera, Quaternion, Rect, RectPx, Size, Si
 use massive_layout::Placement;
 use massive_scene::prelude::*;
 
+use crate::OrderedHierarchy;
 use crate::desktop_system::layout_state::DesktopLayoutState;
 use crate::desktop_system::topology::DesktopTopology;
 use crate::desktop_system::{DesktopTarget, FocusableTarget, ZoomLevel};
-use crate::focus_path::PathResolver;
 use crate::policy::constants::camera;
-use crate::projects::{
-    LaunchProfileId, ProjectId, RuntimeConfiguration, SlotContent, SlotPosition,
-};
+use crate::projects::{LaunchProfileId, ProjectId, ProjectSlot, SlotContent};
 
 /// Resolves where the camera points for a zoom level, from the placements.
 #[derive(Debug)]
 pub struct ZoomGeometry<'a> {
-    hierarchy: &'a DesktopTopology,
-    configuration: &'a RuntimeConfiguration,
+    hierarchy: &'a OrderedHierarchy<DesktopTarget>,
+    topology: DesktopTopology<'a>,
     #[debug(skip)]
     layout_state: &'a DesktopLayoutState,
     window_size: SizePx,
@@ -28,49 +26,41 @@ pub struct ZoomGeometry<'a> {
 
 impl<'a> ZoomGeometry<'a> {
     pub fn new(
-        hierarchy: &'a DesktopTopology,
-        configuration: &'a RuntimeConfiguration,
+        hierarchy: &'a OrderedHierarchy<DesktopTarget>,
+        topology: DesktopTopology<'a>,
         layout_state: &'a DesktopLayoutState,
         window_size: SizePx,
     ) -> Self {
         Self {
             hierarchy,
-            configuration,
+            topology,
             layout_state,
             window_size,
         }
     }
 
     pub fn parent_project_of(&self, project: ProjectId) -> Option<ProjectId> {
-        self.hierarchy.parent_project_of(project)
+        let slot = self.topology.configuration.slot_of_content(project)?;
+        Some(slot.project)
     }
 
     pub fn project_nesting_depth(&self, project: ProjectId) -> usize {
-        self.hierarchy.project_nesting_depth(project)
+        self.topology.configuration.project_depth(project)
     }
 
     /// The project whose matrix holds `target`'s slot. A project target is a slot of its parent;
     /// the root project, which no matrix hosts, is its own zoom project.
     pub fn project_of(&self, target: FocusableTarget) -> ProjectId {
         match target.stands_for_project() {
-            Some(project) => self.hierarchy.parent_project_of(project).unwrap_or(project),
-            None => self.hierarchy.project_of_target(&target.into()),
+            Some(project) => self.parent_project_of(project).unwrap_or(project),
+            None => self.topology.project_of_target(target),
         }
     }
 
-    pub fn slot_in_project(
-        &self,
-        project: ProjectId,
-        target: FocusableTarget,
-    ) -> Option<(SlotContent, SlotPosition)> {
-        let focus_path = self.hierarchy.resolve_path(Some(&target.into()));
-        self.configuration
-            .ordered_slots_of(project)
-            .find_map(|(slot, content)| {
-                focus_path
-                    .contains(&content.target())
-                    .then_some((content, slot))
-            })
+    /// The slot `target` belongs to, together with its content. `None` for the desktop and the root
+    /// project, which no slot hosts.
+    pub fn slot_of(&self, target: FocusableTarget) -> Option<(SlotContent, ProjectSlot)> {
+        self.topology.slot_of_target(target)
     }
 
     pub fn resolve_camera_for_target(
@@ -78,16 +68,14 @@ impl<'a> ZoomGeometry<'a> {
         target: FocusableTarget,
         level: ZoomLevel,
     ) -> PixelCamera {
-        let project = self.project_of(target);
-        let Some((content, slot)) = self.slot_in_project(project, target) else {
-            return self.project_camera(project);
+        let Some((content, slot)) = self.slot_of(target) else {
+            return self.project_camera(self.project_of(target));
         };
 
         match level.normalized(target.is_instance_target()) {
             ZoomLevel::Focus if target.is_instance_target() => {
-                let instance = self
-                    .hierarchy
-                    .instance_of_target(&target.into())
+                let instance = target
+                    .instance()
                     .expect("an instance target belongs to an instance");
                 self.instance_camera(instance)
             }
@@ -96,12 +84,12 @@ impl<'a> ZoomGeometry<'a> {
                 .expect("a configured project slot must have a camera"),
             ZoomLevel::Row => {
                 let rect = self
-                    .matrix_row_rect_for_project(project, slot.row)
+                    .matrix_row_rect_for_project(slot.project, slot.position.row)
                     .expect("a row containing the focused target must have bounds");
                 self.camera_for_rect(rect)
                     .expect("a row containing the focused target must have a camera")
             }
-            ZoomLevel::Project => self.project_camera(project),
+            ZoomLevel::Project => self.project_camera(slot.project),
         }
     }
 
@@ -157,9 +145,7 @@ impl<'a> ZoomGeometry<'a> {
 
     fn camera_for_slot(&self, content: SlotContent) -> Option<PixelCamera> {
         match content {
-            SlotContent::Launcher(launcher) => {
-                self.camera_for_launcher_focus(&DesktopTarget::Launcher(launcher))
-            }
+            SlotContent::Launcher(launcher) => self.camera_for_launcher_focus(launcher),
             SlotContent::Project(nested) => {
                 // Parent slots contain the project's full presented subtree.
                 self.camera_for_rect(self.project_rect(nested))
@@ -167,13 +153,11 @@ impl<'a> ZoomGeometry<'a> {
         }
     }
 
-    fn camera_for_launcher_focus(&self, target: &DesktopTarget) -> Option<PixelCamera> {
-        let launcher_id = self.hierarchy.launcher_of_target(target)?;
-
-        let instances: Vec<_> = self.hierarchy.launcher_instances(launcher_id).collect();
+    fn camera_for_launcher_focus(&self, launcher: LaunchProfileId) -> Option<PixelCamera> {
+        let instances = self.topology.instances.of_launcher(launcher);
         if instances.len() <= 1 {
             // A launcher with zero or one visor has no arc to union — frame the launcher itself.
-            return Some(self.launcher_camera(launcher_id));
+            return Some(self.launcher_camera(launcher));
         }
 
         self.camera_for_visor_arc(instances)
@@ -183,7 +167,7 @@ impl<'a> ZoomGeometry<'a> {
     // an off-center focus fans the other panels to one side and their panel yaws average to a
     // nonzero angle. Use that mean yaw (≈0 when focus is centered) to rotate the camera toward
     // the bulk, keeping the fit centered on the union of all visors.
-    fn camera_for_visor_arc(&self, instances: Vec<InstanceId>) -> Option<PixelCamera> {
+    fn camera_for_visor_arc(&self, instances: &[InstanceId]) -> Option<PixelCamera> {
         let transforms: Vec<Transform> = instances
             .iter()
             .map(|instance| self.placement(&DesktopTarget::from(*instance)).transform)
@@ -214,9 +198,9 @@ impl<'a> ZoomGeometry<'a> {
 
     // Frame only the instance panels, excluding the launcher's own background rect so the
     // overview doesn't span further left/right than the visible panels.
-    fn fold_instance_bounds(&self, instances: Vec<InstanceId>) -> OverviewBounds {
+    fn fold_instance_bounds(&self, instances: &[InstanceId]) -> OverviewBounds {
         let mut bounds: Option<OverviewBounds> = None;
-        for instance in instances {
+        for &instance in instances {
             let instance_bounds = self.target_bounds(&instance.into());
             bounds = Some(match bounds {
                 Some(existing) => existing.joined(instance_bounds),
@@ -231,7 +215,7 @@ impl<'a> ZoomGeometry<'a> {
     fn matrix_row_rect_for_project(&self, project_id: ProjectId, row: u32) -> Option<Rect> {
         let mut rect: Option<Rect> = None;
 
-        for (position, content) in self.configuration.ordered_slots_of(project_id) {
+        for (position, content) in self.topology.configuration.ordered_slots_of(project_id) {
             if position.row != row {
                 continue;
             }

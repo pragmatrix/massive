@@ -843,7 +843,7 @@ async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
             &mut instance_manager,
             TransactionEffectsMode::Setup,
         )?;
-        assert!(system.aggregates.instances.contains_key(&instance));
+        assert!(system.is_present(&instance));
         assert_eq!(system.keyboard_focus.focused(), focused);
 
         let group = serde_json::json!({

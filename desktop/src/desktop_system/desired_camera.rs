@@ -70,7 +70,7 @@ impl CameraFraming<'_> {
     fn zoom_geometry(&self) -> ZoomGeometry<'_> {
         ZoomGeometry::new(
             self.layout_context.hierarchy,
-            self.layout_context.configuration,
+            self.layout_context.topology(),
             self.layout_state,
             self.layout_context.window_size,
         )

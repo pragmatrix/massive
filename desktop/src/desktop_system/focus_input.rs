@@ -130,30 +130,28 @@ impl DesktopSystem {
 
     /// Moves the layout focus to the live keyboard focus (ADR 0002).
     ///
-    /// The focused instance's launcher takes it as its focus anchor. Marks `Measure` for the
+    /// The focused instance becomes the center of its launcher's visor. Marks `Measure` for the
     /// launchers whose layout depends on the focus and that held the previous or hold the new
     /// layout focus.
     pub(super) fn sync_layout_focus(&mut self) {
-        let live = self.focused_path().instance();
+        let live = self
+            .keyboard_focus
+            .focused()
+            .and_then(|focused| focused.instance());
         let previous = self.layout_focus;
         if previous == live {
             return;
         }
         self.layout_focus = live;
 
-        let hierarchy = &self.aggregates.hierarchy;
+        let instances = &mut self.aggregates.instances;
         // The previous instance may have stopped while the layout focus lagged behind.
         let previous_launcher = previous
-            .filter(|instance| hierarchy.exists(&DesktopTarget::from(*instance)))
-            .map(|instance| hierarchy.launcher_of_instance(instance));
-        let live_launcher = live.map(|instance| hierarchy.launcher_of_instance(instance));
-
-        if let Some((instance, launcher)) = live.zip(live_launcher) {
-            self.aggregates
-                .launchers
-                .get_mut(&launcher)
-                .expect("Launcher missing")
-                .focus_anchor_instance = Some(instance);
+            .and_then(|instance| instances.get(instance))
+            .map(|state| state.launcher);
+        let live_launcher = live.map(|instance| instances[instance].launcher);
+        if let Some(instance) = live {
+            instances.set_center_visor_instance(instance);
         }
 
         // The launchers decide from the live focus, which the layout focus is catching up with.
@@ -168,17 +166,24 @@ impl DesktopSystem {
         }
     }
 
-    pub(super) fn unfocus_pointer_if_path_contains(
+    /// Moves the keyboard focus from `target`, or from anything below it, to `parent`, and clears
+    /// the pointer focus there. `target` is about to be removed.
+    ///
+    /// The same goes for the focus that the window restores when it regains its own.
+    pub fn move_focus_out_of(
         &mut self,
-        target: &DesktopTarget,
+        target: FocusableTarget,
+        parent: FocusableTarget,
         instance_manager: &InstanceManager,
     ) -> Result<()> {
-        if self
-            .aggregates
-            .hierarchy
-            .path_contains_target(self.event_router.pointer_focus(), target)
-            && let Some(change) = self.event_router.unfocus_pointer()
-        {
+        let removed = DesktopTarget::from(target);
+        let hierarchy = &self.aggregates.hierarchy;
+        let is_pointed_at = self.event_router.pointer_focus().is_some_and(|pointed| {
+            hierarchy
+                .parent_chain(pointed)
+                .any(|above| *above == removed)
+        });
+        if is_pointed_at && let Some(change) = self.event_router.unfocus_pointer() {
             assert!(
                 self.forward_event_transitions(
                     EventTransition::from(change).into(),
@@ -187,38 +192,20 @@ impl DesktopSystem {
                 .is_empty()
             );
         }
-        Ok(())
-    }
 
-    /// Retarget keyboard focus, and the focus the window focus restores, to the parent if its path
-    /// is inside the subtree rooted at `target`.
-    ///
-    /// A removed subtree can still contain either focus; leaving it in place would dangle the
-    /// keyboard focus at a removed node, now or when the window regains focus.
-    pub(super) fn refocus_to_parent_if_path_contains(
-        &mut self,
-        target: &DesktopTarget,
-        instance_manager: &InstanceManager,
-    ) -> Result<()> {
-        if self.focused_path().contains(target) {
-            let parent = self.focusable_parent(target);
-            self.focus(parent, instance_manager)?;
+        let topology = self.aggregates.topology();
+        let is_removed = |focus: Option<FocusableTarget>| {
+            focus.is_some_and(|focus| topology.is_at_or_below(focus, target))
+        };
+        let moves_focus = is_removed(self.keyboard_focus.focused());
+        let moves_window_restore = is_removed(self.keyboard_focus.window_restore());
+        if moves_focus {
+            self.focus(Some(parent), instance_manager)?;
         }
-        if let Some(restore) = self.keyboard_focus.window_restore()
-            && self.path_of(&DesktopTarget::from(restore)).contains(target)
-        {
-            let parent = self.focusable_parent(target);
-            self.keyboard_focus.set_window_restore(parent);
+        if moves_window_restore {
+            self.keyboard_focus.set_window_restore(Some(parent));
         }
         Ok(())
-    }
-
-    fn focusable_parent(&self, target: &DesktopTarget) -> Option<FocusableTarget> {
-        self.aggregates.hierarchy.parent(target).map(|parent| {
-            parent
-                .as_focusable()
-                .unwrap_or_else(|| panic!("Keyboard focus on an unfocusable parent: {parent:?}"))
-        })
     }
 }
 

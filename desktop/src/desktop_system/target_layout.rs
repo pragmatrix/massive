@@ -5,8 +5,10 @@ use massive_geometry::{SizePx, Transform, TransformedRect};
 use massive_layout::{ChildPlacement, MeasuredLayout};
 
 use super::DesktopTarget;
+use super::topology::DesktopTopology;
 use crate::OrderedHierarchy;
 use crate::instance_presenter::InstanceTitleBarMetrics;
+use crate::instance_store::InstanceStore;
 use crate::projects::{RuntimeConfiguration, SharedColumnCounts};
 
 /// How a presenter's parts are measured, placed and applied (ADR 0022).
@@ -60,6 +62,7 @@ pub struct LayoutInputs {
 pub struct LayoutContext<'a> {
     pub hierarchy: &'a OrderedHierarchy<DesktopTarget>,
     pub configuration: &'a RuntimeConfiguration,
+    pub instances: &'a InstanceStore,
     /// How many columns each project's matrix lays out (ADR 0035).
     pub shared_column_counts: &'a SharedColumnCounts,
     pub default_panel_size: SizePx,
@@ -68,6 +71,12 @@ pub struct LayoutContext<'a> {
     /// expands while one of its instances holds it.
     pub focused_instance: Option<InstanceId>,
     pub title_bar_metrics: InstanceTitleBarMetrics,
+}
+
+impl<'a> LayoutContext<'a> {
+    pub fn topology(&self) -> DesktopTopology<'a> {
+        DesktopTopology::new(self.configuration, self.instances)
+    }
 }
 
 /// What applying a placement asks of the system beyond the scene update.

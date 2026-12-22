@@ -27,9 +27,9 @@ impl LayoutAlgorithm<DesktopTarget, Transform, 2> for DesktopLayoutAlgorithm<'_>
             DesktopTarget::Launcher(launcher) => {
                 self.aggregates.launchers[launcher].place_children((), context, children)
             }
-            DesktopTarget::Instance(instance, part) => {
-                self.aggregates.instances[instance].place_children(*part, context, children)
-            }
+            DesktopTarget::Instance(instance, part) => self.aggregates.instance_presenters
+                [instance]
+                .place_children(*part, context, children),
         }
     }
 
@@ -47,9 +47,9 @@ impl LayoutAlgorithm<DesktopTarget, Transform, 2> for DesktopLayoutAlgorithm<'_>
             DesktopTarget::Launcher(launcher) => {
                 self.aggregates.launchers[launcher].measure((), context, child_measurements)
             }
-            DesktopTarget::Instance(instance, part) => {
-                self.aggregates.instances[instance].measure(*part, context, child_measurements)
-            }
+            DesktopTarget::Instance(instance, part) => self.aggregates.instance_presenters
+                [instance]
+                .measure(*part, context, child_measurements),
         }
     }
 }

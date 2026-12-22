@@ -6,14 +6,11 @@ use massive_applications::InstanceId;
 use super::{HorizontalDirection, VerticalDirection, horizontal, vertical};
 use crate::desktop_system::topology::DesktopTopology;
 use crate::desktop_system::{Direction, FocusableTarget};
-use crate::projects::{
-    LaunchProfileId, ProjectId, ProjectSlot, RuntimeConfiguration, SlotContent, SlotPosition,
-};
+use crate::projects::{LaunchProfileId, ProjectId, ProjectSlot, SlotContent, SlotPosition};
 
 #[derive(Debug, Clone, Copy)]
 pub struct MatrixNavigation<'a> {
-    hierarchy: &'a DesktopTopology,
-    configuration: &'a RuntimeConfiguration,
+    topology: DesktopTopology<'a>,
 }
 
 /// The outcome of a navigation lookup.
@@ -32,11 +29,8 @@ struct MatrixEntry<K> {
 }
 
 impl<'a> MatrixNavigation<'a> {
-    pub fn new(hierarchy: &'a DesktopTopology, configuration: &'a RuntimeConfiguration) -> Self {
-        Self {
-            hierarchy,
-            configuration,
-        }
+    pub fn new(topology: DesktopTopology<'a>) -> Self {
+        Self { topology }
     }
 
     /// Navigates from an assigned slot of `project`'s matrix. A project-assigned
@@ -65,7 +59,7 @@ impl<'a> MatrixNavigation<'a> {
                 });
             }
 
-            slot = self.configuration.slot_of_content(slot.project)?;
+            slot = self.topology.configuration.slot_of_content(slot.project)?;
             preferred_column = None;
             escaped_from = Some(slot.position);
         }
@@ -90,10 +84,10 @@ impl<'a> MatrixNavigation<'a> {
     ) -> Option<NavigationStep> {
         // Existence is answered from the configuration aggregate; presenters are not
         // consulted along this path.
-        let _ = self.configuration.launcher(launcher_id)?;
-        let instances: Vec<_> = self.hierarchy.launcher_instances(launcher_id).collect();
+        let _ = self.topology.configuration.launcher(launcher_id)?;
+        let instances = self.topology.instances.of_launcher(launcher_id);
         if let Some(horizontal) = horizontal(direction) {
-            return horizontal_child_neighbor(&instances, index, horizontal)
+            return horizontal_child_neighbor(instances, index, horizontal)
                 .map(|instance| NavigationStep {
                     target: FocusableTarget::Instance(instance),
                     escaped_from: None,
@@ -110,7 +104,7 @@ impl<'a> MatrixNavigation<'a> {
         direction: Direction,
         preferred_column: Option<u32>,
     ) -> Option<NavigationStep> {
-        let origin = self.configuration.slot_of_content(content)?;
+        let origin = self.topology.configuration.slot_of_content(content)?;
         self.navigate_from_matrix_slot(origin, direction, preferred_column)
     }
 
@@ -118,7 +112,8 @@ impl<'a> MatrixNavigation<'a> {
         &self,
         project_id: ProjectId,
     ) -> Vec<MatrixEntry<SlotContent>> {
-        self.configuration
+        self.topology
+            .configuration
             .ordered_slots_of(project_id)
             .map(|(position, content)| MatrixEntry {
                 key: content,
@@ -218,6 +213,8 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+    use crate::instance_store::InstanceStore;
+    use crate::projects::RuntimeConfiguration;
     use crate::projects::persistence::parse_configuration;
 
     #[test]
@@ -332,7 +329,7 @@ mod tests {
 
     struct EscapeFixture {
         configuration: RuntimeConfiguration,
-        hierarchy: DesktopTopology,
+        instances: InstanceStore,
         labs: ProjectId,
         inner: ProjectId,
     }
@@ -347,7 +344,7 @@ mod tests {
             let inner = configuration.child_project_at(labs, (1, 1).into()).unwrap();
             Self {
                 configuration,
-                hierarchy: DesktopTopology::default(),
+                instances: InstanceStore::default(),
                 labs,
                 inner,
             }
@@ -360,7 +357,8 @@ mod tests {
             direction: Direction,
             preferred_column: Option<u32>,
         ) -> Option<NavigationStep> {
-            MatrixNavigation::new(&self.hierarchy, &self.configuration).navigate_from_matrix_slot(
+            let topology = DesktopTopology::new(&self.configuration, &self.instances);
+            MatrixNavigation::new(topology).navigate_from_matrix_slot(
                 ProjectSlot::new(project, position.into()),
                 direction,
                 preferred_column,

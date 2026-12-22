@@ -78,23 +78,22 @@ impl DesktopSystem {
         Ok(Commands::Empty)
     }
 
-    /// The events the view receives for `event`; its presenter keeps its key presses and releases
-    /// paired.
+    /// The events the view receives for `event`, with its key presses and releases paired.
     fn view_events_for(&mut self, view: (InstanceId, ViewId), event: ViewEvent) -> Vec<ViewEvent> {
         let (instance, view_id) = view;
-        let presented = self
+        let shown = self
             .aggregates
             .instances
-            .get_mut(&instance)
-            .and_then(|instance| instance.presented_view_mut(view_id));
-        match presented {
+            .get_mut(instance)
+            .and_then(|instance| instance.view_mut(view_id));
+        match shown {
             Some(view) => view.pair_key_events(event),
             None => {
-                // Keyboard focus only reaches presented views; hiding a view moves the focus away
-                // in the same change application.
+                // Keyboard focus only reaches shown views; hiding a view moves the focus away
+                // first.
                 assert!(
                     !matches!(event, ViewEvent::KeyboardInput { .. }),
-                    "Key event for a view that isn't presented: {event:?}"
+                    "Key event for a view that isn't shown: {event:?}"
                 );
                 vec![event]
             }
@@ -107,22 +106,10 @@ impl DesktopSystem {
             DesktopTarget::Project(project, ProjectPart::Project) => SlotContent::Project(*project),
             _ => return,
         };
-        let Some(DesktopTarget::Project(project, ProjectPart::Matrix)) =
-            self.aggregates.hierarchy.parent(target)
-        else {
-            return;
-        };
-        let project = *project;
-        let slot = self
-            .aggregates
-            .configuration
-            .project(project)
-            .and_then(|record| record.position_of_content(content))
-            .expect("unfocused slot is present in project configuration");
-        self.aggregates
-            .projects
-            .get_mut(&project)
-            .expect("project has a presenter")
-            .last_focused_slot = Some(slot);
+        // The root project sits in no slot, and neither does a project that is just being
+        // ungrouped.
+        if let Some(slot) = self.aggregates.configuration.slot_of_content(content) {
+            self.navigation_control.remember_focus_slot(slot);
+        }
     }
 }

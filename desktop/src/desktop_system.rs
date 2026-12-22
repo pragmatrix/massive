@@ -18,10 +18,8 @@ mod effect_handling;
 mod effects;
 mod event_forwarding;
 mod focus_input;
-mod focus_path_ext;
 mod fullscreen;
 mod grouping;
-mod hierarchy_focus;
 mod key_delivery;
 mod key_input;
 mod keyboard_focus;
@@ -48,8 +46,8 @@ use anyhow::Result;
 use derive_more::Debug;
 use log::warn;
 
+use massive_applications::InstanceId;
 use massive_applications::task_context::{self, SnapScope};
-use massive_applications::{InstanceId, ViewId};
 use massive_geometry::{PixelCamera, SizePx, Transform};
 use massive_layout::{LayoutTopology, Placement};
 use massive_renderer::RenderPacing;
@@ -63,6 +61,7 @@ use layout_algorithm::DesktopLayoutAlgorithm;
 pub use layout_state::DesktopLayoutState;
 use navigation::NavigationControl;
 use selection::Selection;
+use topology::DesktopTopology;
 use zoom_level_indicator::ZoomLevelIndicatorPresenter;
 
 pub use commands::{
@@ -85,20 +84,17 @@ pub use target::{DesktopTarget, FocusableTarget, InstancePart, ProjectPart};
 pub use target_layout::{AppliedPlacement, LayoutContext, LayoutInputs, TargetLayout};
 
 use crate::desktop_presenter::DesktopPresenter;
-use crate::focus_path::{FocusPath, PathResolver};
 use crate::instance_manager::{InstanceManager, ViewPath};
-use crate::instance_presenter::{
-    InstanceKind, InstancePresenter, InstanceTitleBarMetrics, ViewWindowState, instance_extent,
-};
+use crate::instance_presenter::{InstancePresenter, InstanceTitleBarMetrics, instance_extent};
+use crate::instance_store::{InstanceKind, InstanceStore};
 use crate::projects::{
     LaunchProfileId, LauncherPresenter, ProjectId, ProjectPresenter, RuntimeConfiguration,
     SharedColumnCounts, SlotContent,
 };
 use crate::structural_location::StructuralLocation;
+use crate::view_state::ViewWindowState;
 use crate::window_state::WindowState;
 use crate::{DesktopEnvironment, EventRouter, Map, OrderedHierarchy};
-
-pub type DesktopFocusPath = FocusPath<DesktopTarget>;
 
 pub type Commands = CollectingVec<DesktopCommand>;
 
@@ -300,16 +296,20 @@ pub type InstanceMap = Map<InstanceId, InstancePresenter>;
 /// Aggregates are separated, so that we can control borrowing them in a more granular way.
 #[derive(Debug)]
 struct Aggregates {
+    /// What layout, hit testing, and the event router walk. Each structural change updates it
+    /// together with `configuration` or `instances`.
     hierarchy: OrderedHierarchy<DesktopTarget>,
 
     // presenters
     projects: ProjectMap,
     launchers: LauncherMap,
+    instance_presenters: InstanceMap,
+
     configuration: RuntimeConfiguration,
     /// Derived from `configuration` and refreshed in the effects of every transaction that
     /// changed it (ADR 0035).
     shared_column_counts: SharedColumnCounts,
-    instances: InstanceMap,
+    instances: InstanceStore,
 
     /// The sizes of the instance title bar (ADR 0019).
     instance_title_bar_metrics: InstanceTitleBarMetrics,
@@ -324,11 +324,11 @@ impl Aggregates {
         Self {
             hierarchy,
             projects: Map::default(),
-
             launchers: Map::default(),
+            instance_presenters: Map::default(),
             shared_column_counts: SharedColumnCounts::new(&configuration),
             configuration,
-            instances: Map::default(),
+            instances: InstanceStore::default(),
             instance_title_bar_metrics,
         }
     }
@@ -471,7 +471,7 @@ impl DesktopSystem {
     }
 
     pub fn is_present(&self, instance: &InstanceId) -> bool {
-        self.aggregates.instances.contains_key(instance)
+        self.aggregates.instances.get(*instance).is_some()
     }
 
     /// The live configuration aggregate, for the caller's persistence (ADR 0013).
@@ -481,10 +481,11 @@ impl DesktopSystem {
 
     /// The project whose launcher runs `instance`, or `None` when no such instance runs.
     pub fn project_of_instance(&self, instance: InstanceId) -> Option<ProjectId> {
-        let hierarchy = &self.aggregates.hierarchy;
-        hierarchy
-            .exists(&instance.into())
-            .then(|| hierarchy.project_of_target(&instance.into()))
+        let topology = self.aggregates.topology();
+        let target = instance.into();
+        topology
+            .exists(target)
+            .then(|| topology.project_of_target(target))
     }
 
     /// The running instances of `launcher`, in the launcher's order.
@@ -492,22 +493,25 @@ impl DesktopSystem {
         &self,
         launcher: LaunchProfileId,
     ) -> impl Iterator<Item = InstanceId> {
-        self.aggregates.hierarchy.launcher_instances(launcher)
+        self.aggregates
+            .instances
+            .of_launcher(launcher)
+            .iter()
+            .copied()
     }
 
     /// How the running `instance` was started.
     pub fn instance_kind(&self, instance: InstanceId) -> InstanceKind {
-        self.instance_presenter(instance).kind()
+        self.aggregates.instances[instance].kind()
     }
 
     /// The title of the running `instance`'s primary view, empty while its application has set
     /// none.
     pub fn instance_title(&self, instance: InstanceId) -> String {
-        let presenter = self.instance_presenter(instance);
-        presenter
-            .primary_view_id()
-            .and_then(|view| presenter.view_window_state(view).ok())
-            .map(|state| state.title.clone())
+        self.aggregates.instances[instance]
+            .view
+            .as_ref()
+            .map(|view| view.window_state.title.clone())
             .unwrap_or_default()
     }
 
@@ -520,13 +524,6 @@ impl DesktopSystem {
     /// because instances are spawned from it.
     pub fn instance_application(&self, _instance: InstanceId) -> &str {
         &self.env.primary_application
-    }
-
-    fn instance_presenter(&self, instance: InstanceId) -> &InstancePresenter {
-        self.aggregates
-            .instances
-            .get(&instance)
-            .expect("a running instance has a presenter")
     }
 
     /// The view presented at the latest [`Self::present_camera`].
@@ -562,8 +559,8 @@ impl DesktopSystem {
     }
 
     pub fn set_instance_pacing(&mut self, instance: InstanceId, pacing: RenderPacing) {
-        if let Some(instance_presenter) = self.aggregates.instances.get_mut(&instance) {
-            instance_presenter.pacing = pacing;
+        if let Some(state) = self.aggregates.instances.get_mut(instance) {
+            state.pacing = pacing;
         } else {
             warn!("Setting pacing on an unknown instance");
         }
@@ -574,15 +571,15 @@ impl DesktopSystem {
             .instances
             .iter()
             .filter(|(_, instance)| instance.pacing == RenderPacing::Smooth)
-            .map(|(id, _)| *id)
+            .map(|(id, _)| id)
     }
 
     pub fn effective_pacing(&self) -> RenderPacing {
         if self
             .aggregates
             .instances
-            .values()
-            .any(|instance| instance.pacing == RenderPacing::Smooth)
+            .iter()
+            .any(|(_, instance)| instance.pacing == RenderPacing::Smooth)
         {
             RenderPacing::Smooth
         } else {
@@ -590,27 +587,16 @@ impl DesktopSystem {
         }
     }
 
-    pub fn focused_view_window_state(&self) -> Result<Option<(ViewPath, ViewWindowState)>> {
-        let Some(instance) = self.focused_path().instance() else {
-            return Ok(None);
-        };
-        let Some(instance_presenter) = self.aggregates.instances.get(&instance) else {
-            panic!("Focused instance has no presenter");
-        };
-
-        let Some(view) = self.aggregates.view_of_instance(instance) else {
-            return Ok(None);
-        };
-
-        Ok(Some((
-            (instance, view).into(),
-            instance_presenter.view_window_state(view)?.clone(),
-        )))
+    /// The focused view and what the window shows for it. `None` while no view has the focus.
+    pub fn focused_view_window_state(&self) -> Option<(ViewPath, ViewWindowState)> {
+        let instance = self.keyboard_focus.focused()?.instance()?;
+        let view = self.aggregates.instances[instance].view.as_ref()?;
+        Some(((instance, view.id()).into(), view.window_state.clone()))
     }
 
-    /// Remove the target from the hierarchy. Specific target aggregates are left
-    /// untouched (they may be needed for fading out, etc.).
-    fn remove_target(&mut self, target: &DesktopTarget) -> Result<DesktopTarget> {
+    /// Removes the target and everything below it from the hierarchy. Specific target aggregates
+    /// are left untouched (they may be needed for fading out, etc.).
+    fn remove_target(&mut self, target: &DesktopTarget) -> Result<()> {
         // Check if all components that hold reference actually removed them.
         self.event_router.notify_removed(target)?;
         self.keyboard_focus.assert_not_referenced(target);
@@ -633,7 +619,8 @@ impl DesktopSystem {
         // Mark the surviving parent, not the removed node:
         // - removed nodes are ignored by incremental recompute root collection,
         // - parent refresh updates cached children and recomputes sibling placement.
-        Ok(parent)
+        DesktopEffect::Measure(parent).mark();
+        Ok(())
     }
 
     fn placement(&self, target: &DesktopTarget) -> Placement<Transform, 2> {
@@ -641,32 +628,33 @@ impl DesktopSystem {
             .absolute_placement(target, &self.aggregates.hierarchy)
     }
 
-    pub(super) fn focused_path(&self) -> DesktopFocusPath {
-        self.path_of(self.focused_target().as_ref())
-    }
-
     /// The keyboard focus as a hierarchy target.
     pub(super) fn focused_target(&self) -> Option<DesktopTarget> {
         self.keyboard_focus.focused().map(DesktopTarget::from)
     }
-
-    pub(super) fn path_of<'a>(
-        &'a self,
-        target: impl Into<Option<&'a DesktopTarget>>,
-    ) -> DesktopFocusPath {
-        self.aggregates.hierarchy.resolve_path(target.into())
-    }
 }
 
 impl Aggregates {
-    pub fn view_of_instance(&self, instance: InstanceId) -> Option<ViewId> {
-        self.hierarchy
-            .get_nested(&instance.into())
-            .iter()
-            .find_map(|target| match target {
-                DesktopTarget::Instance(_, InstancePart::View(view)) => Some(*view),
-                _ => None,
-            })
+    pub fn topology(&self) -> DesktopTopology<'_> {
+        DesktopTopology::new(&self.configuration, &self.instances)
+    }
+
+    /// Panics in debug builds when the hierarchy or the presenters do not hold the same targets as
+    /// the configuration and the instances. Every structural change ends with this check.
+    pub fn debug_assert_structure_matches(&self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        self.topology().assert_matches_hierarchy(&self.hierarchy);
+        let projects = self.projects.keys().map(|&id| id.into());
+        let launchers = self.launchers.keys().map(|&id| id.into());
+        let instances = self.instance_presenters.keys().map(|&id| id.into());
+        for target in projects.chain(launchers).chain(instances) {
+            assert!(
+                self.hierarchy.exists(&target),
+                "{target:?} has a presenter, but no place in the hierarchy"
+            );
+        }
     }
 
     // The parent project always has a presenter before it can host a slot, so

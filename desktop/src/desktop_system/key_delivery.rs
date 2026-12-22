@@ -8,11 +8,9 @@ use anyhow::Result;
 use massive_applications::{InstanceId, ViewEvent, ViewId};
 
 use super::change::{Changes, DesktopChange};
-use super::{
-    Commands, DesktopFocusPath, DesktopSystem, DesktopTarget, FocusableTarget, InputFocus, KeyInput,
-};
-use crate::desktop_system::topology::DesktopTopology;
-use crate::projects::{ProjectId, RuntimeConfiguration};
+use super::topology::DesktopTopology;
+use super::{Commands, DesktopSystem, DesktopTarget, FocusableTarget, InputFocus, KeyInput};
+use crate::projects::ProjectId;
 use crate::targeted_event::EventTransition;
 
 /// A level of the keyboard focus path that may consume a key.
@@ -55,8 +53,9 @@ impl DesktopSystem {
         let delivery = {
             let focused = self.keyboard_focus.focused();
             let focused_slot_project = focused.and_then(|focused| {
-                self.selection_context()
-                    .focused_slot(focused)
+                self.aggregates
+                    .topology()
+                    .slot_of_target(focused)
                     .map(|(_, slot)| slot.project)
             });
             let context = KeyContext {
@@ -64,10 +63,9 @@ impl DesktopSystem {
                 fully_zoomed_in: self.zoom_navigation().is_fully_zoomed_in(),
                 focused_slot_project,
                 focus: KeyFocus::new(focused, self.selection.is_extended()),
-                hierarchy: &self.aggregates.hierarchy,
-                configuration: &self.aggregates.configuration,
+                topology: self.aggregates.topology(),
             };
-            let levels = self.key_levels(&self.focused_path());
+            let levels = self.key_levels(focused);
             offer_key_to_levels(&levels, input, context)
         };
 
@@ -98,12 +96,12 @@ impl DesktopSystem {
         Ok(changes)
     }
 
-    /// The handlers of the keyboard focus path, outermost first.
-    pub(super) fn key_levels<'s>(&'s self, focused_path: &DesktopFocusPath) -> Vec<KeyLevel<'s>> {
+    /// The handlers of the path from the desktop to the `focused` target, outermost first.
+    fn key_levels(&self, focused: Option<FocusableTarget>) -> Vec<KeyLevel<'_>> {
         let aggregates = &self.aggregates;
-        focused_path
-            .iter()
-            .filter_map(DesktopTarget::as_focusable)
+        let mut levels: Vec<_> = focused
+            .into_iter()
+            .flat_map(|focused| aggregates.topology().parent_chain(focused))
             .map(|target| {
                 let handler: &dyn KeyHandler = match target {
                     FocusableTarget::Desktop => &self.desktop_presenter,
@@ -116,14 +114,16 @@ impl DesktopSystem {
                         .get(&launcher)
                         .expect("A launcher on the focus path has a presenter"),
                     FocusableTarget::Instance(instance) => aggregates
-                        .instances
+                        .instance_presenters
                         .get(&instance)
                         .expect("An instance on the focus path has a presenter"),
                     FocusableTarget::View(..) => &ApplicationKeys,
                 };
                 KeyLevel { target, handler }
             })
-            .collect()
+            .collect();
+        levels.reverse();
+        levels
     }
 }
 
@@ -183,10 +183,9 @@ pub struct KeyContext<'a> {
     pub focused_slot_project: Option<ProjectId>,
     /// Who owns the keys the desktop shares with applications, such as Cmd+A and Esc.
     pub focus: KeyFocus,
-    /// Cmd+T on an instance starts the new instance under that instance's launcher.
-    pub hierarchy: &'a DesktopTopology,
-    /// A launcher starts its instances with the parameters configured for it.
-    pub configuration: &'a RuntimeConfiguration,
+    /// The launchers and the running instances. A new instance is started with the parameters of
+    /// the one it is started from.
+    pub topology: DesktopTopology<'a>,
 }
 
 /// Where the keyboard focus sits, as far as the keys the desktop shares with applications are

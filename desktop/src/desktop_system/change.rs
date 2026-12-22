@@ -7,7 +7,8 @@ use super::selection::Selection;
 use super::{FocusableTarget, InputFocus, KeyboardFocusReason};
 use crate::DesktopTarget;
 use crate::desktop_system::ZoomLevel;
-use crate::instance_presenter::{InstanceKind, InstanceRoot};
+use crate::instance_presenter::InstanceRoot;
+use crate::instance_store::InstanceKind;
 use crate::projects::{
     LaunchProfileId, NamedProject, ProjectId, ProjectSlot, ProjectSlots, SlotAssignment,
     SlotContent, SlotMove, SlotPosition,
@@ -44,10 +45,8 @@ pub enum DesktopChange {
     /// Boxed, because the presentation carries the instance root, which holds several scene handles
     /// with their values inline (ADR 0040). Unboxed, every change would be as large as this one.
     PresentInstance(Box<InstancePresentation>),
-    HideInstance {
-        launcher: LaunchProfileId,
-        instance: InstanceId,
-    },
+    /// Removes a stopped instance from the desktop. A focus on it moves to its launcher.
+    HideInstance(InstanceId),
     SetFocus {
         // None: Completely removes the focus from the application.
         target: Option<FocusableTarget>,
@@ -69,7 +68,6 @@ pub enum DesktopChange {
     /// Requests the desktop shell to toggle native window fullscreen.
     ToggleWindowFullScreen,
     ResizeAll(SizePx),
-    Topology(TopologyChange),
     ForwardEvents(EventTransitions<DesktopTarget>),
     /// Remembers where the last typed key went (ADR 0020).
     SetInputFocus(InputFocus),
@@ -83,6 +81,8 @@ pub type Changes = CollectingVec<DesktopChange>;
 #[derive(Debug)]
 pub struct InstancePresentation {
     pub launcher: LaunchProfileId,
+    /// Where the instance goes among those of its launcher, counted from the left.
+    pub position: usize,
     pub initial_center_translation: Option<Vector3>,
     pub instance: InstanceId,
     pub root: InstanceRoot,
@@ -274,40 +274,6 @@ pub fn move_slots_within(project: ProjectId, moves: impl IntoIterator<Item = Slo
         };
     }
     changes
-}
-
-#[derive(Debug)]
-pub enum TopologyChange {
-    // May combine this with Insert?
-    Add {
-        what: DesktopTarget,
-        under: DesktopTarget,
-        after: Option<DesktopTarget>,
-    },
-    AddNested {
-        what: Vec<DesktopTarget>,
-        under: DesktopTarget,
-    },
-    Insert {
-        what: DesktopTarget,
-        at_index: usize,
-        under: DesktopTarget,
-    },
-    /// Moves a target and everything below it under another parent. The keyboard focus is left
-    /// alone, because all moved targets stay in the topology.
-    Reparent {
-        what: DesktopTarget,
-        under: DesktopTarget,
-    },
-    /// Sets the focus to the parent if a nested or itself has the focus first. Also removes the
-    /// pointer focus.
-    Remove(DesktopTarget),
-}
-
-impl From<TopologyChange> for DesktopChange {
-    fn from(value: TopologyChange) -> Self {
-        Self::Topology(value)
-    }
 }
 
 impl From<ConfigurationChange> for DesktopChange {

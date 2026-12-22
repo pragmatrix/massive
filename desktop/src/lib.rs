@@ -15,13 +15,14 @@ mod focus_path;
 mod hit_tester;
 mod instance_manager;
 mod instance_presenter;
+mod instance_store;
 mod policy;
 mod projects;
 mod security;
 mod structural_location;
 mod targeted_event;
 mod tools;
-mod view_presenter;
+mod view_state;
 mod window_state;
 
 pub use aggregates::*;

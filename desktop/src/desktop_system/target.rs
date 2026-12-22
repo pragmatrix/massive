@@ -100,6 +100,14 @@ impl FocusableTarget {
         matches!(self, Self::Instance(_) | Self::View(..))
     }
 
+    /// The instance the target is or belongs to: `Some` for an instance and its view.
+    pub fn instance(&self) -> Option<InstanceId> {
+        match *self {
+            Self::Instance(instance) | Self::View(instance, _) => Some(instance),
+            Self::Desktop | Self::Project(_) | Self::Launcher(_) => None,
+        }
+    }
+
     /// The project the target stands for; `Desktop` stands for the root project.
     pub fn stands_for_project(&self) -> Option<ProjectId> {
         match *self {
@@ -113,6 +121,12 @@ impl FocusableTarget {
 impl From<ProjectId> for FocusableTarget {
     fn from(project: ProjectId) -> Self {
         Self::Project(project)
+    }
+}
+
+impl From<InstanceId> for FocusableTarget {
+    fn from(instance: InstanceId) -> Self {
+        Self::Instance(instance)
     }
 }
 

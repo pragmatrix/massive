@@ -1,126 +1,264 @@
+//! What lies where on the desktop: which project a launcher is in, which launcher an instance
+//! belongs to, and what the desktop consists of below any of them.
+
+use std::iter;
+
 use log::error;
 
 use massive_applications::InstanceId;
 
-use crate::desktop_system::{InstancePart, ProjectPart};
-use crate::projects::{LaunchProfileId, ProjectId, SlotContent};
-use crate::{DesktopTarget, OrderedHierarchy};
+use crate::desktop_system::{FocusableTarget, ProjectPart};
+use crate::instance_store::InstanceStore;
+use crate::policy::when::{self, InstanceSuccessor};
+use crate::projects::{LaunchProfileId, ProjectId, ProjectSlot, RuntimeConfiguration, SlotContent};
+use crate::{DesktopTarget, DirectionBias, OrderedHierarchy};
 
-pub type DesktopTopology = OrderedHierarchy<DesktopTarget>;
+/// Answers what lies above and below a target.
+///
+/// It stores nothing of its own. Every answer comes from the configuration, which places the
+/// projects and the launchers, and from the running instances.
+#[derive(Debug, Clone, Copy)]
+pub struct DesktopTopology<'a> {
+    pub configuration: &'a RuntimeConfiguration,
+    pub instances: &'a InstanceStore,
+}
 
-impl OrderedHierarchy<DesktopTarget> {
-    /// The launcher an instance belongs to, walking up until one is found.
-    ///
-    /// The only parent an instance is ever given is a launcher, so an instance
-    /// that reaches no launcher is either not in the topology or the tree lost
-    /// its shape — an invariant violation.
-    pub fn launcher_of_instance(&self, instance_id: InstanceId) -> LaunchProfileId {
-        self.parent_chain(&DesktopTarget::Instance(
-            instance_id,
-            InstancePart::Instance,
-        ))
-        .find_map(|target| match target {
-            DesktopTarget::Launcher(launcher_id) => Some(*launcher_id),
-            _ => None,
-        })
-        .unwrap_or_else(|| {
-            panic!("instance {instance_id:?} must be nested under a launcher, or not exist")
-        })
-    }
-
-    /// The instance a target belongs to: `Some` for an instance and its parts, `None` otherwise.
-    pub fn instance_of_target(&self, target: &DesktopTarget) -> Option<InstanceId> {
-        match target {
-            DesktopTarget::Instance(instance_id, _) => Some(*instance_id),
-            _ => None,
+impl<'a> DesktopTopology<'a> {
+    pub fn new(configuration: &'a RuntimeConfiguration, instances: &'a InstanceStore) -> Self {
+        Self {
+            configuration,
+            instances,
         }
     }
 
-    /// The launcher a target belongs to, when it belongs to one at all: a
-    /// launcher-assigned slot's own target resolves to it, and the instances and
-    /// views below it do too. `None` for project and project-descendant targets.
-    pub fn launcher_of_target(&self, target: &DesktopTarget) -> Option<LaunchProfileId> {
-        self.parent_chain(target).find_map(|target| match target {
-            DesktopTarget::Launcher(launcher_id) => Some(*launcher_id),
-            _ => None,
-        })
+    /// Whether `target` is on the desktop.
+    pub fn exists(self, target: FocusableTarget) -> bool {
+        match target {
+            FocusableTarget::Desktop => true,
+            FocusableTarget::Project(project) => self.configuration.project(project).is_some(),
+            FocusableTarget::Launcher(launcher) => {
+                self.configuration.slot_of_content(launcher).is_some()
+            }
+            FocusableTarget::Instance(instance) => self.instances.get(instance).is_some(),
+            FocusableTarget::View(instance, view) => self
+                .instances
+                .get(instance)
+                .and_then(|state| state.view.as_ref())
+                .is_some_and(|shown| shown.id() == view),
+        }
     }
 
-    /// The slot content a target belongs to: its nearest launcher or nested project. `None` for
-    /// the desktop and the root project, which no slot hosts.
-    pub fn slot_content_of_target(&self, target: &DesktopTarget) -> Option<SlotContent> {
-        self.parent_chain(target).find_map(|target| match target {
-            DesktopTarget::Launcher(launcher) => Some(SlotContent::Launcher(*launcher)),
-            DesktopTarget::Project(project, _) if *project != ProjectId::ROOT => {
-                Some(SlotContent::Project(*project))
+    /// The target directly above `target`. `None` for the desktop, and for a target that is not on
+    /// it.
+    pub fn parent(self, target: FocusableTarget) -> Option<FocusableTarget> {
+        let hosting_project = |content: SlotContent| {
+            let slot = self.configuration.slot_of_content(content)?;
+            Some(FocusableTarget::Project(slot.project))
+        };
+        match target {
+            FocusableTarget::Desktop => None,
+            FocusableTarget::Project(ProjectId::ROOT) => Some(FocusableTarget::Desktop),
+            FocusableTarget::Project(project) => hosting_project(project.into()),
+            FocusableTarget::Launcher(launcher) => hosting_project(launcher.into()),
+            FocusableTarget::Instance(instance) => {
+                let state = self.instances.get(instance)?;
+                Some(FocusableTarget::Launcher(state.launcher))
             }
-            _ => None,
-        })
+            FocusableTarget::View(instance, _) => self
+                .exists(target)
+                .then_some(FocusableTarget::Instance(instance)),
+        }
+    }
+
+    /// `target` and everything above it, up to the desktop.
+    pub fn parent_chain(
+        self,
+        target: FocusableTarget,
+    ) -> impl Iterator<Item = FocusableTarget> + 'a {
+        iter::successors(Some(target), move |&target| self.parent(target))
+    }
+
+    pub fn is_at_or_below(self, target: FocusableTarget, ancestor: FocusableTarget) -> bool {
+        self.parent_chain(target).any(|above| above == ancestor)
     }
 
     /// The nearest enclosing project, including a project target itself.
     /// `Desktop` resolves to the root; other targets must belong to a live project.
-    pub fn project_of_target(&self, target: &DesktopTarget) -> ProjectId {
+    pub fn project_of_target(self, target: FocusableTarget) -> ProjectId {
+        if target == FocusableTarget::Desktop {
+            error!("project_of_target reached the Desktop root; resolving to the root project");
+            return ProjectId::ROOT;
+        }
+        self.parent_chain(target)
+            .find_map(|above| match above {
+                FocusableTarget::Project(project) => Some(project),
+                FocusableTarget::Desktop
+                | FocusableTarget::Launcher(_)
+                | FocusableTarget::Instance(_)
+                | FocusableTarget::View(..) => None,
+            })
+            .unwrap_or_else(|| panic!("target {target:?} must belong to a project"))
+    }
+
+    /// The launcher `target` is or belongs to. `None` for the desktop and for projects.
+    pub fn launcher_of_target(self, target: FocusableTarget) -> Option<LaunchProfileId> {
         match target {
-            DesktopTarget::Desktop => {
-                error!("project_of_target reached the Desktop root; resolving to the root project");
-                ProjectId::ROOT
+            FocusableTarget::Desktop | FocusableTarget::Project(_) => None,
+            FocusableTarget::Launcher(launcher) => Some(launcher),
+            FocusableTarget::Instance(instance) | FocusableTarget::View(instance, _) => {
+                Some(self.instances.get(instance)?.launcher)
             }
-            _ => self
-                .parent_chain(target)
-                .find_map(|target| match target {
-                    DesktopTarget::Project(project_id, ProjectPart::Project) => Some(*project_id),
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("target {target:?} must belong to a project")),
         }
     }
 
-    /// The project whose matrix hosts `project`, or `None` for the root.
-    pub fn parent_project_of(&self, project: ProjectId) -> Option<ProjectId> {
-        self.parent_chain(&project.into())
-            .find_map(|target| match target {
-                DesktopTarget::Project(parent, ProjectPart::Matrix) => Some(*parent),
-                _ => None,
-            })
+    /// The slot content a target belongs to: its nearest launcher or nested project. `None` for
+    /// the desktop and the root project, which no slot hosts.
+    pub fn slot_content_of_target(self, target: FocusableTarget) -> Option<SlotContent> {
+        match target {
+            FocusableTarget::Desktop | FocusableTarget::Project(ProjectId::ROOT) => None,
+            FocusableTarget::Project(project) => Some(project.into()),
+            FocusableTarget::Launcher(_)
+            | FocusableTarget::Instance(_)
+            | FocusableTarget::View(..) => self.launcher_of_target(target).map(Into::into),
+        }
     }
 
-    /// How many projects enclose `project`, root = 0: every enclosing project hosts the path in
-    /// its matrix, and the root hangs under `Desktop`.
-    pub fn project_nesting_depth(&self, project: ProjectId) -> usize {
-        self.parent_chain(&project.into())
-            .filter(|target| matches!(target, DesktopTarget::Project(_, ProjectPart::Matrix)))
-            .count()
+    /// The slot `target` belongs to, together with its content. An instance belongs to its
+    /// launcher's slot. `None` for the desktop and the root project, which no slot hosts.
+    pub fn slot_of_target(self, target: FocusableTarget) -> Option<(SlotContent, ProjectSlot)> {
+        let content = self.slot_content_of_target(target)?;
+        let slot = self
+            .configuration
+            .slot_of_content(content)
+            .expect("slot content sits in a slot");
+        Some((content, slot))
     }
 
-    /// Whether an instance runs anywhere below `target`, at any depth. Removing slot content would
+    /// Whether an instance runs anywhere below `content`, at any depth. Removing slot content would
     /// quit those instances, so the planner refuses the removal while any run.
-    pub fn has_instances_below(&self, target: &DesktopTarget) -> bool {
-        let mut pending = vec![target];
-        while let Some(current) = pending.pop() {
-            for child in self.get_nested(current) {
-                if matches!(child, DesktopTarget::Instance(_, InstancePart::Instance)) {
-                    return true;
-                }
-                pending.push(child);
-            }
+    pub fn has_instances_below(self, content: SlotContent) -> bool {
+        match content {
+            SlotContent::Launcher(launcher) => !self.instances.of_launcher(launcher).is_empty(),
+            SlotContent::Project(project) => self
+                .configuration
+                .ordered_slots_of(project)
+                .any(|(_, content)| self.has_instances_below(content)),
         }
-        false
     }
 
-    /// The instances of a launcher, in the launcher's child order.
-    pub fn launcher_instances<'a>(
-        &'a self,
-        launcher_id: LaunchProfileId,
-    ) -> impl Iterator<Item = InstanceId> + 'a {
-        self.get_nested(&DesktopTarget::Launcher(launcher_id))
-            .iter()
-            .filter_map(|target| match target {
-                DesktopTarget::Instance(instance_id, InstancePart::Instance) => Some(*instance_id),
-                _ => None,
+    /// Resolves an instance to its view when it shows one, so keyboard focus reaches the view;
+    /// otherwise, the instance itself.
+    pub fn instance_focus_target(self, instance: InstanceId) -> FocusableTarget {
+        match &self.instances[instance].view {
+            Some(view) => FocusableTarget::View(instance, view.id()),
+            None => FocusableTarget::Instance(instance),
+        }
+    }
+
+    /// The target that takes over the keyboard focus when `instance` stops, as the desktop policy
+    /// chooses it. `None` when `focused` is neither the instance nor its view.
+    pub fn replacement_focus_for_stopping_instance(
+        self,
+        focused: FocusableTarget,
+        instance: InstanceId,
+    ) -> Option<FocusableTarget> {
+        if focused.instance() != Some(instance) {
+            return None;
+        }
+
+        when::stopping_focused_instance()
+            .into_iter()
+            .find_map(|successor| match successor {
+                InstanceSuccessor::Neighbor(bias) => self
+                    .neighbor_of_instance(instance, bias)
+                    .map(|neighbor| self.instance_focus_target(neighbor)),
+                InstanceSuccessor::Launcher => {
+                    Some(FocusableTarget::Launcher(self.instances[instance].launcher))
+                }
             })
     }
 
+    /// The instance next to `instance` on the visor: the one on the side of `bias`, or else the one
+    /// on the other side. `None` when the instance is alone.
+    fn neighbor_of_instance(self, instance: InstanceId, bias: DirectionBias) -> Option<InstanceId> {
+        let siblings = self
+            .instances
+            .of_launcher(self.instances[instance].launcher);
+        let index = siblings
+            .iter()
+            .position(|sibling| *sibling == instance)
+            .expect("a running instance is on its launcher's visor");
+        let before = index.checked_sub(1).map(|before| siblings[before]);
+        let after = siblings.get(index + 1).copied();
+        match bias {
+            DirectionBias::Begin => before.or(after),
+            DirectionBias::End => after.or(before),
+        }
+    }
+
+    /// Panics when `hierarchy` has a target in another place than this topology.
+    ///
+    /// It accepts slot content that the hierarchy lacks, because at boot the configuration is
+    /// complete while the hierarchy is still built up one slot at a time.
+    pub fn assert_matches_hierarchy(self, hierarchy: &OrderedHierarchy<DesktopTarget>) {
+        match hierarchy.get_nested(&DesktopTarget::Desktop) {
+            [] => {}
+            [root] => {
+                assert_eq!(*root, ProjectId::ROOT.into());
+                self.assert_project_matches_hierarchy(ProjectId::ROOT, hierarchy);
+            }
+            nested => panic!("the desktop holds more than the root project: {nested:?}"),
+        }
+    }
+
+    fn assert_project_matches_hierarchy(
+        self,
+        project: ProjectId,
+        hierarchy: &OrderedHierarchy<DesktopTarget>,
+    ) {
+        assert_eq!(
+            hierarchy.get_nested(&project.into()),
+            [
+                DesktopTarget::header(project),
+                DesktopTarget::matrix(project)
+            ]
+        );
+        for content in hierarchy.matrix_slots(project) {
+            let hosting_project = self
+                .configuration
+                .slot_of_content(content)
+                .map(|slot| slot.project);
+            assert_eq!(hosting_project, Some(project), "{content:?} is misplaced");
+            match content {
+                SlotContent::Project(nested) => {
+                    self.assert_project_matches_hierarchy(nested, hierarchy);
+                }
+                SlotContent::Launcher(launcher) => {
+                    self.assert_launcher_matches_hierarchy(launcher, hierarchy);
+                }
+            }
+        }
+    }
+
+    fn assert_launcher_matches_hierarchy(
+        self,
+        launcher: LaunchProfileId,
+        hierarchy: &OrderedHierarchy<DesktopTarget>,
+    ) {
+        let instances = self.instances.of_launcher(launcher);
+        let expected: Vec<DesktopTarget> = instances.iter().map(|&id| id.into()).collect();
+        assert_eq!(hierarchy.get_nested(&launcher.into()), expected);
+        for &instance in instances {
+            let view = self.instances[instance].view.as_ref();
+            let expected: Vec<DesktopTarget> = iter::once(DesktopTarget::title_bar(instance))
+                .chain(view.map(|view| DesktopTarget::view(instance, view.id())))
+                .collect();
+            assert_eq!(hierarchy.get_nested(&instance.into()), expected);
+        }
+    }
+}
+
+impl OrderedHierarchy<DesktopTarget> {
     /// The matrix children of `project`, classified as slot contents.
     ///
     /// Slots are implicit — there is no slot node in the topology and no `SlotId`
@@ -130,7 +268,7 @@ impl OrderedHierarchy<DesktopTarget> {
     /// on it. Slots the matrix has no child for are simply absent.
     ///
     /// The *position* of each slot is configuration data, not topology state; see
-    /// `DesktopConfiguration::position_of_content`.
+    /// `RuntimeConfiguration::slot_of_content`.
     pub fn matrix_slots(
         &self,
         project: ProjectId,
@@ -162,25 +300,111 @@ impl OrderedHierarchy<DesktopTarget> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::path::Path;
 
-    fn topology_with_matrix(project: ProjectId, slots: &[DesktopTarget]) -> DesktopTopology {
-        let mut topology = DesktopTopology::default();
-        topology
-            .add_nested(
-                project.into(),
-                [
-                    DesktopTarget::header(project),
-                    DesktopTarget::matrix(project),
-                ],
-            )
-            .unwrap();
-        for slot in slots {
-            topology
-                .add(DesktopTarget::matrix(project), slot.clone())
-                .unwrap();
+    use uuid::Uuid;
+
+    use massive_applications::{InstanceParameters, ViewId};
+    use massive_renderer::RenderPacing;
+
+    use super::*;
+    use crate::instance_store::{InstanceKind, InstanceState};
+    use crate::projects::persistence::parse_configuration;
+    use crate::view_state::ViewState;
+
+    /// The focus moves to the neighbor's view, wherever inside the stopping instance it was.
+    #[test]
+    fn a_stopping_instance_hands_the_focus_to_its_neighbors_view() {
+        let mut desktop = OneLauncher::new();
+        let first = desktop.start_instance(0);
+        let second = desktop.start_instance(1);
+        let first_view = desktop.show_view(first);
+        let second_view = desktop.show_view(second);
+
+        for focused in [
+            FocusableTarget::Instance(first),
+            FocusableTarget::View(first, first_view),
+        ] {
+            assert_eq!(
+                desktop
+                    .topology()
+                    .replacement_focus_for_stopping_instance(focused, first),
+                Some(FocusableTarget::View(second, second_view))
+            );
         }
-        topology
+        assert_eq!(
+            desktop
+                .topology()
+                .replacement_focus_for_stopping_instance(second.into(), first),
+            None
+        );
+    }
+
+    #[test]
+    fn the_last_stopping_instance_hands_the_focus_to_its_launcher() {
+        let mut desktop = OneLauncher::new();
+        let instance = desktop.start_instance(0);
+
+        assert_eq!(
+            desktop
+                .topology()
+                .replacement_focus_for_stopping_instance(instance.into(), instance),
+            Some(FocusableTarget::Launcher(desktop.launcher))
+        );
+    }
+
+    /// The documented exception: `Desktop` goes *down* to its single child, the root project,
+    /// instead of up like every other target.
+    #[test]
+    fn project_of_target_resolves_the_desktop_root_to_the_root_project() {
+        assert_eq!(
+            OneLauncher::new()
+                .topology()
+                .project_of_target(FocusableTarget::Desktop),
+            ProjectId::ROOT
+        );
+    }
+
+    struct OneLauncher {
+        configuration: RuntimeConfiguration,
+        launcher: LaunchProfileId,
+        instances: InstanceStore,
+    }
+
+    impl OneLauncher {
+        fn new() -> Self {
+            let configuration =
+                parse_configuration(Path::new("test.kdl"), r#"launcher only at="0,0""#).unwrap();
+            let launcher = configuration.boot_launcher().unwrap();
+            Self {
+                configuration,
+                launcher,
+                instances: InstanceStore::default(),
+            }
+        }
+
+        fn topology(&self) -> DesktopTopology<'_> {
+            DesktopTopology::new(&self.configuration, &self.instances)
+        }
+
+        fn start_instance(&mut self, position: usize) -> InstanceId {
+            let instance = Uuid::new_v4().into();
+            let state = InstanceState {
+                launcher: self.launcher,
+                parameters: InstanceParameters::default(),
+                full_screen: InstanceKind::Primary.into(),
+                pacing: RenderPacing::default(),
+                view: None,
+            };
+            self.instances.insert(instance, position, state);
+            instance
+        }
+
+        fn show_view(&mut self, instance: InstanceId) -> ViewId {
+            let view = ViewId::new();
+            self.instances.get_mut(instance).unwrap().view = Some(ViewState::new(view));
+            view
+        }
     }
 
     #[test]
@@ -188,11 +412,11 @@ mod tests {
         let project = ProjectId::new();
         let launcher = LaunchProfileId::new();
         let nested = ProjectId::new();
-        let topology =
-            topology_with_matrix(project, &[DesktopTarget::Launcher(launcher), nested.into()]);
+        let hierarchy =
+            hierarchy_with_matrix(project, &[DesktopTarget::Launcher(launcher), nested.into()]);
 
         assert_eq!(
-            topology.matrix_slots(project).collect::<Vec<_>>(),
+            hierarchy.matrix_slots(project).collect::<Vec<_>>(),
             vec![
                 SlotContent::Launcher(launcher),
                 SlotContent::Project(nested),
@@ -204,7 +428,7 @@ mod tests {
     fn matrix_launchers_skips_nested_project_slots() {
         let project = ProjectId::new();
         let launcher = LaunchProfileId::new();
-        let topology = topology_with_matrix(
+        let hierarchy = hierarchy_with_matrix(
             project,
             &[
                 DesktopTarget::Project(ProjectId::new(), ProjectPart::Project),
@@ -213,57 +437,30 @@ mod tests {
         );
 
         assert_eq!(
-            topology.matrix_launchers(project).collect::<Vec<_>>(),
+            hierarchy.matrix_launchers(project).collect::<Vec<_>>(),
             vec![launcher]
         );
     }
 
-    #[test]
-    fn project_of_target_answers_the_nearest_enclosing_project() {
-        let root = ProjectId::new();
-        let nested = ProjectId::new();
-        let launcher = LaunchProfileId::new();
-        let mut topology = topology_with_matrix(root, &[nested.into()]);
-        topology
+    fn hierarchy_with_matrix(
+        project: ProjectId,
+        slots: &[DesktopTarget],
+    ) -> OrderedHierarchy<DesktopTarget> {
+        let mut hierarchy = OrderedHierarchy::default();
+        hierarchy
             .add_nested(
-                nested.into(),
-                [DesktopTarget::header(nested), DesktopTarget::matrix(nested)],
+                project.into(),
+                [
+                    DesktopTarget::header(project),
+                    DesktopTarget::matrix(project),
+                ],
             )
             .unwrap();
-        topology
-            .add(
-                DesktopTarget::matrix(nested),
-                DesktopTarget::Launcher(launcher),
-            )
-            .unwrap();
-
-        assert_eq!(
-            topology.project_of_target(&DesktopTarget::Launcher(launcher)),
-            nested
-        );
-        assert_eq!(topology.parent_project_of(nested), Some(root));
-        assert_eq!(topology.parent_project_of(root), None);
-        assert_eq!(topology.project_of_target(&root.into()), root);
-    }
-
-    /// The documented exception: `Desktop` goes *down* the hierarchy to its
-    /// single child, the root project, instead of up like every other target.
-    #[test]
-    fn project_of_target_resolves_the_desktop_root_to_the_root_project() {
-        let root = ProjectId::ROOT;
-        let mut topology = DesktopTopology::default();
-        topology.add(DesktopTarget::Desktop, root.into()).unwrap();
-
-        assert_eq!(topology.project_of_target(&DesktopTarget::Desktop), root);
-    }
-
-    #[test]
-    fn launcher_walks_answer_none_under_a_project_without_a_launcher() {
-        let root = ProjectId::new();
-        let nested = ProjectId::new();
-        let topology = topology_with_matrix(root, &[nested.into()]);
-
-        assert_eq!(topology.launcher_of_target(&nested.into()), None);
-        assert_eq!(topology.project_of_target(&nested.into()), nested);
+        for slot in slots {
+            hierarchy
+                .add(DesktopTarget::matrix(project), slot.clone())
+                .unwrap();
+        }
+        hierarchy
     }
 }

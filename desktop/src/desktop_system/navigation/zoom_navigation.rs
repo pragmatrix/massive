@@ -40,7 +40,7 @@ impl<'a> ZoomNavigation<'a> {
         let instance_target = focused.is_instance_target();
         let project = self.geometry.project_of(focused);
         // A target without a slot — the root project — has only one frame.
-        let in_slot = self.geometry.slot_in_project(project, focused).is_some();
+        let in_slot = self.geometry.slot_of(focused).is_some();
 
         match zoom {
             Zoom::Out if !in_slot => Changes::Empty,
@@ -83,7 +83,7 @@ impl<'a> ZoomNavigation<'a> {
         };
         let project = self.geometry.project_of(focused);
         // The root project sits in no slot, so there is nothing to escape from.
-        let Some((content, _)) = self.geometry.slot_in_project(project, focused) else {
+        let Some((content, _)) = self.geometry.slot_of(focused) else {
             return Changes::Empty;
         };
         if focused.is_instance_target() {
@@ -110,9 +110,7 @@ impl<'a> ZoomNavigation<'a> {
         self.focused.map(|focused| {
             let project = self.geometry.project_of(focused);
             let level = match self.zoom_level.normalized(focused.is_instance_target()) {
-                _ if self.geometry.slot_in_project(project, focused).is_none() => {
-                    ZoomLevel::Project
-                }
+                _ if self.geometry.slot_of(focused).is_none() => ZoomLevel::Project,
                 ZoomLevel::Focus if !focused.is_instance_target() => ZoomLevel::Slot,
                 level => level,
             };

@@ -16,15 +16,15 @@ use winit::event::ElementState;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
 use super::change::{
-    DesktopSystemEffect, InstancePresentation, ToggleFullScreenModeTarget, TopologyChange, Zoom,
-    set_focus,
+    DesktopSystemEffect, InstancePresentation, ToggleFullScreenModeTarget, Zoom, set_focus,
 };
 use super::focus_input::pointer_press_focus;
 use super::*;
 use crate::application_registry::ApplicationRegistry;
 use crate::desktop_environment::DesktopEnvironment;
 use crate::instance_manager::InstanceManager;
-use crate::instance_presenter::{InstanceKind, InstanceRoot, InstanceTitleBarMetrics};
+use crate::instance_presenter::{InstanceRoot, InstanceTitleBarMetrics};
+use crate::instance_store::InstanceKind;
 use crate::projects::persistence::parse_configuration;
 use crate::projects::{
     self, FullScreenMode, NamedProject, ProjectSlot, ProjectSlots, SlotAssignment, SlotContent,
@@ -259,32 +259,21 @@ fn start_instance(
     system: &mut DesktopSystem,
     instance_manager: &mut InstanceManager,
     launcher: LaunchProfileId,
-    index: usize,
+    position: usize,
 ) -> Result<InstanceId> {
     let instance = uuid::Uuid::new_v4().into();
-    let mut changes: Changes = [
-        DesktopChange::PresentInstance(
-            InstancePresentation {
-                launcher,
-                initial_center_translation: None,
-                instance,
-                root: InstanceRoot::new().0,
-                parameters: Default::default(),
-                kind: InstanceKind::Primary,
-            }
-            .into(),
-        ),
-        DesktopChange::Topology(TopologyChange::Insert {
-            what: instance.into(),
-            at_index: index,
-            under: launcher.into(),
-        }),
-        DesktopChange::Topology(TopologyChange::Add {
-            what: DesktopTarget::title_bar(instance),
-            under: instance.into(),
-            after: None,
-        }),
-    ]
+    let mut changes: Changes = DesktopChange::PresentInstance(
+        InstancePresentation {
+            launcher,
+            position,
+            initial_center_translation: None,
+            instance,
+            root: InstanceRoot::new().0,
+            parameters: Default::default(),
+            kind: InstanceKind::Primary,
+        }
+        .into(),
+    )
     .into();
     changes += set_focus(
         Some(FocusableTarget::Instance(instance)),

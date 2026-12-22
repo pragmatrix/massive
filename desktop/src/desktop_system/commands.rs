@@ -4,7 +4,8 @@ use massive_applications::{InstanceId, InstanceParameters, McpConfiguration, Slo
 
 use super::Direction;
 use super::change::Zoom;
-use crate::instance_presenter::{InstanceKind, InstanceRoot};
+use crate::instance_presenter::InstanceRoot;
+use crate::instance_store::InstanceKind;
 use crate::projects::{
     LaunchProfileId, MatrixRect, NamedProject, ProjectId, ProjectSlot, ProjectSlots,
     SlotAssignment, SlotContent, SlotPosition,

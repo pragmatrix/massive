@@ -42,8 +42,7 @@ async fn cmd_enter_on_a_launcher_zooms_first_and_starts_once_fully_in() -> Resul
                 fully_zoomed_in,
                 focused_slot_project: None,
                 focus: KeyFocus::Desktop,
-                hierarchy: &system.aggregates.hierarchy,
-                configuration: &system.aggregates.configuration,
+                topology: system.aggregates.topology(),
             };
             let handler = system.aggregates.launchers.get(&launcher).unwrap();
             match handler.handle_key(&cmd_enter, &context) {
@@ -74,17 +73,11 @@ async fn a_click_on_an_empty_matrix_focuses_its_project_and_navigation_continues
         let NestedSiblings {
             mut system,
             mut instance_manager,
+            instance_a,
             instance_b,
-            ..
         } = nested_siblings()?;
         let project = system
-            .focused_path()
-            .iter()
-            .rev()
-            .find_map(|target| match target {
-                DesktopTarget::Project(project, ProjectPart::Project) => Some(*project),
-                _ => None,
-            })
+            .project_of_instance(instance_a)
             .expect("the focused instance is inside a project");
 
         system.transact(
@@ -317,8 +310,8 @@ async fn a_visor_follows_a_focus_change_during_a_press_only_on_release() -> Resu
         )?;
         let first_visible =
             |system: &DesktopSystem| system.target_box(FocusableTarget::Instance(first)).visible;
-        let anchor =
-            |system: &DesktopSystem| system.aggregates.launchers[&launcher].focus_anchor_instance;
+        let center =
+            |system: &DesktopSystem| system.aggregates.instances.center_visor_instance(launcher);
         assert!(!first_visible(&system));
 
         // The press focuses the first instance, and a resize re-lays out the visor meanwhile.
@@ -336,7 +329,7 @@ async fn a_visor_follows_a_focus_change_during_a_press_only_on_release() -> Resu
             TransactionEffectsMode::UserGestureActive,
         )?;
         assert!(!first_visible(&system));
-        assert_eq!(anchor(&system), Some(second));
+        assert_eq!(center(&system), Some(second));
 
         // The release syncs the layout focus, so the visor expands and centers on the first
         // instance.
@@ -346,7 +339,7 @@ async fn a_visor_follows_a_focus_change_during_a_press_only_on_release() -> Resu
             TransactionEffectsMode::Normal,
         )?;
         assert!(first_visible(&system));
-        assert_eq!(anchor(&system), Some(first));
+        assert_eq!(center(&system), Some(first));
 
         drop(frame);
         Ok(())

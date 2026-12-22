@@ -1,36 +1,35 @@
-//! The desktop's state of a view its instance presents. It lives inside the instance's
-//! `Presenting` state, so nothing kept about a view outlives the view.
+//! What the desktop knows about the view an instance shows. It is dropped with the view, so nothing
+//! kept about a view outlives it.
 
 use std::collections::HashMap;
 
 use winit::event::ElementState;
 use winit::keyboard::PhysicalKey;
+use winit::window::CursorIcon;
 
-use massive_applications::{KeyEvent, ViewCreationInfo, ViewEvent, ViewId};
-use massive_geometry::SizePx;
+use massive_applications::{KeyEvent, ViewEvent, ViewId};
+use massive_geometry::Rect;
 
-use crate::instance_presenter::ViewWindowState;
-
+/// The view an instance shows, as far as the desktop has to know it.
 #[derive(Debug)]
-pub struct ViewPresenter {
-    pub creation_info: ViewCreationInfo,
+pub struct ViewState {
+    id: ViewId,
+    /// What the window shows while the view is focused.
     pub window_state: ViewWindowState,
-    pub view_size: SizePx,
     held_keys: HeldKeys,
 }
 
-impl ViewPresenter {
-    pub fn new(creation_info: &ViewCreationInfo) -> Self {
+impl ViewState {
+    pub fn new(id: ViewId) -> Self {
         Self {
-            creation_info: creation_info.clone(),
+            id,
             window_state: ViewWindowState::default(),
-            view_size: creation_info.size(),
             held_keys: HeldKeys::default(),
         }
     }
 
     pub fn id(&self) -> ViewId {
-        self.creation_info.id
+        self.id
     }
 
     /// The events the view receives for `event`, with every key release matched by a press.
@@ -70,6 +69,14 @@ impl ViewPresenter {
             _ => vec![event],
         }
     }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ViewWindowState {
+    pub title: String,
+    pub cursor: CursorIcon,
+    /// View-local text input area; `Some` enables the IME while the view is focused.
+    pub ime_area: Option<Rect>,
 }
 
 /// A held key's release, delivered when the view loses the focus before the key comes up.
@@ -115,25 +122,13 @@ impl HeldKeys {
 
 #[cfg(test)]
 mod tests {
-    use uuid::Uuid;
     use winit::event::DeviceId;
     use winit::keyboard::{Key, KeyCode, KeyLocation};
-
-    use massive_applications::ViewRole;
-    use massive_geometry::BoxPx;
 
     use super::*;
 
     const A: PhysicalKey = PhysicalKey::Code(KeyCode::KeyA);
     const T: PhysicalKey = PhysicalKey::Code(KeyCode::KeyT);
-
-    fn presenter() -> ViewPresenter {
-        ViewPresenter::new(&ViewCreationInfo {
-            id: Uuid::new_v4().into(),
-            role: ViewRole::Primary,
-            extents: BoxPx::from_size((100, 100).into()),
-        })
-    }
 
     fn key(physical_key: PhysicalKey, state: ElementState) -> ViewEvent {
         ViewEvent::KeyboardInput {
@@ -153,7 +148,7 @@ mod tests {
 
     #[test]
     fn a_release_without_its_press_is_dropped() {
-        let mut view = presenter();
+        let mut view = ViewState::new(ViewId::new());
         // The desktop consumed the press of Cmd+T.
         assert!(
             view.pair_key_events(key(T, ElementState::Released))
@@ -173,7 +168,7 @@ mod tests {
 
     #[test]
     fn losing_the_focus_releases_the_held_keys_first() {
-        let mut view = presenter();
+        let mut view = ViewState::new(ViewId::new());
         view.pair_key_events(key(A, ElementState::Pressed));
 
         let events = view.pair_key_events(ViewEvent::Focused(false));

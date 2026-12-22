@@ -257,34 +257,11 @@ where
         self.hierarchy.get_nested(self.id)
     }
 
-    pub fn index(&self) -> Option<usize> {
-        self.index_under(self.parent()?)
-    }
-
     fn index_under(&self, parent: &Id) -> Option<usize> {
         self.hierarchy
             .get_nested(parent)
             .iter()
             .position(|nested| nested == self.id)
-    }
-
-    pub fn group(&self) -> &[Id] {
-        self.hierarchy.group(self.id)
-    }
-
-    /// Find the next neighbor in the given preferred direction, if there is none in the direction
-    /// takes one in the opposite side. None if there is none.
-    pub fn neighbor(&self, direction_bias: DirectionBias) -> Option<&Id> {
-        let index = self.index()?;
-        let group = self.group();
-        match index {
-            0 => group.get(1),
-            i if i == group.len() - 1 => group.get(i - 1),
-            i => match direction_bias {
-                DirectionBias::Begin => group.get(i - 1),
-                DirectionBias::End => group.get(i + 1),
-            },
-        }
     }
 }
 

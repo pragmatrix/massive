@@ -65,8 +65,8 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
             TransactionEffectsMode::Setup
 )?;
 
-        let view = system.aggregates.instances[&instance]
-            .primary_view_id()
+        let view = system
+            .view_of(instance)
             .expect("the initial submission created a primary view");
         let scale_before = system
             .target_box(FocusableTarget::View(instance, view))
@@ -135,8 +135,8 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
             Option::<TransactionEffectsMode>::None,
         )?;
 
-        let view_b = system.aggregates.instances[&instance_b]
-            .primary_view_id()
+        let view_b = system
+            .view_of(instance_b)
             .expect("the second instance created a primary view");
         let view_b_width_fullscreen =
             width_of(system.target_box(FocusableTarget::View(instance_b, view_b)));
@@ -174,7 +174,7 @@ async fn fullscreen_request_enters_native_fullscreen_before_toggling_instance_mo
         let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
         let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
         assert_eq!(system.zoom_level, ZoomLevel::Focus);
-        assert_eq!(system.focused_path().instance(), Some(instance));
+        assert_eq!(system.keyboard_focus.focused(), Some(instance.into()));
 
         let changes = system.plan(DesktopCommand::ToggleFullScreen)?;
         assert!(matches!(
@@ -297,8 +297,8 @@ async fn native_window_resize_remeasures_a_fullscreen_instance_at_window_resolut
         let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
         let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
         deliver_view(&mut system, &mut instance_manager, instance)?;
-        let view = system.aggregates.instances[&instance]
-            .primary_view_id()
+        let view = system
+            .view_of(instance)
             .expect("the delivered view is the primary view");
 
         let window_size = SizePx::new(2560, 1440);

@@ -59,10 +59,10 @@ async fn a_window_resize_leaves_a_fade_it_does_not_set_running() -> Result<()> {
         let frame = massive_applications::begin_frame();
         system
             .aggregates
-            .instances
+            .instance_presenters
             .get_mut(&instance)
             .expect("the instance runs")
-            .set_mcp_activation(McpActivation::Active);
+            .set_mcp_activation(McpActivation::Active, InstanceKind::Primary);
         let start = task_context::animation_time();
         drop(frame.submission::<SceneChange>());
 

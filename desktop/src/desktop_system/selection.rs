@@ -10,16 +10,15 @@ use super::effects::DesktopEffect;
 use super::topology::DesktopTopology;
 use super::{DesktopSystem, Direction, FocusableTarget, KeyboardFocusReason, LayoutContext};
 use crate::projects::{
-    MatrixPoint, MatrixRect, MatrixUnit, ProjectId, ProjectSlot, ProjectSlots,
-    RuntimeConfiguration, SharedColumnCounts, SlotContent, SlotPosition, matrix_bounding_box,
+    MatrixPoint, MatrixRect, MatrixUnit, ProjectId, ProjectSlots, SharedColumnCounts, SlotContent,
+    SlotPosition, matrix_bounding_box,
 };
 
 impl DesktopSystem {
     /// The desktop state the selection reads.
     pub fn selection_context(&self) -> SelectionContext<'_> {
         SelectionContext {
-            hierarchy: &self.aggregates.hierarchy,
-            configuration: &self.aggregates.configuration,
+            topology: self.aggregates.topology(),
             shared_column_counts: &self.aggregates.shared_column_counts,
         }
     }
@@ -28,7 +27,7 @@ impl DesktopSystem {
     /// the focus sits in no slot.
     pub fn project_holding_selection(&self) -> Option<ProjectId> {
         let focused = self.keyboard_focus.focused()?;
-        let (_, slot) = self.selection_context().focused_slot(focused)?;
+        let (_, slot) = self.aggregates.topology().slot_of_target(focused)?;
         Some(slot.project)
     }
 
@@ -90,11 +89,12 @@ impl Selection {
         let Some(focused) = focused else {
             return Changes::Empty;
         };
-        let Some((content, slot)) = context.focused_slot(focused) else {
+        let Some((content, slot)) = context.topology.slot_of_target(focused) else {
             return Changes::Empty;
         };
         let bounds = context.shared_column_counts.shared_matrix_bounds(
             context
+                .topology
                 .configuration
                 .project(slot.project)
                 .expect("a selection's project is configured"),
@@ -115,13 +115,15 @@ impl Selection {
     ) -> Changes {
         let focused = focused.expect("selecting all starts from the keyboard focus");
         let (content, focused_slot) = context
-            .focused_slot(focused)
+            .topology
+            .slot_of_target(focused)
             .expect("selecting all starts from a focused slot");
         assert_eq!(
             focused_slot.project, project,
             "selecting all acts on the project of the focused slot"
         );
         let slots = context
+            .topology
             .configuration
             .ordered_slots_of(project)
             .map(|(slot, _)| slot.into());
@@ -137,8 +139,13 @@ impl Selection {
     ) -> Option<ProjectId> {
         let selected = self.selected_slots(focused, context)?;
         let project = selected.project;
-        (selected.positions.len() == context.configuration.ordered_slots_of(project).count())
-            .then_some(project)
+        (selected.positions.len()
+            == context
+                .topology
+                .configuration
+                .ordered_slots_of(project)
+                .count())
+        .then_some(project)
     }
 
     /// The slots the selection around the `focused` target covers: the assigned slots inside the
@@ -152,6 +159,7 @@ impl Selection {
     ) -> Option<ProjectSlots> {
         let (project, rect) = self.selected_rect(focused, context)?;
         let positions = context
+            .topology
             .configuration
             .project(project)
             .expect("a selection's project is configured")
@@ -170,7 +178,7 @@ impl Selection {
         focused: FocusableTarget,
         context: &SelectionContext,
     ) -> Option<(ProjectId, MatrixRect)> {
-        let (_, slot) = context.focused_slot(focused)?;
+        let (_, slot) = context.topology.slot_of_target(focused)?;
         Some((slot.project, self.matrix_rect_around(slot.position)))
     }
 
@@ -235,36 +243,20 @@ impl Selection {
     }
 }
 
-/// Borrows the only state the selection reads: the topology, the configuration, and the shared
-/// column counts that bound how far a selection extends (ADR 0035).
+/// Borrows the only state the selection reads: the topology, and the shared column counts that
+/// bound how far a selection extends (ADR 0035).
 #[derive(Debug, Clone, Copy)]
 pub struct SelectionContext<'a> {
-    pub hierarchy: &'a DesktopTopology,
-    pub configuration: &'a RuntimeConfiguration,
+    pub topology: DesktopTopology<'a>,
     pub shared_column_counts: &'a SharedColumnCounts,
 }
 
 impl<'a> From<&LayoutContext<'a>> for SelectionContext<'a> {
     fn from(context: &LayoutContext<'a>) -> Self {
         Self {
-            hierarchy: context.hierarchy,
-            configuration: context.configuration,
+            topology: context.topology(),
             shared_column_counts: context.shared_column_counts,
         }
-    }
-}
-
-impl SelectionContext<'_> {
-    /// The slot the `focused` target belongs to, together with its content. An instance belongs to
-    /// its launcher's slot. `None` when the focus sits in no slot, which is the case for the root
-    /// project.
-    pub fn focused_slot(&self, focused: FocusableTarget) -> Option<(SlotContent, ProjectSlot)> {
-        let content = self.hierarchy.slot_content_of_target(&focused.into())?;
-        let slot = self
-            .configuration
-            .slot_of_content(content)
-            .expect("slot content sits in a slot");
-        Some((content, slot))
     }
 }
 

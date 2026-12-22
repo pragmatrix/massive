@@ -25,7 +25,7 @@ use crate::desktop_system::{
     KeyOutcome, LayoutContext, McpActivation, SelectionOperation, Shortcut, StartInstance,
     TargetLayout, place_container_children,
 };
-use crate::instance_presenter::InstanceKind;
+use crate::instance_store::InstanceKind;
 use crate::policy::colors;
 use crate::policy::constants::{launcher, mcp_indicator};
 use crate::policy::when::{self, PressingCommandEnter};
@@ -51,11 +51,6 @@ pub struct LauncherPresenter {
     /// Held only because dropping the handle removes the name from the scene.
     _name: Handle<Visual>,
     presents_instance: bool,
-
-    /// The visor's focus anchor the visor centers on and that stays visible during collapse: the
-    /// most recently focused instance while no mouse button was pressed. The visor centers on this
-    /// anchor independent of the live keyboard focus.
-    pub focus_anchor_instance: Option<InstanceId>,
 
     /// We need our own EventManager, because the event's positions are relative to us and even if
     /// they weren't sharing the event history isn't really possible.
@@ -124,7 +119,6 @@ impl LauncherPresenter {
             location,
             _name: name,
             presents_instance: false,
-            focus_anchor_instance: None,
             event_manager: EventManager::default(),
         }
     }
@@ -280,13 +274,13 @@ impl KeyHandler for LauncherPresenter {
         }
 
         let kind = InstanceKind::from_modifiers(input.modifiers);
-        let params = &context.configuration[self.id].params;
+        let params = &context.topology.configuration[self.id].params;
         KeyOutcome::Consumed(self.start_instance(kind, params).into())
     }
 }
 
-/// A launcher presents its instances as a visor: they stand on an arc around the focus anchor and
-/// collapse while none of them holds the keyboard focus.
+/// A launcher presents its instances as a visor: they stand on an arc around its center instance
+/// and collapse while none of them holds the keyboard focus.
 impl TargetLayout for LauncherPresenter {
     type Part = ();
 
@@ -307,15 +301,14 @@ impl TargetLayout for LauncherPresenter {
         context: &LayoutContext,
         children: ChildPlacement<'_, Transform, 2>,
     ) {
+        let instances = context.instances.of_launcher(self.id);
         let index_of = |instance: Option<InstanceId>| {
             let instance = instance?;
-            context
-                .hierarchy
-                .launcher_instances(self.id)
-                .position(|child| child == instance)
+            instances.iter().position(|child| *child == instance)
         };
         let expanded = index_of(context.focused_instance).is_some();
-        let center_index = index_of(self.focus_anchor_instance).unwrap_or_default();
+        let center = context.instances.center_visor_instance(self.id);
+        let center_index = index_of(center).unwrap_or_default();
         self.place_visor_children(
             children.measurements,
             center_index,
@@ -325,10 +318,9 @@ impl TargetLayout for LauncherPresenter {
         );
     }
 
-    /// A visor collapses around the focus anchor, which matters only when more than the anchor
-    /// instance exists.
+    /// A visor collapses around its center instance, which matters only when it has others.
     fn relayouts_on_focus(&self, (): (), context: &LayoutContext) -> bool {
-        context.hierarchy.launcher_instances(self.id).count() > 1
+        context.instances.of_launcher(self.id).len() > 1
     }
 
     fn set_placement(

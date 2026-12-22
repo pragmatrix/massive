@@ -1,6 +1,7 @@
 //! What system tests ask the desktop, by target instead of through the layout state, the hierarchy,
 //! or the presenters, so a test does not depend on how the desktop stores its answer (ADR 0052).
 
+use massive_applications::ViewId;
 use massive_geometry::{Size3, TransformedBox};
 use massive_scene::{Id, Location, LocationSpace};
 
@@ -30,6 +31,11 @@ impl DesktopSystem {
         transformed_box(self.layout_state.local_placement(&launcher.into()))
     }
 
+    /// Returns the view `instance` shows, or `None` before its application created one.
+    pub fn view_of(&self, instance: InstanceId) -> Option<ViewId> {
+        Some(self.aggregates.instances[instance].view.as_ref()?.id())
+    }
+
     /// Returns the scene location that shows `target`.
     pub fn location_of(&self, target: FocusableTarget) -> Id<Location> {
         match target {
@@ -37,9 +43,9 @@ impl DesktopSystem {
             FocusableTarget::Launcher(launcher) => {
                 self.aggregates.launchers[&launcher].location().id()
             }
-            FocusableTarget::Instance(instance) => {
-                self.aggregates.instances[&instance].location().id()
-            }
+            FocusableTarget::Instance(instance) => self.aggregates.instance_presenters[&instance]
+                .location()
+                .id(),
             FocusableTarget::Desktop | FocusableTarget::View(..) => {
                 panic!("no presenter gives access to a location of {target:?}")
             }
@@ -48,25 +54,19 @@ impl DesktopSystem {
 
     /// Returns the launcher that `instance` belongs to.
     pub fn launcher_of(&self, instance: InstanceId) -> LaunchProfileId {
-        self.aggregates.hierarchy.launcher_of_instance(instance)
+        self.aggregates.instances[instance].launcher
     }
 
     /// Returns the project that has `content` in one of its slots, or `None` for the root project
     /// and for content that is not on the desktop.
     pub fn project_hosting(&self, content: impl Into<SlotContent>) -> Option<ProjectId> {
-        let content = match content.into() {
-            SlotContent::Project(project) => project.into(),
-            SlotContent::Launcher(launcher) => launcher.into(),
-        };
-        match self.aggregates.hierarchy.parent(&content)? {
-            DesktopTarget::Project(project, ProjectPart::Matrix) => Some(*project),
-            _ => None,
-        }
+        let slot = self.aggregates.configuration.slot_of_content(content)?;
+        Some(slot.project)
     }
 
     /// Returns whether `target` is on the desktop.
     pub fn has_target(&self, target: FocusableTarget) -> bool {
-        self.aggregates.hierarchy.exists(&target.into())
+        self.aggregates.topology().exists(target)
     }
 }
 

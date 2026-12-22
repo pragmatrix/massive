@@ -14,7 +14,7 @@ use crate::desktop_system::{
     place_container_children,
 };
 use crate::policy::constants::project;
-use crate::projects::{ProjectId, SlotPosition};
+use crate::projects::ProjectId;
 use crate::structural_location::{Entry, StructuralLocation};
 
 use super::matrix_layout::{measure_matrix, place_matrix_children};
@@ -28,7 +28,6 @@ pub struct ProjectPresenter {
     location: StructuralLocation,
     pub header: TitleBarPresenter,
     pub matrix: ProjectMatrixPresenter,
-    pub last_focused_slot: Option<SlotPosition>,
 }
 
 impl ProjectPresenter {
@@ -56,7 +55,6 @@ impl ProjectPresenter {
             location,
             header,
             matrix,
-            last_focused_slot: None,
         }
     }
 
