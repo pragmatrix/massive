@@ -107,7 +107,7 @@ impl LayoutItemRecords {
         found
     }
 
-    /// Returns whether the last run placed the item `key` and everything above it visibly.
+    /// See [`ArrangementTree::is_shown`](super::ArrangementTree::is_shown).
     pub fn is_shown(&self, key: LayoutItemKey) -> bool {
         let Some(mut record) = self.get(key) else {
             return false;
@@ -116,14 +116,20 @@ impl LayoutItemRecords {
             if record.placed.is_none() || record.location.presence().alpha <= 0.0 {
                 return false;
             }
-            match &record.link {
+            let above = match &record.link {
                 Link::Detached => return false,
-                Link::Contained { parent, .. } => record = &self[*parent],
+                Link::Contained { parent, .. } => &self[*parent],
                 Link::Anchored { to, .. } => match to.0 {
                     Anchor::Space(_) => return true,
-                    Anchor::LayoutItem(anchor) => record = &self[anchor.key()],
+                    Anchor::LayoutItem(anchor) => &self[anchor.key()],
                 },
+            };
+            // The item got a new parent or anchor, but it is still visible under the old one. The
+            // new one may not be placed yet.
+            if record.location.parent() != above.location.id().into() {
+                return true;
             }
+            record = above;
         }
     }
 

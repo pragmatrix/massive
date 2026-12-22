@@ -95,6 +95,8 @@ impl LayoutItem {
 
     /// Returns the animation mode for changes of the item's visuals: the one of the current
     /// transaction while the item is visible, and `Snap` while it is not.
+    ///
+    /// An item that got a new parent or anchor stays visible where it was until the next run.
     pub fn animation_mode(&self) -> AnimationMode {
         if with_tree(|tree| tree.is_shown(self.to_ref())) {
             task_context::animation_mode()

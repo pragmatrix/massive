@@ -214,6 +214,28 @@ async fn a_setter_snaps_until_a_run_shows_the_item() {
 }
 
 #[tokio::test]
+async fn a_setter_animates_on_a_visible_item_that_moved() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut new_group = Arrangement::new(Probe::extent());
+        let mut moved = Arrangement::new(Probe::extent());
+        let mut child = leaf(10);
+        moved.insert_at(0.into(), &mut child, 0);
+        root.insert_at(0.into(), &mut moved, 0);
+        lay_out_animating();
+
+        // No run has placed the new parent yet, but the moved item is still where it was.
+        new_group.insert_at(0.into(), &mut moved, 0);
+        root.insert_at(0.into(), &mut new_group, 0);
+
+        assert_eq!(moved.animation_mode(), AnimationMode::Animate);
+        assert_eq!(child.animation_mode(), AnimationMode::Animate);
+        assert_eq!(new_group.animation_mode(), AnimationMode::Snap);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn every_item_of_a_run_takes_the_transactions_mode() {
     with_layout_task(async {
         let mut root = root(Probe::fixed([1000, 100, 0]));

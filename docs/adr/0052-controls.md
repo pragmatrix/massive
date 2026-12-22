@@ -139,8 +139,8 @@ layout item here, where `Entry::Following` names a `LayoutItemRef` instead of an
 An item is **shown** while the last layout run placed it and every item above it visible. Being
 shown is a current state, not a one-way step: an item that is hidden or detached is no longer
 shown, and showing it again counts as a first appearance. An item that moved to another parent or
-anchor is not shown until the next run has placed it there, so a setter called in the same
-transaction snaps.
+anchor is still shown where it was until the next run, if it was visible itself. A setter called in
+the same transaction therefore animates.
 
 ### Composite controls in a recursive owned tree and derived `DesktopTopology`
 

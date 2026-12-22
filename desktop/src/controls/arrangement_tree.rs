@@ -553,6 +553,9 @@ impl ArrangementTree {
     }
 
     /// Returns whether the last run placed `item` and everything above it visibly.
+    ///
+    /// An item that got a new parent or anchor since then counts as shown when it was visible
+    /// itself.
     pub fn is_shown(&self, item: LayoutItemRef) -> bool {
         self.records.is_shown(item.key())
     }
