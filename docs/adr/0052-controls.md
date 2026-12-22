@@ -425,8 +425,9 @@ the same transaction therefore animates.
      with the panel. The location of an exiting item is left alone, because `exit` has already
      started its fade. An animated location stays visible whatever is above it (ADR 0050), so the run
      sends an `AtOnce` for each item that disappears with a hidden one. Items below an exiting item
-     get none, because they fade out with it. A run that does not animate does the same for the
-     items below one that turns invisible.
+     get none, because they fade out with it, unless one above them is hidden during that fade. A
+     run that does not animate does the same for the items below one that turns invisible or moves
+     below an invisible one.
 
   Between runs, the tree keeps only flags on its item records and the lists of changed items, which
   each run empties. Its working memory is reused, so a run allocates nothing in steady state.

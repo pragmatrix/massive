@@ -153,9 +153,10 @@ impl ArrangementTree {
                     .map(|above| LocationParent::from(records[above].location.id()));
                 let was_placed = records[key].placed.is_some();
                 let disappears = records[key].hide(location_above, above_disappears);
-                // Below an item that was not placed, there is nothing to hide. The exception is an
-                // exiting item, which was marked as not placed when its fade started.
-                if !was_placed && key != listed {
+                // Below an item that was not placed, there is nothing to hide. The exceptions are
+                // an exiting item and the items below it, which do not count as placed while it
+                // fades out.
+                if !was_placed && !disappears && key != listed {
                     continue;
                 }
                 let children = records[key].kind.children().iter().copied();
@@ -423,9 +424,11 @@ impl LayoutRun<'_> {
         match transition_timing(self.transition) {
             Some(timing) => location.transition(parent, presence, TransitionKind::Animate(timing)),
             None => {
-                let disappears = location.presence().alpha > 0.0 && presence.alpha <= 0.0;
+                let moved = location.parent() != parent;
+                let turns_invisible = location.presence().alpha > 0.0 && presence.alpha <= 0.0;
                 location.show_at_once(parent, presence);
-                if disappears {
+                // An item also disappears when it moves below an invisible one.
+                if turns_invisible || (moved && !self.records.is_shown(key)) {
                     self.end_animations_below(key);
                 }
             }

@@ -1093,6 +1093,36 @@ async fn an_item_that_turns_invisible_at_once_ends_the_animations_below_it() {
 }
 
 #[tokio::test]
+async fn an_item_moved_below_an_invisible_one_at_once_ends_the_animations_below_it() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut invisible = Arrangement::new(Probe::extent());
+        let mut moved = Arrangement::new(Probe::extent());
+        let mut item = leaf(10);
+        invisible.anchor_to(
+            LocationSpace::World,
+            Anchoring {
+                visible: false,
+                ..pinned(Vector3::ZERO, Vector3::ZERO)
+            },
+        );
+        moved.insert_at(0.into(), &mut item, 0);
+        root.insert_at(0.into(), &mut moved, 0);
+        lay_out_animating();
+
+        invisible.insert_at(0.into(), &mut moved, 0);
+        let snapped = {
+            let _snap = task_context::snap_scope();
+            lay_out_once();
+            take_scene_changes()
+        };
+
+        assert!(shown_at_once(&snapped, item.location()).is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_anchor_is_placed_before_the_items_anchored_to_it() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
@@ -1467,6 +1497,34 @@ async fn an_exited_control_drops_when_its_fade_has_ended_also_when_an_item_above
             1
         );
         assert!(end_changes.iter().any(|change| ended(change, location)));
+    })
+    .await;
+}
+
+/// The items below an exiting one no longer count as placed, but they are visible until its fade
+/// ends.
+#[tokio::test]
+async fn an_item_detached_below_an_exiting_one_ends_the_animations_below_it() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut nested = Arrangement::new(Probe::extent());
+        let mut item = leaf(10);
+        let mut panel = Composite {
+            item: Arrangement::new(Probe::extent()),
+            leaves: Vec::new(),
+        };
+        nested.insert_at(0.into(), &mut item, 0);
+        panel.item.insert_at(0.into(), &mut nested, 0);
+        root.insert_at(0.into(), &mut panel.item, 0);
+        lay_out_animating();
+        exit_animating(panel);
+        lay_out_animating();
+
+        nested.detach();
+        let changes = lay_out_animating();
+
+        assert!(shown_at_once(&changes, nested.location()).is_some());
+        assert!(shown_at_once(&changes, item.location()).is_some());
     })
     .await;
 }
