@@ -12,7 +12,6 @@ use std::any::Any;
 use std::cell::{RefCell, RefMut};
 use std::collections::HashSet;
 use std::mem;
-use std::num::NonZeroU32;
 use std::thread;
 use std::time::Duration;
 
@@ -43,8 +42,6 @@ task_local! {
 pub struct ArrangementTree {
     records: LayoutItemRecords,
     next_run: NextRun,
-    /// `None` before the first run.
-    last_run: Option<RunNumber>,
     transition: TransitionStyle,
     /// The hit targets of the items that have one. They are not part of the records, and the map is
     /// sparse, so a hit test visits only these items.
@@ -72,12 +69,6 @@ impl NextRun {
             .all(|&key| !records.contains(key))
     }
 }
-
-/// Identifies a layout run, to tell which items the last one resized.
-///
-/// It wraps, but at 120 runs per second only after more than a year.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct RunNumber(NonZeroU32);
 
 /// Runs `f` with the arrangement tree of the current task.
 ///
@@ -197,13 +188,23 @@ impl Resize {
 /// run, so layout does not allocate.
 #[derive(Debug, Default)]
 pub struct Resizes {
-    /// The items whose control has not taken the new size yet, with whether they just appeared.
+    /// The resized items and all their owners, so the size walk finds the way to each.
     ///
     /// Not a sparse map, because a new panel size resizes every panel at once, and hashing makes
     /// that about 40% slower (measured 2026-12-22 with 800 items).
-    first_sizes: SecondaryMap<LayoutItemKey, bool>,
-    /// All resized items, because iterating over `first_sizes` would visit every item of the tree.
-    resized: Vec<LayoutItemKey>,
+    entries: SecondaryMap<LayoutItemKey, NewSize>,
+    /// The keys of `entries`, because iterating over that would visit every item of the tree.
+    keys: Vec<LayoutItemKey>,
+}
+
+/// The size that the control of a layout item still has to take.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NewSize {
+    /// None, because only an item it owns was resized, or because the control took it already.
+    None,
+    Changed,
+    /// The item just appeared.
+    First,
 }
 
 impl Resizes {
@@ -212,34 +213,51 @@ impl Resizes {
     /// Returns `None` when its size did not change or was taken already.
     pub fn take(&mut self, item: &LayoutItem) -> Option<Resize> {
         let item = item.to_ref();
-        let first_size = self.first_sizes.remove(item.key())?;
+        let new_size = self.entries.get_mut(item.key())?;
+        let first_size = match mem::replace(new_size, NewSize::None) {
+            NewSize::None => return None,
+            NewSize::Changed => false,
+            NewSize::First => true,
+        };
         let size = with_tree(|tree| tree.placed_size(item))
             .expect("An item the run resized stays placed until the size walk ends");
         Some(Resize { size, first_size })
     }
 
-    /// Returns whether no item was resized.
-    pub fn is_empty(&self) -> bool {
-        self.resized.is_empty()
+    /// Returns whether the run resized `item` or an item it owns.
+    ///
+    /// Only then does its control have to apply the layout.
+    pub fn affects(&self, item: &LayoutItem) -> bool {
+        self.entries.contains_key(item.to_ref().key())
     }
 
-    /// Adds a resized item.
-    ///
-    /// `first_size` says whether it just appeared.
-    fn insert(&mut self, key: LayoutItemKey, first_size: bool) {
-        self.first_sizes.insert(key, first_size);
-        self.resized.push(key);
+    /// Returns whether no item was resized.
+    pub fn is_empty(&self) -> bool {
+        self.keys.is_empty()
+    }
+
+    /// Sets the new size of the item `key`. Returns whether the item was not listed before.
+    fn insert(&mut self, key: LayoutItemKey, new_size: NewSize) -> bool {
+        let is_new = self.entries.insert(key, new_size).is_none();
+        if is_new {
+            self.keys.push(key);
+        }
+        is_new
+    }
+
+    /// Lists the owner `key` of a resized item. Returns whether it was not listed before.
+    fn insert_owner(&mut self, key: LayoutItemKey) -> bool {
+        !self.entries.contains_key(key) && self.insert(key, NewSize::None)
     }
 
     /// Removes all items and returns those whose size no control took.
     fn drain(&mut self) -> impl Iterator<Item = LayoutItemKey> {
-        let Self {
-            first_sizes,
-            resized,
-        } = self;
-        resized
-            .drain(..)
-            .filter(|&key| first_sizes.remove(key).is_some())
+        let Self { entries, keys } = self;
+        keys.drain(..).filter(|&key| {
+            entries
+                .remove(key)
+                .is_some_and(|size| size != NewSize::None)
+        })
     }
 }
 
@@ -254,8 +272,6 @@ pub struct LayoutItemRecord {
     placed: Option<Size<3>>,
     /// How the item appears when a run places it after it was not placed.
     entry: Entry,
-    /// The last run that resized the item or an item it owns.
-    resized_in_run: Option<RunNumber>,
     /// Of several items in one plane, the one on the highest layer is hit.
     hit_layer: i16,
     /// Whether the items inside it can be hit only where they lie inside its box.
@@ -327,7 +343,6 @@ impl ArrangementTree {
         Self {
             records: LayoutItemRecords::default(),
             next_run: NextRun::default(),
-            last_run: None,
             transition: TransitionStyle {
                 duration,
                 interpolation,
@@ -546,12 +561,6 @@ impl ArrangementTree {
         self.records[self.live_key(item)].placed
     }
 
-    /// Returns whether the last run resized `item` or anything it owns.
-    pub fn resized_below(&self, item: LayoutItemRef) -> bool {
-        let resized_in_run = self.records[self.live_key(item)].resized_in_run;
-        resized_in_run.is_some_and(|run| Some(run) == self.last_run)
-    }
-
     /// Returns whether the last run placed `item` and everything above it visibly.
     ///
     /// An item that got a new parent or anchor since then counts as shown when it was visible
@@ -621,7 +630,6 @@ impl ArrangementTree {
             location: ItemLocation::hidden(),
             placed: None,
             entry: Entry::AtOnce,
-            resized_in_run: None,
             hit_layer: 0,
             clips_contained_hits: false,
         };
@@ -671,34 +679,9 @@ impl LayoutItemRecord {
         }
     }
 
-    /// Marks the item as not placed and hides it.
-    ///
-    /// `location_above` is the location of its parent or anchor, and `above_disappears` says
-    /// whether that disappears in this run. Returns whether the item disappears at once, instead of
-    /// fading out with what is above it.
-    fn hide(&mut self, location_above: Option<LocationParent>, above_disappears: bool) -> bool {
-        let was_placed = self.placed.take().is_some();
-        let waits_at_root =
-            !was_placed && matches!(self.location.parent(), LocationParent::Root(_));
-        if waits_at_root {
-            // It is invisible or fading out already.
-            return false;
-        }
-        // Under `location_above`, the item is hidden together with what is above it.
-        if Some(self.location.parent()) != location_above {
-            let hidden = Presence {
-                alpha: 0.0,
-                ..self.location.presence()
-            };
-            self.location
-                .show_at_once(LocationSpace::World.into(), hidden);
-            return true;
-        }
-        if above_disappears {
-            // An animating location stays visible, whatever is above it.
-            self.location.end_animation();
-        }
-        above_disappears
+    /// Returns whether its location is hidden, or fades out because the item exits.
+    fn is_unplaced_at_root(&self) -> bool {
+        self.placed.is_none() && matches!(self.location.parent(), LocationParent::Root(_))
     }
 }
 
@@ -785,6 +768,16 @@ impl ItemLocation {
             transform: *self.transform.value(),
             alpha: self.location.value().alpha(),
         }
+    }
+
+    /// Makes it invisible at once, whatever is above it.
+    fn hide(&mut self) {
+        let hidden = Presence {
+            alpha: 0.0,
+            ..self.presence()
+        };
+        // Below another location, it would show again together with that.
+        self.show_at_once(LocationSpace::World.into(), hidden);
     }
 
     /// Ends its animation and shows it where it was heading.

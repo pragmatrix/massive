@@ -88,11 +88,6 @@ impl LayoutItem {
         with_tree(|tree| tree.measured_of(self.to_ref()))
     }
 
-    /// Returns whether the last run resized the item or an item it owns.
-    pub fn resized_below(&self) -> bool {
-        with_tree(|tree| tree.resized_below(self.to_ref()))
-    }
-
     /// Returns the animation mode for changes of the item's visuals: the one of the current
     /// transaction while the item is visible, and `Snap` while it is not.
     ///

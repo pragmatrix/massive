@@ -6,7 +6,6 @@
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
-use std::num::NonZeroU32;
 use std::time::Duration;
 
 use massive_animation::AnimationMode;
@@ -19,7 +18,7 @@ use massive_scene::{LocationParent, Presence, TransitionKind, TransitionTiming};
 use super::layout_item_records::{LayoutItemRecords, LinkCount};
 use super::{
     Anchor, ArrangementTree, Entry, Hit, LayoutItemKey, LayoutItemKind, LayoutItemRecord,
-    LayoutItemRef, Link, MEASURED, Resizes, RunNumber, anchored_presence,
+    LayoutItemRef, Link, MEASURED, NewSize, Resizes, anchored_presence,
 };
 
 /// How items move when a run animates.
@@ -52,7 +51,6 @@ struct LayoutRun<'a> {
     records: &'a mut LayoutItemRecords,
     scratch: &'a mut Scratch,
     resizes: &'a mut Resizes,
-    number: RunNumber,
     transition: TransitionStyle,
 }
 
@@ -63,17 +61,11 @@ impl ArrangementTree {
         if !self.needs_layout() {
             return;
         }
-        let next_number = self
-            .last_run
-            .and_then(|RunNumber(last)| last.checked_add(1));
-        let number = RunNumber(next_number.unwrap_or(NonZeroU32::MIN));
-        self.last_run = Some(number);
         self.measure_changed();
         let mut run = LayoutRun {
             records: &mut self.records,
             scratch: &mut self.scratch,
             resizes,
-            number,
             transition: self.transition,
         };
         run.place_from_roots();
@@ -133,37 +125,22 @@ impl ArrangementTree {
         let Self {
             records, next_run, ..
         } = self;
-        // Not a reused buffer, because items are rarely hidden.
-        let mut below = Vec::new();
         for listed in next_run.relinked.drain(..) {
             if !records.contains(listed) || records.ancestors_are_placed(listed) {
                 continue;
             }
-            let above = records[listed].link.item_above();
-            if above.is_some_and(|above| records[above].placed.is_some()) {
-                // The item above is hidden later in this loop, together with this one. Only then is
-                // it known whether they disappear or fade out.
-                continue;
-            }
-            below.push((listed, false));
-            while let Some((key, above_disappears)) = below.pop() {
-                let location_above = records[key]
-                    .link
-                    .item_above()
-                    .map(|above| LocationParent::from(records[above].location.id()));
-                let was_placed = records[key].placed.is_some();
-                let disappears = records[key].hide(location_above, above_disappears);
-                // Below an item that was not placed, there is nothing to hide. The exceptions are
-                // an exiting item and the items below it, which do not count as placed while it
-                // fades out.
-                if !was_placed && !disappears && key != listed {
-                    continue;
+            // An item whose location matches its link disappears or fades out with the item above
+            // it. An item that is unplaced at a root is hidden or fades out already.
+            let is_left_behind = !records.location_matches_link(&records[listed])
+                && !records[listed].is_unplaced_at_root();
+            let unplace = |record: &mut LayoutItemRecord| {
+                record.placed = None;
+                if is_left_behind {
+                    record.location.hide();
                 }
-                let children = records[key].kind.children().iter().copied();
-                below.extend(children.map(|child| (child, disappears)));
-                let anchored = records.anchored_to(key).iter().copied();
-                below.extend(anchored.map(|anchored| (anchored, disappears)));
-            }
+            };
+            unplace(&mut records[listed]);
+            records.change_below(listed, unplace);
         }
     }
 
@@ -351,8 +328,12 @@ impl LayoutRun<'_> {
         }
 
         if resized {
-            self.resizes.insert(key, entering);
-            self.stamp_owners(key);
+            let new_size = if entering {
+                NewSize::First
+            } else {
+                NewSize::Changed
+            };
+            self.report_resize(key, new_size);
             // Items anchored to it depend on its size. If it only moves, they move along, because
             // their locations are below its location.
             for &item in self.records.anchored_to(key) {
@@ -378,9 +359,6 @@ impl LayoutRun<'_> {
         size: Size<3>,
     ) {
         let record = &self.records[key];
-        // A placed item was resized at least once. An outpost that was placed first also marks its
-        // owner, and then a wrong leader is not logged.
-        let first_placement = record.resized_in_run.is_none();
         // The location appears at `shown_at`, and `transition` then moves it.
         let (shown_at, transition) = match &record.entry {
             Entry::AtOnce => (presence, None),
@@ -395,7 +373,7 @@ impl LayoutRun<'_> {
                 None => (presence, None),
             },
             Entry::Following(leader) => {
-                let follow = follow_transition(self.records, key, *leader, first_placement);
+                let follow = follow_transition(self.records, key, *leader);
                 (presence, follow)
             }
         };
@@ -439,47 +417,33 @@ impl LayoutRun<'_> {
     ///
     /// An animating item stays visible, even when an item above it turns invisible.
     fn end_animations_below(&mut self, key: LayoutItemKey) {
-        // Not a reused buffer, because items rarely turn invisible.
-        let mut below = vec![key];
-        while let Some(current) = below.pop() {
-            let record = &mut self.records[current];
-            if record.placed.is_none() {
-                continue;
-            }
-            if current != key {
-                record.location.end_animation();
-            }
-            below.extend(self.records[current].kind.children());
-            below.extend(self.records.anchored_to(current));
-        }
+        self.records
+            .change_below(key, |record| record.location.end_animation());
     }
 
-    /// Marks the item `key` and its owners as resized in this run, so `resized_below` leads from
-    /// the outermost control to the item's control.
-    fn stamp_owners(&mut self, key: LayoutItemKey) {
+    /// Lists the item `key` in `resizes`, and its owners, so the size walk leads from the outermost
+    /// control to the item's control.
+    fn report_resize(&mut self, key: LayoutItemKey, new_size: NewSize) {
         let mut current = key;
-        loop {
-            let record = &mut self.records[current];
-            record.resized_in_run = Some(self.number);
+        let mut is_new = self.resizes.insert(key, new_size);
+        while is_new {
+            let link = &self.records[current].link;
             assert!(
-                !matches!(record.link, Link::Detached),
+                !matches!(link, Link::Detached),
                 "An outpost was resized while its owner, or an item above its owner, is detached, \
                  so the size walk cannot reach the outpost's control: attach the owner before the \
                  outpost is shown (ADR 0052)"
             );
-            let Some(next_owner) = record.link.next_owner() else {
+            let Some(owner) = link.next_owner() else {
                 return;
             };
-            let next_record = self.records.get(next_owner).unwrap_or_else(|| {
-                panic!(
-                    "An outpost's owner was dropped before the outpost: an outpost drops no later \
-                     than its owner (ADR 0052)"
-                )
-            });
-            if next_record.resized_in_run == Some(self.number) {
-                return;
-            }
-            current = next_owner;
+            assert!(
+                self.records.contains(owner),
+                "An outpost's owner was dropped before the outpost: an outpost drops no later \
+                 than its owner (ADR 0052)"
+            );
+            is_new = self.resizes.insert_owner(owner);
+            current = owner;
         }
     }
 }
@@ -490,17 +454,14 @@ fn follow_transition(
     records: &LayoutItemRecords,
     follower: LayoutItemKey,
     leader: LayoutItemRef,
-    first_placement: bool,
 ) -> Option<TransitionKind> {
     if !leader_is_below(records, follower, leader) {
-        // When the follower appears for the first time, the control named a wrong leader. Later,
-        // the leader may just have moved away.
-        if first_placement {
-            log::error!(
-                "The leader of an `Entry::Following` was dropped or is not placed below its \
-                 follower at the follower's first placement, so the follower enters at once"
-            );
-        }
+        // The control named a wrong leader, or the leader moved away before the follower was shown
+        // again.
+        log::warn!(
+            "The leader of an `Entry::Following` was dropped or is not placed below its \
+             follower, so the follower enters at once"
+        );
         return None;
     }
     // Decided after the check above, so a wrong leader is logged in both modes.

@@ -85,7 +85,6 @@ async fn a_move_only_run_changes_one_location_and_resizes_nothing() {
             transitions_of(&changes, moved.location()),
             [(translation(50), Kind::Animate)]
         );
-        assert!(!root.resized_below());
     })
     .await;
 }
@@ -463,7 +462,7 @@ async fn an_item_attached_again_at_its_last_size_gets_it_again_and_snaps_to_it()
 
         let applied_in = resizes.take(&item).map(mode_applied_in);
         assert_eq!(applied_in, Some(AnimationMode::Snap));
-        assert!(root.resized_below());
+        assert!(resizes.affects(&root));
         assert_eq!(item.animation_mode(), AnimationMode::Animate);
     })
     .await;
@@ -654,10 +653,10 @@ async fn an_item_detached_below_a_hidden_arrangement_leaves_its_location() {
         panel.insert_at(0.into(), &mut item, 0);
         lay_out_animating();
         panel.detach();
-        lay_out_animating();
+        let mut changes = lay_out_animating();
 
         item.detach();
-        let changes = lay_out_animating();
+        changes.extend(lay_out_animating());
 
         // Under the arrangement's location, it would show again together with the arrangement.
         let hidden = shown_at_once(&changes, item.location()).expect("is moved");
@@ -1282,10 +1281,10 @@ async fn an_outposts_resize_reaches_its_owners_size_walk() {
         lay_out_animating();
 
         outpost.set_measured(Size([20, 10, 0]));
-        lay_out_animating();
+        let (resizes, _) = lay_out_resizing();
 
-        assert!(owner.resized_below());
-        assert!(root.resized_below());
+        assert!(resizes.affects(&owner));
+        assert!(resizes.affects(&root));
     })
     .await;
 }

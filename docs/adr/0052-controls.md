@@ -276,13 +276,12 @@ the same transaction therefore animates.
   updates only the affected `Handle<Visual>` or `Movement` directly. It never touches the
   arrangement tree, never diffs unrelated state, and never triggers a control-tree walk.
 - **The size walk skips what no run resized (`O(k × depth)`):** The **size walk** is the desktop's
-  call of `apply_layout` down the control tree after a run. A layout run sets a **resize stamp** on
-  every layout item it resizes and on every item along its owner chain (see "Owners and outposts"
-  below).
-  `LayoutItem::resized_below` reads that stamp, so a control skips its child controls when nothing
-  below its own item was resized. A move-only run, such as expanding or collapsing a visor, resizes
-  nothing, and the desktop does not walk the control tree at all. A resizing run walks only the
-  paths to the resized items, even in large arrangements.
+  call of `apply_layout` down the control tree after a run. A layout run lists every layout item it
+  resizes in `Resizes`, together with every item along its owner chain (see "Owners and outposts"
+  below). `Resizes::affects` looks an item up there, so a control skips its child controls when
+  neither its own item nor one it owns was resized. A move-only run, such as expanding or collapsing
+  a visor, resizes nothing, and the desktop does not walk the control tree at all. A resizing run
+  walks only the paths to the resized items, even in large arrangements.
 
 ### The arrangement tree, the layout run, and effect order
 
@@ -358,7 +357,7 @@ the same transaction therefore animates.
   - a connector between two instances, an instance dragged in a drag layer, an instance's HUD
     badge, and a toast.
 
-  The resize stamp follows owners, so the size walk never skips an outpost's control. Hits do
+  A resize is listed for the owners too, so the size walk never skips an outpost's control. Hits do
   not follow owners: whoever creates an outpost that can be hit gives it its own hit target, such as
   its button's target for a tooltip. An outpost
   anchored at or below its owner hides with it through its location. `exit` also takes the
@@ -369,9 +368,9 @@ the same transaction therefore animates.
   An outpost belongs to its owner's control or a control above it, because the size walk reaches
   the outpost's control through its owner. It drops no later than its owner: with the owner's
   control, whatever the order of the control's fields, or by a control above that drops it together
-  with the owner's control. A resize stamp that follows a dropped owner panics with a
-  message that names the cause. So does a resize of an outpost whose owner, or an item above its
-  owner, is detached, because the stamp then ends before it reaches the root control.
+  with the owner's control. A resize of an outpost whose owner was dropped panics with
+  a message that names the cause. So does one whose owner, or an item above its owner, is detached,
+  because the owner chain then ends before it reaches the root control.
 - **Ownership and resizes are checked.** `insert_at` and `anchor_to` panic when they would close a
   cycle of parents, anchors, or owners, and `owned_by` panics when it would close a cycle of owners.
   Each walks one or two chains of a desktop's depth on a structural change, so the checks stay in
@@ -411,23 +410,22 @@ the same transaction therefore animates.
      a changed subtree is placed after everything above it, so each subtree is placed once. It sends
      a scene change for a placed item only when its location's parent, transform, or alpha differ. An
      item that enters is always shown at its start at once, because an animation from before it was
-     hidden may still move its location. When an item's size changed, the run
-     stamps it and its owner chain for the size walk. An unchanged child ends the descent. For an
+     hidden may still move its location. When an item's size changed, the run lists it and its owner
+     chain in `Resizes` for the size walk. An unchanged child ends the descent. For an
      `Entry::Following`, the run sends `TransitionKind::Follow` when the follower enters. The leader
      is placed later in the run, which works because the renderer looks it up only after the whole
-     transaction. A leader that was dropped or is not below the follower falls back to
-     `AtOnce`, which is logged as an error at the follower's first placement. Each anchor lists the
-     items anchored to it, as an arrangement lists its children, so a run touches no anchored item
-     that nothing reached.
+     transaction. A leader that was dropped or is not below the follower falls back to `AtOnce`,
+     and the run logs a warning. Each anchor lists the items anchored to it, as an arrangement lists
+     its children, so a run touches no anchored item that nothing reached.
   5. It hides the relinked items that no run places, with everything below them. A location stays
      only where the location above hides it, under the item its own item hangs from. Any other moves
-     under the world root at alpha 0, so an item detached below a hidden panel does not show again
-     with the panel. The location of an exiting item is left alone, because `exit` has already
-     started its fade. An animated location stays visible whatever is above it (ADR 0050), so the run
-     sends an `AtOnce` for each item that disappears with a hidden one. Items below an exiting item
-     get none, because they fade out with it, unless one above them is hidden during that fade. A
-     run that does not animate does the same for the items below one that turns invisible or moves
-     below an invisible one.
+     under the world root at alpha 0, together with the locations of everything below its item, so
+     an item detached below a hidden panel does not show again with the panel. The location of an
+     exiting item is left alone, because `exit` has already started its fade. An animated location
+     stays visible whatever is above it (ADR 0050), so the items that disappear with a hidden one
+     move there at once too. Items below an exiting item stay, because they fade out with it, unless
+     one above them is hidden during that fade. A run that does not animate sends an `AtOnce` for
+     each item below one that turns invisible or moves below an invisible one.
 
   Between runs, the tree keeps only flags on its item records and the lists of changed items, which
   each run empties. Its working memory is reused, so a run allocates nothing in steady state.
@@ -460,8 +458,8 @@ the same transaction therefore animates.
     creation on, so `Following` works even when the leader was added in the same
     transaction. A leader that dropped or is not below the follower makes it enter at once, as
     view transitions, shared element transitions, and CSS anchor positioning fall back when a
-    counterpart is missing. At the follower's first placement, the first time any run places it,
-    a leader that is not below is also logged as an error.
+    counterpart is missing. The run logs a warning each time, also when the follower is shown again
+    after its leader moved away. Telling the two cases apart would need state on every item.
   - **`Ungroup`:** The moved slot leaves the removed project's matrix for the project's former
     place in the parent arrangement, and the removed project exits like any other control (see
     below). Its header fades out where it was while the slot moves, so `exit` never depends on how
@@ -846,8 +844,6 @@ impl LayoutItem {
     /// Returns the size the item last measured, such as for a selection outline over a matrix.
     /// `None` for an arrangement no layout run has measured yet.
     pub fn measured(&self) -> Option<MeasuredLayout<3>>;
-    /// Returns whether the last run resized the item or anything it owns.
-    pub fn resized_below(&self) -> bool;
     /// Returns `Snap` while no layout run shows the item, and the task's animation mode while one
     /// does. Setters that should animate only on screen queue their modifications in it.
     pub fn animation_mode(&self) -> AnimationMode;
@@ -877,6 +873,11 @@ impl Resizes {
     /// Takes the size the run gave `item`, or returns `None` when the run did not resize it or its
     /// control took the size already.
     pub fn take(&mut self, item: &LayoutItem) -> Option<Resize>;
+
+    /// Returns whether the run resized `item` or an item it owns.
+    ///
+    /// Only then does its control have to apply the layout.
+    pub fn affects(&self, item: &LayoutItem) -> bool;
 }
 
 /// A size a layout run gave a layout item, which its control applies.
@@ -978,8 +979,7 @@ pub enum Entry {
     From(Box<Transform>),
     /// Follows the structural animation of `leader`, a layout item placed below this one. A
     /// leader that was dropped or is not below falls back to `AtOnce`, because following only
-    /// shapes an animation. One that is not below at the item's first placement, the first time
-    /// any run places it, is also logged as an error.
+    /// shapes an animation. Each fallback is logged as a warning.
     Following(LayoutItemRef),
 }
 
@@ -1065,7 +1065,7 @@ not take its `VStack`'s resize, because the `VStack` already placed its children
 
 ```rust
 fn apply_layout(&mut self, resizes: &mut Resizes) {
-    if !self.item.resized_below() {
+    if !resizes.affects(&self.item) {
         return;
     }
     self.title_bar.apply_layout(resizes);
@@ -1119,7 +1119,7 @@ with itself.
     item, and a run placing each arrangement below an anchored item once;
   - `Entry::From`, also on a location an earlier run created at alpha 0, and `Entry::Following`
     with a leader added in the same transaction, with a dropped leader, and with a leader that is
-    not below the follower at its first placement, also when the item is shown again;
+    not below the follower, also when the item is shown again;
   - an exited control leaving its arrangement and hit testing at once, fading where it was placed,
     and dropping when its fade has ended, also when an ancestor moves during the fade;
   - an exit before any run showed the control, an exit in a snapping transaction, and an exit of a
@@ -1304,7 +1304,7 @@ coexist half-migrated:
   spatial structure to control ownership, so a tooltip cannot leave its button's subtree, and a
   borrow that changes nothing still costs a descent.
 - **Skipping the size walk by a convention instead of owner links.** A control would hang its
-  items only at or below its own item, so the resize stamp could follow parents alone. Rejected,
+  items only at or below its own item, so a resize could be listed for parents alone. Rejected,
   because tooltips and menus in an overlay, the IME candidate window, connectors, and dragging all
   place an item away from its control, and the size walk then misses that control.
 - **An owner given when every item is created.** It cannot be forgotten, but every control

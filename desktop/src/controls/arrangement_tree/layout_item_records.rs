@@ -5,7 +5,7 @@ use std::mem;
 use std::ops::{Index, IndexMut};
 
 use massive_geometry::{Size3, TransformedBox};
-use massive_scene::{LocationSpace, Presence};
+use massive_scene::{LocationParent, LocationSpace, Presence};
 use slotmap::SlotMap;
 
 use super::layout_item_lists::LayoutItemLists;
@@ -116,20 +116,15 @@ impl LayoutItemRecords {
             if record.placed.is_none() || record.location.presence().alpha <= 0.0 {
                 return false;
             }
-            let above = match &record.link {
-                Link::Detached => return false,
-                Link::Contained { parent, .. } => &self[*parent],
-                Link::Anchored { to, .. } => match to.0 {
-                    Anchor::Space(_) => return true,
-                    Anchor::LayoutItem(anchor) => &self[anchor.key()],
-                },
-            };
-            // The item got a new parent or anchor, but it is still visible under the old one. The
-            // new one may not be placed yet.
-            if record.location.parent() != above.location.id().into() {
-                return true;
+            // An item that got a new parent or anchor is still visible under the old one. The new
+            // one may not be placed yet.
+            if !self.location_matches_link(record) {
+                return !matches!(record.link, Link::Detached);
             }
-            record = above;
+            let Some(above) = record.link.item_above() else {
+                return true;
+            };
+            record = &self[above];
         }
     }
 
@@ -151,30 +146,57 @@ impl LayoutItemRecords {
     /// Returns `None` whenever `target_box` does.
     pub fn target_presence(&self, key: LayoutItemKey) -> Option<(Presence, LocationSpace)> {
         let mut record = self.get(key)?;
-        record.placed?;
-        let mut location = &record.location;
-        let mut presence = location.presence();
+        let mut presence = record.location.presence();
         loop {
-            // An anchor's location is the parent of the anchored item's location.
-            let above = match &record.link {
-                Link::Detached => return None,
-                Link::Contained { parent, .. } => *parent,
-                Link::Anchored { to, .. } => match to.0 {
-                    Anchor::Space(space) => {
-                        return (location.parent() == space.into()).then_some((presence, space));
-                    }
-                    Anchor::LayoutItem(anchor) => anchor.key(),
-                },
-            };
-            record = &self[above];
             record.placed?;
-            let above_location = &record.location;
-            // The item got a new parent or anchor, but its location is still under the old one.
-            if location.parent() != above_location.id().into() {
+            if !self.location_matches_link(record) {
                 return None;
             }
-            presence = above_location.presence() * presence;
-            location = above_location;
+            match record.location.parent() {
+                LocationParent::Root(space) => return Some((presence, space)),
+                LocationParent::Location(_) => record = &self[record.link.item_above()?],
+            }
+            presence = record.location.presence() * presence;
+        }
+    }
+
+    /// Returns whether the item's location is below the parent or anchor that its link names.
+    ///
+    /// It is not from the moment the item got a new link until a run places it there.
+    pub fn location_matches_link(&self, record: &LayoutItemRecord) -> bool {
+        let location_of = |key: LayoutItemKey| LocationParent::from(self[key].location.id());
+        let linked_to = match &record.link {
+            Link::Detached => return false,
+            Link::Contained { parent, .. } => location_of(*parent),
+            Link::Anchored { to, .. } => match to.0 {
+                Anchor::Space(space) => space.into(),
+                Anchor::LayoutItem(anchor) => location_of(anchor.key()),
+            },
+        };
+        record.location.parent() == linked_to
+    }
+
+    /// Calls `change` for every item below the item `key` whose location matches its link.
+    ///
+    /// It skips an item whose location does not, together with everything below that item.
+    pub fn change_below(
+        &mut self,
+        key: LayoutItemKey,
+        mut change: impl FnMut(&mut LayoutItemRecord),
+    ) {
+        // Not a reused buffer, because it is needed only when items disappear.
+        let mut keys = Vec::new();
+        let mut above = key;
+        loop {
+            keys.extend_from_slice(self[above].kind.children());
+            keys.extend_from_slice(self.anchored_to(above));
+            let next =
+                iter::from_fn(|| keys.pop()).find(|&key| self.location_matches_link(&self[key]));
+            let Some(key) = next else {
+                return;
+            };
+            change(&mut self[key]);
+            above = key;
         }
     }
 
