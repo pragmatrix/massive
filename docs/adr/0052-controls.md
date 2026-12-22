@@ -167,15 +167,14 @@ the same transaction therefore animates.
   re-entry reads desktop-core state). `NavigationState` keeps each project's focus slot, keyed by
   `ProjectId`, because only navigation and event forwarding use it. `InstanceState` holds
   non-visual per-instance and per-view state: `launcher: LaunchProfileId`, views and their per-view
-  state (id, title, cursor, IME area, held keys), `KeyHandler` for instance shortcuts (`Cmd+T`,
-  `Cmd+W`, `Cmd+Enter`), `pacing`, `parameters`, `full_screen`, `nested_instances`,
-  `parent_instance`, and unattached `InstanceRoot`s.
+  state (id, title, cursor, IME area, held keys), `pacing`, `parameters`, `full_screen`,
+  `nested_instances`, `parent_instance`, and unattached `InstanceRoot`s.
 - Each level of the key path keeps its own key handler
   ([ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md)). The
-  `KeyHandler` impls of the desktop, project, and launcher presenters move to `DesktopControl`,
-  `ProjectControl`, and `LauncherControl`, and the handler that forwards keys to the application
-  moves to `HostedView`. One place that handles the keys of every level would have to know each
-  level's shortcuts.
+  `KeyHandler` impls of the desktop, project, launcher, and instance presenters move to
+  `DesktopControl`, `ProjectControl`, `LauncherControl`, and `PanelControl`, and the handler that
+  forwards keys to the application moves to `HostedView`. One place that handles the keys of every
+  level would have to know each level's shortcuts.
 - `RuntimeConfiguration` maintains an O(1) content-to-slot reverse index (replacing the linear scan
   in [runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs#L868-L875)), and
   `InstanceState` stores its `launcher`. Structural changes mutate domain state

@@ -282,9 +282,8 @@ says about where layout runs, its effect rank, and its reads still holds.
     desktop-plane fallback ([hit_tester.rs](../../desktop/src/hit_tester.rs#L38-L46)).
 - **Key handling:** Each level keeps its own key handler
   ([ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md)). The
-  handlers of the desktop, project, and launcher levels move from the presenters to
-  `DesktopControl`, `ProjectControl`, and `LauncherControl`. `InstanceState` keeps `KeyHandler` for
-  instance shortcuts (`Cmd+T`, `Cmd+W`, `Cmd+Enter`).
+  handlers of the desktop, project, launcher, and instance levels move from the presenters to
+  `DesktopControl`, `ProjectControl`, `LauncherControl`, and `PanelControl`.
 - **Views and per-instance state live in `InstanceState`:** Views and per-view state (id, title,
   cursor, IME area, held keys), together with `launcher`, `pacing`, `parameters`,
   `full_screen`, `nested_instances`, `parent_instance`, and unattached `InstanceRoot`s, live in
