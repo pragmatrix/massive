@@ -207,12 +207,15 @@ takes one step for each location transition:
    in the batch starts a new one.
 
 A transition that moves a location to another space shows it at once, whatever its kind, and ends
-the animations below it, because a presence in one space means nothing in the other.
+the animations below it, because a presence in one space means nothing in the other. The exception
+is `AnimateFrom`, which animates in the new space until ADR 0052 removes it in Phase 4.
 
 An animated location stays visible whatever is above it. Whoever hides a location at once therefore
 sends an `AtOnce` for each location below that has to disappear with it. The renderer does not
 infer them, because a location that moves below the hidden one later in the same batch has to fade
-out, and the scene at the end of the batch does not tell the two apart.
+out, and the scene at the end of the batch does not tell the two apart. The arrangement tree of ADR
+0052 sends them. `StructuralLocation`, which the desktop uses until Phase 4 of ADR 0052, sends only
+its own, so an item that animates below a hidden one stays visible until its animation ends.
 
 A change without a location transition ends no animation. If its location is animating, the
 animation runs on toward the new values. Whoever moves a location that animates therefore sends

@@ -117,7 +117,7 @@ solution:
   ([ray.rs](../../geometry/src/ray.rs)), and layout primitives
   ([dimensional_types.rs](../../layout/src/dimensional_types.rs)) are 3D-capable. Hit testing must
   work natively in 3D while preserving precision under fractal project nesting
-  ([render_geometry.rs](../../renderer/src/render_geometry.rs#L134-L136)).
+  ([render_geometry.rs](../../renderer/src/render_geometry.rs)).
 - **Placement beyond one layout hierarchy (P10).** Today [hit_tester.rs](../../desktop/src/hit_tester.rs)
   walks `OrderedHierarchy` and carries `children_may_overflow()` and
   `hit_test_overflow_overlays_with_depth()` for visor panels. Camera-space badges, hover outlines,
@@ -594,15 +594,17 @@ custom `Movement`s while animation control lives outside `Control`:
   target in [GLOSSARY.md](../../GLOSSARY.md)), and a miss over empty window margins falls back to
   `hit_test_plane` on `DesktopControl`'s root layout item
   ([hit_tester.rs](../../desktop/src/hit_tester.rs#L38-L46)).
-- **Deep-nesting ray precision:** Hit testing happens in camera space, so its precision depends on
-  what the camera shows and not on the depth or the zoom. One `CameraRay` under the pointer, from
-  the near to the far plane, serves all items of a hit test. A world-space item is moved into camera
-  space with `PixelCamera::view_transform`, and the ray is mapped into the item through the inverse
-  of that transform ([render_geometry.rs](../../renderer/src/render_geometry.rs)). In camera space
-  an item has the size it is shown at, while a ray in world space loses about 0.1 px at fractal
-  scale `1e-8`. The ray's direction is not normalized, so the hit parameter `t` in `[0, 1]` is the
-  fraction of the way from the near to the far plane and is comparable between layout items of
-  different scales.
+- **Deep-nesting ray precision:** Hit testing happens in camera space, where the ray keeps its
+  precision at every zoom level. An item's transform still holds world coordinates, whose rounding
+  grows with the zoom. Items in one plane therefore differ in `t` by up to `2e-8` at a scale of
+  `1e-9` and by more than the tolerance below from about `1e-10` on (measured in December 2026). One
+  `CameraRay` under the pointer, from the near to the far plane, serves all items of a hit test. A
+  world-space item is moved into camera space with `PixelCamera::view_transform`, and the ray is
+  mapped into the item through the inverse of that transform
+  ([render_geometry.rs](../../renderer/src/render_geometry.rs)). In camera space an item has the
+  size it is shown at, while a ray in world space loses about 0.1 px at fractal scale `1e-8`. The
+  ray's direction is not normalized, so the hit parameter `t` in `[0, 1]` is the fraction of the way
+  from the near to the far plane and is comparable between layout items of different scales.
 - **Box hits only:** `Ray::intersect_box` tests each visible hit-testable layout item's local
   `(0, 0, 0)..size` box (collapsing to `z = 0` plane intersection for planar layout items). Every
   planned control is a box or a plane, so hit testing is purely geometric and needs no lookup from
@@ -615,11 +617,12 @@ custom `Movement`s while animation control lives outside `Control`:
   purpose sets a hit layer, as it sets a decal order for drawing. Measuring from the smallest `t`
   keeps the result independent of the order in which the items are tested. Comparing hits in pairs
   does not, because the first can tie with the second and the second with the third while the first
-  and the third do not tie. Rounding across the transforms of different items therefore never lets
-  a coplanar backdrop beat a foreground control (such as `TitleBar` over `ProjectControl`, a future
-  button or text box on `TitleBar`, or a panel over `LauncherFace`). The epsilon is a constant of
-  hit testing, because the near and the far plane lie at fixed distances in camera space. It is
-  about 0.005 px of depth in a window 1000 px high, at every zoom level.
+  and the third do not tie. Down to a scale of about `1e-9`, rounding across the transforms of
+  different items therefore never lets a coplanar backdrop beat a foreground control (such as
+  `TitleBar` over `ProjectControl`, a future button or text box on `TitleBar`, or a panel over
+  `LauncherFace`). The epsilon is a constant of hit testing, because the near and the far plane lie
+  at fixed distances in camera space. It is about 0.005 px of depth in a window 1000 px high, at
+  every zoom level.
 - **Clipping:** Clipping is explicit. An item set to clip (`set_clips_contained_hits`) limits hits on
   the items it contains to its own box: such a hit counts only if the ray also meets the box of the
   clipping item. It follows containment and not anchoring, so a popover anchored inside a clipped

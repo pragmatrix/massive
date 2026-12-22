@@ -487,23 +487,24 @@ pub trait Layouter: fmt::Debug + Send {
 
 ### The work proceeds in steps (joint rollout with ADR 0052)
 
-1. Build `Layouter`, `LayoutProcessor`, and the `Control` core in 3D (`RANK = 3`) with unit tests
+1. Build `Layouter`, the arrangement tree, and the `Control` core in 3D (`RANK = 3`) with unit tests
    ([ADR 0052](0052-controls.md), Phase 3). Land a target-based test query facade on today's
    code ahead of Step 2 so behavioral system tests decouple from internal fields before the switch.
-2. Switch the desktop over in one pull request. Convert desktop presenters into recursive controls
-   (`DesktopControl`, `ProjectControl`, `LauncherControl`, `PanelControl`, `TitleBar`,
+2. Switch the desktop over in the two steps of [ADR 0052](0052-controls.md), Phase 4: first its
+   state and ownership, then its layout and hit testing. Convert desktop presenters into recursive
+   controls (`DesktopControl`, `ProjectControl`, `LauncherControl`, `PanelControl`, `TitleBar`,
    `LauncherFace`, `HostedView`, `Badge`, `HoverOutline`) with pure `Matrix` and `Visor` layouters,
    replace `OrderedHierarchy<DesktopTarget>` and `TopologyChange` with derived
-   `DesktopTopology<'a>`, keep `EventRouter<DesktopTarget>` over `LayoutProcessor` and
-   `DesktopControl::target_at` / `layout_item_of`, replace `Measure`/`Place`/`ApplyPlacement`/
-   `LayoutZoomLevelIndicator` with `DesktopEffect::Layout` (keeping `RefreshColumnCount`), push
-   `window_size` from today's `DesktopChange::WindowResized`
+   `DesktopTopology<'a>`, keep `EventRouter<DesktopTarget>` over the hit targets of the arrangement
+   tree and `DesktopControl::layout_item_of`, replace `Measure`/`Place`/
+   `ApplyPlacement`/`LayoutZoomLevelIndicator` with `DesktopEffect::Layout` (keeping
+   `RefreshColumnCount`), push `window_size` from today's `DesktopChange::WindowResized`
    ([command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs#L476-L499)), keep
    today's instance background, remove `LayoutContext`, `TargetLayout`, and `StructuralLocation`,
    and delete `TransitionKind::AnimateFrom`. Today's behavioral desktop system tests guard this step
    (about 70 test sites that currently reach into deleted internals migrate to the query facade, and
    the pinned test in [target.rs](../../desktop/src/desktop_system/target.rs#L157-L178) becomes a
-   `PanelControl::target_at` test).
+   test of the hit targets `PanelControl` sets).
 3. Add view layout metadata (`panel_index`, `stack_index`, ports, connectors) in
    `massive-applications`, replace the single `ViewHost::view_parent`
    ([instance_context.rs](../../applications/src/instance_context.rs)) with per-view desktop-owned
@@ -530,11 +531,11 @@ pub trait Layouter: fmt::Debug + Send {
   a second hierarchy copy duplicates structural state and violates P3's one source per structure.
   Rejected.
 - **Migrating presenters incrementally with `DesktopLayoutState` (today's layout state table in
-  [layout_state.rs](../../desktop/src/desktop_system/layout_state.rs)) and `LayoutProcessor`
+  [layout_state.rs](../../desktop/src/desktop_system/layout_state.rs)) and the arrangement tree
   coexisting.** An earlier version of this ADR rejected switching over at once. Coexistence would
   require bridging placements, hit testing, and two target-tree representations across half-migrated
-  presenters. Because `LayoutProcessor` and all reusable layouters are verified by unit tests in
-  Step 1, Step 2 switches the desktop over cleanly in one pull request guarded by the full
+  presenters. Because the arrangement tree and all reusable layouters are verified by unit tests in
+  Step 1, Step 2 switches layout and hit testing over at once, guarded by the full
   behavioral system test suite. Rejected.
 - **A layout processor downstream of the desktop task (in the shell or renderer, beside the lifetime
   processor).** Rejected. The desktop task must read settled placements synchronously for camera
