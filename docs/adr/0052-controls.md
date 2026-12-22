@@ -392,7 +392,8 @@ shown, and showing it again counts as a first appearance.
   2. It lays out in the transaction's animation mode (see "External animation control" below).
   3. It measures from the changed items upward, deepest first, and stops at the first item whose
      measured size stays the same. That item places its children again, and nothing above it is
-     touched.
+     touched. An item whose anchoring changed is placed without being measured, so moving a popup
+     costs the same whatever it contains.
   4. It places from there, those with the lowest link count first. An item that enters or gets a new
      size has the items it contains and the items anchored to it placed again. A move alone takes
      them along. An anchor therefore has its final box before the items anchored to it read it, and

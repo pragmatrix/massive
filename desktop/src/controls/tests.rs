@@ -949,6 +949,32 @@ async fn a_moved_arrangement_does_not_place_its_children_again() {
 }
 
 #[tokio::test]
+async fn an_arrangement_whose_anchoring_changes_does_not_place_its_children_again() {
+    with_layout_task(async {
+        let mut popup = Arrangement::new(Probe::extent());
+        let mut inner = leaf(10);
+        popup.insert_at(0.into(), &mut inner, 0);
+        popup.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
+        lay_out_animating();
+        let calls = calls_of(&popup);
+
+        let moved = Anchoring {
+            transform: translation(50),
+            ..pinned(Vector3::ZERO, Vector3::ZERO)
+        };
+        popup.anchor_to(LocationSpace::World, moved);
+        let changes = lay_out_animating();
+
+        assert_eq!(calls_of(&popup), calls);
+        assert_eq!(
+            transitions_of(&changes, popup.location()),
+            [(translation(50), Kind::Animate)]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_anchor_is_placed_before_the_items_anchored_to_it() {
     with_layout_task(async {
         let mut root = root(Probe::extent());

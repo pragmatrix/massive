@@ -62,10 +62,10 @@ pub struct ArrangementTree {
 /// warm.
 #[derive(Debug, Default)]
 struct NextRun {
-    /// The items whose measurement, rule, children, or anchoring changed.
+    /// The items whose measurement, rule, or children changed.
     changed: Vec<LayoutItemKey>,
-    /// The items that were detached, inserted, or anchored. The run hides each one that it does not
-    /// place.
+    /// The items that were detached, inserted, or anchored. The run places the anchored ones, and
+    /// hides each one that no run places.
     relinked: Vec<LayoutItemKey>,
 }
 
@@ -349,7 +349,6 @@ impl ArrangementTree {
         };
         self.records.replace_link(key, link);
         self.next_run.relinked.push(key);
-        self.mark_changed(key);
     }
 
     /// Routes `item`'s resizes to `owner`. Panics if the item is detached or that would close a

@@ -15,8 +15,8 @@ use massive_scene::{LocationParent, Presence, TransitionKind, TransitionTiming};
 
 use super::layout_item_records::{LayoutItemRecords, LinkCount};
 use super::{
-    Anchor, ArrangementTree, Entry, Hit, LayoutItemKey, LayoutItemKind, LayoutItemRef, Link,
-    MEASURED, PlacedState, Resize, RunNumber, anchored_presence,
+    Anchor, ArrangementTree, Entry, Hit, LayoutItemKey, LayoutItemKind, LayoutItemRecord,
+    LayoutItemRef, Link, MEASURED, PlacedState, Resize, RunNumber, anchored_presence,
 };
 
 /// How a run's structural animations move.
@@ -88,7 +88,7 @@ impl ArrangementTree {
 
     /// Measures the changed items, children before their parents, and from each one its parents,
     /// until an item's measured size stays the same or it is anchored. Leaves the items to place
-    /// from in `place_order`.
+    /// from in `place_order`, with the items that were anchored since the last run.
     fn measure_changed(&mut self) {
         let Self {
             records,
@@ -103,6 +103,16 @@ impl ArrangementTree {
             scratch
                 .measure_order
                 .push((records.link_count_of(key), key));
+        }
+        // An anchored item's own box and children do not depend on where it is anchored, so it is
+        // placed again without being measured.
+        for &key in &next_run.relinked {
+            let is_anchored =
+                |record: &LayoutItemRecord| matches!(record.link, Link::Anchored { .. });
+            if records.get(key).is_some_and(is_anchored) {
+                let link_count = records.link_count_of(key);
+                scratch.place_order.push(Reverse((link_count, key)));
+            }
         }
 
         while let Some((link_count, key)) = scratch.measure_order.pop() {
