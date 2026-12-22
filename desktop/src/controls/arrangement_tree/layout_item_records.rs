@@ -1,4 +1,4 @@
-//! The records of a tree's layout items and the links between them (ADR 0052).
+//! The records of the layout items, and the links between them (ADR 0052).
 
 use std::iter;
 use std::mem;
@@ -12,29 +12,27 @@ use super::layout_item_lists::LayoutItemLists;
 use super::{Anchor, LayoutItemKey, LayoutItemRecord, Link};
 use crate::controls::TargetBox;
 
-/// The records of a tree's layout items, with the lists that hold their links in the opposite
-/// direction.
+/// The records of all layout items.
 ///
-/// It is a type of its own, so what only reads the items leaves the tree's other parts, such as its
-/// working memory, free to change.
+/// It also finds the items that are anchored to an item, and the outposts it owns.
 #[derive(Debug, Default)]
 pub struct LayoutItemRecords {
     records: SlotMap<LayoutItemKey, LayoutItemRecord>,
-    /// The layout items anchored to each layout item. One anchored to a space is in no list,
-    /// because a space never changes.
+    /// The items anchored to each item. Those anchored to a space are not listed.
     anchored: LayoutItemLists,
-    /// The outposts each layout item owns.
+    /// The outposts each item owns.
     outposts: LayoutItemLists,
 }
 
-/// The invariant behind every lookup of a record through a link, because a record unlinks itself
-/// before it is removed.
+/// The panic message for a link to a missing record.
+///
+/// An item's links are removed before its record is.
 const LIVE_RECORD: &str = "Records link only to live records";
 
-/// The number of parent and anchor links above an item (ADR 0052's link count).
+/// The number of parents and anchors above an item.
 ///
-/// An item counts more than everything above it, so measuring reaches every child before its
-/// parent, and placing reaches every anchor before the items anchored to it.
+/// It is higher than that of everything above the item, so sorting by it puts parents and anchors
+/// first, or last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct LinkCount(pub usize);
 
@@ -52,11 +50,12 @@ impl LayoutItemRecords {
         self.records.insert(record)
     }
 
-    /// Removes the record of the detached item `key` names, and detaches the items it contains and
-    /// the ones anchored to it. Returns those items.
+    /// Removes a detached item.
+    ///
+    /// Detaches and returns the items inside it and anchored to it.
     pub fn remove(&mut self, key: LayoutItemKey) -> Vec<LayoutItemKey> {
         let record = self.records.remove(key).expect(LIVE_RECORD);
-        // An outpost keeps naming its dropped owner.
+        // Its outposts keep the key of their dropped owner.
         self.outposts.take(key);
         let mut detached = self.anchored.take(key);
         detached.extend(record.kind.children());
@@ -66,8 +65,9 @@ impl LayoutItemRecords {
         detached
     }
 
-    /// Gives the item `key` names the link `link` and returns its old one. Every change of a link
-    /// goes through here, because `anchored` and `outposts` hold the opposite direction.
+    /// Changes the link of the item `key` and returns the old one.
+    ///
+    /// Every change of a link goes through here, which keeps `anchored` and `outposts` up to date.
     pub fn replace_link(&mut self, key: LayoutItemKey, link: Link) -> Link {
         if let Some(anchor) = link.anchor_item() {
             self.anchored.push(anchor, key);
@@ -85,19 +85,17 @@ impl LayoutItemRecords {
         old
     }
 
-    /// Returns the items anchored to the item `key` names.
     pub fn anchored_to(&self, key: LayoutItemKey) -> &[LayoutItemKey] {
         self.anchored.of(key)
     }
 
-    /// Returns the outposts whose owner chain leads to the item `item` names, wherever they are
-    /// placed.
+    /// Returns all outposts that belong to `item`, directly or through other items it owns.
     pub fn outposts_of(&self, item: LayoutItemKey) -> Vec<LayoutItemKey> {
         let mut found = Vec::new();
         let mut owners = vec![item];
         while let Some(owner) = owners.pop() {
             let below = self[owner].kind.children().iter();
-            // An outpost below belongs to the owner it names instead.
+            // An outpost below `owner` belongs to the owner it names.
             owners.extend(
                 below
                     .chain(self.anchored.of(owner))
@@ -109,7 +107,7 @@ impl LayoutItemRecords {
         found
     }
 
-    /// Returns whether the last run placed the item `key` names and everything above it visibly.
+    /// Returns whether the last run placed the item `key` and everything above it visibly.
     pub fn is_shown(&self, key: LayoutItemKey) -> bool {
         let Some(mut record) = self.get(key) else {
             return false;
@@ -129,8 +127,7 @@ impl LayoutItemRecords {
         }
     }
 
-    /// Returns the box the item `key` names is heading for, or `None` for a dropped item and for
-    /// one without a target presence.
+    /// See [`LayoutItemRef::target_box`](super::LayoutItemRef::target_box).
     pub fn target_box(&self, key: LayoutItemKey) -> Option<TargetBox> {
         let size = self.get(key)?.placed?;
         let (presence, space) = self.target_presence(key)?;
@@ -142,12 +139,10 @@ impl LayoutItemRecords {
         })
     }
 
-    /// Composes the presence the item `key` names is heading for in its space, from where the last
-    /// run placed it and the items above it. Returns `None` for a dropped item and while no run
-    /// places the item or an item above it.
+    /// Returns where the item `key` is in its space once its animations have ended, and how visible
+    /// it is there.
     ///
-    /// It also returns `None` when one of them was linked to another parent or anchor since the
-    /// last run, because its location still sits in the old place.
+    /// Returns `None` whenever `target_box` does.
     pub fn target_presence(&self, key: LayoutItemKey) -> Option<(Presence, LocationSpace)> {
         let mut record = self.get(key)?;
         record.placed?;
@@ -168,6 +163,7 @@ impl LayoutItemRecords {
             record = &self[above];
             record.placed?;
             let above_location = &record.location;
+            // The item got a new parent or anchor, but its location is still under the old one.
             if location.parent() != above_location.id().into() {
                 return None;
             }
@@ -176,20 +172,18 @@ impl LayoutItemRecords {
         }
     }
 
-    /// Returns whether the item `key` names and every item above it, through parents and anchors,
-    /// are placed, so the items below it may be placed. Nothing below a detached item is placed.
+    /// Returns whether the item `key` and everything above it is attached and placed.
     pub fn ancestors_are_placed(&self, key: LayoutItemKey) -> bool {
         self.upward(key)
             .all(|(_, record)| record.placed.is_some() && !matches!(record.link, Link::Detached))
     }
 
-    /// Counts the parent and anchor links above the item `key` names.
+    /// Counts the parents and anchors above the item `key`.
     pub fn link_count_of(&self, key: LayoutItemKey) -> LinkCount {
         LinkCount(self.upward(key).count() - 1)
     }
 
-    /// Returns the item `key` names and the items above it through parents and anchors, each with
-    /// its record.
+    /// Returns the item `key` and everything above it, through parents and anchors.
     pub fn upward(
         &self,
         key: LayoutItemKey,
@@ -200,22 +194,20 @@ impl LayoutItemRecords {
         })
     }
 
-    /// Returns whether the item `key` names is the item `upper` names or sits below it through
-    /// parents and anchors.
+    /// Returns whether the item `key` is `upper` or below it, through parents and anchors.
     pub fn is_at_or_below(&self, key: LayoutItemKey, upper: LayoutItemKey) -> bool {
         self.upward(key).any(|(key, _)| key == upper)
     }
 
-    /// Returns whether walking the owner chain from the item `from` names reaches the item `to`
-    /// names, `from` included. A dropped owner ends the chain, because no cycle passes through a
-    /// dropped item.
+    /// Returns whether `to` is `from` or one of its direct or indirect owners.
     fn leads_to(&self, from: LayoutItemKey, to: LayoutItemKey) -> bool {
         iter::successors(Some(from), |&key| self.get(key)?.link.next_owner()).any(|key| key == to)
     }
 
-    /// Panics when giving the item `key` names the parent or anchor `above` and the owner `owner`,
-    /// the parent or anchor when `None`, would close a cycle, because every later walk up a cycle
-    /// would hang.
+    /// Panics if attaching the item `key` to `above`, with `owner` as its owner, would put it below
+    /// itself or make it its own owner.
+    ///
+    /// Walking up from it would never end.
     pub fn assert_no_cycle(
         &self,
         key: LayoutItemKey,
@@ -237,7 +229,9 @@ impl LayoutItemRecords {
     }
 }
 
-/// Returns the record a key names that a link or a live reference holds.
+/// Panics when the item was dropped.
+///
+/// Use `get` for an item that may be dropped.
 impl Index<LayoutItemKey> for LayoutItemRecords {
     type Output = LayoutItemRecord;
 

@@ -1,4 +1,7 @@
-//! The task-local arena of layout items that every handle of a task changes directly (ADR 0052).
+//! The arrangement tree: all layout items of a task, how they are nested and anchored, and their
+//! sizes (ADR 0052).
+//!
+//! A `LayoutItem` holds only a key. Its methods look up its record in the tree of the current task.
 
 mod hit_testing;
 mod layout_item_lists;
@@ -43,32 +46,25 @@ pub struct ArrangementTree {
     /// `None` before the first run.
     last_run: Option<RunNumber>,
     transition: TransitionStyle,
-    /// The hit targets of the items that can be hit. Their type is erased, because the tree must
-    /// not know what is built with it and a task-local cannot be generic.
-    ///
-    /// Kept outside the records, because a hit test looks for the few items that have a target. The
-    /// map is sparse, because going through a `SecondaryMap` visits the slot of every item.
+    /// The hit targets of the items that have one. They are not part of the records, and the map is
+    /// sparse, so a hit test visits only these items.
     hit_targets: SparseSecondaryMap<LayoutItemKey, Box<dyn Any + Send + Sync>>,
     scratch: Scratch,
 }
 
-/// What handle calls changed since the last run, which the next run lays out.
-///
-/// Handle calls come from any control, so their changes collect here instead of reaching the run
-/// as a local. The run drains the lists and keeps their capacity, so it allocates nothing once
-/// warm.
+/// The items that changed since the last layout run.
 #[derive(Debug, Default)]
 struct NextRun {
-    /// The items whose measurement, rule, or children changed.
+    /// Items to measure again, because their size, rule, or children changed.
     changed: Vec<LayoutItemKey>,
-    /// The items that were detached, inserted, or anchored. The run places the anchored ones, and
-    /// hides each one that no run places.
+    /// Items that got a new parent or anchor, or lost theirs.
     relinked: Vec<LayoutItemKey>,
 }
 
 impl NextRun {
-    /// Returns whether the next run has nothing to do. It ignores the keys of records dropped
-    /// since they were listed, because dropping a control's items leaves no layout work.
+    /// Returns whether nothing has to be laid out.
+    ///
+    /// Dropped items do not count.
     fn is_empty(&self, records: &LayoutItemRecords) -> bool {
         self.changed
             .iter()
@@ -77,20 +73,16 @@ impl NextRun {
     }
 }
 
-/// Counts layout runs. A record's resize stamp names the run that last resized the item or an
-/// item it owns.
+/// Identifies a layout run, to tell which items the last one resized.
 ///
-/// It starts at 1 and wraps back to 1, so an `Option<RunNumber>` takes 4 bytes. After wrapping, an
-/// old stamp could count as the current run's and make the size walk skip a control, but at 120
-/// runs per second that takes more than a year.
+/// It wraps, but at 120 runs per second only after more than a year.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RunNumber(NonZeroU32);
 
-/// Runs `f` with the current task's tree.
+/// Runs `f` with the arrangement tree of the current task.
 ///
-/// Panics when no tree is installed or when it is already borrowed, and names the cause, because
-/// a closure passed to `Arrangement::update` or `Arrangement::read` that touches a layout item
-/// borrows it a second time.
+/// Panics when the task has none, or inside a closure passed to `Arrangement::update` or
+/// `Arrangement::read`.
 pub fn with_tree<R>(f: impl FnOnce(&mut ArrangementTree) -> R) -> R {
     TREE.try_with(|tree| f(&mut borrow_tree(tree)))
         .unwrap_or_else(|_| {
@@ -101,20 +93,17 @@ pub fn with_tree<R>(f: impl FnOnce(&mut ArrangementTree) -> R) -> R {
         })
 }
 
-/// Runs `f` with the current task's tree, or does nothing when the task has none or a panic
-/// unwinds, because a second panic would abort the process.
+/// Runs `f` like [`with_tree`], but does nothing when the task has no tree or is panicking.
 ///
-/// Panics when the tree is borrowed, because a layout item dropped inside a closure passed to
-/// `Arrangement::update` or `Arrangement::read` would otherwise stay in the tree as a child that
-/// no control owns.
+/// It is meant for `Drop`.
 pub fn try_with_tree(f: impl FnOnce(&mut ArrangementTree)) {
+    // A second panic would abort the process.
     if thread::panicking() {
         return;
     }
     let _no_tree = TREE.try_with(|tree| f(&mut borrow_tree(tree)));
 }
 
-/// Borrows the task's tree, and panics naming the closure that holds it already.
 fn borrow_tree(tree: &RefCell<ArrangementTree>) -> RefMut<'_, ArrangementTree> {
     tree.try_borrow_mut().unwrap_or_else(|_| {
         panic!(
@@ -380,9 +369,11 @@ impl ArrangementTree {
         self.next_run.relinked.extend(detached);
     }
 
-    /// Makes `child` the child of `arrangement` at `index`, counted after the child left its old
-    /// place, and makes `owner` its owner, the arrangement when `None`. Panics if that would close
-    /// a cycle.
+    /// Moves `child` into `arrangement`.
+    ///
+    /// `index` counts the children without `child`, and `owner` is given only for an outpost.
+    ///
+    /// Panics if that would close a cycle.
     pub fn insert_at<L: ArrangementRule>(
         &mut self,
         arrangement: LayoutItemRef,
@@ -414,8 +405,11 @@ impl ArrangementTree {
         self.mark_changed(parent);
     }
 
-    /// Anchors `item` to `anchor`, or changes how it is anchored, and makes `owner` its owner, the
-    /// anchor when `None`. Panics if that would close a cycle.
+    /// Anchors `item`, or changes its anchoring.
+    ///
+    /// `owner` is given only for an outpost.
+    ///
+    /// Panics if that would close a cycle.
     pub fn anchor_to(
         &mut self,
         item: LayoutItemRef,
@@ -439,8 +433,9 @@ impl ArrangementTree {
         self.next_run.relinked.push(key);
     }
 
-    /// Routes `item`'s resizes to `owner`. Panics if the item is detached or that would close a
-    /// cycle of owners.
+    /// Makes `item` an outpost of `owner`.
+    ///
+    /// Panics if `item` is not attached or if that would close a cycle.
     pub fn owned_by(&mut self, item: LayoutItemRef, owner: LayoutItemRef) {
         let key = self.live_key(item);
         let owner = self.live_key(owner);
@@ -467,7 +462,7 @@ impl ArrangementTree {
         self.next_run.relinked.push(key);
     }
 
-    /// Changes the input that `arrangement`'s rule keeps for `child`.
+    /// Replaces the input that the rule of `arrangement` keeps for `child`.
     pub fn set_child_input<L: ArrangementRule>(
         &mut self,
         arrangement: LayoutItemRef,
@@ -479,14 +474,14 @@ impl ArrangementTree {
         let (children, rule) = children_and_rule(&mut self.records[key]);
         let index = index_of(children, child)
             .unwrap_or_else(|| panic!("The layout item is not a child of this arrangement"));
-        // A rule only learns of children that enter and leave, so a changed input is both.
+        // A rule has no call for a changed input, so the child leaves and enters again.
         let rule = rule_as::<L>(rule);
         rule.child_removed(index);
         rule.child_inserted(index, input);
         self.mark_changed(key);
     }
 
-    /// Changes `arrangement`'s rule in place and marks the arrangement as changed.
+    /// Changes the rule of `arrangement`, which the next run then lays out again.
     pub fn update_rule<L: Any>(&mut self, arrangement: LayoutItemRef, change: impl FnOnce(&mut L)) {
         let key = self.live_key(arrangement);
         let (_, rule) = children_and_rule(&mut self.records[key]);
@@ -494,8 +489,9 @@ impl ArrangementTree {
         self.mark_changed(key);
     }
 
-    /// Calls `read` with `arrangement`'s rule and its children's measured sizes, or returns `None`
-    /// while a child arrangement created since the last run has no measured size yet.
+    /// Calls `read` with the rule of `arrangement` and the sizes of its children.
+    ///
+    /// Returns `None` while a child has not been measured yet.
     pub fn read_rule<L: Any, R>(
         &mut self,
         arrangement: LayoutItemRef,
@@ -510,13 +506,12 @@ impl ArrangementTree {
         Some(read(rule_as::<L>(rule), measurements))
     }
 
-    /// Returns how many children `arrangement` contains.
     pub fn child_count(&self, arrangement: LayoutItemRef) -> usize {
         let key = self.live_key(arrangement);
         self.records[key].kind.children().len()
     }
 
-    /// Sets the size `leaf` needs, and lists it for the next run when the size differs.
+    /// Sets the size of `leaf`, which the next run then lays out again if the size changed.
     pub fn set_measured(&mut self, leaf: LayoutItemRef, measured: MeasuredLayout<3>) {
         let key = self.live_key(leaf);
         let LayoutItemKind::Leaf { measured: current } = &mut self.records[key].kind else {
@@ -529,24 +524,24 @@ impl ArrangementTree {
         self.mark_changed(key);
     }
 
-    /// Sets how `item`'s location enters each time a run places it while it is not placed.
+    /// Sets how `item` appears when a run places it after it was not placed.
     pub fn set_entry(&mut self, item: LayoutItemRef, entry: Entry) {
         let key = self.live_key(item);
         self.records[key].entry = entry;
     }
 
-    /// Returns `item`'s scene location, reserved or created.
     pub fn location_of(&self, item: LayoutItemRef) -> Id<Location> {
         self.records[self.live_key(item)].location.id()
     }
 
-    /// Returns `item`'s measured size, `None` for an arrangement no run has measured yet. An
-    /// arrangement's size is the last run's, so it lags behind children changed since.
+    /// Returns the size `item` asks for.
+    ///
+    /// For an arrangement it is the one from the last run, and `None` before its first run.
     pub fn measured_of(&self, item: LayoutItemRef) -> Option<MeasuredLayout<3>> {
         self.records[self.live_key(item)].measured()
     }
 
-    /// Returns the size the last run placed `item` at, or `None` while no run places it.
+    /// Returns the size the last run gave `item`, or `None` while `item` is not placed.
     pub fn placed_size(&self, item: LayoutItemRef) -> Option<Size<3>> {
         self.records[self.live_key(item)].placed
     }
@@ -562,23 +557,22 @@ impl ArrangementTree {
         self.records.is_shown(item.key())
     }
 
-    /// Returns the box `item` is heading for, or `None` for a dropped item and for one without a
-    /// target presence.
+    /// See [`LayoutItemRef::target_box`].
     pub fn target_box(&self, item: LayoutItemRef) -> Option<TargetBox> {
         self.records.target_box(item.key())
     }
 
-    /// Takes `item` and its outposts out of layout and fades out those that are shown. Returns how
-    /// long the fade takes, or `None` when nothing fades.
+    /// Detaches `item` and its outposts and fades out those that are visible.
+    ///
+    /// Returns how long the fade takes, or `None` when nothing fades.
     pub fn fade_out(&mut self, item: LayoutItemRef) -> Option<Duration> {
         let item = self.live_key(item);
-        // Collected first, because taking an item out resets its owner. The item comes first,
-        // because it may be anchored to one of its outposts, and only a placed anchor shows it.
+        // Collected first, because detaching an item clears its owner. `item` comes first, because
+        // it may be anchored to one of its outposts and fades only while that is attached.
         let mut taken_out = vec![item];
         taken_out.extend(self.records.outposts_of(item));
         let is_taken_out: HashSet<LayoutItemKey> = taken_out.iter().copied().collect();
-        // An outpost below another item taken out fades with it. Taken out too, it would lose the
-        // location above it, and the next run would hide it at once.
+        // An outpost below another item of the list fades with that item.
         taken_out.retain(|&key| {
             let mut above = self.records.upward(key).skip(1);
             key == item || !above.any(|(key, _)| is_taken_out.contains(&key))
@@ -590,14 +584,10 @@ impl ArrangementTree {
         fades.then_some(self.transition.duration)
     }
 
-    /// Takes the item `key` names out of layout, and fades it out under the root of its space when
-    /// it is shown and the transaction animates. Returns whether it fades.
-    ///
-    /// The fade runs under the root, because the renderer restarts a fade whenever an item above
-    /// it moves, and the control would then drop before its fade has ended.
+    /// Detaches the item `key` and fades it out if it is visible. Returns whether it fades.
     fn fade_item(&mut self, key: LayoutItemKey) -> bool {
         let item = LayoutItemRef::new(key);
-        // Read first, because a detached item has no target presence.
+        // Read before detaching, because a detached item has no presence.
         let target_presence = self.records.target_presence(key);
         self.detach(item);
         let Some((presence, space)) = target_presence.filter(|(presence, _)| presence.alpha > 0.0)
@@ -651,12 +641,14 @@ impl ArrangementTree {
         }
     }
 
-    /// Lists the item `key` names for the next run to measure.
+    /// Lets the next run measure the item `key` again.
     fn mark_changed(&mut self, key: LayoutItemKey) {
         self.next_run.changed.push(key);
     }
 
-    /// Returns the key of `item`, which a structural call must not name after it dropped.
+    /// Returns the key of `item`.
+    ///
+    /// Panics when the item was dropped.
     fn live_key(&self, item: LayoutItemRef) -> LayoutItemKey {
         let key = item.key();
         assert!(
@@ -668,7 +660,7 @@ impl ArrangementTree {
 }
 
 impl LayoutItemRecord {
-    /// Returns the item's measured size, `None` for an arrangement no run has measured yet.
+    /// See [`ArrangementTree::measured_of`].
     fn measured(&self) -> Option<MeasuredLayout<3>> {
         match &self.kind {
             LayoutItemKind::Leaf { measured } => Some(*measured),
@@ -676,18 +668,15 @@ impl LayoutItemRecord {
         }
     }
 
-    /// Marks the item as unplaced and hides its location. `location_above` is the location of the
-    /// item its link names.
+    /// Marks the item as not placed and hides it.
     ///
-    /// The location stays where it is while `location_above` hides it. An unplaced item's location
-    /// also stays at a root, where it is at alpha 0 or fades.
-    ///
-    /// Any other moves under the world root at alpha 0, because its old place may be shown and a
-    /// dropped parent's location has to end.
+    /// `location_above` is the location of its parent or anchor.
     fn hide(&mut self, location_above: Option<LocationParent>) {
         let waits_at_root =
             self.placed.is_none() && matches!(self.location.parent(), LocationParent::Root(_));
         self.placed = None;
+        // Under `location_above`, the item is hidden together with what is above it. If it waits at
+        // a root, it is invisible or fading out already.
         if Some(self.location.parent()) != location_above && !waits_at_root {
             let hidden = Presence {
                 alpha: 0.0,
@@ -700,7 +689,7 @@ impl LayoutItemRecord {
 }
 
 impl Link {
-    /// Returns the parent, or the item the item is anchored to.
+    /// Returns the parent or the item it is anchored to.
     fn item_above(&self) -> Option<LayoutItemKey> {
         match self {
             Self::Detached => None,
@@ -712,13 +701,14 @@ impl Link {
         }
     }
 
-    /// Returns the item that the item's resizes go to next, its owner or else its parent or
-    /// anchor. An owner may name a dropped item.
+    /// Returns the owner that an outpost names, or else the parent or anchor.
+    ///
+    /// An outpost's owner may be dropped already.
     fn next_owner(&self) -> Option<LayoutItemKey> {
         self.outpost_owner().or(self.item_above())
     }
 
-    /// Returns the item the item is anchored to.
+    /// Returns the item it is anchored to.
     fn anchor_item(&self) -> Option<LayoutItemKey> {
         match self {
             Self::Detached | Self::Contained { .. } => None,
@@ -726,7 +716,7 @@ impl Link {
         }
     }
 
-    /// Returns the owner of an outpost, `None` for any other item.
+    /// Returns the owner that an outpost names.
     fn outpost_owner(&self) -> Option<LayoutItemKey> {
         match self {
             Self::Detached => None,
@@ -734,7 +724,7 @@ impl Link {
         }
     }
 
-    /// Sets the owner of a linked item.
+    /// Sets the owner of an attached item.
     fn set_owner(&mut self, owner: LayoutItemKey) {
         let above = self.item_above();
         let (Self::Contained { owner: slot, .. } | Self::Anchored { owner: slot, .. }) = self
@@ -746,7 +736,7 @@ impl Link {
 }
 
 impl LayoutItemKind {
-    /// Returns the records the item contains, in its child order, which a leaf has none of.
+    /// Returns the items inside it, in order.
     fn children(&self) -> &[LayoutItemKey] {
         match self {
             Self::Leaf { .. } => &[],
@@ -756,8 +746,7 @@ impl LayoutItemKind {
 }
 
 impl ItemLocation {
-    /// Creates a location at alpha 0 under the world root, where it waits until a run places its
-    /// item.
+    /// Creates an invisible location.
     fn hidden() -> Self {
         let transform = Transform::IDENTITY.submit();
         let location = Location::new(LocationSpace::World, &transform)
@@ -773,12 +762,10 @@ impl ItemLocation {
         self.location.id()
     }
 
-    /// Returns the parent the location was last placed under.
     fn parent(&self) -> LocationParent {
         self.location.value().parent
     }
 
-    /// Returns where and how visibly the location was last placed.
     fn presence(&self) -> Presence {
         Presence {
             transform: *self.transform.value(),
@@ -786,13 +773,14 @@ impl ItemLocation {
         }
     }
 
-    /// Shows the location under `parent` at `presence` at once, also when it was placed there last,
-    /// because an animation may still move it there.
+    /// Shows the location at once.
+    ///
+    /// That ends a running animation, even when the values stay the same.
     fn show_at_once(&mut self, parent: LocationParent, presence: Presence) {
         self.transition(parent, presence, TransitionKind::AtOnce);
     }
 
-    /// Moves the location under `parent` to `presence` with a structural animation of `kind`.
+    /// Moves the location in the way `kind` says.
     fn transition(&mut self, parent: LocationParent, presence: Presence, kind: TransitionKind) {
         self.location
             .transition(&mut self.transform, parent, presence, kind);
@@ -814,15 +802,15 @@ fn children_and_rule(
     }
 }
 
-/// Returns `rule` as the type its arrangement's handle names.
+/// Returns `rule` as its concrete type.
 fn rule_as<'a, L: Any>(rule: &'a mut (dyn ArrangementRule + 'static)) -> &'a mut L {
     let rule: &mut dyn Any = rule;
     rule.downcast_mut()
         .expect("An arrangement's rule has the type its handle names")
 }
 
-/// Returns the owner that a link to the parent or anchor `above` stores. The default owner, the
-/// parent or anchor, is stored as `None`, so only an outpost stores one.
+/// Returns the owner to store in a link, which is `None` when it is the parent or anchor `above`
+/// anyway.
 fn outpost_owner(
     owner: Option<LayoutItemKey>,
     above: Option<LayoutItemKey>,
@@ -830,7 +818,6 @@ fn outpost_owner(
     owner.filter(|&owner| Some(owner) != above)
 }
 
-/// Returns the index of the key `child` among `children`.
 fn index_of(children: &[LayoutItemKey], child: LayoutItemKey) -> Option<ChildIndex> {
     children
         .iter()
@@ -839,7 +826,9 @@ fn index_of(children: &[LayoutItemKey], child: LayoutItemKey) -> Option<ChildInd
 }
 
 /// Returns where and how visibly an item of `size` sits when `anchoring` pins it to an anchor box
-/// of `anchor_size`. A space anchors with a box of size zero, so the item is pinned to its origin.
+/// of `anchor_size`.
+///
+/// A space anchors with a box of size zero, so the item is pinned to its origin.
 fn anchored_presence(anchoring: &Anchoring, anchor_size: Size<3>, size: Size<3>) -> Presence {
     let anchor_point = anchoring.anchor_point * Vector3::from(Size3::from(anchor_size));
     let pinned_point = anchoring.item_point * Vector3::from(Size3::from(size));

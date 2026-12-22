@@ -6,33 +6,33 @@ use massive_motion::{Animated, Interpolation};
 use super::arrangement_tree::with_tree;
 use super::{LayoutItem, Resizes};
 
-/// A self-contained, single-phase UI control. Controls may be leaves or composites that define
-/// arrangements and own child controls directly.
+/// A part of the user interface with its state, visuals, and layout items.
 ///
-/// Layout never calls a control, so a layout run needs no access to the controls and the tree
-/// never holds one.
+/// It may own other controls.
+///
+/// Layout works only on the layout items and never calls a control.
 pub trait Control {
-    /// Returns the outermost of the control's layout items.
+    /// Returns the outermost layout item of the control.
     fn layout_item(&self) -> &LayoutItem;
 
-    /// Takes the sizes of the control's layout items from `resizes` and applies them, and lets the
-    /// child controls below a resized item do the same. It must not change the layout, such as by
-    /// measuring, adding, or removing a layout item, because layout runs once per transaction.
+    /// Applies the new sizes in `resizes` to the control, and passes `resizes` on to its child
+    /// controls.
+    ///
+    /// Called after a layout run that resized items. It must not change the layout, such as by
+    /// adding or removing an item or by setting its size.
     fn apply_layout(&mut self, _resizes: &mut Resizes) {}
 }
 
-/// Takes a control out of layout at once and fades it out where the last run placed it.
+/// Takes a control out of the layout and fades it out where it is.
 ///
-/// The control lives until its fade ends, so its visuals stay on screen while they fade. It drops
-/// at once when the transaction snaps, nothing of it is shown, or it moved to another parent or
-/// anchor since the last run.
+/// The control is dropped when the fade ends. It is dropped at once when it is not visible, when
+/// the transaction snaps, or when it got a new parent or anchor since the last run.
 pub fn exit(control: impl Control + Any + Send + Sync) {
     let item = control.layout_item().to_ref();
     let Some(duration) = with_tree(|tree| tree.fade_out(item)) else {
         return;
     };
-    // The movement shows nothing. It starts in the same animation cycle as the fade and takes as
-    // long, so releasing it drops the control when the fade has ended.
+    // This movement shows nothing. It takes as long as the fade and drops the control when it ends.
     let fade = movement(Animated::new(0.0), |_, _| {}).mount();
     fade.modify(move |progress: &mut Animated<f64>, context| {
         progress.animate_with(context, 1.0, duration, Interpolation::Linear);
