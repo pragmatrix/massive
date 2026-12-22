@@ -138,7 +138,9 @@ layer**, **link count**, **coordinate space**, **target box**, **target tree**,
 layout item here, where `Entry::Following` names a `LayoutItemRef` instead of an `Id<Location>`.
 An item is **shown** while the last layout run placed it and every item above it visible. Being
 shown is a current state, not a one-way step: an item that is hidden or detached is no longer
-shown, and showing it again counts as a first appearance.
+shown, and showing it again counts as a first appearance. An item that moved to another parent or
+anchor is not shown until the next run has placed it there, so a setter called in the same
+transaction snaps.
 
 ### Composite controls in a recursive owned tree and derived `DesktopTopology`
 
@@ -449,7 +451,7 @@ shown, and showing it again counts as a first appearance.
 - **Structural wiring and removal use layout items, not locations:**
   - Moving a control to another parent arrangement inserts its layout item into the destination
     during the structural change, which takes it out of the source. If no run has shown the item
-    yet, the run creates its `Location` directly under the new parent. If it is shown, the run
+    yet, the run shows its `Location` at once under the new parent. If it is shown, the run
     emits one `LocationTransition::Animate` carrying both the new parent and the new presence.
   - `Entry::Following(leader)` names a `LayoutItemRef`, whose location has its id from the item's
     creation on, so `Following` works even when the leader was added in the same
@@ -681,7 +683,7 @@ custom `Movement`s while animation control lives outside `Control`:
   Its structural changes build `DesktopControl`, `ProjectControl`s, `LauncherControl`s,
   `PanelControl`, `TitleBar`, and `HostedView`, and immediately call `launcher.fade_out()`,
   `present_view()`, and `set_view_title()`. `DesktopEffect::Layout` runs the layout run and
-  `apply_layout` inside the `Setup` snap scope, creating all `Location`s at their real presences,
+  `apply_layout` inside the `Setup` snap scope, showing all `Location`s at their real presences,
   and `UpdateDesiredCamera` and `UpdateHover` then run automatically from `reads: &[Layout]`, so
   everything appears at once with zero animation time allocated.
 
@@ -1111,7 +1113,7 @@ with itself.
     item, and a run placing each arrangement below an anchored item once;
   - `Entry::From`, also on a location an earlier run created at alpha 0, and `Entry::Following`
     with a leader added in the same transaction, with a dropped leader, and with a leader that is
-    not below the follower at its first placement and when it is shown again;
+    not below the follower at its first placement, also when the item is shown again;
   - an exited control leaving its arrangement and hit testing at once, fading where it was placed,
     and dropping when its fade has ended, also when an ancestor moves during the fade;
   - an exit before any run showed the control, an exit in a snapping transaction, and an exit of a
@@ -1148,9 +1150,11 @@ with itself.
 
 ### Phase 4: Migrate desktop controls, 3D hit testing, and protocol cleanup (`massive-desktop`, `massive-motion`, `massive-scene`, `massive-renderer`)
 
-Phase 4 lands as a single switch-over pull request so `DesktopLayoutState` (today's layout state
-table in [layout_state.rs](../../desktop/src/desktop_system/layout_state.rs)) and the arrangement
-tree never coexist half-migrated.
+Phase 4 lands in two steps. The first moves the desktop's state and its ownership to where the
+controls need them, while today's layout and hit testing keep working. The second is a single
+switch-over, so `DesktopLayoutState` (today's layout state table in
+[layout_state.rs](../../desktop/src/desktop_system/layout_state.rs)) and the arrangement tree never
+coexist half-migrated.
 
 - Install the arrangement tree (`current_layout::install`) in the desktop's task, inside its scene
   change queue, so a handle that drops sends its scene releases. Its duration and interpolation
@@ -1295,7 +1299,7 @@ tree never coexist half-migrated.
   follows moves without code.
 - **Panicking when an owner drops while it still owns outposts.** It reports a lost outpost at
   once, but a control's fields drop in declaration order, so every control with outposts would have
-  to declare them before its own item. Rejected in favor of panicking where a resize or hit
+  to declare them before its own item. Rejected in favor of panicking where a resize
   follows a dropped owner.
 - **Detaching the outposts of a dropped owner, or checking for them at the next run.** Both catch
   an outpost that outlived its owner, but an outpost drops with its owner's control, so the
@@ -1389,8 +1393,8 @@ tree never coexist half-migrated.
 - **Migrating desktop presenters incrementally with `DesktopLayoutState` and the arrangement tree
   coexisting.** Rejected. Coexistence would require bridging two placement tables, two hit testers,
   and two target-tree representations across half-migrated presenters. Phase 3 tests the
-  arrangement tree and its layouters in isolation, and Phase 4 switches the desktop over in one pull
-  request.
+  arrangement tree and its layouters in isolation, and the second step of Phase 4 switches the
+  desktop over at once.
 - **`Location` with `presence: Option<LocationPresence>` in `massive-scene`.** Would let structural
   changes create `Location` upfront without a transform, matching the earlier glossary sketch.
   Rejected. It grows every `Location` (including non-layout locations in applications) from 16 B to
