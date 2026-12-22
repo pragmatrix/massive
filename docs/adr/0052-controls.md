@@ -589,30 +589,32 @@ custom `Movement`s while animation control lives outside `Control`:
   target in [GLOSSARY.md](../../GLOSSARY.md)), and a miss over empty window margins falls back to
   `hit_test_plane` on `DesktopControl`'s root layout item
   ([hit_tester.rs](../../desktop/src/hit_tester.rs#L38-L46)).
-- **Deep-nesting ray precision:** As [render_geometry.rs](../../renderer/src/render_geometry.rs#L134-L136)
-  documents, mapping a single world-space ray through `resolved_transform.inverse()` loses
-  about 0.1 px at fractal scale `1e-8`. Hit testing therefore unprojects each candidate directly
-  through `(projection * model).inverse()` with unnormalized `dir = far_local - near_local`.
-  Because `Sim(3)` is affine, the resulting hit parameter `t` in `[0, 1]` equals the exact
-  fractional distance along the screen ray from near plane to far plane, so `t` stays strictly
-  comparable across differently scaled layout items with zero world-space cancellation error.
+- **Deep-nesting ray precision:** Hit testing happens in camera space, so its precision depends on
+  what the camera shows and not on the depth or the zoom. One `CameraRay` under the pointer, from
+  the near to the far plane, serves all items of a hit test. A world-space item is moved into camera
+  space with `PixelCamera::view_transform`, and the ray is mapped into the item through the inverse
+  of that transform ([render_geometry.rs](../../renderer/src/render_geometry.rs)). In camera space
+  an item has the size it is shown at, while a ray in world space loses about 0.1 px at fractal
+  scale `1e-8`. The ray's direction is not normalized, so the hit parameter `t` in `[0, 1]` is the
+  fraction of the way from the near to the far plane and is comparable between layout items of
+  different scales.
 - **Box hits only:** `Ray::intersect_box` tests each visible hit-testable layout item's local
   `(0, 0, 0)..size` box (collapsing to `z = 0` plane intersection for planar layout items). Every
   planned control is a box or a plane, so hit testing is purely geometric and needs no lookup from
   layout item to control.
 - **Coplanar-safe hit ordering:** Camera-space hits beat world-space hits. Within a space, hits
-  whose `t` lies within `COPLANAR_T_EPSILON` (`1e-9`) of the smallest `t` count as coplanar with the
+  whose `t` lies within `COPLANAR_T_EPSILON` (`1e-7`) of the smallest `t` count as coplanar with the
   nearest one. Among those, the highest hit layer wins, then the highest link count, so an item
   anchored to another item wins over what it covers. The last tie goes by item key, a fixed order
   that means nothing but keeps the result from flickering. A control that overlaps its siblings on
   purpose sets a hit layer, as it sets a decal order for drawing. Measuring from the smallest `t`
   keeps the result independent of the order in which the items are tested. Comparing hits in pairs
   does not, because the first can tie with the second and the second with the third while the first
-  and the third do not tie. 1-ULP rounding across distinct `(projection * model).inverse()`
-  transforms therefore never lets a coplanar backdrop beat a foreground control (such as `TitleBar`
-  over `ProjectControl`, a future button or text box on `TitleBar`, or a panel over
-  `LauncherFace`). The epsilon is a constant of hit testing, because `t` is a fraction between the
-  near and the far plane and the tolerance therefore depends on no scene.
+  and the third do not tie. Rounding across the transforms of different items therefore never lets
+  a coplanar backdrop beat a foreground control (such as `TitleBar` over `ProjectControl`, a future
+  button or text box on `TitleBar`, or a panel over `LauncherFace`). The epsilon is a constant of
+  hit testing, because the near and the far plane lie at fixed distances in camera space. It is
+  about 0.005 px of depth in a window 1000 px high, at every zoom level.
 - **Clipping:** Clipping is explicit. An item set to clip (`set_clips_contained_hits`) limits hits on
   the items it contains to its own box: such a hit counts only if the ray also meets the box of the
   clipping item. It follows containment and not anchoring, so a popover anchored inside a clipped
@@ -1089,8 +1091,8 @@ with itself.
   `Arrangement<L>`, `ArrangementRef<L>`, `Resizes`, `Resize`), `current_layout` (`install`,
   `needs_layout`, `lay_out`, `hit_test`, `hit_test_plane`), anchoring, owners with `owned_by` and
   the ownership and cycle checks, `exit`, `Control`, target boxes composed on demand, and
-  coplanar-safe 3D ray hit testing via `(projection * model).inverse()` with the
-  `COPLANAR_T_EPSILON` tolerance, in a desktop-agnostic module inside `massive-desktop`.
+  coplanar-safe 3D ray hit testing in camera space with the `COPLANAR_T_EPSILON` tolerance, in a
+  desktop-agnostic module inside `massive-desktop`.
 - The arrangement tree replaces what this phase first built. That is the layout change queue in
   `current_layout.rs`, `layout_change.rs`, and `layout_item_handle.rs` in `massive-desktop`, and
   `IdGenerator` and `IdSpace` in `massive-scene`, whose only user is that queue. The doc comments
@@ -1418,13 +1420,16 @@ tree never coexist half-migrated.
   subsystems. Rejected in favor of anchoring inside the arrangement tree.
 - **Transforming one world-space ray per pointer event by `resolved_transform.inverse()`.**
   Loses ~0.1 px precision at deep fractal nesting (`1e-8` scale), as
-  [render_geometry.rs](../../renderer/src/render_geometry.rs#L134-L136) already notes. Replaced by
-  per-candidate `(projection * model).inverse()` with unnormalized `far_local - near_local` rays,
-  which stay scale-invariant and full-precision.
+  [render_geometry.rs](../../renderer/src/render_geometry.rs) notes. Replaced by one ray in camera
+  space.
+- **Unprojecting each item through its own `(projection * model).inverse()`.** It was built first.
+  At scale `1e-8` the `t` of two items in one plane differs by up to 1.6e-8, against 6.1e-10 in
+  camera space, and a hit test of 100 items takes 3.2 µs instead of 2.3 µs (measured 2026-12-22).
+  Replaced by one ray in camera space.
 - **Ordering 3D ray hits by exact float `t` first.** Coplanar layout items compute `t` through
-  different `(projection * model).inverse()` transforms, so 1-ULP rounding can let a backdrop beat
-  a coplanar foreground control before `hit_layer` or `link_count` breaks the tie. Replaced by
-  counting every hit within `COPLANAR_T_EPSILON` of the nearest one as coplanar.
+  different transforms, so rounding can let a backdrop beat a coplanar foreground control before
+  `hit_layer` or `link_count` breaks the tie. Replaced by counting every hit within
+  `COPLANAR_T_EPSILON` of the nearest one as coplanar.
 - **Splitting startup into multiple transactions, or ordering `ApplyPlacement` top-down.** Rejected
   for violating P8 and ADR 0043's order independence.
 - **Forbidding `Movement`s inside controls, movement groups, or keeping `animate: bool` / `Control::snap()`.**

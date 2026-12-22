@@ -1,5 +1,4 @@
-//! The entry points through which the desktop runs a task's layout and hit tests its layout items
-//! (ADR 0052).
+//! Runs layout and hit testing for the layout items of the current task (ADR 0052).
 
 use std::any::Any;
 use std::future::Future;
@@ -13,21 +12,22 @@ use massive_scene::LocationSpace;
 use super::arrangement_tree::{self, ArrangementTree};
 use super::{LayoutItemRef, Resizes};
 
-/// The layout item a ray meets first.
+/// The layout item that a hit test found.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Hit<T> {
     pub item: LayoutItemRef,
     /// The item's hit target.
     pub target: T,
+    /// Where the item was hit, in its own coordinates.
     pub local_pos: Vector3,
-    /// Where the ray meets the item between the near plane (0) and the far plane (1), which orders
-    /// the hits of one space front to back.
+    /// The distance from the camera, from 0 on the near plane to 1 on the far plane.
     pub t: f64,
     pub space: LocationSpace,
 }
 
-/// Runs `future` with an empty arrangement tree. A run animates its placements with `duration`
-/// and `interpolation`.
+/// Runs `future` with an empty arrangement tree.
+///
+/// The layout items it creates move with `duration` and `interpolation`.
 pub async fn install<F: Future>(
     duration: Duration,
     interpolation: Interpolation,
@@ -42,13 +42,15 @@ pub fn needs_layout() -> bool {
     arrangement_tree::with_tree(|tree| tree.needs_layout())
 }
 
-/// Lays out what changed since the last run, in the animation mode of the transaction that calls
-/// it. When the run resized an item, calls `walk` once, which passes `resizes` down the control
-/// tree so each control takes its size.
+/// Lays out what changed since the last run.
 ///
-/// Panics when the walk changes the layout, because the result would then depend on how often
-/// layout repeats. Also panics when the walk leaves the size of a leaf, which catches an outpost
-/// without its owner.
+/// When that resized items, calls `walk` once, which passes `resizes` to
+/// [`Control::apply_layout`](super::Control::apply_layout) of the outermost control.
+///
+/// Items animate to their new places when the calling transaction animates.
+///
+/// Panics when `walk` changes the layout, and when it does not reach a leaf that got a new size,
+/// such as an outpost without an owner.
 pub fn lay_out(resizes: &mut Resizes, walk: impl FnOnce(&mut Resizes)) {
     arrangement_tree::with_tree(|tree| tree.lay_out(resizes));
     if resizes.is_empty() {
@@ -63,26 +65,33 @@ pub fn lay_out(resizes: &mut Resizes, walk: impl FnOnce(&mut Resizes)) {
     arrangement_tree::with_tree(|tree| tree.check_taken(resizes));
 }
 
-/// Finds the visible layout item with a hit target that the ray under `screen_point` meets first.
-/// Panics when its target is not a `T`.
+/// Finds the frontmost layout item at `screen_point` that is visible and has a hit target.
+///
+/// Items in camera space are in front of items in world space.
+///
+/// Panics when the hit target is not a `T`.
 pub fn hit_test<T: Any + Clone>(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit<T>> {
     arrangement_tree::with_tree(|tree| tree.hit_test(geometry, screen_point))
 }
 
-/// Projects `screen_point` onto the local `z = 0` plane of `item`'s target box, also outside the
-/// box, so a drag keeps reporting positions after the pointer left the item. Returns `None` for an
-/// invisible item.
+/// Returns the point of `item`'s plane at `screen_point`, in the item's coordinates, or `None` when
+/// the item is not visible.
+///
+/// The point may lie outside the item, so a drag can follow the pointer after it left the item.
 pub fn hit_test_plane(
     geometry: &RenderGeometry,
     screen_point: Point,
     item: LayoutItemRef,
 ) -> Option<Vector3> {
     let target = item.target_box().filter(|target| target.visible)?;
-    let model = target.bounds.pivoted_at_origin().to_matrix4();
-    geometry.unproject_to_model_z0(screen_point, &model, target.space)
+    geometry.unproject_to_model_z0(
+        screen_point,
+        target.bounds.pivoted_at_origin(),
+        target.space,
+    )
 }
 
-/// A task to run the tests of the arrangement tree in.
+/// A task with an arrangement tree, for tests.
 #[cfg(test)]
 pub mod test_task {
     use std::fmt;

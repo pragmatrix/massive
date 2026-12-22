@@ -12,7 +12,9 @@ use std::time::Duration;
 use massive_animation::AnimationMode;
 use massive_applications::begin_frame;
 use massive_applications::task_context;
-use massive_geometry::{Bounds3, PixelCamera, Point, Size3, SizePx, Transform, Vector3};
+use massive_geometry::{
+    Bounds3, PixelCamera, Point, Quaternion, Size3, SizePx, Transform, Vector3,
+};
 use massive_layout::{
     ArrangementRule, ChildIndex, ChildPlacement, LayoutScratch, Layouter, MeasuredLayout, Offset,
     Placement, Rect, Size,
@@ -1719,6 +1721,40 @@ async fn a_hit_coplanar_only_with_one_behind_the_nearest_never_wins() {
     .await;
 }
 
+/// The camera is as close as one that frames content nested down to a scale of 1e-8, where rounding
+/// separates the two items most.
+#[tokio::test]
+async fn items_in_one_plane_stay_coplanar_at_deep_nesting() {
+    with_layout_task(async {
+        const DEEP: f64 = 1e-8;
+        let plane = Transform::new(
+            (3210.7, -2134.9, 0.0),
+            Quaternion::from_rotation_y(0.4),
+            DEEP,
+        );
+        let mut covered = coplanar_target(LocationSpace::World, plane);
+        covered.set_hit_layer(1);
+        // Several, because rounding may move one of them behind `covered`, where it cannot win.
+        let _covering = [0.0, 11.3, 23.9, 37.7, 41.1, 59.3].map(|x| {
+            let inset = Transform::new((-x, -x, 0.0), Quaternion::IDENTITY, 0.37);
+            coplanar_target(covered.to_ref(), inset)
+        });
+        lay_out_animating();
+
+        let look_at = Transform {
+            scale: 1.0,
+            ..plane
+        };
+        let fovy = PixelCamera::DEFAULT_FOVY;
+        let distance = PixelCamera::pixel_perfect_distance(fovy) * DEEP;
+        let camera = PixelCamera::look_at(look_at, distance, fovy);
+        let geometry = RenderGeometry::new(SizePx::new(1000, 700), camera);
+        let hit = hit_test::<()>(&geometry, Point::new(530.0, 370.0));
+        assert_eq!(hit.map(|hit| hit.item), Some(covered.to_ref()));
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_camera_space_item_is_hit_before_a_nearer_world_space_item() {
     with_layout_task(async {
@@ -1900,7 +1936,7 @@ async fn a_hit_test_allocates_nothing_once_warm() {
 }
 
 /// The tolerance ADR 0052 sets for coplanar hits.
-const COPLANAR_T_EPSILON: f64 = 1e-9;
+const COPLANAR_T_EPSILON: f64 = 1e-7;
 
 /// A rule that places each child at the x offset its input names and counts its calls, so a test
 /// sees which arrangements a run measured and placed.
@@ -2075,6 +2111,21 @@ fn target_at_depth(anchor: impl Into<Anchor>, z: f64) -> Leaf {
     item
 }
 
+/// Creates a leaf 1000 wide and high with a hit target, at `transform` from the origin of `anchor`.
+fn coplanar_target(anchor: impl Into<Anchor>, transform: Transform) -> Leaf {
+    let mut item = Leaf::new(Size([1000, 1000, 0]));
+    let anchoring = pinned(Vector3::ZERO, Vector3::ZERO);
+    item.anchor_to(
+        anchor,
+        Anchoring {
+            transform,
+            ..anchoring
+        },
+    );
+    item.set_hit_target(());
+    item
+}
+
 /// Creates a leaf 10 wide whose origin lies `z` in front of the origin of `anchor`.
 fn leaf_at_depth(anchor: impl Into<Anchor>, z: f64) -> Leaf {
     let mut item = leaf(10);
@@ -2106,11 +2157,12 @@ fn item_hit_at(x: f64) -> Option<LayoutItemRef> {
 
 /// Returns the z of a plane that a ray meets `t` later than the plane at z 0.
 fn z_behind(t: f64) -> f64 {
+    let ray = render_geometry().camera_ray(surface_point(5.0));
+    let ray = ray.expect("The surface is not empty");
     let t_at = |z: f64| {
-        let model = Transform::from_translation((0.0, 0.0, z)).to_matrix4();
+        let model = Transform::from_translation((0.0, 0.0, z));
         let bounds = Bounds3::new((-1e3, -1e3, 0.0), (1e3, 1e3, 0.0));
-        let (geometry, point) = (render_geometry(), surface_point(5.0));
-        let hit = geometry.intersect_model_box(point, &model, bounds, LocationSpace::World);
+        let hit = ray.intersect_model_box(model, bounds, LocationSpace::World);
         hit.expect("The plane is hit").t
     };
     -100.0 * t / (t_at(-100.0) - t_at(0.0))

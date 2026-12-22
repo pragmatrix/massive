@@ -60,11 +60,8 @@ impl<'a> CoordinateMapper<'a> {
     pub fn to_local(&self, surface_pos: Point, surface: &TransformedRect) -> Option<Vector3> {
         // Detail: All targets currently live in world space. Derive the space from the resolved
         // location when camera-space content becomes interactive.
-        self.geometry.unproject_to_model_z0(
-            surface_pos,
-            &surface.transform.to_matrix4(),
-            LocationSpace::World,
-        )
+        self.geometry
+            .unproject_to_model_z0(surface_pos, surface.transform, LocationSpace::World)
     }
 
     /// The surface pixel a target-local point is presented at.
