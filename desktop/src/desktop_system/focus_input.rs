@@ -106,15 +106,9 @@ impl DesktopSystem {
         // camera move follows from the effects marked here (ADR 0043). Navigation affinity resets
         // are emitted as `SetNavigationAffinity(None)` sibling changes by `set_focus_change`, not
         // applied here.
-        if let Some(change) = &focus_change {
-            // A target's size may depend on whether it holds the focus.
-            for target in [change.from, change.to].into_iter().flatten() {
-                DesktopEffect::Measure(target.into()).mark();
-            }
+        if let Some(change) = focus_change {
             self.set_selection(Selection::default());
             DesktopEffect::ShowZoomLevel.mark();
-        }
-        if let Some(change) = focus_change {
             // Invariant: Forwarding focus/unfocus transitions never produces commands.
             assert!(
                 self.forward_event_transitions(

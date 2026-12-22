@@ -402,9 +402,6 @@ impl DesktopSystem {
             DesktopChange::SetZoomLevel(level) => {
                 if self.zoom_level != level {
                     self.zoom_level = level;
-                    if let Some(focused) = self.focused_target() {
-                        DesktopEffect::Measure(focused).mark();
-                    }
                     self.set_selection(Selection::default());
                     DesktopEffect::ShowZoomLevel.mark();
                 }
@@ -419,11 +416,12 @@ impl DesktopSystem {
                             .expect("the launcher of a focused target is in the configuration")
                             .full_screen_mode = mode.toggled();
 
-                        let mut targets = vec![DesktopTarget::Launcher(launcher)];
-                        for &instance in self.aggregates.instances.of_launcher(launcher) {
-                            targets.extend(self.instance_view_targets(instance));
-                        }
-                        targets
+                        self.aggregates
+                            .instances
+                            .of_launcher(launcher)
+                            .iter()
+                            .flat_map(|&instance| self.instance_view_targets(instance))
+                            .collect()
                     }
                     ToggleFullScreenModeTarget::AssistantInstance(instance) => {
                         self.toggle_assistant_full_screen_mode(instance);
