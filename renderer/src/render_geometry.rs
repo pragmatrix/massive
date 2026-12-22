@@ -131,7 +131,7 @@ impl RenderGeometry {
     /// Returns the hit point in model-local coordinates or None if the ray is parallel or
     /// numerically unstable.
     ///
-    /// It inverts `projection * model` as one matrix instead of mapping `screen_ray` into the
+    /// It inverts `projection * model` as one matrix instead of mapping a ray in `space` into the
     /// model, because the coordinates of `space` in between lose precision at deep nesting
     /// (0.1 px at scale 1e-8).
     pub fn unproject_to_model_z0(
@@ -170,16 +170,6 @@ impl RenderGeometry {
             .unproject_ray(pos_px, &inverted_mvp)?
             .intersect_box(bounds)?;
         (hit.t <= 1.0).then_some(hit)
-    }
-
-    /// Computes the ray that starts on the near plane and passes through the surface pixel
-    /// `pos_px`, in the coordinates of `space`.
-    ///
-    /// Its direction is normalized, so a `t` along it is a distance in `space`. Returns `None` if
-    /// the pixel does not unproject to a ray.
-    pub fn screen_ray(&self, pos_px: Point, space: LocationSpace) -> Option<Ray> {
-        let ray = self.unproject_ray(pos_px, &self.projection(space).inverse())?;
-        Ray::from_points(ray.origin, ray.origin + ray.dir)
     }
 
     /// Unprojects the surface pixel `pos_px` through `inverted_projection` and returns the ray from
@@ -351,55 +341,6 @@ mod tests {
             .unwrap();
 
         assert!((projected - screen_pos).length() < 1e-6);
-    }
-
-    /// A `screen_ray` mapped into a model through `Transform::transform_ray` meets the model's
-    /// plane at the point `unproject_to_model_z0` returns for the same pixel, and that point
-    /// projects back onto the pixel in both spaces.
-    #[test]
-    fn screen_ray_hits_where_unprojection_lands() {
-        use massive_geometry::{Bounds3, Quaternion};
-
-        let fovy = PixelCamera::DEFAULT_FOVY;
-        let camera = PixelCamera::look_at(
-            Transform::new((120.0, -40.0, 30.0), Quaternion::from_rotation_y(0.2), 1.0),
-            PixelCamera::pixel_perfect_distance(fovy) * 1.7,
-            fovy,
-        );
-        let geometry = RenderGeometry::new(SizePx::new(1000, 700), camera);
-        let model = Transform::new(
-            (-300.0, 200.0, -50.0),
-            Quaternion::from_rotation_x(0.3) * Quaternion::from_rotation_y(-0.2),
-            0.5,
-        );
-        let plane = Bounds3::new((-1e6, -1e6, 0.0), (1e6, 1e6, 0.0));
-
-        for space in [LocationSpace::World, LocationSpace::Camera] {
-            for screen_pos in [(130.0, 610.0), (500.0, 350.0), (990.0, 5.0)].map(Point::from) {
-                let ray = geometry.screen_ray(screen_pos, space).unwrap();
-                let hit = model
-                    .inverse()
-                    .transform_ray(&ray)
-                    .intersect_box(plane)
-                    .unwrap();
-
-                let projected = geometry
-                    .project_to_surface(hit.local_pos, &model.to_matrix4(), space)
-                    .unwrap();
-                assert!(
-                    (projected - screen_pos).length() < 1e-6,
-                    "{space:?} at {screen_pos:?} projects to {projected:?}"
-                );
-
-                let unprojected = geometry
-                    .unproject_to_model_z0(screen_pos, &model.to_matrix4(), space)
-                    .unwrap();
-                assert!(
-                    (hit.local_pos - unprojected).length() < 1e-6,
-                    "{space:?} at {screen_pos:?}: {hit:?} vs {unprojected:?}"
-                );
-            }
-        }
     }
 
     /// The camera is as close as one that frames content nested down to a scale of 1e-8.

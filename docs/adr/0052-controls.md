@@ -583,7 +583,7 @@ custom `Movement`s while animation control lives outside `Control`:
   `hit_test_plane` on `DesktopControl`'s root layout item
   ([hit_tester.rs](../../desktop/src/hit_tester.rs#L38-L46)).
 - **Deep-nesting ray precision:** As [render_geometry.rs](../../renderer/src/render_geometry.rs#L134-L136)
-  documents, mapping a single world-space `screen_ray` through `resolved_transform.inverse()` loses
+  documents, mapping a single world-space ray through `resolved_transform.inverse()` loses
   about 0.1 px at fractal scale `1e-8`. Hit testing therefore unprojects each candidate directly
   through `(projection * model).inverse()` with unnormalized `dir = far_local - near_local`.
   Because `Sim(3)` is affine, the resulting hit parameter `t` in `[0, 1]` equals the exact
@@ -1389,7 +1389,7 @@ tree never coexist half-migrated.
 - **Non-layout items in a separate placement and hit-test registry outside the arrangement
   tree.** Duplicates location driving, target boxes, and hit-test merging across two
   subsystems. Rejected in favor of anchoring inside the arrangement tree.
-- **Transforming one world-space `screen_ray` per pointer event by `resolved_transform.inverse()`.**
+- **Transforming one world-space ray per pointer event by `resolved_transform.inverse()`.**
   Loses ~0.1 px precision at deep fractal nesting (`1e-8` scale), as
   [render_geometry.rs](../../renderer/src/render_geometry.rs#L134-L136) already notes. Replaced by
   per-candidate `(projection * model).inverse()` with unnormalized `far_local - near_local` rays,
