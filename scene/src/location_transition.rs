@@ -9,9 +9,10 @@ use crate::{Handle, Id, Location, LocationParent, Presence, SceneChange, current
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TransitionKind {
     /// The location shows its new presence at once, and its own animation ends. The animations
-    /// below it keep running.
+    /// below it keep running, unless it hides the location, which hides everything below it.
     AtOnce,
-    /// The location animates from where it is shown to its new presence.
+    /// The location animates from where it is shown to its new presence. A location that moves to
+    /// another space shows it at once instead.
     Animate(TransitionTiming),
     /// The location animates to its new presence from `from_local`, which is relative to where its
     /// parent is shown once the whole scene change batch is applied. The animation starts at the

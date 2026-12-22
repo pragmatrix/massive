@@ -202,9 +202,8 @@ takes one step for each location transition:
 2. It writes both values.
 3. It starts, retimes, follows or ends the location's animation. `AnimateFrom` starts relative to
    the new parent, composed up to the new parent's root. `AtOnce` ends only the location's own
-   animation, and animations below it keep animating and retarget. `SnapSubtree` ends the animations of the
-   location and of every location below it. A transition that comes later in the batch starts a
-   new one.
+   animation, and animations below it keep animating and retarget. A transition that comes later
+   in the batch starts a new one.
 
 A change without a location transition ends no animation. If its location is animating, the
 animation runs on toward the new values. Whoever moves a location that animates therefore sends

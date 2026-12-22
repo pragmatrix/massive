@@ -4,13 +4,13 @@
 //! in the space of its root. The scene's table of animation presences is the only place that
 //! presence is kept, so the start of a later transition reads it there.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
 use massive_motion::{Animated, Instant, Interpolation};
 use massive_scene::{
-    Id, Location, LocationParent, LocationTransition, Presence, RenderChange, Transform,
-    TransitionKind, TransitionTiming, Visual,
+    Id, Location, LocationParent, LocationSpace, LocationTransition, Presence, RenderChange,
+    Transform, TransitionKind, TransitionTiming, Visual,
 };
 
 use crate::Version;
@@ -35,6 +35,7 @@ impl StructuralAnimations {
             scene,
             locations_changed: false,
             local_starts: Vec::new(),
+            hidden_at_once: HashSet::new(),
         }
     }
 }
@@ -58,6 +59,12 @@ pub struct StructuralUpdate<'a> {
     /// same batch and the start were placed right away, the location would animate in from the
     /// parent's old position.
     local_starts: Vec<(Id<Location>, Presence)>,
+    /// The locations this scene change batch hides at once. `advance` ends the animations below
+    /// them, because an animated location stays visible whatever is above it.
+    ///
+    /// Alpha 0 alone does not tell them apart: a location moved under one that was hidden before
+    /// still fades out.
+    hidden_at_once: HashSet<Id<Location>>,
 }
 
 impl StructuralUpdate<'_> {
@@ -90,13 +97,23 @@ impl StructuralUpdate<'_> {
         } = transition;
 
         match kind {
+            // An animation runs in the space of its root, so it cannot reach another space.
+            TransitionKind::Animate(_) | TransitionKind::Follow { .. }
+                if self.scene.root_space(id) != self.scene.root_space_of(location.parent) =>
+            {
+                self.end_animation(id, version);
+                self.scene
+                    .write_location_transition(id, location, transform, version);
+            }
             TransitionKind::AtOnce => {
+                if location.alpha() <= 0.0 {
+                    self.hidden_at_once.insert(id);
+                }
                 self.end_animation(id, version);
                 self.scene
                     .write_location_transition(id, location, transform, version);
             }
             TransitionKind::Animate(timing) => {
-                assert_same_root_space(self.scene, id, location.parent);
                 let alpha_changes = self.scene.location_unwrapped(id).alpha() != location.alpha();
                 match self.animations.locations.get_mut(&id) {
                     Some(MovedBy::OwnAnimation(animation)) => animation.retime(timing),
@@ -109,7 +126,11 @@ impl StructuralUpdate<'_> {
                         // The start is read before the write, because it is where the location is
                         // shown now.
                         let start = shown_presence(self.scene, id);
-                        let animation = MovedBy::OwnAnimation(Animation::new(start, timing));
+                        let animation = MovedBy::OwnAnimation(Animation::new(
+                            start,
+                            self.scene.root_space(id),
+                            timing,
+                        ));
                         self.insert(id, start, animation, version);
                     }
                 }
@@ -128,14 +149,14 @@ impl StructuralUpdate<'_> {
                     alpha: location.alpha(),
                 };
                 self.local_starts.push((id, local_start));
-                let animation = MovedBy::OwnAnimation(Animation::new(shown, timing));
+                let animation =
+                    MovedBy::OwnAnimation(Animation::new(shown, self.scene.root_space(id), timing));
                 self.insert(id, shown, animation, version);
             }
             TransitionKind::Follow { leader } => {
                 // The leader may start animating or move below the location later in the scene
                 // changes. Until [`Self::advance`] derives the follower's presence from it, the
                 // follower stays where it is shown now.
-                assert_same_root_space(self.scene, id, location.parent);
                 let shown = shown_presence(self.scene, id);
                 self.scene
                     .write_location_transition(id, location, transform, version);
@@ -198,21 +219,31 @@ impl StructuralUpdate<'_> {
     }
 
     /// Retarget animations whose target inputs changed, then advance every animation to
-    /// `animation_time`.
+    /// `animation_time`. End those below a location that was hidden at once, and those whose
+    /// location moved to another space.
     fn step_animations(&mut self, animation_time: Instant, version: &mut impl FnMut() -> Version) {
-        for (&id, moved_by) in &mut self.animations.locations {
+        let StructuralAnimations { locations, ended } = &mut *self.animations;
+        for (&id, moved_by) in locations {
             let MovedBy::OwnAnimation(animation) = moved_by else {
                 continue;
             };
             // A transition counts as a changed location, so every pending start is consumed here.
             if self.locations_changed {
-                let target = settled_target_presence(self.scene, id);
-                animation.aim_at(animation_time, target);
+                match settled_target(self.scene, id, &self.hidden_at_once) {
+                    Some((target, space)) if space == animation.space => {
+                        animation.aim_at(animation_time, target);
+                    }
+                    Some(_) | None => {
+                        ended.push(id);
+                        continue;
+                    }
+                }
             }
             let presence = *animation.presence.proceed_with(animation_time);
             self.scene
                 .update_animated_presence(id, Some(presence), &mut *version);
         }
+        self.end_collected(version);
     }
 
     /// End every settled animation that has no animating ancestor.
@@ -318,6 +349,8 @@ enum MovedBy {
 struct Animation {
     /// The location's presence in the space of its root.
     presence: Animated<Presence>,
+    /// The space `presence` is in.
+    space: LocationSpace,
     /// The duration of the latest location transition. A retarget that comes without a transition
     /// of its own, such as from a moving ancestor, animates with it.
     duration: Duration,
@@ -329,9 +362,10 @@ struct Animation {
 }
 
 impl Animation {
-    fn new(start: Presence, timing: TransitionTiming) -> Self {
+    fn new(start: Presence, space: LocationSpace, timing: TransitionTiming) -> Self {
         Self {
             presence: Animated::new(start),
+            space,
             duration: timing.duration,
             interpolation: timing.interpolation,
             pending_start: Some(timing.start_time),
@@ -361,16 +395,6 @@ impl Animation {
     }
 }
 
-/// Asserts that a transition keeps `id` below a root of the same space. An animation starts where
-/// the location is shown and ends at its target, both in the space of its root (ADR 0050).
-fn assert_same_root_space(scene: &Scene, id: Id<Location>, new_parent: LocationParent) {
-    assert_eq!(
-        scene.root_space(id),
-        scene.root_space_of(new_parent),
-        "a location transition must not move a location below a root of another space"
-    );
-}
-
 /// Returns where `id` is shown in the space of its root.
 fn shown_presence(scene: &Scene, id: Id<Location>) -> Presence {
     if let Some(presence) = scene.animated_presence(id) {
@@ -390,16 +414,33 @@ fn shown_under(scene: &Scene, parent: LocationParent, local: Presence) -> Presen
     })
 }
 
-/// Returns where `id` will be shown in the space of its root once every animation has ended,
-/// composed strictly from the values last written to the scene objects.
-fn settled_target_presence(scene: &Scene, id: Id<Location>) -> Presence {
+/// Returns where `id` will be shown in the space of its root once every animation has ended, with
+/// that space. Returns `None` when a location above it is in `hidden_at_once` and still hidden.
+///
+/// It is composed strictly from the values last written to the scene objects.
+fn settled_target(
+    scene: &Scene,
+    id: Id<Location>,
+    hidden_at_once: &HashSet<Id<Location>>,
+) -> Option<(Presence, LocationSpace)> {
     let location = scene.location_unwrapped(id);
-    composed_under(
-        scene,
-        location.parent,
-        scene.local_presence(location),
-        |_| None,
-    )
+    let mut parent = location.parent;
+    // The presence relative to `parent`, as the walk moves up.
+    let mut in_parent = scene.local_presence(location);
+    loop {
+        match parent {
+            LocationParent::Root(space) => return Some((in_parent, space)),
+            LocationParent::Location(ancestor) => {
+                let location = scene.location_unwrapped(ancestor);
+                let local = scene.local_presence(location);
+                if local.alpha <= 0.0 && hidden_at_once.contains(&ancestor) {
+                    return None;
+                }
+                in_parent = local * in_parent;
+                parent = location.parent;
+            }
+        }
+    }
 }
 
 /// Composes `local` with the values of every location above it, up to its root.
@@ -463,9 +504,7 @@ mod tests {
 
     use massive_geometry::{Quaternion, Transform};
     use massive_motion::Ease;
-    use massive_scene::{
-        LocationSpace, RenderChange, RenderObjectChange, RenderSceneChange, id_generator,
-    };
+    use massive_scene::{RenderChange, RenderObjectChange, RenderSceneChange, id_generator};
 
     use super::*;
     use crate::scene::SceneState;
@@ -1008,15 +1047,6 @@ mod tests {
         assert_eq!(animations.animated(FOLLOWING_GROUP).alpha, parent_alpha);
     }
 
-    /// A [`SceneState`] driven with location transitions and frames, its locations named by
-    /// numbers.
-    #[derive(Default)]
-    struct Animations {
-        state: SceneState,
-        locations: HashMap<u32, TestLocation>,
-        pending: Vec<RenderSceneChange>,
-    }
-
     /// A layout run lets a location follow its leader before it creates the leader.
     #[test]
     fn a_follower_moves_with_a_leader_created_later_in_the_batch() {
@@ -1049,6 +1079,57 @@ mod tests {
             animations.animated(GROUP).transform * child_in_group,
             animations.animated(CHILD).transform,
         );
+    }
+
+    /// An animated location is shown at its own presence, so it would stay on screen and fade out
+    /// on its own while everything around it is gone.
+    #[test]
+    fn hiding_a_location_at_once_hides_what_animates_below_it() {
+        let mut animations = settled_pair(Transform::IDENTITY, Transform::IDENTITY);
+        animations.insert(GRANDCHILD, Some(CHILD), Transform::IDENTITY);
+        animations.commit(Duration::ZERO);
+        let target = Transform::from_xy(100.0, 0.0);
+        animations.animate(GRANDCHILD, target, Duration::ZERO);
+        animations.commit(Duration::ZERO);
+        animations.commit(DURATION / 4);
+
+        animations.show_at_once(PARENT, Presence::new(Transform::IDENTITY, false));
+        animations.commit(DURATION / 4);
+
+        assert_eq!(animations.world(GRANDCHILD).alpha, 0.0);
+
+        animations.show_at_once(PARENT, Presence::new(Transform::IDENTITY, true));
+        animations.commit(DURATION / 2);
+        assert_eq!(animations.world(GRANDCHILD), target.into());
+    }
+
+    /// A presence in one space means nothing in another, so neither the moved location nor what is
+    /// below it can animate across.
+    #[test]
+    fn a_move_to_another_space_ends_the_animations_of_the_location_and_below_it() {
+        let child_target = Transform::from_xy(100.0, 0.0);
+        let mut animations = settled_pair(Transform::IDENTITY, Transform::IDENTITY);
+        animations.animate(PARENT, Transform::from_xy(50.0, 0.0), Duration::ZERO);
+        animations.animate(CHILD, child_target, Duration::ZERO);
+        animations.commit(Duration::ZERO);
+        animations.commit(DURATION / 4);
+
+        let moved = Transform::from_xy(7.0, 0.0);
+        animations.move_to_space(PARENT, LocationSpace::Camera);
+        animations.animate(PARENT, moved, DURATION / 4);
+        animations.commit(DURATION / 4);
+
+        assert_eq!(animations.world(PARENT).transform, moved);
+        assert_eq!(animations.world(CHILD).transform, moved * child_target);
+    }
+
+    /// A [`SceneState`] driven with location transitions and frames, its locations named by
+    /// numbers.
+    #[derive(Default)]
+    struct Animations {
+        state: SceneState,
+        locations: HashMap<u32, TestLocation>,
+        pending: Vec<RenderSceneChange>,
     }
 
     /// A location's ids and the values last sent for it.
@@ -1115,6 +1196,12 @@ mod tests {
             let entry = self.locations.get_mut(&key).unwrap();
             entry.location = entry.location.relative_to(parent);
             self.transition(key, TransitionKind::Animate(timing(start)));
+        }
+
+        /// Places a location under the root of `space` with its next transition.
+        fn move_to_space(&mut self, key: u32, space: LocationSpace) {
+            let entry = self.locations.get_mut(&key).unwrap();
+            entry.location = entry.location.relative_to(space);
         }
 
         fn remove(&mut self, key: u32) {

@@ -571,7 +571,8 @@ custom `Movement`s while animation control lives outside `Control`:
   run will drive position, rotation, uniform scale, re-parenting, `Entry::From`, `Entry::Following`,
   and placement visibility fades in each location's root space (`LocationSpace::World` or
   `LocationSpace::Camera`), in the `AnimationMode` of the transaction that lays them out. A move
-  across spaces is sent as a plain update, because a structural animation runs within one space.
+  across spaces shows at once, because a structural animation runs within one space. The renderer
+  ends the animation of a location whose space changes, also when a location above it moved.
 - **Client-side custom `Movement`s.** Local animations (`TitleBar`'s `RatioSize`, `fade_in`,
   `fade_out`, `LauncherFace`'s fade and MCP color, `HostedView`'s `view_alpha`, `Badge`'s timeline,
   `HoverOutline`, and future custom 3D animations) stay in `Movement`s so they move rigidly with a
