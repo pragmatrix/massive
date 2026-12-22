@@ -1,5 +1,6 @@
 use euclid::vec2;
 
+use super::lookups::width_of;
 use super::*;
 
 /// Two launchers booted side by side in the root project, `a` at column 0 and `b` at column 1,
@@ -136,12 +137,14 @@ async fn the_outline_covers_the_selected_slots() -> Result<()> {
 
         extend(&mut system, &mut instance_manager, Direction::Right)?;
 
-        let outline = system.hover_placement().expect("the selection is outlined");
-        let a = system.placement(&DesktopTarget::Launcher(a));
-        let b = system.placement(&DesktopTarget::Launcher(b));
-        let between = (a.transform.translate + b.transform.translate) * 0.5;
-        assert!((outline.transform.translate - between).length() < 1e-6);
-        assert!(outline.rect.size[0] > a.rect.size[0] + b.rect.size[0]);
+        let outline = system
+            .hover_outline_box()
+            .expect("the selection is outlined");
+        let a = system.target_box(FocusableTarget::Launcher(a));
+        let b = system.target_box(FocusableTarget::Launcher(b));
+        let between = (a.bounds.transform.translate + b.bounds.transform.translate) * 0.5;
+        assert!((outline.bounds.transform.translate - between).length() < 1e-6);
+        assert!(width_of(outline) > width_of(a) + width_of(b));
 
         Ok(())
     })
@@ -294,7 +297,7 @@ async fn the_outline_reads_a_slot_added_in_the_same_transaction() -> Result<()> 
         )?;
 
         assert_ne!(system.selection, Selection::default());
-        assert!(system.hover_placement().is_some());
+        assert!(system.hover_outline_box().is_some());
 
         Ok(())
     })
@@ -555,9 +558,11 @@ async fn a_selection_reaches_the_columns_a_wider_sibling_shares() -> Result<()> 
         let SlotContent::Launcher(launcher) = n else {
             panic!("n is a launcher");
         };
-        let slot = system.placement(&DesktopTarget::Launcher(launcher));
-        let outline = system.hover_placement().expect("the selection is outlined");
-        assert!(outline.rect.size[0] > slot.rect.size[0]);
+        let slot = system.target_box(FocusableTarget::Launcher(launcher));
+        let outline = system
+            .hover_outline_box()
+            .expect("the selection is outlined");
+        assert!(width_of(outline) > width_of(slot));
 
         Ok(())
     })

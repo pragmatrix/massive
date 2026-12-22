@@ -801,7 +801,7 @@ async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
             &[AccessScope::Organize, AccessScope::Act],
         )?;
         let labs_a = project_at(&system, "/labs-a");
-        let shell_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let shell_a = system.launcher_of(instance_a);
         let focused = Some(FocusableTarget::Instance(instance_a));
 
         let start = serde_json::json!({ "launcher_id": uuid::Uuid::from(shell_a).to_string() });

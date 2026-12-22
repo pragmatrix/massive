@@ -115,7 +115,7 @@ async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
             instance_a,
             ..
         } = nested_siblings()?;
-        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let launcher_a = system.launcher_of(instance_a);
         let ProjectSlot {
             project: project_a,
             position: slot_a,
@@ -149,17 +149,8 @@ async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
             system.aggregates.configuration.slot_of_content(launcher_a),
             Some(ProjectSlot::new(project_b, dest))
         );
-        assert_eq!(
-            system
-                .aggregates
-                .hierarchy
-                .parent(&DesktopTarget::Launcher(launcher_a)),
-            Some(&DesktopTarget::matrix(project_b))
-        );
-        assert_eq!(
-            system.aggregates.hierarchy.launcher_of_instance(instance_a),
-            launcher_a
-        );
+        assert_eq!(system.project_hosting(launcher_a), Some(project_b));
+        assert_eq!(system.launcher_of(instance_a), launcher_a);
         assert_eq!(
             system.keyboard_focus.focused(),
             Some(FocusableTarget::Instance(instance_a))
@@ -180,11 +171,10 @@ async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
             instance_a,
             instance_b,
         } = nested_siblings()?;
-        let hierarchy = &system.aggregates.hierarchy;
         let project_of = |instance| {
-            hierarchy.project_of_target(&DesktopTarget::Launcher(
-                hierarchy.launcher_of_instance(instance),
-            ))
+            system
+                .project_hosting(system.launcher_of(instance))
+                .expect("a project hosts the instance's launcher")
         };
         let (project_a, project_b) = (project_of(instance_a), project_of(instance_b));
         let ProjectSlot {
@@ -207,17 +197,10 @@ async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
             .into(),
         )?;
 
-        let hierarchy = &system.aggregates.hierarchy;
+        assert_eq!(system.project_hosting(project_b), Some(project_a));
         assert_eq!(
-            hierarchy.parent(&DesktopTarget::Project(project_b, ProjectPart::Project)),
-            Some(&DesktopTarget::matrix(project_a))
-        );
-        assert_eq!(hierarchy.parent_project_of(project_b), Some(project_a));
-        assert_eq!(
-            hierarchy.project_of_target(&DesktopTarget::Launcher(
-                hierarchy.launcher_of_instance(instance_b)
-            )),
-            project_b
+            system.project_hosting(system.launcher_of(instance_b)),
+            Some(project_b)
         );
         assert_eq!(
             system.keyboard_focus.focused(),
@@ -241,7 +224,7 @@ async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<(
             instance_a,
             ..
         } = nested_siblings()?;
-        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let launcher_a = system.launcher_of(instance_a);
         let ProjectSlot {
             project: project_a,
             position: slot_a,
@@ -267,17 +250,8 @@ async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<(
             Some(ProjectSlot::new(group, SlotPosition::new(0, 0)))
         );
         assert_eq!(configuration.ordered_slots_of(project_a).count(), 1);
-        assert_eq!(
-            system.aggregates.hierarchy.launcher_of_instance(instance_a),
-            launcher_a
-        );
-        assert_eq!(
-            system
-                .aggregates
-                .hierarchy
-                .parent(&DesktopTarget::Launcher(launcher_a)),
-            Some(&DesktopTarget::matrix(group))
-        );
+        assert_eq!(system.launcher_of(instance_a), launcher_a);
+        assert_eq!(system.project_hosting(launcher_a), Some(group));
         assert_eq!(
             system.keyboard_focus.focused(),
             Some(FocusableTarget::Project(group))
@@ -302,9 +276,8 @@ async fn a_grouped_slot_that_keeps_its_placement_is_shown_in_the_group() -> Resu
             instance_a,
             ..
         } = nested_siblings()?;
-        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
-        let target = DesktopTarget::Launcher(launcher_a);
-        let placement_in_matrix = system.layout_state.local_placement(&target);
+        let launcher_a = system.launcher_of(instance_a);
+        let placement_in_matrix = system.placement_in_matrix(launcher_a);
 
         run(
             &mut system,
@@ -312,15 +285,19 @@ async fn a_grouped_slot_that_keeps_its_placement_is_shown_in_the_group() -> Resu
             DesktopCommand::ConfigureSelection(SelectionOperation::Group),
         )?;
         assert_eq!(
-            system.layout_state.local_placement(&target),
+            system.placement_in_matrix(launcher_a),
             placement_in_matrix,
             "the test needs a slot whose placement in its matrix stays the same"
         );
 
         let mut scene = RenderedScene::default();
         scene.submit(&mut system, frame);
-        let shown = scene.world_matrix(system.aggregates.launchers[&launcher_a].location().id());
-        let placed = DesktopLayoutState::origin_transform(&system.placement(&target)).to_matrix4();
+        let shown = scene.world_matrix(system.location_of(FocusableTarget::Launcher(launcher_a)));
+        let placed = system
+            .target_box(FocusableTarget::Launcher(launcher_a))
+            .bounds
+            .pivoted_at_origin()
+            .to_matrix4();
         assert!(
             shown.abs_diff_eq(placed, 0.001),
             "the scene shows the launcher at {shown:?}, but layout places it at {placed:?}"
@@ -341,7 +318,7 @@ async fn ungroup_reverses_group() -> Result<()> {
             instance_a,
             ..
         } = nested_siblings()?;
-        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let launcher_a = system.launcher_of(instance_a);
         let slot_a = system
             .aggregates
             .configuration
@@ -365,16 +342,8 @@ async fn ungroup_reverses_group() -> Result<()> {
         let configuration = &system.aggregates.configuration;
         assert_eq!(configuration.slot_of_content(launcher_a), Some(slot_a));
         assert!(configuration.project(group).is_none());
-        assert!(
-            !system
-                .aggregates
-                .hierarchy
-                .exists(&DesktopTarget::Project(group, ProjectPart::Project))
-        );
-        assert_eq!(
-            system.aggregates.hierarchy.launcher_of_instance(instance_a),
-            launcher_a
-        );
+        assert!(!system.has_target(FocusableTarget::Project(group)));
+        assert_eq!(system.launcher_of(instance_a), launcher_a);
         assert_eq!(
             system.keyboard_focus.focused(),
             Some(FocusableTarget::Launcher(launcher_a))
@@ -403,14 +372,15 @@ async fn an_ungrouped_project_stays_on_its_content_while_it_fades_out() -> Resul
             instance_b,
             ..
         } = nested_siblings()?;
-        let launcher_b = system.aggregates.hierarchy.launcher_of_instance(instance_b);
-        let content = DesktopTarget::Launcher(launcher_b);
-        let project = system.aggregates.hierarchy.project_of_target(&content);
+        let launcher_b = system.launcher_of(instance_b);
+        let project = system
+            .project_hosting(launcher_b)
+            .expect("a project hosts the launcher");
         let locations = [
-            system.aggregates.projects[&project].location().id(),
-            system.aggregates.launchers[&launcher_b].location().id(),
+            system.location_of(FocusableTarget::Project(project)),
+            system.location_of(FocusableTarget::Launcher(launcher_b)),
         ];
-        let placement_in_project = system.layout_state.local_placement(&content);
+        let placement_in_project = system.placement_in_matrix(launcher_b);
         // Submits `frame` and returns the project's world matrix and its matrix relative to its
         // content, as the scene shows them.
         let mut shown = |system: &mut DesktopSystem, frame| {
@@ -434,7 +404,7 @@ async fn an_ungrouped_project_stays_on_its_content_while_it_fades_out() -> Resul
             TransactionEffectsMode::Normal,
         )?;
         assert_ne!(
-            system.layout_state.local_placement(&content),
+            system.placement_in_matrix(launcher_b),
             placement_in_project,
             "the test needs content whose placement the ungrouping changes"
         );
@@ -469,11 +439,10 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
             instance_a,
             ..
         } = nested_siblings()?;
-        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let launcher_a = system.launcher_of(instance_a);
         let project_a = system
-            .aggregates
-            .hierarchy
-            .project_of_target(&DesktopTarget::Launcher(launcher_a));
+            .project_hosting(launcher_a)
+            .expect("a project hosts the launcher");
 
         system.transact(
             set_focus(
@@ -540,13 +509,9 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
         assert!(system.aggregates.configuration.launcher(idle).is_none());
         assert!(system.aggregates.projects.get(&idle_project).is_none());
         assert!(system.aggregates.launchers.get(&idle).is_none());
-        let hierarchy = &system.aggregates.hierarchy;
-        assert!(!hierarchy.exists(&DesktopTarget::Project(idle_project, ProjectPart::Project)));
-        assert!(!hierarchy.exists(&DesktopTarget::Launcher(idle)));
-        assert_eq!(
-            system.aggregates.hierarchy.launcher_of_instance(instance_a),
-            launcher_a
-        );
+        assert!(!system.has_target(FocusableTarget::Project(idle_project)));
+        assert!(!system.has_target(FocusableTarget::Launcher(idle)));
+        assert_eq!(system.launcher_of(instance_a), launcher_a);
 
         Ok(())
     })
@@ -564,11 +529,10 @@ async fn a_removal_request_stops_the_instances_below() -> Result<()> {
             instance_a,
             instance_b,
         } = nested_siblings()?;
-        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let launcher_a = system.launcher_of(instance_a);
         let project_a = system
-            .aggregates
-            .hierarchy
-            .project_of_target(&DesktopTarget::Launcher(launcher_a));
+            .project_hosting(launcher_a)
+            .expect("a project hosts the launcher");
 
         request(
             &mut system,
@@ -581,7 +545,7 @@ async fn a_removal_request_stops_the_instances_below() -> Result<()> {
         )?;
 
         assert!(system.aggregates.configuration.project(project_a).is_none());
-        assert!(!system.aggregates.hierarchy.exists(&instance_a.into()));
+        assert!(!system.has_target(FocusableTarget::Instance(instance_a)));
 
         Ok(())
     })
@@ -599,7 +563,7 @@ async fn a_move_request_onto_an_assigned_neighbor_swaps() -> Result<()> {
             instance_a,
             ..
         } = nested_siblings()?;
-        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let launcher_a = system.launcher_of(instance_a);
         let ProjectSlot {
             project: project_a,
             position: slot_a,

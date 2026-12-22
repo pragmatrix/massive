@@ -64,15 +64,13 @@ async fn nested_project_launcher_scene_transform_matches_its_placement() -> Resu
         // Submitting the frame runs the queued movements that move the launcher's scene transform.
         let mut scene = super::rendered_scene::RenderedScene::default();
         scene.submit(&mut system, frame);
-        let location = system.aggregates.launchers[&launcher].location().id();
+        let location = system.location_of(FocusableTarget::Launcher(launcher));
         let resolved = scene.world_matrix(location);
 
-        let placement = system.placement(&DesktopTarget::Launcher(launcher));
-        let rect_px: RectPx = placement.rect.into();
-        let local_center = Rect::from(rect_px).size().to_rect().center();
-        let expected = placement
-            .transform
-            .pivoted_at_origin(local_center)
+        let expected = system
+            .target_box(FocusableTarget::Launcher(launcher))
+            .bounds
+            .pivoted_at_origin()
             .to_matrix4();
 
         assert!(
@@ -230,13 +228,13 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
         let instance = start_instance(&mut system, &mut instance_manager, x, 0)?;
         deliver_view(&mut system, &mut instance_manager, instance)?;
         let camera_0 = scene.submit(&mut system, frame);
-        let a1_start_world = {
-            let placement = system.placement(&DesktopTarget::Launcher(a1));
-            DesktopLayoutState::origin_transform(&placement)
-        };
+        let a1_start_world = system
+            .target_box(FocusableTarget::Launcher(a1))
+            .bounds
+            .pivoted_at_origin();
 
-        let x_loc = system.aggregates.launchers[&x].location().id();
-        let a1_loc = system.aggregates.launchers[&a1].location().id();
+        let x_loc = system.location_of(FocusableTarget::Launcher(x));
+        let a1_loc = system.location_of(FocusableTarget::Launcher(a1));
         let [x_screen_0, a1_screen_0] = scene.screens([x_loc, a1_loc]);
         let a1_start_screen = camera_0 * a1_start_world;
         assert!(a1_screen_0.abs_diff_eq(a1_start_screen.to_matrix4(), 1e-6));
@@ -262,10 +260,10 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
             .camera_framing()
             .desired_camera()
             .expect("focused instance has a camera");
-        let a1_end_world = {
-            let placement = system.placement(&DesktopTarget::Launcher(a1));
-            DesktopLayoutState::origin_transform(&placement)
-        };
+        let a1_end_world = system
+            .target_box(FocusableTarget::Launcher(a1))
+            .bounds
+            .pivoted_at_origin();
         let a1_screen_end = (desired_camera.view_transform() * a1_end_world).to_matrix4();
 
         // Halfway through the transition, `x` is still at its screen transform from before the
@@ -331,7 +329,7 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
             &mut instance_manager,
             TransactionEffectsMode::Setup,
         )?;
-        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let launcher_a = system.launcher_of(instance_a);
         scene.submit(&mut system, frame);
 
         // The instance opens and takes the focus during the press, so layout keeps the visor
@@ -355,7 +353,7 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
             &mut instance_manager,
             TransactionEffectsMode::UserGestureActive,
         )?;
-        let location = system.aggregates.instances[&instance].location().id();
+        let location = system.location_of(FocusableTarget::Instance(instance));
         let release = task_context::animation_time() + structural_animation::DURATION;
         scene.submit(&mut system, frame);
 
@@ -392,10 +390,10 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
             &mut system,
             refresh_cycle_at(release + structural_animation::DURATION),
         );
-        let expanded = DesktopLayoutState::transformed_rect(
-            &system.placement(&DesktopTarget::Instance(instance, InstancePart::Instance)),
-        )
-        .transform;
+        let expanded = system
+            .target_box(FocusableTarget::Instance(instance))
+            .bounds
+            .transform;
         assert_eq!(scene.alpha(location), 1.0);
         assert!(
             scene
@@ -490,8 +488,8 @@ async fn a_visor_stays_on_its_row_while_the_camera_is_retargeted() -> Result<()>
         let pairs: [_; 9] = array::from_fn(|n| {
             let (launcher, instance) = instances[n];
             (
-                system.aggregates.instances[&instance].location().id(),
-                system.aggregates.launchers[&launcher].location().id(),
+                system.location_of(FocusableTarget::Instance(instance)),
+                system.location_of(FocusableTarget::Launcher(launcher)),
             )
         });
         // Each instance's matrix relative to its launcher on screen. Its height is the instance's

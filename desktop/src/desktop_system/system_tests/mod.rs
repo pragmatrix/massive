@@ -8,7 +8,7 @@ use massive_applications::task_context::{self, TaskContext};
 use massive_applications::{
     Application, InstanceChange, InstanceEnvironment, InstanceOutput, InstanceSubmission, ViewRole,
 };
-use massive_geometry::{Rect, RectPx, SizePx};
+use massive_geometry::SizePx;
 use massive_renderer::{FontManager, ShapingEngineKind};
 use massive_scene::{AnyCollector, SceneChange};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -39,6 +39,7 @@ mod configuration;
 mod focus;
 mod fullscreen;
 mod layout;
+mod lookups;
 mod navigation;
 mod rendered_scene;
 mod selection;
@@ -96,9 +97,8 @@ fn nested_siblings_with(applications: Vec<Application>) -> Result<NestedSiblings
         .boot_launcher()
         .expect("the test configuration has a startup launcher");
     let project_a = system
-        .aggregates
-        .hierarchy
-        .project_of_target(&DesktopTarget::Launcher(launcher_a));
+        .project_hosting(launcher_a)
+        .expect("a project hosts the launcher");
     let project_b = system
         .aggregates
         .configuration

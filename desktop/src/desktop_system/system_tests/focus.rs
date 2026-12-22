@@ -131,11 +131,12 @@ async fn regaining_the_window_focus_after_the_focused_instance_stopped_focuses_a
         change_window_focus(&mut system, &mut instance_manager, true)?;
 
         let focused = system
-            .focused_target()
+            .keyboard_focus
+            .focused()
             .expect("regaining the window focus focuses a target");
         assert!(
-            system.aggregates.hierarchy.exists(&focused),
-            "{focused:?} is not in the hierarchy"
+            system.has_target(focused),
+            "{focused:?} is not on the desktop"
         );
 
         drop(frame);
@@ -314,12 +315,8 @@ async fn a_visor_follows_a_focus_change_during_a_press_only_on_release() -> Resu
             &mut instance_manager,
             TransactionEffectsMode::Setup,
         )?;
-        let first_visible = |system: &DesktopSystem| {
-            system
-                .layout_state
-                .local_placement(&DesktopTarget::from(first))
-                .visible
-        };
+        let first_visible =
+            |system: &DesktopSystem| system.target_box(FocusableTarget::Instance(first)).visible;
         let anchor =
             |system: &DesktopSystem| system.aggregates.launchers[&launcher].focus_anchor_instance;
         assert!(!first_visible(&system));

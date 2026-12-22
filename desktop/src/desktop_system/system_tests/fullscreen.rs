@@ -1,3 +1,4 @@
+use super::lookups::width_of;
 use super::*;
 
 /// Regression (ADR 0014): toggling Full Screen Mode must rescale the focused instance's
@@ -68,7 +69,8 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
             .primary_view_id()
             .expect("the initial submission created a primary view");
         let scale_before = system
-            .placement(&DesktopTarget::view(instance, view))
+            .target_box(FocusableTarget::View(instance, view))
+            .bounds
             .transform
             .scale;
 
@@ -81,7 +83,8 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
 )?;
 
         let scale_after = system
-            .placement(&DesktopTarget::view(instance, view))
+            .target_box(FocusableTarget::View(instance, view))
+            .bounds
             .transform
             .scale;
 
@@ -135,10 +138,8 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
         let view_b = system.aggregates.instances[&instance_b]
             .primary_view_id()
             .expect("the second instance created a primary view");
-        let view_b_size_fullscreen = system
-            .placement(&DesktopTarget::view(instance_b, view_b))
-            .rect
-            .size;
+        let view_b_width_fullscreen =
+            width_of(system.target_box(FocusableTarget::View(instance_b, view_b)));
 
         let changes = system.plan(DesktopCommand::ToggleFullScreen)?;
         system.transact(
@@ -147,19 +148,17 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
             Option::<TransactionEffectsMode>::None
 )?;
 
-        let view_b_size_after = system
-            .placement(&DesktopTarget::view(instance_b, view_b))
-            .rect
-            .size;
+        let view_b_width_after =
+            width_of(system.target_box(FocusableTarget::View(instance_b, view_b)));
         assert!(
             system.aggregates.configuration[launcher].full_screen_mode
                 == FullScreenMode::Regular,
             "the second toggle restored the launcher's Regular mode"
         );
         assert!(
-            (view_b_size_after[0] as f64 - 800.0).abs() < 0.01
-                && view_b_size_fullscreen[0] as f64 >= 1000.0,
-            "the visor view must be measured back to its panel size in the toggle-off transaction: fullscreen {view_b_size_fullscreen:?}, after {view_b_size_after:?}"
+            (view_b_width_after - 800.0).abs() < 0.01
+                && view_b_width_fullscreen >= 1000.0,
+            "the visor view must be measured back to its panel width in the toggle-off transaction: fullscreen {view_b_width_fullscreen}, after {view_b_width_after}"
         );
 
         drop(frame.submission::<SceneChange>());
@@ -309,15 +308,15 @@ async fn native_window_resize_remeasures_a_fullscreen_instance_at_window_resolut
             Option::<TransactionEffectsMode>::None,
         )?;
 
-        let measured_width = |target: DesktopTarget| system.layout_state.measured(&target).size[0];
+        let window_width = f64::from(window_size.width);
         assert_eq!(
-            measured_width(DesktopTarget::view(instance, view)),
-            window_size.width,
+            width_of(system.target_box(FocusableTarget::View(instance, view))),
+            window_width,
             "the view must be measured at the resized window's width"
         );
         assert_eq!(
-            measured_width(DesktopTarget::title_bar(instance)),
-            window_size.width,
+            width_of(system.title_bar_box(instance)),
+            window_width,
             "the title bar must be measured at the resized window's width"
         );
 

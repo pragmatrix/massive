@@ -108,17 +108,10 @@ async fn esc_escapes_from_an_instance_to_the_root_frame() -> Result<()> {
             instance_a,
             ..
         } = nested_siblings()?;
-        let Some(SlotContent::Launcher(launcher_a)) = system
-            .aggregates
-            .hierarchy
-            .slot_content_of_target(&DesktopTarget::Instance(instance_a, InstancePart::Instance))
-        else {
-            panic!("the instance belongs to a launcher");
-        };
+        let launcher_a = system.launcher_of(instance_a);
         let labs_a = system
-            .aggregates
-            .hierarchy
-            .project_of_target(&DesktopTarget::Launcher(launcher_a));
+            .project_hosting(launcher_a)
+            .expect("a project hosts the launcher");
         let press = |system: &mut DesktopSystem,
                      instance_manager: &mut InstanceManager,
                      modifiers: ModifiersState| {

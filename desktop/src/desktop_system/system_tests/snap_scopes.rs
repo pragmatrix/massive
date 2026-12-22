@@ -1,5 +1,5 @@
 use massive_applications::Frame;
-use massive_geometry::{Color, Size};
+use massive_geometry::{Color, Size3};
 use massive_scene::{Change, TransitionKind};
 use massive_shapes::{self as shapes, Shape};
 
@@ -23,16 +23,15 @@ async fn a_window_resize_allocates_no_animation_time() -> Result<()> {
         drop(frame.submission::<SceneChange>());
 
         let frame = massive_applications::begin_frame();
-        let title_bar = DesktopTarget::title_bar(instance);
-        let rect_before_resize = system.placement(&title_bar).rect;
+        let size_before_resize = system.title_bar_box(instance).bounds.size;
         system.transact(
             DesktopChange::WindowResized(WindowState::new(SizePx::new(1200, 900), false)),
             &mut instance_manager,
             Option::<TransactionEffectsMode>::None,
         )?;
         assert_ne!(
-            system.placement(&title_bar).rect,
-            rect_before_resize,
+            system.title_bar_box(instance).bounds.size,
+            size_before_resize,
             "the resize re-places the title bar"
         );
 
@@ -54,8 +53,7 @@ async fn a_window_resize_leaves_a_fade_it_does_not_set_running() -> Result<()> {
         let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
         deliver_view(&mut system, &mut instance_manager, instance)?;
         drop(frame.submission::<SceneChange>());
-        let title_bar = DesktopTarget::title_bar(instance);
-        let size_before_resize = title_bar_size(&system, &title_bar);
+        let size_before_resize = system.title_bar_box(instance).bounds.size;
 
         // An MCP root that starts covering the instance fades the bar's color.
         let frame = massive_applications::begin_frame();
@@ -89,7 +87,7 @@ async fn a_window_resize_leaves_a_fade_it_does_not_set_running() -> Result<()> {
             &mut instance_manager,
             Option::<TransactionEffectsMode>::None,
         )?;
-        let resized = title_bar_size(&system, &title_bar);
+        let resized = system.title_bar_box(instance).bounds.size;
         assert_ne!(resized, size_before_resize, "the resize re-places the bar");
         assert_eq!(
             drawn_title_bar_color(frame, resized),
@@ -116,10 +114,11 @@ async fn a_window_resize_leaves_a_structural_animation_it_does_not_set_running()
             ..
         } = nested_siblings()?;
         scene.submit(&mut system, frame);
-        let launcher_b = system.aggregates.hierarchy.launcher_of_instance(instance_b);
-        let content = DesktopTarget::Launcher(launcher_b);
-        let project = system.aggregates.hierarchy.project_of_target(&content);
-        let location = system.aggregates.launchers[&launcher_b].location().id();
+        let launcher_b = system.launcher_of(instance_b);
+        let project = system
+            .project_hosting(launcher_b)
+            .expect("a project hosts the launcher");
+        let location = system.location_of(FocusableTarget::Launcher(launcher_b));
 
         let frame = massive_applications::begin_frame();
         let changes = system.plan(
@@ -136,8 +135,8 @@ async fn a_window_resize_leaves_a_structural_animation_it_does_not_set_running()
         )?;
         let start_time = task_context::animation_time();
         scene.submit(&mut system, frame);
-        let placement = system.placement(&content);
-        let placed = DesktopLayoutState::origin_transform(&placement).to_matrix4();
+        let content_box = system.target_box(FocusableTarget::Launcher(launcher_b));
+        let placed = content_box.bounds.pivoted_at_origin().to_matrix4();
 
         let mut frame = massive_applications::begin_frame();
         frame.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION / 4);
@@ -147,8 +146,8 @@ async fn a_window_resize_leaves_a_structural_animation_it_does_not_set_running()
             Option::<TransactionEffectsMode>::None,
         )?;
         assert_eq!(
-            system.placement(&content),
-            placement,
+            system.target_box(FocusableTarget::Launcher(launcher_b)),
+            content_box,
             "the test needs a resize that leaves the content's placement"
         );
         scene.submit(&mut system, frame);
@@ -184,10 +183,11 @@ async fn a_transaction_that_resizes_after_a_reparent_reparents_without_animation
             ..
         } = nested_siblings()?;
         drop(frame.submission::<SceneChange>());
-        let launcher_b = system.aggregates.hierarchy.launcher_of_instance(instance_b);
-        let content = DesktopTarget::Launcher(launcher_b);
-        let project = system.aggregates.hierarchy.project_of_target(&content);
-        let location = system.aggregates.launchers[&launcher_b].location().id();
+        let launcher_b = system.launcher_of(instance_b);
+        let project = system
+            .project_hosting(launcher_b)
+            .expect("a project hosts the launcher");
+        let location = system.location_of(FocusableTarget::Launcher(launcher_b));
 
         let frame = massive_applications::begin_frame();
         let mut changes = system.plan(
@@ -269,16 +269,11 @@ async fn a_setup_transaction_that_reparents_allocates_no_animation_time() -> Res
     .await
 }
 
-/// Returns the size of `title_bar`'s placement.
-fn title_bar_size(system: &DesktopSystem, title_bar: &DesktopTarget) -> Size {
-    DesktopLayoutState::transformed_rect(&system.placement(title_bar)).size
-}
-
 /// Submits `frame` and returns the color its submission last draws a background of `size` with,
 /// or `None` if the submission draws no such background.
-fn drawn_title_bar_color(frame: Frame, size: Size) -> Option<Color> {
+fn drawn_title_bar_color(frame: Frame, size: Size3) -> Option<Color> {
     drawn_backgrounds(frame)
-        .filter_map(|rect| (rect.rect.size() == size).then_some(rect.color))
+        .filter_map(|rect| (Size3::planar(rect.rect.size()) == size).then_some(rect.color))
         .next_back()
 }
 
