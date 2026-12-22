@@ -16,7 +16,7 @@ use massive_geometry::{Size3, Transform, Vector3};
 use massive_layout::{ArrangementRule, ChildIndex, MeasuredLayout, Size};
 use massive_motion::Interpolation;
 use massive_scene::prelude::*;
-use massive_scene::{LocationParent, LocationSpace, Presence, ReservedId, TransitionKind};
+use massive_scene::{LocationParent, LocationSpace, Presence, TransitionKind};
 use slotmap::SparseSecondaryMap;
 use tokio::task_local;
 
@@ -64,9 +64,9 @@ pub struct ArrangementTree {
 struct NextRun {
     /// The items whose measurement, rule, children, or anchoring changed.
     changed: Vec<LayoutItemKey>,
-    /// The items that were created, detached, inserted, or anchored. The run hides each one that
-    /// ends up below an item no run places.
-    created_or_relinked: Vec<LayoutItemKey>,
+    /// The items that were detached, inserted, or anchored. The run hides each one that it does not
+    /// place.
+    relinked: Vec<LayoutItemKey>,
 }
 
 impl NextRun {
@@ -75,7 +75,7 @@ impl NextRun {
     fn is_empty(&self, records: &LayoutItemRecords) -> bool {
         self.changed
             .iter()
-            .chain(&self.created_or_relinked)
+            .chain(&self.relinked)
             .all(|&key| !records.contains(key))
     }
 }
@@ -144,7 +144,8 @@ slotmap::new_key_type! {
 pub struct LayoutItemRecord {
     link: Link,
     kind: LayoutItemKind,
-    location: LocationState,
+    location: ItemLocation,
+    placed: PlacedState,
     /// How the location enters each time a run places the item while it is not placed.
     entry: Entry,
     /// `None` until a run resizes the item, and again once its control took the size.
@@ -211,33 +212,29 @@ enum Link {
     },
 }
 
-/// A layout item's scene location, reserved when the item is created and created by the first
-/// run that places or hides it (ADR 0040), with the size the item was placed at. One state says
-/// whether a run places the item, so nothing below an unplaced item is placed.
-#[derive(Debug)]
-enum LocationState {
-    Reserved(ReservedId<Location>),
+/// Whether a run places a layout item, and the size it was placed at. After a run, nothing below
+/// an unplaced item is placed.
+#[derive(Debug, Clone, Copy)]
+enum PlacedState {
     /// No run places the item, because it was never placed, it was detached, or it is below another
     /// unplaced item.
     ///
     /// Its location waits at alpha 0 under the world root, stays under the location of the unplaced
     /// item above it, or fades under its space's root while its control exits.
     Unplaced {
-        location: CreatedLocation,
         /// The size the item was last placed at, so attaching it again at that size is no resize.
         /// `None` before its first placement.
-        size: Option<Size<3>>,
+        last_size: Option<Size<3>>,
     },
     Placed {
-        location: CreatedLocation,
         size: Size<3>,
     },
 }
 
-/// The handles of a created scene location. Their values are where the last run placed the item,
-/// which target boxes read.
+/// The handles of a layout item's scene location. Their values are where the last run placed the
+/// item, which target boxes read.
 #[derive(Debug)]
-struct CreatedLocation {
+struct ItemLocation {
     location: Handle<Location>,
     transform: Handle<Transform>,
 }
@@ -292,7 +289,7 @@ impl ArrangementTree {
         self.unlink(key);
         self.hit_targets.remove(key);
         let detached = self.records.remove(key);
-        self.next_run.created_or_relinked.extend(detached);
+        self.next_run.relinked.extend(detached);
     }
 
     /// Makes `child` the child of `arrangement` at `index`, counted after the child left its old
@@ -325,7 +322,7 @@ impl ArrangementTree {
             owner: outpost_owner(owner, Some(parent)),
         };
         self.records.replace_link(child, link);
-        self.next_run.created_or_relinked.push(child);
+        self.next_run.relinked.push(child);
         self.mark_changed(parent);
     }
 
@@ -351,7 +348,7 @@ impl ArrangementTree {
             owner: outpost_owner(owner, anchor_key),
         };
         self.records.replace_link(key, link);
-        self.next_run.created_or_relinked.push(key);
+        self.next_run.relinked.push(key);
         self.mark_changed(key);
     }
 
@@ -380,7 +377,7 @@ impl ArrangementTree {
             return;
         }
         self.unlink(key);
-        self.next_run.created_or_relinked.push(key);
+        self.next_run.relinked.push(key);
     }
 
     /// Changes the input that `arrangement`'s rule keeps for `child`.
@@ -531,20 +528,15 @@ impl ArrangementTree {
         let Some(timing) = transition_timing(self.transition) else {
             return false;
         };
-        self.records.replace_location(key, |location_state| {
-            let LocationState::Placed { mut location, size } = location_state else {
-                unreachable!("Only a placed item has a target presence");
-            };
-            let faded = Presence {
-                alpha: 0.0,
-                ..presence
-            };
-            location.transition(space.into(), faded, TransitionKind::Animate(timing));
-            LocationState::Unplaced {
-                location,
-                size: Some(size),
-            }
-        });
+        let record = &mut self.records[key];
+        record.unplace();
+        let faded = Presence {
+            alpha: 0.0,
+            ..presence
+        };
+        record
+            .location
+            .transition(space.into(), faded, TransitionKind::Animate(timing));
         true
     }
 
@@ -552,16 +544,15 @@ impl ArrangementTree {
         let record = LayoutItemRecord {
             link: Link::Detached,
             kind,
-            location: LocationState::Reserved(ReservedId::new()),
+            location: ItemLocation::hidden(),
+            placed: PlacedState::Unplaced { last_size: None },
             entry: Entry::AtOnce,
             resize: None,
             resized_in_run: None,
             hit_layer: 0,
             clips_contained_hits: false,
         };
-        let key = self.records.insert(record);
-        self.next_run.created_or_relinked.push(key);
-        LayoutItemRef::new(key)
+        LayoutItemRef::new(self.records.insert(record))
     }
 
     /// Takes the item `key` names out of its arrangement or off its anchor, and tells the
@@ -601,6 +592,45 @@ impl LayoutItemRecord {
         match &self.kind {
             LayoutItemKind::Leaf { measured } => Some(*measured),
             LayoutItemKind::Arrangement { measured, .. } => *measured,
+        }
+    }
+
+    /// Returns the size the last run placed the item at, or `None` while no run places it.
+    fn placed_size(&self) -> Option<Size<3>> {
+        match self.placed {
+            PlacedState::Unplaced { .. } => None,
+            PlacedState::Placed { size } => Some(size),
+        }
+    }
+
+    /// Marks the item as placed by no run, and keeps the size it was placed at.
+    fn unplace(&mut self) {
+        if let PlacedState::Placed { size } = self.placed {
+            self.placed = PlacedState::Unplaced {
+                last_size: Some(size),
+            };
+        }
+    }
+
+    /// Marks the item as unplaced and hides its location. `location_above` is the location of the
+    /// item its link names.
+    ///
+    /// The location stays where it is while `location_above` hides it. An unplaced item's location
+    /// also stays at a root, where it is at alpha 0 or fades.
+    ///
+    /// Any other moves under the world root at alpha 0, because its old place may be shown and a
+    /// dropped parent's location has to end.
+    fn hide(&mut self, location_above: Option<LocationParent>) {
+        let waits_at_root = self.placed_size().is_none()
+            && matches!(self.location.parent(), LocationParent::Root(_));
+        self.unplace();
+        if Some(self.location.parent()) != location_above && !waits_at_root {
+            let hidden = Presence {
+                alpha: 0.0,
+                ..self.location.presence()
+            };
+            self.location
+                .show_at_once(LocationSpace::World.into(), hidden);
         }
     }
 }
@@ -661,84 +691,20 @@ impl LayoutItemKind {
     }
 }
 
-impl LocationState {
-    /// Returns the id of the location, reserved or created.
-    fn id(&self) -> Id<Location> {
-        match self {
-            Self::Reserved(reserved) => reserved.id(),
-            Self::Unplaced { location, .. } | Self::Placed { location, .. } => location.id(),
-        }
-    }
-
-    /// Shows the location under `parent` at `presence` at once, and creates it when it is reserved.
-    fn into_shown_at(self, parent: LocationParent, presence: Presence) -> CreatedLocation {
-        match self {
-            Self::Reserved(reserved) => CreatedLocation::submit(reserved, parent, presence),
-            Self::Unplaced { mut location, .. } | Self::Placed { mut location, .. } => {
-                location.show_at_once(parent, presence);
-                location
-            }
-        }
-    }
-
-    /// Hides the location of an item that no run places. `location_above` is the location of the
-    /// item its link names.
-    ///
-    /// The location stays where it is while `location_above` hides it. An unplaced item's location
-    /// also stays at a root, where it is at alpha 0 or fades.
-    ///
-    /// Any other moves under the world root at alpha 0, because its old place may be shown and a
-    /// dropped parent's location has to end. A reserved one is created there, because the item's
-    /// visuals already refer to it (ADR 0040).
-    fn into_unplaced(self, location_above: Option<LocationParent>) -> Self {
-        let world = LocationSpace::World.into();
-        let (mut location, size, waits_at_root) = match self {
-            Self::Reserved(reserved) => {
-                let hidden = Presence::new(Transform::IDENTITY, false);
-                return Self::Unplaced {
-                    location: CreatedLocation::submit(reserved, world, hidden),
-                    size: None,
-                };
-            }
-            Self::Unplaced { location, size } => {
-                let at_root = matches!(location.parent(), LocationParent::Root(_));
-                (location, size, at_root)
-            }
-            Self::Placed { location, size } => (location, Some(size), false),
-        };
-        if Some(location.parent()) != location_above && !waits_at_root {
-            let hidden = Presence {
-                alpha: 0.0,
-                ..location.presence()
-            };
-            location.show_at_once(world, hidden);
-        }
-        Self::Unplaced { location, size }
-    }
-
-    /// Returns the location and the size the last run placed the item at, or `None` while no run
-    /// places it.
-    fn placed(&self) -> Option<(&CreatedLocation, Size<3>)> {
-        match self {
-            Self::Reserved(_) | Self::Unplaced { .. } => None,
-            Self::Placed { location, size } => Some((location, *size)),
-        }
-    }
-}
-
-impl CreatedLocation {
-    /// Creates the reserved location under `parent` at `presence`.
-    fn submit(reserved: ReservedId<Location>, parent: LocationParent, presence: Presence) -> Self {
-        let transform = presence.transform.submit();
-        let location =
-            reserved.submit(Location::new(parent, &transform).with_alpha(presence.alpha));
+impl ItemLocation {
+    /// Creates a location at alpha 0 under the world root, where it waits until a run places its
+    /// item.
+    fn hidden() -> Self {
+        let transform = Transform::IDENTITY.submit();
+        let location = Location::new(LocationSpace::World, &transform)
+            .with_alpha(0.0)
+            .submit();
         Self {
             location,
             transform,
         }
     }
 
-    /// Returns the id the location was reserved with.
     fn id(&self) -> Id<Location> {
         self.location.id()
     }

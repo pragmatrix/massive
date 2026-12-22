@@ -9,7 +9,7 @@ use massive_scene::{LocationSpace, Presence};
 use slotmap::SlotMap;
 
 use super::layout_item_lists::LayoutItemLists;
-use super::{Anchor, LayoutItemKey, LayoutItemRecord, Link, LocationState};
+use super::{Anchor, LayoutItemKey, LayoutItemRecord, Link};
 use crate::controls::TargetBox;
 
 /// The records of a tree's layout items, with the lists that hold their links in the opposite
@@ -63,8 +63,6 @@ impl LayoutItemRecords {
         for &below in &detached {
             self.replace_link(below, Link::Detached);
         }
-        // Dropping the record releases its location, or discards the location's reserved id.
-        drop(record);
         detached
     }
 
@@ -85,21 +83,6 @@ impl LayoutItemRecords {
             self.outposts.remove(owner, key);
         }
         old
-    }
-
-    /// Moves the location of the item `key` names into the state `replace` returns for it.
-    ///
-    /// The record leaves the arena while its location moves into the next state by value, because a
-    /// created location has no placeholder to leave behind. `SlotMap::detach` keeps the key, so the
-    /// links and references that hold it stay valid.
-    pub fn replace_location(
-        &mut self,
-        key: LayoutItemKey,
-        replace: impl FnOnce(LocationState) -> LocationState,
-    ) {
-        let mut record = self.records.detach(key).expect(LIVE_RECORD);
-        record.location = replace(record.location);
-        self.records.reattach(key, record);
     }
 
     /// Returns the items anchored to the item `key` names.
@@ -132,10 +115,7 @@ impl LayoutItemRecords {
             return false;
         };
         loop {
-            let Some((location, _)) = record.location.placed() else {
-                return false;
-            };
-            if location.location.value().alpha() <= 0.0 {
+            if record.placed_size().is_none() || record.location.presence().alpha <= 0.0 {
                 return false;
             }
             match &record.link {
@@ -152,7 +132,7 @@ impl LayoutItemRecords {
     /// Returns the box the item `key` names is heading for, or `None` for a dropped item and for
     /// one without a target presence.
     pub fn target_box(&self, key: LayoutItemKey) -> Option<TargetBox> {
-        let (_, size) = self.get(key)?.location.placed()?;
+        let size = self.get(key)?.placed_size()?;
         let (presence, space) = self.target_presence(key)?;
         let size = Size3::from(size);
         Some(TargetBox {
@@ -170,7 +150,8 @@ impl LayoutItemRecords {
     /// last run, because its location still sits in the old place.
     pub fn target_presence(&self, key: LayoutItemKey) -> Option<(Presence, LocationSpace)> {
         let mut record = self.get(key)?;
-        let (mut location, _) = record.location.placed()?;
+        record.placed_size()?;
+        let mut location = &record.location;
         let mut presence = location.presence();
         loop {
             // An anchor's location is the parent of the anchored item's location.
@@ -185,7 +166,8 @@ impl LayoutItemRecords {
                 },
             };
             record = &self[above];
-            let (above_location, _) = record.location.placed()?;
+            record.placed_size()?;
+            let above_location = &record.location;
             if location.parent() != above_location.id().into() {
                 return None;
             }
@@ -198,7 +180,7 @@ impl LayoutItemRecords {
     /// are placed, so the items below it may be placed. Nothing below a detached item is placed.
     pub fn ancestors_are_placed(&self, key: LayoutItemKey) -> bool {
         self.upward(key).all(|(_, record)| {
-            record.location.placed().is_some() && !matches!(record.link, Link::Detached)
+            record.placed_size().is_some() && !matches!(record.link, Link::Detached)
         })
     }
 

@@ -236,8 +236,8 @@ shown, and showing it again counts as a first appearance.
 - A control creates its layout items (`Leaf` or `Arrangement<L>`), its `Handle<Visual>`s, any
   internal child `Handle<Location>`s (such as `TitleBar`'s `fade_location` and `text_location`, or
   `LauncherFace`'s `fade_location`), and its `Movement`s directly in `new()`. It attaches those
-  scene objects to `self.item.location()`, the `Id<Location>` its layout item reserved when it was
-  created.
+  scene objects to `self.item.location()`, the location its layout item created together with
+  itself.
 - **One size hook with zero per-control first-appearance code (P7):** After a layout run, the
   desktop calls `Control::apply_layout` on its root control. A control takes the size the run gave
   its layout item with `self.item.take_resize()`, applies it inside `Resize::apply`, and calls
@@ -413,8 +413,8 @@ shown, and showing it again counts as a first appearance.
      only where the location above hides it, under the item its own item hangs from. Any other moves
      under the world root at alpha 0, so an item detached below a hidden panel does not show again
      with the panel. The location of an exiting item is left alone, because `exit` has already
-     started its fade. It creates every reserved location that no run has created yet at alpha 0,
-     because the item's visuals refer to it from this transaction on (ADR 0040).
+     started its fade. The renderer ends the animations below a location that is hidden at once, so
+     nothing below a hidden item stays visible.
 
   Between runs, the tree keeps only flags on its item records and the lists of changed items, which
   each run empties. Its working memory is reused, so a run allocates nothing in steady state.
@@ -484,25 +484,23 @@ shown, and showing it again counts as a first appearance.
   - An item created under a control in the transaction the control exits stays hidden, because a
     run places nothing below a detached item.
 - **`massive-scene::Location` stays unchanged (16 B) and `TransitionKind::AnimateFrom` is deleted:**
-  - The layout run creates every laid-out `Location` top-down at its first placement at its real
-    parent and real `Presence`. For an animated `Entry::From(origin)`, it creates `Location` at
+  - A layout item creates its `Location` together with itself, at alpha 0 under the world root. The
+    first run that places it shows it with `TransitionKind::AtOnce` at its real parent and real
+    `Presence`. For an animated `Entry::From(origin)`, the run shows it at
     `Presence::new(origin, visible)` and immediately sends `TransitionKind::Animate` to
     `Presence::new(placement_transform, visible)`. Because the parent is already placed top-down,
     the renderer resolves `origin` under the parent cleanly without `TransitionKind::AnimateFrom` or
-    `StructuralUpdate::local_starts`. When an earlier run already created the location at alpha 0,
-    such as for an item that was detached, the run first sends a plain update to its parent,
-    `origin`, and visibility, and then `TransitionKind::Animate`.
+    `StructuralUpdate::local_starts`. An item shown again takes the same path.
   - `Location`, `LocationParent`, `ResolvedLocation`, `Scene`, `LocationTransforms`, and
     `Renderer::render_pipeline_batches` gain zero `Option` wrappers and zero per-cycle branches.
-- **Answering ADR 0050's rejected objections to first-placement location creation:**
+- **Answering ADR 0050's objections to a location that waits for its first placement:**
   [ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md) rejected creating a location
   at first placement for four reasons, and each is resolved here:
   - *`Option<StructuralLocation>` and readers handling absence:* `LayoutItem` provides a
-    non-optional `Id<Location>` from construction via `ReservedId<Location>`, so no control holds an
-    `Option` location.
+    non-optional `Id<Location>` from construction, because its location exists from then on, so no
+    control holds an `Option` location.
   - *Re-parenting objects attached at construction:* Visuals and internal child locations attach to
-    `self.item.location()` once in `new()`, because `LifetimeProcessor` accepts a `retain` before
-    `Create` in the same scene change batch.
+    `self.item.location()` once in `new()`, because the location is created before them.
   - *Instance locations existing from spawn:* `InstanceRoot` keeps its spawn-time
     `view_parent_location` at `(LocationSpace::World, Transform::IDENTITY, alpha = 0.0)` and parents
     it under `HostedView`'s `location()` when `HostedView::new` runs.
@@ -783,6 +781,7 @@ pub enum Change<T> {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TransitionKind {
+    AtOnce,
     Animate(TransitionTiming),
     Follow { leader: Id<Location> },
 }
@@ -857,8 +856,8 @@ pub struct LayoutItem { item: LayoutItemRef }
 
 impl LayoutItem {
     pub fn to_ref(&self) -> LayoutItemRef;
-    /// Returns the item's scene location, reserved when the item was created (ADR 0040), so the
-    /// control attaches its visuals at once.
+    /// Returns the item's scene location, which exists from the item's creation, so the control
+    /// attaches its visuals at once.
     pub fn location(&self) -> Id<Location>;
     /// Anchors the item, or changes how it is anchored. An item in an arrangement leaves it, and
     /// its owner returns to the default. Panics if that would close a cycle.
@@ -1397,6 +1396,10 @@ tree never coexist half-migrated.
   diffing, but still forces the mounted-versus-unmounted split and sticky event flags onto every
   control. Rejected in favor of single-struct controls with `ReservedId` and a provided
   `Control::apply_layout`.
+- **Reserving a location's id and creating the location at its first placement.** It saves one scene
+  change per new item, which makes creating and showing 800 items about 20% faster (measured
+  2026-12-22). But the arrangement tree and the lifetime processor then both handle an object that
+  is referred to and does not exist yet. Rejected in favor of a location that waits hidden.
 - **A generic arrangement tree tagging layout items with `DesktopTarget` and maintaining a reverse
   target index.** Would answer both hit-to-target and target-to-layout-item inside the tree, but
   `tokio::task_local!` cannot be generic over `T`, and `DesktopControl` already has to resolve

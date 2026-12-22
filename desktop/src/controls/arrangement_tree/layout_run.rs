@@ -16,7 +16,7 @@ use massive_scene::{LocationParent, Presence, TransitionKind, TransitionTiming};
 use super::layout_item_records::{LayoutItemRecords, LinkCount};
 use super::{
     Anchor, ArrangementTree, Entry, Hit, LayoutItemKey, LayoutItemKind, LayoutItemRef, Link,
-    LocationState, MEASURED, Resize, RunNumber, anchored_presence,
+    MEASURED, PlacedState, Resize, RunNumber, anchored_presence,
 };
 
 /// How a run's structural animations move.
@@ -126,8 +126,8 @@ impl ArrangementTree {
         }
     }
 
-    /// Hides every created or relinked item that hangs below an item no run places, and marks the
-    /// items below it unplaced, so showing one of them again, also elsewhere, enters it.
+    /// Hides every relinked item that no run places, and marks the items below it unplaced, so
+    /// showing one of them again, also elsewhere, enters it.
     ///
     /// Hiding follows placing, so an item moved into a placed arrangement is placed instead.
     fn hide_unplaced(&mut self) {
@@ -136,7 +136,7 @@ impl ArrangementTree {
         } = self;
         // Hiding is a structural change, not a per-frame one, so the walk below allocates.
         let mut below = Vec::new();
-        for listed in next_run.created_or_relinked.drain(..) {
+        for listed in next_run.relinked.drain(..) {
             if !records.contains(listed) || records.ancestors_are_placed(listed) {
                 continue;
             }
@@ -146,8 +146,8 @@ impl ArrangementTree {
                     .link
                     .item_above()
                     .map(|above| LocationParent::from(records[above].location.id()));
-                let was_placed = records[key].location.placed().is_some();
-                records.replace_location(key, |location| location.into_unplaced(location_above));
+                let was_placed = records[key].placed_size().is_some();
+                records[key].hide(location_above);
                 // Nothing below an unplaced item is placed. Only an exiting item, which is always
                 // listed, is unplaced before the items below it.
                 if !was_placed && key != listed {
@@ -266,11 +266,11 @@ impl LayoutRun<'_> {
         let (parent, anchor_size) = match *anchor {
             Anchor::Space(space) => (space.into(), Size::EMPTY),
             Anchor::LayoutItem(anchor) => {
-                let (location, size) = self.records[anchor.key()]
-                    .location
-                    .placed()
+                let anchor = &self.records[anchor.key()];
+                let size = anchor
+                    .placed_size()
                     .expect("An item whose ancestors are placed is placed");
-                (LocationParent::Location(location.id()), size)
+                (LocationParent::Location(anchor.location.id()), size)
             }
         };
         let size = record.measured().expect(MEASURED).size;
@@ -292,11 +292,8 @@ impl LayoutRun<'_> {
                 needs_place,
                 ..
             },
-            LocationState::Placed {
-                location,
-                size: parent_size,
-            },
-        ) = (&mut record.kind, &record.location)
+            PlacedState::Placed { size: parent_size },
+        ) = (&mut record.kind, record.placed)
         else {
             unreachable!("Only a placed arrangement places its children");
         };
@@ -308,14 +305,14 @@ impl LayoutRun<'_> {
         );
         rule.place(
             ChildPlacement::new(
-                *parent_size,
+                parent_size,
                 measured.expect(MEASURED).size,
                 &scratch.measurements,
                 &mut scratch.placements,
             ),
             &mut scratch.layout,
         );
-        let parent = LocationParent::Location(location.id());
+        let parent = LocationParent::Location(record.location.id());
 
         for position in 0..self.scratch.placements.len() {
             let child = self.records[key].kind.children()[position];
@@ -345,10 +342,9 @@ impl LayoutRun<'_> {
         size: Size<3>,
     ) {
         let record = &self.records[key];
-        let (last_size, entering) = match &record.location {
-            LocationState::Reserved(_) => (None, true),
-            LocationState::Unplaced { size, .. } => (*size, true),
-            LocationState::Placed { size, .. } => (Some(*size), false),
+        let (last_size, entering) = match record.placed {
+            PlacedState::Unplaced { last_size } => (last_size, true),
+            PlacedState::Placed { size } => (Some(size), false),
         };
         // A size that shows the item is a first size, and a first size its control has not taken
         // yet stays one.
@@ -405,10 +401,7 @@ impl LayoutRun<'_> {
         size: Size<3>,
     ) {
         let record = &self.records[key];
-        let first_placement = match &record.location {
-            LocationState::Reserved(_) | LocationState::Unplaced { size: None, .. } => true,
-            LocationState::Unplaced { size: Some(_), .. } | LocationState::Placed { .. } => false,
-        };
+        let first_placement = matches!(record.placed, PlacedState::Unplaced { last_size: None });
         // The location shows at `shown_at` first. A transition then animates it from there, or lets
         // it follow.
         let (shown_at, transition) = match &record.entry {
@@ -428,13 +421,12 @@ impl LayoutRun<'_> {
                 (presence, follow)
             }
         };
-        self.records.replace_location(key, |location| {
-            let mut location = location.into_shown_at(parent, shown_at);
-            if let Some(transition) = transition {
-                location.transition(parent, presence, transition);
-            }
-            LocationState::Placed { location, size }
-        });
+        let record = &mut self.records[key];
+        record.placed = PlacedState::Placed { size };
+        record.location.show_at_once(parent, shown_at);
+        if let Some(transition) = transition {
+            record.location.transition(parent, presence, transition);
+        }
     }
 
     /// Moves the placed item `key` names under `parent` to `presence`, animated when the run
@@ -446,14 +438,9 @@ impl LayoutRun<'_> {
         presence: Presence,
         size: Size<3>,
     ) {
-        let LocationState::Placed {
-            location,
-            size: placed_size,
-        } = &mut self.records[key].location
-        else {
-            unreachable!("An item that is not placed enters instead");
-        };
-        *placed_size = size;
+        let record = &mut self.records[key];
+        record.placed = PlacedState::Placed { size };
+        let location = &mut record.location;
         if location.parent() == parent && location.presence() == presence {
             return;
         }

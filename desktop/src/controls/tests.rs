@@ -94,31 +94,7 @@ async fn a_move_only_run_changes_one_location_and_resizes_nothing() {
 }
 
 #[tokio::test]
-async fn an_entry_from_creates_the_location_at_its_origin_and_animates_it_in() {
-    with_layout_task(async {
-        let mut root = root(Probe::extent());
-        lay_out_animating();
-        let mut entering = leaf(10);
-        entering.set_entry(Entry::From(Box::new(translation(-500))));
-        root.insert_at(0.into(), &mut entering, 40);
-
-        let changes = lay_out_animating();
-
-        let created = created_location(&changes, entering.location()).expect("is created");
-        assert_eq!(
-            transform_value(&changes, created.transform),
-            Some(translation(-500))
-        );
-        assert_eq!(
-            transitions_of(&changes, entering.location()),
-            [(translation(40), Kind::Animate)]
-        );
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn an_entry_from_animates_in_a_location_an_earlier_run_created_hidden() {
+async fn an_entry_from_shows_the_location_at_its_origin_and_animates_it_in() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
         let mut entering = leaf(10);
@@ -128,8 +104,7 @@ async fn an_entry_from_animates_in_a_location_an_earlier_run_created_hidden() {
 
         let changes = lay_out_animating();
 
-        assert!(created_location(&changes, entering.location()).is_none());
-        let shown = shown_at_once(&changes, entering.location()).expect("is updated");
+        let shown = shown_at_once(&changes, entering.location()).expect("is shown");
         assert_eq!(shown.parent, LocationParent::Location(root.location()));
         assert_eq!(shown.alpha(), 1.0);
         assert_eq!(
@@ -180,7 +155,7 @@ async fn an_entry_following_a_dropped_leader_enters_at_once() {
 
         let changes = lay_out_animating();
 
-        assert!(created_location(&changes, follower.location()).is_some());
+        assert!(shown_at_once(&changes, follower.location()).is_some());
         assert!(transitions_of(&changes, follower.location()).is_empty());
     })
     .await;
@@ -198,7 +173,7 @@ async fn an_entry_following_a_leader_not_below_its_follower_enters_at_once() {
 
         let changes = lay_out_animating();
 
-        assert!(created_location(&changes, follower.location()).is_some());
+        assert!(shown_at_once(&changes, follower.location()).is_some());
         assert!(transitions_of(&changes, follower.location()).is_empty());
     })
     .await;
@@ -555,8 +530,8 @@ async fn a_descendant_of_an_item_attached_again_enters_again_and_snaps_to_its_fi
         panel.insert_at(0.into(), &mut item, 40);
         root.insert_at(0.into(), &mut panel, 0);
         let first_changes = lay_out_animating();
-        let transform = created_location(&first_changes, item.location())
-            .expect("is created")
+        let transform = shown_at_once(&first_changes, item.location())
+            .expect("is shown")
             .transform;
         let _first_size = item.take_resize();
         panel.detach();
@@ -746,8 +721,8 @@ async fn an_item_moved_out_from_below_a_hidden_arrangement_enters() {
         panel.insert_at(0.into(), &mut item, 40);
         root.insert_at(0.into(), &mut panel, 0);
         let first_changes = lay_out_animating();
-        let transform = created_location(&first_changes, item.location())
-            .expect("is created")
+        let transform = shown_at_once(&first_changes, item.location())
+            .expect("is shown")
             .transform;
         panel.detach();
         lay_out_animating();
@@ -874,10 +849,10 @@ async fn an_item_anchored_to_an_item_is_placed_at_its_anchor_point() {
 
         let changes = lay_out_animating();
 
-        let created = created_location(&changes, anchored.location()).expect("is created");
-        assert_eq!(created.parent, LocationParent::Location(anchor.location()));
+        let shown = shown_at_once(&changes, anchored.location()).expect("is shown");
+        assert_eq!(shown.parent, LocationParent::Location(anchor.location()));
         assert_eq!(
-            transform_value(&changes, created.transform),
+            transform_value(&changes, shown.transform),
             Some(translation(10))
         );
     })
@@ -1623,8 +1598,8 @@ async fn an_item_moved_out_from_below_an_exited_item_enters() {
         root.insert_at(0.into(), &mut panel, 0);
         panel.insert_at(0.into(), &mut item, 0);
         let first_changes = lay_out_animating();
-        let transform = created_location(&first_changes, item.location())
-            .expect("is created")
+        let transform = shown_at_once(&first_changes, item.location())
+            .expect("is shown")
             .transform;
         exit_animating(Composite {
             item: panel,
@@ -2234,14 +2209,6 @@ fn fade_outs_of(
             _ => None,
         })
         .collect()
-}
-
-/// Returns the value `changes` create `location` with.
-fn created_location(changes: &[SceneChange], location: Id<Location>) -> Option<Location> {
-    changes.iter().find_map(|change| match change {
-        SceneChange::Location(Change::Create(id, value)) if *id == location => Some(*value),
-        _ => None,
-    })
 }
 
 /// Returns the last value `changes` show `location` at without an animation.

@@ -27,8 +27,8 @@ impl LayoutItem {
         self.item
     }
 
-    /// Returns the item's scene location, reserved when the item was created (ADR 0040), so the
-    /// control attaches its visuals at once.
+    /// Returns the item's scene location, which exists from the item's creation, so the control
+    /// attaches its visuals at once.
     pub fn location(&self) -> Id<Location> {
         with_tree(|tree| tree.location_of(self.item))
     }
