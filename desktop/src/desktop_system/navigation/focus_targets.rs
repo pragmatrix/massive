@@ -2,21 +2,21 @@
 //! entered without a direction (ADR 0018). Shared by zoom and slot removal.
 
 use crate::desktop_system::topology::DesktopTopology;
-use crate::desktop_system::{FocusableTarget, NavigationControl};
+use crate::desktop_system::{FocusableTarget, NavigationState};
 use crate::projects::{LaunchProfileId, ProjectId, SlotContent};
 
 /// Resolves the focus target a slot, launcher or project lands on.
 #[derive(Debug)]
 pub struct FocusTargets<'a> {
     topology: DesktopTopology<'a>,
-    navigation_control: &'a NavigationControl,
+    navigation_state: &'a NavigationState,
 }
 
 impl<'a> FocusTargets<'a> {
-    pub fn new(topology: DesktopTopology<'a>, navigation_control: &'a NavigationControl) -> Self {
+    pub fn new(topology: DesktopTopology<'a>, navigation_state: &'a NavigationState) -> Self {
         Self {
             topology,
-            navigation_control,
+            navigation_state,
         }
     }
 
@@ -63,7 +63,7 @@ impl<'a> FocusTargets<'a> {
     }
 
     fn last_focused_content(&self, project: ProjectId) -> Option<SlotContent> {
-        let slot = self.navigation_control.focus_slot(project)?;
+        let slot = self.navigation_state.focus_slot(project)?;
         self.topology.configuration.content_at((project, slot))
     }
 

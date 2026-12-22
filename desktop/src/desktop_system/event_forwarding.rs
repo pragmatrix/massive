@@ -109,7 +109,7 @@ impl DesktopSystem {
         // The root project sits in no slot, and neither does a project that is just being
         // ungrouped.
         if let Some(slot) = self.aggregates.configuration.slot_of_content(content) {
-            self.navigation_control.remember_focus_slot(slot);
+            self.navigation_state.remember_focus_slot(slot);
         }
     }
 }

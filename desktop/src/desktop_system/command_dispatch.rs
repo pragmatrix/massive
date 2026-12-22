@@ -389,7 +389,7 @@ impl DesktopSystem {
                 self.focus(target, instance_manager)?;
             }
             DesktopChange::SetNavigationAffinity(column_affinity) => {
-                self.navigation_control
+                self.navigation_state
                     .commit_column_affinity(column_affinity);
             }
             DesktopChange::SetSelection(selection) => self.set_selection(selection),
@@ -596,7 +596,7 @@ impl DesktopSystem {
                         }
                         SlotContent::Project(project) => {
                             self.aggregates.projects.remove(&project)?;
-                            self.navigation_control.forget_focus_slot(project);
+                            self.navigation_state.forget_focus_slot(project);
                             DesktopEffect::RefreshColumnCount(project).mark();
                         }
                     }
@@ -658,7 +658,7 @@ impl DesktopSystem {
                 let presenter = self.aggregates.projects.remove(&project)?;
                 presenter
                     .fade_out_attached_to(self.aggregates.slot_content_location(moved_content));
-                self.navigation_control.forget_focus_slot(project);
+                self.navigation_state.forget_focus_slot(project);
                 DesktopEffect::RefreshColumnCount(project).mark();
             }
             ConfigurationChange::SwapSlots { parent, a, b } => {

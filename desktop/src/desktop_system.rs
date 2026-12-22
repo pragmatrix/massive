@@ -59,7 +59,7 @@ use effects::DesktopEffect;
 use keyboard_focus::KeyboardFocus;
 use layout_algorithm::DesktopLayoutAlgorithm;
 pub use layout_state::DesktopLayoutState;
-use navigation::NavigationControl;
+use navigation::NavigationState;
 use selection::Selection;
 use topology::DesktopTopology;
 use zoom_level_indicator::ZoomLevelIndicatorPresenter;
@@ -275,7 +275,7 @@ pub struct DesktopSystem {
 
     camera: CameraPresentation,
     zoom_level: ZoomLevel,
-    navigation_control: NavigationControl,
+    navigation_state: NavigationState,
     /// The focused instance that layout reads instead of the live keyboard focus (ADR 0002). It
     /// catches up only in transactions that may move the camera, so a press never moves a visor
     /// under the pointer.
@@ -366,7 +366,7 @@ impl DesktopSystem {
             selection: Selection::default(),
             camera: CameraPresentation::new(PixelCamera::default()),
             zoom_level: ZoomLevel::Focus,
-            navigation_control: NavigationControl::default(),
+            navigation_state: NavigationState::default(),
             layout_focus: None,
             layout_state,
 

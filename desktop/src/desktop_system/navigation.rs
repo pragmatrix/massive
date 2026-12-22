@@ -33,15 +33,16 @@ enum VerticalDirection {
     Down,
 }
 
+/// What navigation remembers from one step to the next.
 #[derive(Debug, Default)]
-pub struct NavigationControl {
+pub struct NavigationState {
     column_affinity: Option<u32>,
     /// The slot where entering a project continues, which is the one of its slots that had the
     /// focus last. A project whose slots never had the focus has no entry.
     focus_slots: HashMap<ProjectId, SlotPosition>,
 }
 
-impl NavigationControl {
+impl NavigationState {
     /// Computes the column affinity a navigation step would produce, without mutating.
     ///
     /// Horizontal moves clear the affinity; the first vertical move latches the origin
@@ -115,7 +116,7 @@ impl DesktopSystem {
 
         let Some(plan) = plan_navigation_candidate(
             self.aggregates.topology(),
-            &self.navigation_control,
+            &self.navigation_state,
             focused,
             direction,
         ) else {
@@ -147,7 +148,7 @@ impl DesktopSystem {
     }
 
     pub(super) fn focus_targets(&self) -> FocusTargets<'_> {
-        FocusTargets::new(self.aggregates.topology(), &self.navigation_control)
+        FocusTargets::new(self.aggregates.topology(), &self.navigation_state)
     }
 }
 
@@ -157,14 +158,14 @@ impl DesktopSystem {
 /// Call `apply_navigation_plan` to commit the affinity once the move is taken.
 fn plan_navigation_candidate(
     topology: DesktopTopology<'_>,
-    navigation_control: &NavigationControl,
+    navigation_state: &NavigationState,
     from: FocusableTarget,
     direction: Direction,
 ) -> Option<NavigationPlan> {
     let configuration = topology.configuration;
     let origin = resolve_navigation_origin(topology, from)?;
     let origin_position = navigation_origin_position(configuration, origin);
-    let column_affinity = navigation_control.plan_column_affinity(direction, origin_position);
+    let column_affinity = navigation_state.plan_column_affinity(direction, origin_position);
     let matrix_navigation = MatrixNavigation::new(topology);
     let step = navigate_from_origin(matrix_navigation, origin, direction, column_affinity)?;
     // An escape into an ancestor matrix re-latches the vertical affinity from the column of the
@@ -175,7 +176,7 @@ fn plan_navigation_candidate(
     };
     let target = match step.target {
         FocusableTarget::Project(project) => {
-            remembered_project_target(navigation_control, configuration, project)
+            remembered_project_target(navigation_state, configuration, project)
         }
         target => target,
     };
@@ -190,17 +191,17 @@ fn plan_navigation_candidate(
 /// moving back to where focus came from restores it. A project without a remembered focus slot
 /// is focused as a slot, and so is a nested project the descent reaches without one.
 fn remembered_project_target(
-    navigation_control: &NavigationControl,
+    navigation_state: &NavigationState,
     configuration: &RuntimeConfiguration,
     project: ProjectId,
 ) -> FocusableTarget {
-    let remembered = navigation_control
+    let remembered = navigation_state
         .focus_slot(project)
         .and_then(|slot| configuration.content_at((project, slot)));
 
     match remembered {
         Some(SlotContent::Project(nested)) => {
-            remembered_project_target(navigation_control, configuration, nested)
+            remembered_project_target(navigation_state, configuration, nested)
         }
         Some(content) => content.focusable_target(),
         None => FocusableTarget::Project(project),
@@ -397,15 +398,15 @@ mod tests {
     }
 
     #[test]
-    fn navigation_control_clears_column_affinity_on_horizontal_navigation() {
-        let mut control = NavigationControl::default();
+    fn navigation_state_clears_column_affinity_on_horizontal_navigation() {
+        let mut state = NavigationState::default();
 
-        let vertical = control.plan_column_affinity(Direction::Down, Some((3, 0).into()));
-        control.commit_column_affinity(vertical);
-        let horizontal = control.plan_column_affinity(Direction::Right, Some((3, 1).into()));
-        control.commit_column_affinity(horizontal);
-        let next_vertical = control.plan_column_affinity(Direction::Up, Some((1, 1).into()));
-        control.commit_column_affinity(next_vertical);
+        let vertical = state.plan_column_affinity(Direction::Down, Some((3, 0).into()));
+        state.commit_column_affinity(vertical);
+        let horizontal = state.plan_column_affinity(Direction::Right, Some((3, 1).into()));
+        state.commit_column_affinity(horizontal);
+        let next_vertical = state.plan_column_affinity(Direction::Up, Some((1, 1).into()));
+        state.commit_column_affinity(next_vertical);
 
         assert_eq!(vertical, Some(3));
         assert_eq!(horizontal, None);
@@ -413,14 +414,14 @@ mod tests {
     }
 
     #[test]
-    fn navigation_control_reset_all_clears_affinity() {
-        let mut control = NavigationControl::default();
+    fn navigation_state_reset_all_clears_affinity() {
+        let mut state = NavigationState::default();
 
-        let initial = control.plan_column_affinity(Direction::Down, Some((4, 0).into()));
-        control.commit_column_affinity(initial);
-        control.commit_column_affinity(None);
-        let vertical = control.plan_column_affinity(Direction::Down, Some((2, 1).into()));
-        control.commit_column_affinity(vertical);
+        let initial = state.plan_column_affinity(Direction::Down, Some((4, 0).into()));
+        state.commit_column_affinity(initial);
+        state.commit_column_affinity(None);
+        let vertical = state.plan_column_affinity(Direction::Down, Some((2, 1).into()));
+        state.commit_column_affinity(vertical);
 
         assert_eq!(vertical, Some(2));
     }
