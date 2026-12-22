@@ -98,6 +98,8 @@ impl<T: Object> Submit for T {
 impl Submit for UnsubmittedLocation {
     type Submitted = (Handle<Transform>, Handle<Location>);
 
+    /// The transform is created first, because the location's create counts a reference to it
+    /// (test `a_submitted_location_creates_its_transform_before_referencing_it`).
     fn submit(self) -> Self::Submitted {
         let transform = Handle::new(Transform::IDENTITY);
         let location = Handle::new(Location::new(self.parent, &transform));

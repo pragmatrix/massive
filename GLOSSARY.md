@@ -608,10 +608,6 @@ _Avoid_: scene depth, depth (which means distance along z), nesting level
 A reusable UI unit that keeps its own state, visuals, movements, arrangements, and child controls behind one interface, such as a desktop, a project, a launcher, a title bar, a hosted view, or a badge. It defines its own arrangements and holds its child controls directly, with no separate mounted scene type (ADR 0052).
 _Avoid_: widget, node, presenter
 
-**Reserved id**:
-A linear, non-`Clone` owner of a pre-acquired scene object id that has not been submitted yet. Submitting it transfers ownership into a live handle, and dropping it emits `Change::Discard` so the lifetime processor returns the id after the scene change batch (ADR 0052).
-_Avoid_: pending id, unsubmitted handle
-
 **Id space**:
 The dense ids of one kind of thing, such as one scene object kind. A released id is reused first, so the ids stay small enough to index plain vectors (ADR 0040).
 

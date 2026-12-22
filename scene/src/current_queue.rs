@@ -2,7 +2,7 @@
 //!
 //! `massive-scene` does not know how a task is identified. The layer that installs task contexts
 //! registers a function that collects a change into the current task's queue, and every create,
-//! update, retain and release of a handle, and every discard of a reserved id, goes through it.
+//! update, retain and release of a handle goes through it.
 
 use std::sync::OnceLock;
 use std::thread;

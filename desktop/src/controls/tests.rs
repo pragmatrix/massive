@@ -2243,11 +2243,11 @@ fn created(change: &SceneChange, location: Id<Location>) -> bool {
     matches!(change, SceneChange::Location(Change::Create(id, _)) if *id == location)
 }
 
-/// Returns whether `change` ends `location`, created or not, because its control dropped.
+/// Returns whether `change` ends `location`, because its control dropped.
 fn ended(change: &SceneChange, location: Id<Location>) -> bool {
     matches!(
         change,
-        SceneChange::Location(Change::Release(id) | Change::Discard(id)) if *id == location
+        SceneChange::Location(Change::Release(id)) if *id == location
     )
 }
 
@@ -2256,10 +2256,7 @@ fn ended(change: &SceneChange, location: Id<Location>) -> bool {
 fn names(change: &SceneChange, location: Id<Location>) -> bool {
     match change {
         SceneChange::Location(
-            Change::Create(id, _)
-            | Change::Update(id, _)
-            | Change::Release(id)
-            | Change::Discard(id),
+            Change::Create(id, _) | Change::Update(id, _) | Change::Release(id),
         ) => *id == location,
         SceneChange::LocationTransition(transition) => transition.id == location,
         SceneChange::Transform(Change::Update(..)) => true,

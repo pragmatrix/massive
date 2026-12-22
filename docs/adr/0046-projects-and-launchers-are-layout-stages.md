@@ -190,10 +190,9 @@ says about where layout runs, its effect rank, and its reads still holds.
       changed layout item in its dense table. Camera framing, hover, hit testing, and IME coordinate
       mapping read directly from this table.
     - Emits `Transform`, `Location`, and `LocationTransition` `SceneChange`s directly into the
-      task's scene change queue, honoring each layout item's resolved `AnimationMode`. Creating each
-      layout item's `Location` top-down at its first placement uses its pre-acquired
-      `ReservedId<Location>` and removes `TransitionKind::AnimateFrom`
-      ([ADR 0052](0052-controls.md)).
+      task's scene change queue, honoring each layout item's resolved `AnimationMode`. Showing each
+      layout item's `Location` top-down at its first placement removes
+      `TransitionKind::AnimateFrom` ([ADR 0052](0052-controls.md)).
     - Records only newly placed or resized layout items into a compact `LayoutEvents` buffer
       together with ancestor `changed_children_of` markers. When `!events.is_empty()`,
       `DesktopControl::apply_layout(&events)` walks only affected subtrees, converts integer
@@ -489,9 +488,8 @@ pub trait Layouter: fmt::Debug + Send {
 
 ### The work proceeds in steps (joint rollout with ADR 0052)
 
-1. Build `ReservedId<T>` and `Change::Discard` in `massive-scene`, and build `Layouter`,
-   `LayoutProcessor`, and the `Control` core in 3D (`RANK = 3`) with unit tests
-   ([ADR 0052](0052-controls.md), Phases 2 and 3). Land a target-based test query facade on today's
+1. Build `Layouter`, `LayoutProcessor`, and the `Control` core in 3D (`RANK = 3`) with unit tests
+   ([ADR 0052](0052-controls.md), Phase 3). Land a target-based test query facade on today's
    code ahead of Step 2 so behavioral system tests decouple from internal fields before the switch.
 2. Switch the desktop over in one pull request. Convert desktop presenters into recursive controls
    (`DesktopControl`, `ProjectControl`, `LauncherControl`, `PanelControl`, `TitleBar`,

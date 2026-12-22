@@ -5,7 +5,7 @@
 
 ## Status: proposed
 
-Phase 1 (snap scopes and 3D box/ray geometry) and Phase 2 (reserved ids) are implemented.
+Phase 1 (snap scopes and 3D box/ray geometry) is implemented. Phase 2 (reserved ids) is withdrawn.
 Designed together with [ADR 0046](0046-projects-and-launchers-are-layout-stages.md) (proposed),
 where both ADRs define one unified architecture for controls, arrangements, pure 3D layouters, the
 task-local arrangement tree, and non-hierarchical 3D ray hit testing. Amends
@@ -21,9 +21,6 @@ desktop, project, and launcher key handlers into the
 [ADR 0022](archive/0022-presenters-own-the-layout-of-their-targets.md) and
 [ADR 0045](0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md), replacing presenters and visor
 stages with recursive controls and the arrangement tree. Amends
-[ADR 0040](archive/0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md),
-adding `ReservedId<T>`, `Change::Discard`, and validation at the end of a scene change batch that
-accepts a retain before its create in `LifetimeProcessor`. Amends
 [ADR 0043](archive/0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md),
 replacing `Measure`, `Place`, `ApplyPlacement`, and `LayoutZoomLevelIndicator` with
 `DesktopEffect::Layout`. Amends
@@ -135,7 +132,7 @@ The [glossary](../../GLOSSARY.md) defines **control**, **control tree**, **arran
 **arrangement tree**, **layouter**, **arrangement rule**, **layout item**, **detached item**,
 **layout run**, **anchor**, **anchoring**, **owner**, **outpost**, **hit target**, **hit
 layer**, **link count**, **coordinate space**, **target box**, **target tree**,
-**structural change**, **structural location**, **reserved id**, **entry**, and **snap scope**.
+**structural change**, **structural location**, **entry**, and **snap scope**.
 `Entry` already exists on `StructuralLocation`
 ([structural_location.rs](../../desktop/src/structural_location.rs#L40-L55)) and moves to the
 layout item here, where `Entry::Following` names a `LayoutItemRef` instead of an `Id<Location>`.
@@ -284,7 +281,7 @@ shown, and showing it again counts as a first appearance.
   nothing, and the desktop does not walk the control tree at all. A resizing run walks only the
   paths to the resized items, even in large arrangements.
 
-### The arrangement tree, the layout run, effect order, and leak-proof `ReservedId<T>`
+### The arrangement tree, the layout run, and effect order
 
 - **One task-local arrangement tree holds all spatial structure.** It is an arena of item records (a
   `slotmap::SlotMap` keyed by `LayoutItemKey`), one per layout item, holding the item's parent or
@@ -504,34 +501,8 @@ shown, and showing it again counts as a first appearance.
   - *Instance locations existing from spawn:* `InstanceRoot` keeps its spawn-time
     `view_parent_location` at `(LocationSpace::World, Transform::IDENTITY, alpha = 0.0)` and parents
     it under `HostedView`'s `location()` when `HostedView::new` runs.
-  - *Parent placement before children:* The layout run places top-down and creates parent
-    `Location`s before child `Location`s, requiring no effect-order sorting in ADR 0043.
-- **Leak-proof and race-free `ReservedId<T>` (`massive-scene`, amending ADR 0040):**
-  - Creating a `LayoutItem` acquires `ReservedId<Location>::new()`. The item's record keeps the
-    `ReservedId<Location>` until a run submits it, and `LayoutItem::location` returns its copyable
-    `Id<Location>` for controls to attach visuals and child locations.
-  - `ReservedId<T>` is not `Clone`. Calling `reserved.submit(value)` transfers ownership into a live
-    `Handle<T>` without running `Drop`. Dropping `ReservedId<T>` before `submit` (for example when
-    an item is created and dropped before any run, or on stack unwinding) emits
-    `Change::Discard(id)` into the same `SceneChange` FIFO queue as `Handle::drop`.
-  - `LifetimeProcessor` ([lifetime_processor.rs](../../scene/src/lifetime_processor.rs)) relaxes
-    reference ordering within a scene change batch. `retain` increments `counts[id]` even if
-    `Create(id)` comes later in the same scene change batch (recording `id` in `pending_creates`
-    only when `!is_alive`), and `Create(id)` adds `+1` rather than assuming `0` while still
-    asserting `!is_alive`.
-  - `Change::Discard(id)` does not decrement `counts[id]` (since `Create` never ran). After
-    `end_unreferenced` deletes any visuals dropped in the same scene change batch,
-    `LifetimeProcessor` asserts `!is_alive(id) && !is_referenced(id)` for every discarded id and
-    returns it via `id_generator::release_all(&ended)` without emitting any `RenderChange::Delete`.
-    For every id in `pending_creates`, it asserts `is_alive(id) || !is_referenced(id)`, catching any
-    live visual pointing at an uncreated location loudly in the offending scene change batch.
-  - Because `SceneState::apply_changes`
-    ([scene_state.rs](../../renderer/src/scene/scene_state.rs#L39-L64)) only writes table rows for
-    plain `Visual`, `Location`, and `Transform` object creates and updates without walking parent
-    chains mid-batch (only `LocationTransition` walks parents in
-    `StructuralAnimations::apply_transition`, and the layout run emits `Create(Location)` top-down
-    before any transition on a layout item or its descendants), `massive-renderer` needs no change
-    for `Create(Visual)` preceding `Create(Location)` in one scene change batch.
+  - *Parent placement before children:* The layout run places top-down, requiring no effect-order
+    sorting in ADR 0043.
 
 ### External animation control (snap scopes)
 
@@ -679,10 +650,7 @@ custom `Movement`s while animation control lives outside `Control`:
   must reset it.
 - **Same-transaction drop safety (`HostedView::drop`):** Dropping a `HostedView` resets
   `view_parent_location` back to `(LocationSpace::World, alpha = 0.0)` before `fade_location` and
-  `self.item` drop. If a `HostedView` is dropped in its creating transaction before a layout run
-  submits its `Location`, resetting the parent releases the last reference below
-  `self.item.location()` in the same scene change batch, so `LifetimeProcessor`'s `Discard` check
-  sees zero live references.
+  `self.item` drop, so nothing keeps the location of the dropped view's item alive.
 - `HostedView::apply_layout` takes its resize, updates `view_transform` to
   `Transform::from_translation(size.center())`, resizes `InstanceBackground` to
   `Rect::from_size(size.xy())`, and sends `ViewEvent::Resized` through a sender for its instance's
@@ -751,34 +719,9 @@ custom `Movement`s while animation control lives outside `Control`:
 
 ## Structures and API
 
-### `ReservedId<T>` and `Change::Discard` (`massive-scene`)
+### `TransitionKind` (`massive-scene`)
 
 ```rust
-/// Linear owner of an acquired scene object id that has not been submitted yet.
-#[derive(Debug)]
-pub struct ReservedId<T: Object> {
-    id: Id<T>,
-}
-
-impl<T: Object> ReservedId<T> {
-    pub fn new() -> Self;
-    pub fn id(&self) -> Id<T>;
-    /// Submits `Change::Create(id, value)` and transfers ownership into `Handle<T>`.
-    pub fn submit(self, value: T) -> Handle<T>;
-}
-
-// `Drop` emits `Change::Discard(self.id)` into the task's scene change queue.
-
-#[derive(Debug)]
-pub enum Change<T> {
-    Create(Id<T>, T),
-    Update(Id<T>, T),
-    Release(Id<T>),
-    /// Releases a `ReservedId` dropped without ever being submitted. Handled by
-    /// `LifetimeProcessor` and never sent to the renderer.
-    Discard(Id<T>),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TransitionKind {
     AtOnce,
@@ -1109,17 +1052,11 @@ fn apply_layout(&mut self) {
 *(The earlier Phase 1 step 3—top-down `ApplyPlacement` sorting and deferred reparenting—is
 superseded by the layout run and skipped.)*
 
-### Phase 2: `ReservedId<T>` and `Change::Discard` (`massive-scene`, implemented)
+### Phase 2: withdrawn
 
-- Add `ReservedId<T>` and `Change::Discard(Id<T>)` in `massive-scene`.
-- Update `LifetimeProcessor` ([lifetime_processor.rs](../../scene/src/lifetime_processor.rs)) to
-  allow a `retain` before its `create` in the same scene change batch, verify `pending_creates` at
-  the end of each scene change batch, and free
-  `Discard`ed IDs through `id_generator::release_all`.
-- *Verification:* unit tests in `massive-scene` covering `Create(Visual)` before `Create(Location)`
-  in one scene change batch, an add and a drop in the same scene change batch with and without
-  visuals, dropped `ReservedId` returning its ID without emitting `Delete`, and panic when a live
-  visual references a discarded or never-created ID.
+It built `ReservedId<T>` and `Change::Discard`, which let visuals refer to a location before its
+first placement created it. Both are removed, because a layout item creates its location together
+with itself.
 
 ### Phase 3: Pure 3D `Layouter`s, the arrangement tree, and `Control` core (`massive-layout`, `massive-desktop`)
 
@@ -1271,8 +1208,6 @@ tree never coexist half-migrated.
 - `massive-scene::Location` stays 16 bytes with zero new branches in `Location::resolve`,
   `LocationTransforms`, or `Renderer::render_pipeline_batches`, while `StructuralLocation`,
   `TransitionKind::AnimateFrom`, and `StructuralUpdate::local_starts` are deleted.
-- `ReservedId<T>` and `Change::Discard(Id<T>)` guarantee that pre-acquired location ids cannot leak
-  or be prematurely reused across threads, even on same-transaction cancellation or stack unwinding.
 - `DesktopEffect` keeps its ADR 0043 read-order graph with `RefreshColumnCount`,
   `RefreshMcpIndicators`, `ShowZoomLevel`, `Layout`, `UpdateDesiredCamera`, `SynchronizeCamera`,
   `UpdateHover`, and system effects, eliminating per-target `Measure`/`Place`/`ApplyPlacement`
@@ -1394,7 +1329,7 @@ tree never coexist half-migrated.
   controls.
 - **`Control` + `Control::Scene` with typed dirty flags (`mount` + `sync`).** Eliminates full
   diffing, but still forces the mounted-versus-unmounted split and sticky event flags onto every
-  control. Rejected in favor of single-struct controls with `ReservedId` and a provided
+  control. Rejected in favor of single-struct controls with a provided
   `Control::apply_layout`.
 - **Reserving a location's id and creating the location at its first placement.** It saves one scene
   change per new item, which makes creating and showing 800 items about 20% faster (measured

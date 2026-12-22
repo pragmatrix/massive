@@ -41,7 +41,6 @@ mod object_kinds;
 mod objects;
 mod presence;
 mod render_change;
-mod reserved_id;
 
 pub use any_collector::AnyCollector;
 pub use change::*;
@@ -54,7 +53,6 @@ pub use location_transition::*;
 pub use objects::*;
 pub use presence::Presence;
 pub use render_change::*;
-pub use reserved_id::ReservedId;
 pub mod prelude;
 pub use ergonomics::{Submit, UnsubmittedLocation};
 

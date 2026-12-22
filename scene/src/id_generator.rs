@@ -19,8 +19,8 @@ pub fn acquire<T: Object>() -> Id<T> {
     Id::from_index(GENERATORS.lock()[T::INDEX].acquire())
 }
 
-/// Return the ids of ended or discarded objects, so later objects can reuse them. The lifetime
-/// processor calls this once per scene change batch, after resolving it (ADR 0040).
+/// Return the ids of ended objects, so later objects can reuse them. The lifetime processor calls
+/// this once per scene change batch, after resolving it (ADR 0040).
 pub(crate) fn release_all(ended: &[TaggedId]) {
     if ended.is_empty() {
         return;

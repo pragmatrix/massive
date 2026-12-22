@@ -17,7 +17,7 @@ pub enum SceneChange {
     LocationTransition(LocationTransition),
 }
 
-/// A create, update, release, or discard of one object, keyed by its id.
+/// A create, update, or release of one object, keyed by its id.
 ///
 /// A handle never sends a delete. Its drop releases the object, and the lifetime processor decides
 /// when the object ends (ADR 0040).
@@ -25,12 +25,7 @@ pub enum SceneChange {
 pub enum Change<T> {
     Create(Id<T>, T),
     Update(Id<T>, T),
-    /// Releases a created object when its [`Handle`](crate::Handle) drops. The object ends once
-    /// nothing refers to it, and the renderer gets its delete.
     Release(Id<T>),
-    /// Releases the id of a [`ReservedId`](crate::ReservedId) dropped without ever being submitted.
-    /// The renderer never received its object, so it gets no delete (ADR 0052).
-    Discard(Id<T>),
 }
 
 #[cfg(test)]
