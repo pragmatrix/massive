@@ -974,6 +974,48 @@ async fn an_arrangement_whose_anchoring_changes_does_not_place_its_children_agai
     .await;
 }
 
+/// Its location kept its values while it was hidden, but an animation from before may still move
+/// it.
+#[tokio::test]
+async fn an_item_shown_again_where_it_was_is_shown_there_at_once() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut item = leaf(10);
+        panel.insert_at(0.into(), &mut item, 40);
+        root.insert_at(0.into(), &mut panel, 0);
+        lay_out_animating();
+        panel.detach();
+        lay_out_animating();
+
+        root.insert_at(0.into(), &mut panel, 0);
+        let changes = lay_out_animating();
+
+        assert!(shown_at_once(&changes, item.location()).is_some());
+    })
+    .await;
+}
+
+/// The item's last placement already has the values that hide it, but it may still be fading out.
+#[tokio::test]
+async fn a_detached_item_that_was_placed_invisibly_is_hidden_at_once() {
+    with_layout_task(async {
+        let mut item = leaf(10);
+        let invisible = Anchoring {
+            visible: false,
+            ..pinned(Vector3::ZERO, Vector3::ZERO)
+        };
+        item.anchor_to(LocationSpace::World, invisible);
+        lay_out_animating();
+
+        item.detach();
+        let changes = lay_out_animating();
+
+        assert!(shown_at_once(&changes, item.location()).is_some());
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn an_anchor_is_placed_before_the_items_anchored_to_it() {
     with_layout_task(async {

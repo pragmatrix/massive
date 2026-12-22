@@ -721,11 +721,10 @@ impl ItemLocation {
         }
     }
 
-    /// Shows the location under `parent` at `presence` at once, unless it is placed there already.
+    /// Shows the location under `parent` at `presence` at once, also when it was placed there last,
+    /// because an animation may still move it there.
     fn show_at_once(&mut self, parent: LocationParent, presence: Presence) {
-        if self.parent() != parent || self.presence() != presence {
-            self.transition(parent, presence, TransitionKind::AtOnce);
-        }
+        self.transition(parent, presence, TransitionKind::AtOnce);
     }
 
     /// Moves the location under `parent` to `presence` with a structural animation of `kind`.

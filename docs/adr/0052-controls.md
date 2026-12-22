@@ -398,8 +398,9 @@ shown, and showing it again counts as a first appearance.
      size has the items it contains and the items anchored to it placed again. A move alone takes
      them along. An anchor therefore has its final box before the items anchored to it read it, and
      a changed subtree is placed after everything above it, so each subtree is placed once. It sends
-     a scene change for an item only when its location's parent, transform, or alpha differ, and a
-     first placement creates the location from its reserved id. When an item's size changed, the run
+     a scene change for a placed item only when its location's parent, transform, or alpha differ. An
+     item that enters is always shown at its start at once, because an animation from before it was
+     hidden may still move its location. When an item's size changed, the run
      stamps it and its owner chain for the size walk. An unchanged child ends the descent. For an
      `Entry::Following`, the run sends `TransitionKind::Follow` when the follower enters. The leader
      is placed later in the run, which works because the renderer looks it up only after the whole
