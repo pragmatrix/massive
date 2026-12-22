@@ -39,14 +39,12 @@ impl Ray {
         Some(self.origin + self.dir * t)
     }
 
-    /// Computes where the ray first meets `bounds` at or after its origin.
+    /// Computes where the ray first meets `bounds`. A ray that starts inside the box hits it at its
+    /// origin.
     ///
-    /// A ray that starts inside the box hits it at its origin (`t == 0`). A planar box
-    /// (`bounds.min.z == bounds.max.z`) is a rectangle in the plane at `z = bounds.min.z`, which
-    /// a ray parallel to that plane never hits.
+    /// A box without depth is a rectangle, which a ray parallel to it does not hit.
     pub fn intersect_box(&self, bounds: Bounds3) -> Option<RayHit> {
-        // A ray mapped through a degenerate transform, such as one of scale 0, is not finite and
-        // has no point to report.
+        // A ray mapped into a box of scale 0 is not finite.
         if !(self.origin.is_finite() && self.dir.is_finite()) {
             return None;
         }
@@ -54,8 +52,8 @@ impl Ray {
             return self.intersect_rect_at_z(bounds);
         }
 
-        // The ray is inside the box where it is inside the slab between `min` and `max` of every
-        // axis at once.
+        // The box is where its slabs along the three axes overlap, so the ray is in the box while
+        // it is in all of them.
         let mut t_enter: f64 = 0.0;
         let mut t_exit = f64::INFINITY;
         for axis in 0..3 {
@@ -82,11 +80,10 @@ impl Ray {
         })
     }
 
-    /// Computes where the ray meets the rectangle that the planar `bounds` span at
-    /// `z = bounds.min.z`.
+    /// Computes where the ray meets a box without depth.
     ///
-    /// The hit's `z` is set to the plane's `z`, because `origin.z + dir.z * t` can miss it by a
-    /// rounding error.
+    /// The hit gets the exact `z` of the box, which computing it along the ray can miss by
+    /// rounding.
     fn intersect_rect_at_z(&self, bounds: Bounds3) -> Option<RayHit> {
         let z = bounds.min.z;
         if self.dir.z == 0.0 {
@@ -106,14 +103,14 @@ impl Ray {
     }
 }
 
-/// The point where a [`Ray`] meets a box or a surface inside it.
+/// The point where a [`Ray`] meets a box.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct RayHit {
-    /// Parameter along the ray, so `local_pos` is `ray.origin + ray.dir * t` up to rounding.
-    /// When the ray was transformed from world or camera space without re-normalizing `dir`,
-    /// `t` is directly comparable across spaces of different scales.
+    /// How far along the ray the hit is: `local_pos` is `ray.origin + ray.dir * t`, up to rounding.
+    /// See [`Transform::transform_ray`](crate::Transform::transform_ray) for comparing it between
+    /// boxes of different scales.
     pub t: f64,
-    /// Hit position in the coordinates of the ray, the local coordinates of the box.
+    /// The hit in the coordinates of the ray, which are those of the box.
     pub local_pos: Vector3,
 }
 

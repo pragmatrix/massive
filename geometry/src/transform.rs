@@ -88,12 +88,10 @@ impl Transform {
         self.rotate * (vector * self.scale)
     }
 
-    /// Maps `ray` through this transform without re-normalizing its direction, so the point at
-    /// any `t` along the result is the image of the point at the same `t` along `ray`.
+    /// Maps `ray` through this transform.
     ///
-    /// Mapping a ray into a local space through the inverse of that space's transform keeps `t`
-    /// the parameter along the original ray, so hits in spaces of different scales compare by `t`
-    /// (`hits_in_differently_scaled_boxes_compare_by_t`).
+    /// The direction is not normalized, so the same `t` names the same point on both rays. Hits in
+    /// boxes of different scales can therefore be compared by `t`.
     pub fn transform_ray(&self, ray: &Ray) -> Ray {
         Ray::new(
             self.transform_point(ray.origin),

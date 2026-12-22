@@ -47,11 +47,10 @@ pub enum CycleEnd {
     Settled,
 }
 
-/// Whether the motions started now animate or snap.
+/// Whether changes animate or show at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnimationMode {
     Animate,
-    /// Every motion shows its target at once and allocates no animation time.
     Snap,
 }
 
@@ -69,8 +68,7 @@ pub struct AnimationCoordinator {
     /// The start time of the most recent cycle. Animation time never runs backwards past it.
     last_start_time: Instant,
 
-    /// The number of snap scopes open in the task. Scopes can overlap, so the task snaps until the
-    /// last of them has ended (`overlapping_snap_scopes_snap_until_the_last_one_ends`).
+    /// The number of open snap scopes. The task snaps until the last one has ended.
     open_snap_scopes: usize,
 }
 
@@ -162,8 +160,8 @@ impl AnimationCoordinator {
         self.cycle().start_time
     }
 
-    /// Allocates an animation range for the given duration, starting at the cycle's animation
-    /// time. Inside a snap scope it allocates nothing and returns [`AnimationAllocation::Snap`].
+    /// Reserves animation time for `duration`, starting at the cycle's animation time. Inside a
+    /// snap scope it reserves nothing and returns [`AnimationAllocation::Snap`].
     pub fn allocate_animation_time(&mut self, duration: Duration) -> AnimationAllocation {
         match self.animation_mode() {
             AnimationMode::Animate => {
@@ -173,10 +171,9 @@ impl AnimationCoordinator {
         }
     }
 
-    /// Allocates an animation range whether or not a snap scope is open, and returns its start.
+    /// Reserves animation time even inside a snap scope, and returns when it starts.
     ///
-    /// A movement modification decides when it is queued whether it snaps, and the runtime may run
-    /// it after that scope ended or while an unrelated one is open.
+    /// For a movement's modification, which decided whether it snaps when it was queued.
     pub(crate) fn allocate_animation_start(&mut self, duration: Duration) -> Instant {
         let current = self.cycle().start_time;
         self.notify_ending_time(current + duration);
@@ -197,7 +194,7 @@ impl AnimationCoordinator {
         self.open_snap_scopes -= 1;
     }
 
-    /// Returns whether what the task sets now animates, or snaps because a snap scope is open.
+    /// Returns whether changes the task makes now animate. They snap inside a snap scope.
     pub fn animation_mode(&self) -> AnimationMode {
         if self.open_snap_scopes > 0 {
             AnimationMode::Snap

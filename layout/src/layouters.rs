@@ -1,5 +1,4 @@
-//! Pure 3D arrangement rules: the `Layouter` trait and the reusable layouters any control can use
-//! (ADR 0046, ADR 0052).
+//! The [`Layouter`] trait, and layouters for any control to use (ADR 0046, ADR 0052).
 
 mod layered;
 mod stack;
@@ -15,69 +14,55 @@ pub use stack::*;
 
 use crate::{ChildPlacement, MeasuredLayout, Placement, Rect};
 
-/// The rule of an arrangement: it turns the children's measured sizes into the arrangement's own
-/// measured size and the children's placements (ADR 0046).
+/// Computes the size of an arrangement and where its children go, from the sizes of the children
+/// (ADR 0046).
 ///
-/// A layouter holds only the arrangement's inputs and recomputes all children in every run, so a
-/// layout run can skip an arrangement whose layouter and child measurements are unchanged. It is
-/// `Send`, because the arrangement tree that holds it belongs to a task that may move between
-/// threads.
+/// It must not keep results between calls. A layout run skips an arrangement when neither its
+/// layouter nor the size of a child changed.
 pub trait Layouter: fmt::Debug + Send {
-    /// Computes the size the arrangement needs for children of these measurements.
+    /// Computes the size the arrangement asks for.
     fn measure(
         &self,
         children: &[MeasuredLayout<3>],
         scratch: &mut LayoutScratch,
     ) -> MeasuredLayout<3>;
 
-    /// Places each child in the arrangement's local `(0, 0, 0)..parent_size` box.
+    /// Places the children in a box of `parent_size`, whose origin is at `(0, 0, 0)`.
     fn place(&self, children: ChildPlacement<'_, Transform, 3>, scratch: &mut LayoutScratch);
 }
 
-/// A layouter as an arrangement uses it, together with the input it keeps for each child
-/// (ADR 0052).
+/// A layouter that also knows something about each child, such as its slot in a matrix (ADR 0052).
 ///
-/// The arrangement tree calls it on every way a child enters or leaves, so the inputs stay in line
-/// with the children without the control keeping the two in step.
-///
-/// The tree holds rules of every type as `dyn ArrangementRule`. What names the child input needs a
-/// sized rule, because a trait object has no single input type, and `Any` turns the rule back into
-/// the type its arrangement's handle names.
+/// The arrangement calls it whenever a child enters or leaves, so its list of inputs always matches
+/// the children.
 pub trait ArrangementRule: Layouter + Any {
-    /// What the rule keeps for each child, such as a matrix's slot position. `()` for a rule that
-    /// treats its children alike.
+    /// What the rule knows about each child. `()` when it treats all children alike.
     type ChildInput
     where
         Self: Sized;
 
-    /// Records the input of a child that entered at `index`.
-    ///
-    /// It has no default, so a rule with a real per-child input cannot drop it by accident.
+    /// A child was inserted at `index`.
     fn child_inserted(&mut self, index: ChildIndex, input: Self::ChildInput)
     where
         Self: Sized;
 
-    /// Forgets the input of the child that left `index`.
+    /// The child at `index` was removed.
     fn child_removed(&mut self, index: ChildIndex);
 }
 
-/// A child's place in its arrangement's child order, counted from 0. It is kept apart from a
-/// rule's `ChildInput`, which for a matrix is a slot position.
+/// The position of a child among the children of its arrangement, counted from 0. It is not a slot
+/// position, which a matrix keeps as the `ChildInput`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, From, Into, Deref)]
 pub struct ChildIndex(usize);
 
-/// Buffers a layout run lends to every layouter call, so a layouter that needs intermediate
-/// arrays allocates none per run (ADR 0052).
+/// Buffers that layouters can use for intermediate results, so they do not allocate (ADR 0052). It
+/// is empty, because no layouter needs one yet.
 ///
-/// One set serves all arrangements and keeps nothing between calls, so a layouter computes again in
-/// `place` what `measure` derived. It holds no buffers yet, because no layouter needs any.
+/// What a layouter leaves in it is gone at the next call, also between `measure` and `place`.
 #[derive(Debug, Default)]
 pub struct LayoutScratch {}
 
-/// Returns the placement of a child box at `rect`.
-///
-/// Every placement's transform is pivoted at its box's center, so it moves the center to its place
-/// in the parent (ADR 0052).
+/// Returns the placement that puts a child at `rect`. Its transform moves the child's center.
 fn placement_at(rect: Rect<3>) -> Placement<Transform, 3> {
     let center = Vector3::from_array(
         [0, 1, 2].map(|axis| f64::from(rect.offset[axis]) + f64::from(rect.size[axis]) * 0.5),
@@ -85,14 +70,12 @@ fn placement_at(rect: Rect<3>) -> Placement<Transform, 3> {
     Placement::new(Transform::from_translation(center), rect)
 }
 
-/// Returns the offset that centers an extent of `child` in an extent of `parent`, rounded down so
-/// a child larger than the parent overflows it evenly.
+/// Returns the offset that centers `child` in `parent`. It is negative when the child is larger.
 fn centered_offset(parent: u32, child: u32) -> i32 {
     (i64::from(parent) - i64::from(child)).div_euclid(2) as i32
 }
 
-/// Measures and places `children` the way a layout run does, with the arrangement placed
-/// at `parent_size`.
+/// Measures and places `children` in an arrangement that got `parent_size`.
 #[cfg(test)]
 fn placements_of(
     layouter: &impl Layouter,

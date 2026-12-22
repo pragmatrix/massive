@@ -5,16 +5,15 @@ use massive_geometry::Transform;
 use super::{ArrangementRule, ChildIndex, LayoutScratch, Layouter, centered_offset, placement_at};
 use crate::{ChildPlacement, MeasuredLayout, Offset, Rect, Size};
 
-/// Lays its children over each other in one box, such as a launcher's tile under its visor
-/// (ADR 0046).
+/// Lays its children over each other in one box, such as a launcher's tile under its visor (ADR
+/// 0046).
 ///
-/// Every child is centered on the box along each axis and stretches to the box along the axes it
-/// is expandable on, so a child larger than the box overflows it evenly on both sides.
+/// A child fills the box along its expandable axes and is centered along the others. A child larger
+/// than the box sticks out on both sides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Layered {
     sizing: LayerSizing,
-    /// The child inserted as `LayerRole::Primary`. The rule keeps it, not the control, so it stays
-    /// on that child however others enter and leave, and in whatever order the children drop.
+    /// The child inserted as `LayerRole::Primary`.
     primary: Option<ChildIndex>,
 }
 
@@ -27,21 +26,20 @@ impl Layered {
     }
 }
 
-/// How `Layered` computes its measured size from its children.
+/// What the size of the box is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerSizing {
-    /// Measures as large as the largest child along each axis, and accepts more space only along
-    /// the axes every child stretches on, so no child is left smaller than the box.
+    /// The size of the largest child along each axis. The box is expandable along the axes that all
+    /// children are expandable along.
     MaxOfChildren,
-    /// Uses the measured layout of the child inserted as `LayerRole::Primary` (such as
-    /// `LauncherFace` in `LauncherControl`), so the other children never change the box.
+    /// The size of the child inserted as `LayerRole::Primary`, whatever size the others have.
     PrimaryChild,
 }
 
-/// What a child is to its `Layered` arrangement, given when it is inserted.
+/// The role of a child in a [`Layered`] arrangement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerRole {
-    /// Sizes the layer under `LayerSizing::PrimaryChild`. A layer has at most one.
+    /// The child that sets the size with `LayerSizing::PrimaryChild`. There can be only one.
     Primary,
     Other,
 }
@@ -89,12 +87,11 @@ impl Layouter for Layered {
     }
 }
 
-/// The primary child's index shifts when another child enters or leaves before it, so it keeps
-/// naming the same child.
+/// Keeps `primary` at the same child when another one enters or leaves before it.
 impl ArrangementRule for Layered {
     type ChildInput = LayerRole;
 
-    /// Panics on a second primary child, because only one can size the layer.
+    /// Panics when there is a primary child already.
     fn child_inserted(&mut self, index: ChildIndex, role: LayerRole) {
         match role {
             LayerRole::Primary => {

@@ -15,13 +15,12 @@ impl From<Instant> for AnimationProgress {
     }
 }
 
-/// What an [`AnimationAllocator`] grants a motion that asks it for animation time.
+/// Whether a motion runs or snaps, as an [`AnimationAllocator`] decides.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnimationAllocation {
-    /// The motion runs, starting at the instant.
+    /// The motion runs and starts at this instant.
     Animate(Instant),
-    /// The motion does not run, and its value shows the target at once. The allocator reserves
-    /// no animation time for it.
+    /// The value shows its target at once.
     Snap,
 }
 
@@ -54,12 +53,10 @@ impl<T: Send + Interpolatable> Animated<T> {
         }
     }
 
-    /// Animate toward `target_value`, timestamps allocated through the given `context`. When the
-    /// context snaps the motion, `target_value` shows at once and a running motion ends.
+    /// Animate toward `target_value`, or show it at once if `context` says so.
     ///
-    /// A target the value already heads for is skipped, also when the context would snap, because
-    /// a new animation toward it would move the arrival later, and repeating it every frame would
-    /// keep the value from arriving.
+    /// Does nothing when the value already goes there. A new animation would arrive later, and
+    /// calling this on every frame would keep it from ever arriving.
     pub fn animate_with(
         &mut self,
         context: &mut dyn AnimationAllocator,
@@ -69,7 +66,7 @@ impl<T: Send + Interpolatable> Animated<T> {
     ) where
         T: 'static + PartialEq,
     {
-        // The skip comes before the allocation, so a skipped motion reserves no animation time.
+        // Before the allocation, so no animation time is reserved for nothing.
         if *self.target() == target_value {
             return;
         }
@@ -85,10 +82,10 @@ impl<T: Send + Interpolatable> Animated<T> {
         }
     }
 
-    /// Animate toward `target_value` starting at `instant`, unless the value already heads for it,
-    /// for the reason [`Self::animate_with`] gives.
+    /// Animate toward `target_value` starting at `instant`. Does nothing when the value already
+    /// goes there, like [`Self::animate_with`].
     ///
-    /// For callers that already resolved the start time and hold no allocator.
+    /// For callers that know the start time and have no allocator.
     pub fn animate_at(
         &mut self,
         instant: Instant,

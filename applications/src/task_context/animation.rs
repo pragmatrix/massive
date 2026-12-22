@@ -77,21 +77,21 @@ pub fn animation_time() -> Instant {
     with_frame_animation(|animation| animation.animation_time())
 }
 
-/// Allocates an animation duration on the current frame's clock, or returns
-/// [`AnimationAllocation::Snap`] inside a snap scope.
+/// Reserves animation time that starts now and lasts for `duration`, so the task keeps running
+/// animation cycles until then. Inside a snap scope it reserves nothing and returns
+/// [`AnimationAllocation::Snap`].
 pub fn allocate_animation_time(duration: Duration) -> AnimationAllocation {
     with_animation_state(|state| {
         match state.coordinator.animation_mode() {
             AnimationMode::Animate => state.assert_frame_live(),
-            // A snap reads no clock, so it needs no live frame. Only tests snap outside a frame.
+            // A snap needs no animation time, so it works outside a frame. Only tests use that.
             AnimationMode::Snap => {}
         }
         state.coordinator.allocate_animation_time(duration)
     })
 }
 
-/// Opens a snap scope of the current task, which snaps every allocation of animation time until
-/// it drops (see [`SnapScope`]). It needs no live frame.
+/// Opens a snap scope, in which nothing the current task changes animates. See [`SnapScope`].
 pub fn snap_scope() -> SnapScope {
     with_animation_state(|state| state.coordinator.begin_snap_scope());
     SnapScope {
@@ -99,31 +99,23 @@ pub fn snap_scope() -> SnapScope {
     }
 }
 
-/// Returns whether what the current task sets now animates, or snaps because a snap scope is
-/// open. It needs no live frame.
+/// Returns whether changes the current task makes now animate. They snap inside a snap scope.
 pub fn animation_mode() -> AnimationMode {
     with_animation_state(|state| state.coordinator.animation_mode())
 }
 
-/// Snaps every allocation of animation time in the task that opened it until it is dropped
-/// (ADR 0052).
+/// While it exists, changes of the task that opened it show at once instead of animating (ADR
+/// 0052).
 ///
-/// While the scope is open, a motion that allocates its time shows its target at once and
-/// allocates none, so the task runs no refresh cycles for it.
+/// A change also ends an animation that is running on the same value, unless that already goes to
+/// the new target. Animations of other values keep running.
 ///
-/// A motion already running on a value the scope sets ends, unless it already heads for the new
-/// target. Other running motions keep running, even those of the same movement.
-///
-/// A movement's modification snaps when the task queues it while the scope is open, whenever the
-/// runtime runs it. A movement whose motions all start inside the scope emits no completion event,
-/// because none of them runs.
-///
-/// The scope belongs to the task that opened it and must be dropped there.
+/// For a [`Movement`], it counts when [`TaskMovement::modify`] was called, not when the closure
+/// runs. A movement that only snapped emits no completion event.
 #[must_use]
 #[derive(Debug)]
 pub struct SnapScope {
-    // Dropped in another task, the scope would end that task's snap scope. The raw-pointer
-    // PhantomData makes `SnapScope` `!Send` and `!Sync`, so it stays in its task.
+    // Makes it neither `Send` nor `Sync`, so it is dropped in the task that opened it.
     _not_send_sync: PhantomData<*const ()>,
 }
 
@@ -133,14 +125,12 @@ impl Drop for SnapScope {
     }
 }
 
-/// Queues a movement's modifications in the current task, so that a snap scope of the task covers
-/// those queued inside it (see [`SnapScope`]).
+/// Changes the value of a movement.
 pub trait TaskMovement<T> {
-    /// Queues a closure that mutates the movement's value and may start motions, which snap if the
-    /// current task has a snap scope open now, whenever the closure runs.
+    /// Queues a closure that changes the value and may start animations. These snap when this is
+    /// called inside a snap scope, even if the closure runs later.
     ///
-    /// It reads the task's animation state, so a movement's modifier or apply closure, which runs
-    /// while that state is borrowed, must not call it.
+    /// Panics when called from inside another `modify` closure or the movement's apply closure.
     fn modify(
         &self,
         modifier: impl FnOnce(&mut T, &mut dyn AnimationAllocator) + Send + Sync + 'static,
@@ -159,15 +149,13 @@ where
     }
 }
 
-/// Animates and reads a value on the current task's animation clock, so the call site names no
-/// allocator. Inside a snap scope, `animate` shows the target at once.
+/// Animates and reads a value on the clock of the current task.
 pub trait TaskAnimated<T> {
-    /// Animate the value to `target` over `duration`, allocating the start time from the task's
-    /// frame. Inside a snap scope, the value shows `target` at once. A target the value already
-    /// heads for is skipped, as [`Animated::animate_with`] explains.
+    /// Animate the value to `target`, or show `target` at once inside a snap scope. Does nothing
+    /// when the value already goes there, so it can be called on every frame.
     fn animate(&mut self, target: T, duration: Duration, interpolation: Interpolation);
 
-    /// Advance the animation to the task's current animation time and read the value.
+    /// Advance the animation to the current frame and read the value.
     fn proceed(&mut self) -> &T;
 }
 
@@ -184,8 +172,7 @@ where
     }
 }
 
-/// Allocates animation time on the current task's frame, so that [`TaskAnimated::animate`] keeps
-/// the rules of [`Animated::animate_with`] instead of repeating them.
+/// Lets `animate` use the current task's clock through [`Animated::animate_with`].
 #[derive(Debug)]
 struct TaskAnimationAllocator;
 

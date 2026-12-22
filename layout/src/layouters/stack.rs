@@ -5,16 +5,17 @@ use massive_geometry::Transform;
 use super::{ArrangementRule, ChildIndex, LayoutScratch, Layouter, placement_at};
 use crate::{ChildPlacement, LayoutAxis, MeasuredLayout, Offset, Rect, Size, Thickness};
 
-/// Stacks children along the stack's axis, such as a project's header above its matrix (ADR 0046).
+/// Puts its children one after the other along `AXIS`, such as a project's header above its matrix
+/// (ADR 0046).
 ///
-/// Every child starts at the leading edge of the other axes and stretches to the stack's extent
-/// along those of them it is expandable on. The children expandable along the stack's axis share
-/// what the stack is placed larger than it measured along it.
+/// When the stack gets more space than it asked for, its children that are expandable along `AXIS`
+/// share the rest. Along the other axes, an expandable child fills the stack, and any other child
+/// starts at the leading edge.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Stack<const AXIS: usize> {
-    /// The space between two neighboring children along the stack's axis.
+    /// The space between two children.
     pub spacing: u32,
-    /// The space around the children, part of the stack's measured size.
+    /// The space around the children. It is part of the stack's size.
     pub padding: Thickness<3>,
 }
 
@@ -25,8 +26,8 @@ pub type VStack = Stack<{ LayoutAxis::VERTICAL.0 }>;
 pub type HStack = Stack<{ LayoutAxis::HORIZONTAL.0 }>;
 
 impl<const AXIS: usize> Layouter for Stack<AXIS> {
-    /// A stack accepts more space along an axis only where its children fill all of it: along its
-    /// own axis when one child is expandable there, across it when every child is.
+    /// The stack is expandable along `AXIS` if any child is, and along another axis only if all
+    /// children are.
     fn measure(
         &self,
         children: &[MeasuredLayout<3>],
@@ -61,8 +62,8 @@ impl<const AXIS: usize> Layouter for Stack<AXIS> {
             children.parent_size[axis]
                 .saturating_sub(self.padding.leading[axis] + self.padding.trailing[axis])
         }));
-        // The gain is what the stack is placed larger than it measured. `parent_size` can also lag
-        // the measured size for one pass (`ChildPlacement::parent_size`).
+        // The space the stack got beyond what it asked for. It can also get less for one pass (see
+        // `ChildPlacement::parent_size`).
         let gain = children.parent_size[AXIS].saturating_sub(children.parent_measured_size[AXIS]);
         let expandable_children = children
             .measurements
@@ -91,14 +92,12 @@ impl<const AXIS: usize> Layouter for Stack<AXIS> {
     }
 }
 
-/// Returns the share of the stack's gain along its axis that the expandable child at
-/// `expandable_index` takes. The shares add up to the gain exactly, and the leading children take
-/// the pixels an even split leaves over.
+/// Returns how much of `gain` the expandable child at `expandable_index` gets. The first children
+/// get the pixels that remain after an even split.
 fn gain_share(gain: u32, expandable_children: u32, expandable_index: u32) -> u32 {
     gain / expandable_children + u32::from(expandable_index < gain % expandable_children)
 }
 
-/// A stack treats its children alike, so it keeps no input per child.
 impl<const AXIS: usize> ArrangementRule for Stack<AXIS> {
     type ChildInput = ();
 
