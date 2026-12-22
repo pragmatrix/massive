@@ -1,7 +1,5 @@
 use std::any::Any;
-use std::fmt;
 use std::ops::{Deref, DerefMut};
-use std::sync::Arc;
 
 use massive_animation::AnimationMode;
 use massive_applications::task_context;
@@ -59,8 +57,8 @@ impl LayoutItem {
         with_tree(|tree| tree.detach(self.item));
     }
 
-    /// Routes the item's resizes and hits to `owner` instead of its parent or anchor, which only
-    /// an outpost needs. Panics if the item is detached or that would close a cycle of owners.
+    /// Routes the item's resizes to `owner` instead of its parent or anchor, which only an
+    /// outpost needs. Panics if the item is detached or that would close a cycle of owners.
     pub fn owned_by(&mut self, owner: &LayoutItem) {
         with_tree(|tree| tree.owned_by(self.item, owner.to_ref()));
     }
@@ -69,8 +67,9 @@ impl LayoutItem {
         with_tree(|tree| tree.set_entry(self.item, entry));
     }
 
-    /// Sets what a hit on the item means. A ray does not meet an item without one.
-    pub fn set_hit_target(&mut self, target: Option<HitTarget>) {
+    /// Sets the item's hit target: what a hit on it means to whatever is built with the tree. A ray
+    /// does not meet an item without one.
+    pub fn set_hit_target(&mut self, target: impl Any + Send + Sync) {
         with_tree(|tree| tree.set_hit_target(self.item, target));
     }
 
@@ -147,11 +146,6 @@ impl LayoutItemRef {
     /// to another parent or anchor, until the next run.
     pub fn target_box(self) -> Option<TargetBox> {
         with_tree(|tree| tree.target_box(self))
-    }
-
-    /// Finds the nearest hit target of type `T` at the item or along its owner chain.
-    pub fn nearest_target<T: Any + Clone>(self) -> Option<T> {
-        with_tree(|tree| tree.nearest_target(self))
     }
 }
 
@@ -261,23 +255,6 @@ pub enum Entry {
     /// shapes an animation. One that is not below at the item's first placement, the first time
     /// any run places it, is also logged as an error.
     Following(LayoutItemRef),
-}
-
-/// What a hit on a layout item means to the control that set it. The tree only stores and
-/// returns it, so it routes hits without knowing any control.
-#[derive(Clone)]
-pub struct HitTarget(Arc<dyn Any + Send + Sync>);
-
-impl HitTarget {
-    pub fn new(target: impl Any + Send + Sync) -> Self {
-        Self(Arc::new(target))
-    }
-}
-
-impl fmt::Debug for HitTarget {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_tuple("HitTarget").finish_non_exhaustive()
-    }
 }
 
 /// A layout item's box in its coordinate space, as the last layout run placed it.

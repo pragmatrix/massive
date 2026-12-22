@@ -12,12 +12,13 @@ use std::time::Duration;
 use massive_animation::AnimationMode;
 use massive_applications::begin_frame;
 use massive_applications::task_context;
-use massive_geometry::{Size3, Transform, Vector3};
+use massive_geometry::{Bounds3, PixelCamera, Point, Size3, SizePx, Transform, Vector3};
 use massive_layout::{
     ArrangementRule, ChildIndex, ChildPlacement, LayoutScratch, Layouter, MeasuredLayout, Offset,
     Placement, Rect, Size,
 };
 use massive_motion::Instant;
+use massive_renderer::RenderGeometry;
 use massive_scene::{
     Change, Id, Location, LocationParent, LocationSpace, LocationTransition, SceneChange,
     TransitionKind,
@@ -25,8 +26,10 @@ use massive_scene::{
 use slotmap::Key;
 
 use super::current_layout::test_task::{with_layout_task, with_layout_task_collecting};
-use super::current_layout::{check_taken, lay_out, needs_layout};
-use super::{Anchoring, Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Leaf, exit};
+use super::current_layout::{check_taken, hit_test, hit_test_plane, lay_out, needs_layout};
+use super::{
+    Anchor, Anchoring, Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Leaf, exit,
+};
 use counting_allocator::allocations_of;
 
 #[tokio::test]
@@ -1640,6 +1643,240 @@ async fn an_item_moved_out_from_below_an_exited_item_enters() {
     .await;
 }
 
+#[tokio::test]
+async fn the_nearer_item_is_hit() {
+    with_layout_task(async {
+        let _far = target_at_depth(LocationSpace::World, -50.0);
+        let near = target_at_depth(LocationSpace::World, 50.0);
+        let _farther = target_at_depth(LocationSpace::World, -100.0);
+        lay_out_animating();
+
+        assert_eq!(item_hit_at(5.0), Some(near.to_ref()));
+    })
+    .await;
+}
+
+/// The winners lie behind the others by half the epsilon, as rounding may place them.
+#[tokio::test]
+async fn of_coplanar_items_the_higher_hit_layer_wins_and_then_the_higher_link_count() {
+    with_layout_task(async {
+        let mut covered = target_at_depth(LocationSpace::World, 0.0);
+        let covering = target_at_depth(covered.to_ref(), z_behind(0.5 * COPLANAR_T_EPSILON));
+        lay_out_animating();
+        assert_eq!(item_hit_at(5.0), Some(covering.to_ref()));
+
+        covered.set_hit_layer(1);
+
+        assert_eq!(item_hit_at(5.0), Some(covered.to_ref()));
+
+        let mut behind = target_at_depth(LocationSpace::World, z_behind(COPLANAR_T_EPSILON / 2.0));
+        behind.set_hit_layer(2);
+        lay_out_animating();
+
+        assert_eq!(item_hit_at(5.0), Some(behind.to_ref()));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_hit_coplanar_only_with_one_behind_the_nearest_never_wins() {
+    with_layout_task(async {
+        let depths = [0.0, 0.8, 1.6].map(|epsilons| z_behind(epsilons * COPLANAR_T_EPSILON));
+        let [_nearest, coplanar, _behind] = [0, 1, 2].map(|index| {
+            let mut item = target_at_depth(LocationSpace::World, depths[index]);
+            item.set_hit_layer(index as i16);
+            item
+        });
+        lay_out_animating();
+
+        assert_eq!(item_hit_at(5.0), Some(coplanar.to_ref()));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_camera_space_item_is_hit_before_a_nearer_world_space_item() {
+    with_layout_task(async {
+        let camera = target_at_depth(LocationSpace::Camera, -50.0);
+        let _world = target_at_depth(LocationSpace::World, 50.0);
+        lay_out_animating();
+
+        assert_eq!(item_hit_at(5.0), Some(camera.to_ref()));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn the_ray_passes_an_item_without_a_hit_target() {
+    with_layout_task(async {
+        let behind = target_at_depth(LocationSpace::World, 0.0);
+        let _in_front = leaf_at_depth(LocationSpace::World, 50.0);
+        lay_out_animating();
+
+        assert_eq!(item_hit_at(5.0), Some(behind.to_ref()));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_invisible_item_and_the_items_below_it_are_not_hit() {
+    with_layout_task(async {
+        let mut panel = root(Probe::extent());
+        let mut child = leaf(10);
+        panel.insert_at(0.into(), &mut child, 0);
+        for item in [&mut *panel, &mut *child] {
+            item.set_hit_target(());
+        }
+        let anchoring = pinned(Vector3::ZERO, Vector3::ZERO);
+        lay_out_animating();
+        assert_eq!(item_hit_at(5.0), Some(child.to_ref()));
+
+        panel.anchor_to(
+            LocationSpace::World,
+            Anchoring {
+                visible: false,
+                ..anchoring
+            },
+        );
+        lay_out_animating();
+
+        assert_eq!(item_hit_at(5.0), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_visible_outpost_of_an_invisible_owner_is_hit() {
+    with_layout_task(async {
+        let mut owner = leaf(10);
+        let mut outpost = leaf(10);
+        let anchoring = pinned(Vector3::ZERO, Vector3::ZERO);
+        owner.anchor_to(
+            LocationSpace::World,
+            Anchoring {
+                visible: false,
+                ..anchoring
+            },
+        );
+        outpost.anchor_outpost(LocationSpace::World, anchoring, &owner);
+        owner.set_hit_target("owner");
+        outpost.set_hit_target("outpost");
+        lay_out_animating();
+
+        let hit = hit_test(&render_geometry(), surface_point(5.0)).expect("The outpost is hit");
+
+        assert_eq!((hit.item, hit.target), (outpost.to_ref(), "outpost"));
+    })
+    .await;
+}
+
+#[tokio::test]
+#[should_panic(expected = "read as the type it was set with")]
+async fn reading_a_hit_target_as_another_type_panics() {
+    with_layout_task(async {
+        let _item = target_at_depth(LocationSpace::World, 0.0);
+        lay_out_animating();
+
+        let _hit = hit_test::<i32>(&render_geometry(), surface_point(5.0));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_clipping_item_limits_hits_on_what_it_contains_but_not_on_what_is_anchored_inside() {
+    with_layout_task(async {
+        let mut list = root(Probe::fixed([20, 10, 0]));
+        let mut group = Arrangement::new(Probe::extent());
+        let mut row = leaf(40);
+        let mut popover = leaf(10);
+        list.insert_at(0.into(), &mut group, 0);
+        group.insert_at(0.into(), &mut row, 0);
+        popover.anchor_to(row.to_ref(), pinned(Vector3::X, Vector3::X));
+        row.set_hit_target(());
+        lay_out_animating();
+        assert_eq!(item_hit_at(35.0), Some(row.to_ref()));
+
+        list.set_clips_contained_hits(true);
+
+        assert_eq!(item_hit_at(15.0), Some(row.to_ref()));
+        assert_eq!(item_hit_at(35.0), None);
+        popover.set_hit_target(());
+        assert_eq!(item_hit_at(35.0), Some(popover.to_ref()));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_moved_item_is_not_hit_until_the_next_run_and_an_exited_one_not_at_all() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut control = SizeRecorder::new(target_at_depth(LocationSpace::World, 0.0));
+        let item = control.item.to_ref();
+        lay_out_animating();
+        assert_eq!(item_hit_at(5.0), Some(item));
+
+        root.insert_at(0.into(), &mut control.item, 0);
+        assert_eq!(item_hit_at(5.0), None);
+        lay_out_animating();
+        assert_eq!(item_hit_at(5.0), Some(item));
+
+        exit_animating(control);
+        assert_eq!(item_hit_at(5.0), None);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn hit_test_plane_reaches_beyond_a_visible_items_box_and_not_into_an_invisible_one() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut item = leaf(10);
+        root.insert_at(0.into(), &mut item, 100);
+        lay_out_animating();
+        let point = surface_point(300.0);
+
+        let position =
+            hit_test_plane(&render_geometry(), point, item.to_ref()).expect("The plane is hit");
+        assert!((position - Vector3::new(200.0, 5.0, 0.0)).length() < 1e-6);
+
+        let anchoring = pinned(Vector3::ZERO, Vector3::ZERO);
+        item.anchor_to(
+            LocationSpace::World,
+            Anchoring {
+                visible: false,
+                ..anchoring
+            },
+        );
+        lay_out_animating();
+        assert_eq!(
+            hit_test_plane(&render_geometry(), point, item.to_ref()),
+            None
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_hit_test_allocates_nothing_once_warm() {
+    with_layout_task(async {
+        let covered = target_at_depth(LocationSpace::World, 0.0);
+        let covering = target_at_depth(covered.to_ref(), 0.0);
+        lay_out_animating();
+        let geometry = render_geometry();
+        let point = surface_point(5.0);
+        hit_test::<()>(&geometry, point);
+
+        let (allocations, hit) = allocations_of(|| hit_test::<()>(&geometry, point));
+
+        assert_eq!(hit.map(|hit| hit.item), Some(covering.to_ref()));
+        assert_eq!(allocations, 0);
+    })
+    .await;
+}
+
+/// The tolerance ADR 0052 sets for coplanar hits.
+const COPLANAR_T_EPSILON: f64 = 1e-9;
+
 /// A rule that places each child at the x offset its input names and counts its calls, so a test
 /// sees which arrangements a run measured and placed.
 #[derive(Debug, Default)]
@@ -1803,6 +2040,54 @@ fn root(rule: Probe) -> Arrangement<Probe> {
     let mut root = Arrangement::new(rule);
     root.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
     root
+}
+
+/// Creates a leaf like `leaf_at_depth` with a hit target.
+fn target_at_depth(anchor: impl Into<Anchor>, z: f64) -> Leaf {
+    let mut item = leaf_at_depth(anchor, z);
+    item.set_hit_target(());
+    item
+}
+
+/// Creates a leaf 10 wide whose origin lies `z` in front of the origin of `anchor`.
+fn leaf_at_depth(anchor: impl Into<Anchor>, z: f64) -> Leaf {
+    let mut item = leaf(10);
+    let anchoring = pinned(Vector3::ZERO, Vector3::ZERO);
+    item.anchor_to(
+        anchor,
+        Anchoring {
+            transform: Transform::from_translation((0.0, 0.0, z)),
+            ..anchoring
+        },
+    );
+    item
+}
+
+/// Returns the geometry of a window that shows the origin of both spaces at its center, where one
+/// unit is one pixel.
+fn render_geometry() -> RenderGeometry {
+    RenderGeometry::new(SizePx::new(1000, 700), PixelCamera::default())
+}
+
+/// Returns the surface pixel that shows the point `x` right of and 5 below the origin.
+fn surface_point(x: f64) -> Point {
+    Point::new(500.0 + x, 355.0)
+}
+
+fn item_hit_at(x: f64) -> Option<LayoutItemRef> {
+    hit_test::<()>(&render_geometry(), surface_point(x)).map(|hit| hit.item)
+}
+
+/// Returns the z of a plane that a ray meets `t` later than the plane at z 0.
+fn z_behind(t: f64) -> f64 {
+    let t_at = |z: f64| {
+        let model = Transform::from_translation((0.0, 0.0, z)).to_matrix4();
+        let bounds = Bounds3::new((-1e3, -1e3, 0.0), (1e3, 1e3, 0.0));
+        let (geometry, point) = (render_geometry(), surface_point(5.0));
+        let hit = geometry.intersect_model_box(point, &model, bounds, LocationSpace::World);
+        hit.expect("The plane is hit").t
+    };
+    -100.0 * t / (t_at(-100.0) - t_at(0.0))
 }
 
 /// Returns a visible anchoring that pins `item_point` of the item to `anchor_point` of its anchor,

@@ -46,8 +46,8 @@ pub struct Scratch {
     /// The leaves the runs since the last `check_taken` resized. Unlike the other buffers,
     /// `check_taken` empties it, so it covers every run of a transaction.
     resized_leaves: Vec<LayoutItemKey>,
-    /// The hits of one hit test.
-    pub hits: Vec<Hit>,
+    /// The hits of one hit test, without their targets, because only the frontmost one is read.
+    pub hits: Vec<Hit<()>>,
 }
 
 /// The number of parent and anchor links above an item (ADR 0052's link count).
@@ -55,7 +55,7 @@ pub struct Scratch {
 /// An item counts more than everything above it, so measuring reaches every child before its
 /// parent, and placing reaches every anchor before the items anchored to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct LinkCount(usize);
+pub struct LinkCount(usize);
 
 /// One layout run's placing: the records and buffers it works on, and what it found so far. It lives
 /// for one run, so its functions pass only what differs between their calls.
@@ -574,7 +574,7 @@ fn stamp_owners(
 }
 
 /// Counts the parent and anchor links above the item `key` names.
-fn link_count_of(
+pub fn link_count_of(
     records: &SlotMap<LayoutItemKey, LayoutItemRecord>,
     key: LayoutItemKey,
 ) -> LinkCount {

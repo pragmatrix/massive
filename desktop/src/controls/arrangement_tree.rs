@@ -17,10 +17,10 @@ use massive_layout::{ArrangementRule, ChildIndex, MeasuredLayout, Size};
 use massive_motion::Interpolation;
 use massive_scene::prelude::*;
 use massive_scene::{LocationParent, LocationSpace, Presence, ReservedId, TransitionKind};
-use slotmap::{SecondaryMap, SlotMap};
+use slotmap::{SlotMap, SparseSecondaryMap};
 use tokio::task_local;
 
-use super::{Anchor, Anchoring, Entry, Hit, HitTarget, LayoutItemRef, Resize, TargetBox};
+use super::{Anchor, Anchoring, Entry, Hit, LayoutItemRef, Resize, TargetBox};
 use layout_item_lists::LayoutItemLists;
 use layout_run::{Scratch, TransitionStyle, replace_location, transition_timing};
 
@@ -51,9 +51,12 @@ pub struct ArrangementTree {
     /// `None` before the first run.
     last_run: Option<RunNumber>,
     transition: TransitionStyle,
-    /// The hit targets of the items that have one. They are few, so hit testing goes through this
-    /// table instead of the tree, and no record grows by one.
-    hit_targets: SecondaryMap<LayoutItemKey, HitTarget>,
+    /// What a hit means, for each item a ray can meet. Its type is erased, because the tree must
+    /// not know what is built with it and a task-local cannot be generic.
+    ///
+    /// Kept outside the records, because a hit test looks for the few items that have a target. The
+    /// map is sparse, because going through a `SecondaryMap` visits the slot of every item.
+    hit_targets: SparseSecondaryMap<LayoutItemKey, Box<dyn Any + Send + Sync>>,
     scratch: Scratch,
 }
 
@@ -190,7 +193,7 @@ enum LayoutItemKind {
     },
 }
 
-/// What places a layout item, and the owner its resizes and hits go to next.
+/// What places a layout item, and the owner its resizes go to next.
 ///
 /// The owner lives in the link, because it holds only for the place the link describes, so every
 /// new link starts with the default owner. An `owner` is `Some` only for an outpost, whose owner is
@@ -265,7 +268,7 @@ impl ArrangementTree {
                 duration,
                 interpolation,
             },
-            hit_targets: SecondaryMap::new(),
+            hit_targets: SparseSecondaryMap::new(),
             scratch: Scratch::default(),
         }
     }
@@ -371,8 +374,8 @@ impl ArrangementTree {
         self.mark_changed(key);
     }
 
-    /// Routes `item`'s resizes and hits to `owner`. Panics if the item is detached or that would
-    /// close a cycle of owners.
+    /// Routes `item`'s resizes to `owner`. Panics if the item is detached or that would close a
+    /// cycle of owners.
     pub fn owned_by(&mut self, item: LayoutItemRef, owner: LayoutItemRef) {
         let key = self.live_key(item);
         let owner = self.live_key(owner);
@@ -738,8 +741,8 @@ impl Link {
         }
     }
 
-    /// Returns the item that the item's resizes and hits go to next, its owner or else its parent
-    /// or anchor. An owner may name a dropped item.
+    /// Returns the item that the item's resizes go to next, its owner or else its parent or
+    /// anchor. An owner may name a dropped item.
     fn next_owner(&self) -> Option<LayoutItemKey> {
         self.outpost_owner().or(self.item_above())
     }

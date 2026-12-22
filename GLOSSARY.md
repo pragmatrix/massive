@@ -585,7 +585,7 @@ Where a layout item that no arrangement contains sits relative to its anchor: a 
 _Avoid_: direct placement, placement mode
 
 **Owner**:
-The layout item that a layout item's resizes and hits go to next. By default it is the item's parent or anchor (ADR 0052).
+The layout item that a layout item's resizes go to next. By default it is the item's parent or anchor (ADR 0052).
 _Avoid_: controller, holder
 
 **Outpost**:
@@ -593,7 +593,7 @@ A layout item whose owner is neither its parent nor its anchor, because it is pl
 _Avoid_: portal, overlay item, floating item
 
 **Hit target**:
-What a hit on a layout item means to the control that set it, such as a desktop target. A layout item without one is not hit (ADR 0052).
+What a hit on a layout item means to whatever is built with the arrangement tree, such as a desktop target. A layout item without one is not hit (ADR 0052).
 _Avoid_: hit tag, mark
 
 **Hit layer**:

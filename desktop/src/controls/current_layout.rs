@@ -1,6 +1,7 @@
 //! The entry points through which the desktop runs a task's layout and hit tests its layout items
 //! (ADR 0052).
 
+use std::any::Any;
 use std::future::Future;
 use std::time::Duration;
 
@@ -14,8 +15,10 @@ use super::arrangement_tree::{self, ArrangementTree};
 
 /// The layout item a ray meets first.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Hit {
+pub struct Hit<T> {
     pub item: LayoutItemRef,
+    /// The item's hit target.
+    pub target: T,
     pub local_pos: Vector3,
     /// Where the ray meets the item between the near plane (0) and the far plane (1), which orders
     /// the hits of one space front to back.
@@ -52,7 +55,8 @@ pub fn check_taken() {
 }
 
 /// Finds the visible layout item with a hit target that the ray under `screen_point` meets first.
-pub fn hit_test(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit> {
+/// Panics when its target is not a `T`.
+pub fn hit_test<T: Any + Clone>(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit<T>> {
     arrangement_tree::with_tree(|tree| tree.hit_test(geometry, screen_point))
 }
 
@@ -64,8 +68,9 @@ pub fn hit_test_plane(
     screen_point: Point,
     item: LayoutItemRef,
 ) -> Option<Vector3> {
-    let _ = (geometry, screen_point, item);
-    todo!()
+    let target = item.target_box().filter(|target| target.visible)?;
+    let model = target.bounds.pivoted_at_origin().to_matrix4();
+    geometry.unproject_to_model_z0(screen_point, &model, target.space)
 }
 
 /// A task to run the tests of the arrangement tree in.

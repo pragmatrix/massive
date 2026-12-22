@@ -194,11 +194,12 @@ shown, and showing it again counts as a first appearance.
 - **Pointer hits route through hit targets, keeping `EventRouter<DesktopTarget>` unchanged:**
   - The arrangement tree stays non-generic and geometry-only. A control gives the layout items it
     wants hit a **hit target**, an opaque value the tree only stores and returns, such as a
-    `DesktopTarget`. `current_layout::hit_test` returns `Option<Hit>` (`item: LayoutItemRef`,
-    `local_pos: Vector3`, `t: f64`, `space: LocationSpace`), and
-    `hit.item.nearest_target::<DesktopTarget>()` walks from the hit item along its owner chain
-    until it finds a target of that type. A ray does not meet an item without a hit target, such
-    as `Matrix` or `Visor`, so a hit lands on the item behind it.
+    `DesktopTarget`. `current_layout::hit_test::<DesktopTarget>` returns `Option<Hit<DesktopTarget>>`
+    (`item: LayoutItemRef`, `target: DesktopTarget`, `local_pos: Vector3`, `t: f64`,
+    `space: LocationSpace`). A ray does not meet an item
+    without a hit target, such as `Matrix` or `Visor`, so a hit lands on the item behind it. The
+    tree erases the target's type, because it must not know what is built with it and its
+    task-local cannot be generic.
   - The desktop controls give each item its target, passing it into the constructor of a child
     control, so `TitleBar`, `LauncherFace`, `HostedView`, and `Badge` never know `DesktopTarget`
     exists. `PanelControl` gives its `TitleBar` the target `DesktopTarget::Instance(id)`,
@@ -341,7 +342,7 @@ shown, and showing it again counts as a first appearance.
   creating, or dropping a layout item inside them panics with a message that names the cause. The
   handle's `Drop` is the only one that may panic, because otherwise the item would stay in its
   arrangement with no control owning it. While a panic unwinds, the drop does nothing.
-- **Owners and outposts.** An item's **owner** is the layout item that its resizes and hits go to
+- **Owners and outposts.** An item's **owner** is the layout item that its resizes go to
   next, and the chain of owners is followed to its end. By default the owner is the item's parent
   or anchor. An **outpost** is an item whose owner is neither, because it is placed away from the
   control it belongs to. It names its owner with `owned_by(&owner)`, and the helpers
@@ -357,8 +358,9 @@ shown, and showing it again counts as a first appearance.
   - a connector between two instances, an instance dragged in a drag layer, an instance's HUD
     badge, and a toast.
 
-  The resize stamp follows owners, so the size walk never skips an outpost's control. Hit routing
-  follows owners too, so a click on a tooltip reaches its button and not the overlay. An outpost
+  The resize stamp follows owners, so the size walk never skips an outpost's control. Hits do
+  not follow owners: whoever creates an outpost that can be hit gives it its own hit target, such as
+  its button's target for a tooltip. An outpost
   anchored at or below its owner hides with it through its location. `exit` also takes the
   outposts whose owner chain leads to the control's item, so an instance's HUD badge in camera space
   fades with its instance. Otherwise an outpost's visibility does not follow its owner. A
@@ -367,7 +369,7 @@ shown, and showing it again counts as a first appearance.
   An outpost belongs to its owner's control or a control above it, because the size walk reaches
   the outpost's control through its owner. It drops no later than its owner: with the owner's
   control, whatever the order of the control's fields, or by a control above that drops it together
-  with the owner's control. A resize stamp or hit that follows a dropped owner panics with a
+  with the owner's control. A resize stamp that follows a dropped owner panics with a
   message that names the cause. So does a resize of an outpost whose owner, or an item above its
   owner, is detached, because the stamp then ends before it reaches the root control.
 - **Ownership and resizes are checked.** `insert_at` and `anchor_to` panic when they would close a
@@ -870,12 +872,13 @@ impl LayoutItem {
     /// Takes the item out of its arrangement or off its anchor, and returns its owner to the
     /// default.
     pub fn detach(&mut self);
-    /// Routes the item's resizes and hits to `owner` instead of its parent or anchor, which only
-    /// an outpost needs. Panics if the item is detached or that would close a cycle of owners.
+    /// Routes the item's resizes to `owner` instead of its parent or anchor, which only an
+    /// outpost needs. Panics if the item is detached or that would close a cycle of owners.
     pub fn owned_by(&mut self, owner: &LayoutItem);
     pub fn set_entry(&mut self, entry: Entry);
-    /// Sets what a hit on the item means. A ray does not meet an item without one.
-    pub fn set_hit_target(&mut self, target: Option<HitTarget>);
+    /// Sets the item's hit target: what a hit on it means to whatever is built with the tree. A ray
+    /// does not meet an item without one.
+    pub fn set_hit_target(&mut self, target: impl Any + Send + Sync);
     pub fn set_hit_layer(&mut self, layer: i16);
     /// Sets whether hits on the items it contains count only inside its box.
     pub fn set_clips_contained_hits(&mut self, clips: bool);
@@ -902,8 +905,6 @@ impl LayoutItemRef {
     /// toward. Returns `None` while no run places the item, and after it or an item above it moved
     /// to another parent or anchor, until the next run.
     pub fn target_box(self) -> Option<TargetBox>;
-    /// Finds the nearest hit target of type `T` at the item or along its owner chain.
-    pub fn nearest_target<T: Any + Clone>(self) -> Option<T>;
 }
 
 /// A size a layout run gave a layout item, which its control applies.
@@ -1010,11 +1011,6 @@ pub enum Entry {
     Following(LayoutItemRef),
 }
 
-/// What a hit on a layout item means to the control that set it. The tree only stores and
-/// returns it, so it routes hits without knowing any control.
-#[derive(Clone)]
-pub struct HitTarget(Arc<dyn Any + Send + Sync>);
-
 /// A layout item's box in its coordinate space, as the last layout run placed it.
 pub struct TargetBox {
     pub bounds: TransformedBox,
@@ -1025,8 +1021,10 @@ pub struct TargetBox {
 
 /// The layout item a ray meets first.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Hit {
+pub struct Hit<T> {
     pub item: LayoutItemRef,
+    /// The item's hit target.
+    pub target: T,
     pub local_pos: Vector3,
     /// Where the ray meets the item between the near plane (0) and the far plane (1), which orders
     /// the hits of one space front to back.
@@ -1054,7 +1052,8 @@ pub fn lay_out() -> bool;
 /// leaf that no run places is exempt, because it is resized again when it is shown.
 pub fn check_taken();
 /// Finds the visible layout item with a hit target that the ray under `screen_point` meets first.
-pub fn hit_test(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit>;
+/// Panics when its target is not a `T`.
+pub fn hit_test<T: Any + Clone>(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit<T>>;
 /// Projects `screen_point` onto the local `z = 0` plane of `item`'s target box, also outside the
 /// box (for drag capture and the desktop-plane fallback). Returns `None` for an invisible item.
 pub fn hit_test_plane(geometry: &RenderGeometry, screen_point: Point, item: LayoutItemRef)
@@ -1162,8 +1161,8 @@ superseded by the layout run and skipped.)*
     reorder within one arrangement;
   - a first size that snaps its own control while a child control's later resize in the same
     `apply_layout` still animates;
-  - an outpost's resize reaching its owner's size walk, a hit on an outpost routing to its owner,
-    an outpost fading out with its exiting owner, a resize or hit that follows a dropped owner
+  - an outpost's resize reaching its owner's size walk, an outpost fading out with its exiting
+    owner, a resize that follows a dropped owner
     panicking, and a resize of an outpost whose owner hangs from a detached item panicking;
   - `owned_by` panicking on a detached item;
   - `check_taken` panicking on a leaf's resize that no control took;
@@ -1213,7 +1212,7 @@ tree never coexist half-migrated.
   the desktop core, and replace `OrderedHierarchy<DesktopTarget>`, `TopologyChange`,
   `reparenting.rs`, `ProjectPart`, and `InstancePart` with derived `DesktopTopology<'a>`.
 - Switch [hit_tester.rs](../../desktop/src/hit_tester.rs) (keeping `EventRouter<DesktopTarget>` over
-  `current_layout::hit_test`, `nearest_target::<DesktopTarget>`, and
+  `current_layout::hit_test::<DesktopTarget>` and
   `DesktopControl::layout_item_of`), [coordinate_mapper.rs](../../desktop/src/coordinate_mapper.rs),
   and [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs) to read
   target boxes through `LayoutItemRef::target_box`. Delete `children_may_overflow()`,
@@ -1263,7 +1262,7 @@ tree never coexist half-migrated.
   change directly, with no queue and no copy to keep in step. It leaves 60–120 Hz output and
   steady-state animation cycles untouched, and a move-only run walks no control.
 - Spatial structure and control ownership are independent, so a control can place an item
-  anywhere, such as a tooltip in a camera-space overlay, while the item's resizes and hits still
+  anywhere, such as a tooltip in a camera-space overlay, while the item's resizes still
   reach it through its owner. An outpost drops with its owner's control, so neither field order nor
   bookkeeping keeps the two in step.
 - Exits stay out of layout. An exit's fade is a placement visibility fade like any other, and the
@@ -1331,7 +1330,7 @@ tree never coexist half-migrated.
 - **Skipping the size walk by a convention instead of owner links.** A control would hang its
   items only at or below its own item, so the resize stamp could follow parents alone. Rejected,
   because tooltips and menus in an overlay, the IME candidate window, connectors, and dragging all
-  place an item away from its control, and hit routing then reaches the wrong control.
+  place an item away from its control, and the size walk then misses that control.
 - **An owner given when every item is created.** It cannot be forgotten, but every control
   constructor would take its parent's item, and a control moved to another parent would need its
   owner changed by hand. Rejected in favor of an owner that defaults to the parent or anchor, which
