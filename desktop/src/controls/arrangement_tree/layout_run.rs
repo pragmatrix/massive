@@ -139,21 +139,29 @@ impl ArrangementTree {
             if !records.contains(listed) || records.ancestors_are_placed(listed) {
                 continue;
             }
-            below.push(listed);
-            while let Some(key) = below.pop() {
+            let above = records[listed].link.item_above();
+            if above.is_some_and(|above| records[above].placed.is_some()) {
+                // The item above is hidden later in this loop, together with this one. Only then is
+                // it known whether they disappear or fade out.
+                continue;
+            }
+            below.push((listed, false));
+            while let Some((key, above_disappears)) = below.pop() {
                 let location_above = records[key]
                     .link
                     .item_above()
                     .map(|above| LocationParent::from(records[above].location.id()));
                 let was_placed = records[key].placed.is_some();
-                records[key].hide(location_above);
+                let disappears = records[key].hide(location_above, above_disappears);
                 // Below an item that was not placed, there is nothing to hide. The exception is an
                 // exiting item, which was marked as not placed when its fade started.
                 if !was_placed && key != listed {
                     continue;
                 }
-                below.extend(records[key].kind.children());
-                below.extend(records.anchored_to(key));
+                let children = records[key].kind.children().iter().copied();
+                below.extend(children.map(|child| (child, disappears)));
+                let anchored = records.anchored_to(key).iter().copied();
+                below.extend(anchored.map(|anchored| (anchored, disappears)));
             }
         }
     }
@@ -414,7 +422,32 @@ impl LayoutRun<'_> {
         }
         match transition_timing(self.transition) {
             Some(timing) => location.transition(parent, presence, TransitionKind::Animate(timing)),
-            None => location.show_at_once(parent, presence),
+            None => {
+                let disappears = location.presence().alpha > 0.0 && presence.alpha <= 0.0;
+                location.show_at_once(parent, presence);
+                if disappears {
+                    self.end_animations_below(key);
+                }
+            }
+        }
+    }
+
+    /// Ends the animations of all placed items below the item `key`.
+    ///
+    /// An animating item stays visible, even when an item above it turns invisible.
+    fn end_animations_below(&mut self, key: LayoutItemKey) {
+        // Not a reused buffer, because items rarely turn invisible.
+        let mut below = vec![key];
+        while let Some(current) = below.pop() {
+            let record = &mut self.records[current];
+            if record.placed.is_none() {
+                continue;
+            }
+            if current != key {
+                record.location.end_animation();
+            }
+            below.extend(self.records[current].kind.children());
+            below.extend(self.records.anchored_to(current));
         }
     }
 

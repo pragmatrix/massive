@@ -670,11 +670,13 @@ impl LayoutItemRecord {
 
     /// Marks the item as not placed and hides it.
     ///
-    /// `location_above` is the location of its parent or anchor.
-    fn hide(&mut self, location_above: Option<LocationParent>) {
+    /// `location_above` is the location of its parent or anchor, and `above_disappears` says
+    /// whether that disappears in this run. Returns whether the item does, which is not the case
+    /// when it fades out or was hidden before.
+    fn hide(&mut self, location_above: Option<LocationParent>, above_disappears: bool) -> bool {
+        let was_placed = self.placed.take().is_some();
         let waits_at_root =
-            self.placed.is_none() && matches!(self.location.parent(), LocationParent::Root(_));
-        self.placed = None;
+            !was_placed && matches!(self.location.parent(), LocationParent::Root(_));
         // Under `location_above`, the item is hidden together with what is above it. If it waits at
         // a root, it is invisible or fading out already.
         if Some(self.location.parent()) != location_above && !waits_at_root {
@@ -684,7 +686,14 @@ impl LayoutItemRecord {
             };
             self.location
                 .show_at_once(LocationSpace::World.into(), hidden);
+            return true;
         }
+        let disappears = was_placed && above_disappears;
+        if disappears {
+            // An animating location stays visible, whatever is above it.
+            self.location.end_animation();
+        }
+        disappears
     }
 }
 
@@ -771,6 +780,11 @@ impl ItemLocation {
             transform: *self.transform.value(),
             alpha: self.location.value().alpha(),
         }
+    }
+
+    /// Ends its animation and shows it where it was heading.
+    fn end_animation(&mut self) {
+        self.show_at_once(self.parent(), self.presence());
     }
 
     /// Shows the location at once.

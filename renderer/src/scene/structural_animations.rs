@@ -4,7 +4,7 @@
 //! in the space of its root. The scene's table of animation presences is the only place that
 //! presence is kept, so the start of a later transition reads it there.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::time::Duration;
 
 use massive_motion::{Animated, Instant, Interpolation};
@@ -35,7 +35,6 @@ impl StructuralAnimations {
             scene,
             locations_changed: false,
             local_starts: Vec::new(),
-            hidden_at_once: HashSet::new(),
         }
     }
 }
@@ -49,22 +48,14 @@ impl StructuralAnimations {
 pub struct StructuralUpdate<'a> {
     animations: &'a mut StructuralAnimations,
     scene: &'a mut Scene,
-    /// Whether the scene change batch wrote a location or its transform, which can change the target of an
-    /// animation.
+    /// Whether the batch changed a location or its transform, which can change where an animation
+    /// ends.
     locations_changed: bool,
-    /// The start of each `AnimateFrom` transition, given relative to the location's parent.
+    /// The start of each `AnimateFrom` transition, relative to the location's parent.
     ///
-    /// `advance` places it under the parent where the parent is shown, so that the order of
-    /// changes within the scene change batch does not matter. If a parent is moved later in the
-    /// same batch and the start were placed right away, the location would animate in from the
-    /// parent's old position.
+    /// `advance` applies them at the end of the batch, because a later change of the batch may
+    /// still move the parent.
     local_starts: Vec<(Id<Location>, Presence)>,
-    /// The locations this scene change batch hides at once. `advance` ends the animations below
-    /// them, because an animated location stays visible whatever is above it.
-    ///
-    /// Alpha 0 alone does not tell them apart: a location moved under one that was hidden before
-    /// still fades out.
-    hidden_at_once: HashSet<Id<Location>>,
 }
 
 impl StructuralUpdate<'_> {
@@ -106,9 +97,6 @@ impl StructuralUpdate<'_> {
                     .write_location_transition(id, location, transform, version);
             }
             TransitionKind::AtOnce => {
-                if location.alpha() <= 0.0 {
-                    self.hidden_at_once.insert(id);
-                }
                 self.end_animation(id, version);
                 self.scene
                     .write_location_transition(id, location, transform, version);
@@ -219,8 +207,7 @@ impl StructuralUpdate<'_> {
     }
 
     /// Retarget animations whose target inputs changed, then advance every animation to
-    /// `animation_time`. End those below a location that was hidden at once, and those whose
-    /// location moved to another space.
+    /// `animation_time`. End those whose location moved to another space.
     fn step_animations(&mut self, animation_time: Instant, version: &mut impl FnMut() -> Version) {
         let StructuralAnimations { locations, ended } = &mut *self.animations;
         for (&id, moved_by) in locations {
@@ -229,11 +216,12 @@ impl StructuralUpdate<'_> {
             };
             // A transition counts as a changed location, so every pending start is consumed here.
             if self.locations_changed {
-                match settled_target(self.scene, id, &self.hidden_at_once) {
-                    Some((target, space)) if space == animation.space => {
+                match settled_target(self.scene, id) {
+                    (target, space) if space == animation.space => {
                         animation.aim_at(animation_time, target);
                     }
-                    Some(_) | None => {
+                    // It moved to another space.
+                    _ => {
                         ended.push(id);
                         continue;
                     }
@@ -414,28 +402,18 @@ fn shown_under(scene: &Scene, parent: LocationParent, local: Presence) -> Presen
     })
 }
 
-/// Returns where `id` will be shown in the space of its root once every animation has ended, with
-/// that space. Returns `None` when a location above it is in `hidden_at_once` and still hidden.
-///
-/// It is composed strictly from the values last written to the scene objects.
-fn settled_target(
-    scene: &Scene,
-    id: Id<Location>,
-    hidden_at_once: &HashSet<Id<Location>>,
-) -> Option<(Presence, LocationSpace)> {
+/// Returns where `id` is in the space of its root once all animations have ended, and that space.
+fn settled_target(scene: &Scene, id: Id<Location>) -> (Presence, LocationSpace) {
     let location = scene.location_unwrapped(id);
     let mut parent = location.parent;
     // The presence relative to `parent`, as the walk moves up.
     let mut in_parent = scene.local_presence(location);
     loop {
         match parent {
-            LocationParent::Root(space) => return Some((in_parent, space)),
+            LocationParent::Root(space) => return (in_parent, space),
             LocationParent::Location(ancestor) => {
                 let location = scene.location_unwrapped(ancestor);
                 let local = scene.local_presence(location);
-                if local.alpha <= 0.0 && hidden_at_once.contains(&ancestor) {
-                    return None;
-                }
                 in_parent = local * in_parent;
                 parent = location.parent;
             }
@@ -1081,26 +1059,37 @@ mod tests {
         );
     }
 
-    /// An animated location is shown at its own presence, so it would stay on screen and fade out
-    /// on its own while everything around it is gone.
     #[test]
-    fn hiding_a_location_at_once_hides_what_animates_below_it() {
+    fn a_location_moved_below_one_hidden_earlier_in_the_batch_fades() {
+        let mut animations = settled_pair(Transform::IDENTITY, Transform::IDENTITY);
+        animations.insert(OTHER_PARENT, None, Transform::IDENTITY);
+        animations.commit(Duration::ZERO);
+
+        animations.show_at_once(OTHER_PARENT, hidden());
+        animations.reparent(CHILD, OTHER_PARENT, Duration::ZERO);
+        animations.commit(Duration::ZERO);
+        animations.commit(DURATION / 2);
+
+        let mid = animations.animated(CHILD).alpha;
+        assert!(0.0 < mid && mid < 1.0);
+    }
+
+    #[test]
+    fn an_animating_location_carried_below_one_hidden_earlier_in_the_batch_fades() {
         let mut animations = settled_pair(Transform::IDENTITY, Transform::IDENTITY);
         animations.insert(GRANDCHILD, Some(CHILD), Transform::IDENTITY);
+        animations.insert(OTHER_PARENT, None, Transform::IDENTITY);
         animations.commit(Duration::ZERO);
-        let target = Transform::from_xy(100.0, 0.0);
-        animations.animate(GRANDCHILD, target, Duration::ZERO);
+        animations.animate(GRANDCHILD, Transform::from_xy(100.0, 0.0), Duration::ZERO);
         animations.commit(Duration::ZERO);
-        animations.commit(DURATION / 4);
 
-        animations.show_at_once(PARENT, Presence::new(Transform::IDENTITY, false));
-        animations.commit(DURATION / 4);
-
-        assert_eq!(animations.world(GRANDCHILD).alpha, 0.0);
-
-        animations.show_at_once(PARENT, Presence::new(Transform::IDENTITY, true));
+        animations.show_at_once(OTHER_PARENT, hidden());
+        animations.reparent(CHILD, OTHER_PARENT, Duration::ZERO);
+        animations.commit(Duration::ZERO);
         animations.commit(DURATION / 2);
-        assert_eq!(animations.world(GRANDCHILD), target.into());
+
+        let mid = animations.animated(GRANDCHILD).alpha;
+        assert!(0.0 < mid && mid < 1.0);
     }
 
     /// A presence in one space means nothing in another, so neither the moved location nor what is
@@ -1267,6 +1256,10 @@ mod tests {
         animations.insert(CHILD, Some(PARENT), child);
         animations.commit(Duration::ZERO);
         animations
+    }
+
+    fn hidden() -> Presence {
+        Presence::new(Transform::IDENTITY, false)
     }
 
     const FOLLOWING_GROUP: u32 = 6;

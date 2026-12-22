@@ -9,7 +9,8 @@ use crate::{Handle, Id, Location, LocationParent, Presence, SceneChange, current
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TransitionKind {
     /// The location shows its new presence at once, and its own animation ends. The animations
-    /// below it keep running, unless it hides the location, which hides everything below it.
+    /// below it keep running, and what they move stays visible even when this location turns
+    /// invisible.
     AtOnce,
     /// The location animates from where it is shown to its new presence. A location that moves to
     /// another space shows it at once instead.
@@ -30,7 +31,8 @@ pub enum TransitionKind {
     /// The leader's animation has no alpha for the location. An `Animate` that changes the
     /// location's alpha therefore ends the following and starts an animation of its own.
     ///
-    /// It shows its own presence once the leader's animation has ended.
+    /// It shows its own presence once the leader's animation has ended. A location that moves to
+    /// another space shows it at once instead.
     Follow { leader: Id<Location> },
 }
 

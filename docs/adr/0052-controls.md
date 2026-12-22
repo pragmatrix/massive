@@ -423,8 +423,10 @@ transaction snaps.
      only where the location above hides it, under the item its own item hangs from. Any other moves
      under the world root at alpha 0, so an item detached below a hidden panel does not show again
      with the panel. The location of an exiting item is left alone, because `exit` has already
-     started its fade. The renderer ends the animations below a location that is hidden at once, so
-     nothing below a hidden item stays visible.
+     started its fade. An animated location stays visible whatever is above it (ADR 0050), so the run
+     sends an `AtOnce` for each item that disappears with a hidden one. Items below an exiting item
+     get none, because they fade out with it. A run that does not animate does the same for the
+     items below one that turns invisible.
 
   Between runs, the tree keeps only flags on its item records and the lists of changed items, which
   each run empties. Its working memory is reused, so a run allocates nothing in steady state.

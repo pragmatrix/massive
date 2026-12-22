@@ -177,7 +177,8 @@ pub struct LocationTransition {
 
 pub enum TransitionKind {
     /// The location shows its new presence at once, and its own animation ends. The animations
-    /// below it keep running.
+    /// below it keep running, and what they move stays visible even when this location turns
+    /// invisible.
     AtOnce,
     /// The location animates from where it is shown to its new presence.
     Animate(TransitionTiming),
@@ -204,6 +205,14 @@ takes one step for each location transition:
    the new parent, composed up to the new parent's root. `AtOnce` ends only the location's own
    animation, and animations below it keep animating and retarget. A transition that comes later
    in the batch starts a new one.
+
+A transition that moves a location to another space shows it at once, whatever its kind, and ends
+the animations below it, because a presence in one space means nothing in the other.
+
+An animated location stays visible whatever is above it. Whoever hides a location at once therefore
+sends an `AtOnce` for each location below that has to disappear with it. The renderer does not
+infer them, because a location that moves below the hidden one later in the same batch has to fade
+out, and the scene at the end of the batch does not tell the two apart.
 
 A change without a location transition ends no animation. If its location is animating, the
 animation runs on toward the new values. Whoever moves a location that animates therefore sends

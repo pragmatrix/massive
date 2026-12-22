@@ -984,6 +984,92 @@ async fn a_detached_item_that_was_placed_invisibly_is_hidden_at_once() {
     .await;
 }
 
+/// An animating item stays visible whatever is above it, so each item below needs its own change.
+#[tokio::test]
+async fn a_detached_item_ends_the_animations_below_it() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut nested = Arrangement::new(Probe::extent());
+        let mut item = leaf(10);
+        nested.insert_at(0.into(), &mut item, 0);
+        panel.insert_at(0.into(), &mut nested, 0);
+        root.insert_at(0.into(), &mut panel, 0);
+        lay_out_animating();
+
+        // The nested arrangement counts as moved, so it is hidden from the list as well.
+        nested.detach();
+        panel.insert_at(0.into(), &mut nested, 0);
+        panel.detach();
+        let changes = lay_out_animating();
+
+        assert!(shown_at_once(&changes, nested.location()).is_some());
+        assert!(shown_at_once(&changes, item.location()).is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_arrangement_moved_into_one_that_no_run_places_ends_the_animations_below_it() {
+    with_layout_task(async {
+        let mut root = root(Probe::extent());
+        let mut unplaced = Arrangement::new(Probe::extent());
+        let mut moved = Arrangement::new(Probe::extent());
+        let mut item = leaf(10);
+        moved.insert_at(0.into(), &mut item, 0);
+        root.insert_at(0.into(), &mut moved, 0);
+        lay_out_animating();
+
+        // Attached and detached, so the run hides `unplaced` first and reaches the moved
+        // arrangement from there.
+        root.insert_at(0.into(), &mut unplaced, 0);
+        unplaced.detach();
+        unplaced.insert_at(0.into(), &mut moved, 0);
+        let changes = lay_out_animating();
+
+        assert!(shown_at_once(&changes, item.location()).is_some());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_item_that_turns_invisible_at_once_ends_the_animations_below_it() {
+    with_layout_task(async {
+        let mut panel = Arrangement::new(Probe::extent());
+        let mut nested = Arrangement::new(Probe::extent());
+        let mut item = leaf(10);
+        let mut anchored = leaf(20);
+        nested.insert_at(0.into(), &mut item, 0);
+        panel.insert_at(0.into(), &mut nested, 0);
+        anchored.anchor_to(nested.to_ref(), pinned(Vector3::X, Vector3::ZERO));
+        let visible = pinned(Vector3::ZERO, Vector3::ZERO);
+        panel.anchor_to(LocationSpace::World, visible);
+        lay_out_animating();
+
+        let invisible = Anchoring {
+            visible: false,
+            ..visible
+        };
+        panel.anchor_to(LocationSpace::World, invisible);
+        let snapped = {
+            let _snap = task_context::snap_scope();
+            lay_out_once();
+            take_scene_changes()
+        };
+
+        assert!(shown_at_once(&snapped, item.location()).is_some());
+        assert!(shown_at_once(&snapped, anchored.location()).is_some());
+
+        panel.anchor_to(LocationSpace::World, visible);
+        lay_out_animating();
+        panel.anchor_to(LocationSpace::World, invisible);
+        let fading = lay_out_animating();
+
+        assert!(!fading.iter().any(|change| names(change, item.location())));
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn an_anchor_is_placed_before_the_items_anchored_to_it() {
     with_layout_task(async {
@@ -1051,11 +1137,7 @@ async fn an_item_anchored_to_a_hidden_item_is_hidden_and_enters_with_it() {
 
         assert_eq!(anchored.to_ref().target_box(), None);
         assert_eq!(anchored.animation_mode(), AnimationMode::Snap);
-        assert!(
-            !hiding_changes
-                .iter()
-                .any(|change| names(change, anchored.location()))
-        );
+        assert!(shown_at_once(&hiding_changes, anchored.location()).is_some());
         root.insert_at(0.into(), &mut panel, 0);
         let changes = lay_out_animating();
         assert_eq!(
