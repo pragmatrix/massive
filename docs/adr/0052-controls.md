@@ -16,8 +16,7 @@ presenter maps with a recursive control tree and adding a content-to-slot index 
 inside `PanelControl` while preserving its click selection on the instance through the hit target
 `PanelControl` gives the title bar. Amends
 [ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md), moving
-desktop, project, and launcher key handlers into the
-[desktop core](0046-projects-and-launchers-are-layout-stages.md#terms) keyed by target. Amends
+each level's key handler from its presenter to its control. Amends
 [ADR 0022](archive/0022-presenters-own-the-layout-of-their-targets.md) and
 [ADR 0045](0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md), replacing presenters and visor
 stages with recursive controls and the arrangement tree. Amends
@@ -164,18 +163,19 @@ the same transaction therefore animates.
   deleted. Internal layout parts (`Header`, `Matrix`, `TitleBar`) live inside their owning controls.
 - `DesktopTopology<'a>` becomes a zero-storage borrowed view over `(&'a RuntimeConfiguration,
   &'a InstanceStore)`, where `InstanceStore` holds `Map<InstanceId, InstanceState>`,
-  `Map<LaunchProfileId, Vec<InstanceId>>`, and per-launcher `center_visor_view` (so focus on
-  re-entry reads desktop-core state). The desktop core also keeps each project's
-  `last_focused_slot`, keyed by `ProjectId`, because only navigation and event forwarding read it.
-  `InstanceState` holds non-visual per-instance and per-view
-  state: `launcher: LaunchProfileId`, views and their per-view state (creation info, title, cursor,
-  IME area, view size, held keys), `KeyHandler` for instance shortcuts (`Cmd+T`, `Cmd+W`,
-  `Cmd+Enter`), `pacing`, `parameters`, `full_screen`, `nested_instances`, `parent_instance`, and
-  unattached `InstanceRoot`s.
-- Key handling for the desktop, project, and launcher levels lives in the desktop core keyed by
-  target (amending
-  [ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md)), since
-  those handlers read only their target id and `KeyContext`.
+  `Map<LaunchProfileId, Vec<InstanceId>>`, and per-launcher `center_visor_instance` (so focus on
+  re-entry reads desktop-core state). `NavigationState` keeps each project's focus slot, keyed by
+  `ProjectId`, because only navigation and event forwarding use it. `InstanceState` holds
+  non-visual per-instance and per-view state: `launcher: LaunchProfileId`, views and their per-view
+  state (id, title, cursor, IME area, held keys), `KeyHandler` for instance shortcuts (`Cmd+T`,
+  `Cmd+W`, `Cmd+Enter`), `pacing`, `parameters`, `full_screen`, `nested_instances`,
+  `parent_instance`, and unattached `InstanceRoot`s.
+- Each level of the key path keeps its own key handler
+  ([ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md)). The
+  `KeyHandler` impls of the desktop, project, and launcher presenters move to `DesktopControl`,
+  `ProjectControl`, and `LauncherControl`, and the handler that forwards keys to the application
+  moves to `HostedView`. One place that handles the keys of every level would have to know each
+  level's shortcuts.
 - `RuntimeConfiguration` maintains an O(1) content-to-slot reverse index (replacing the linear scan
   in [runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs#L868-L875)), and
   `InstanceState` stores its `launcher`. Structural changes mutate domain state
@@ -225,8 +225,8 @@ the same transaction therefore animates.
   `selection_camera` compute selected slot bounds through a pure `matrix_area_box(matrix_inputs,
   matrix_measured_size, child_sizes, matrix_settled_box, rect)` helper shared with the `Matrix`
   layouter ([matrix_layout.rs](../../desktop/src/projects/matrix_layout.rs#L100-L104)).
-  `InstanceStore` pushes `center_visor_view` into `LauncherControl`, and `LauncherControl` pushes
-  focus and (in Phase 6) `connector_lanes` into its `Visor` rule before layout runs.
+  `InstanceStore` pushes `center_visor_instance` into `LauncherControl`, and `LauncherControl`
+  pushes focus and (in Phase 6) `connector_lanes` into its `Visor` rule before layout runs.
 
 ### Single-struct controls with no `Control::Scene`, no `mount`/`update`, and no diffing
 
@@ -711,7 +711,7 @@ custom `Movement`s while animation control lives outside `Control`:
   `LayerSizing::PrimaryChild`) over its inline `LauncherFace` control, inserted as
   `LayerRole::Primary`, and its `Visor` arrangement (without a hit target), owns its `PanelControl`s
   (creating the primary one on `StartInstance`, see "External scene roots") and (in Phase 6)
-  connector overlay, and receives `center_visor_view` from `InstanceStore`.
+  connector overlay, and receives `center_visor_instance` from `InstanceStore`.
 - **`LauncherFace` (replaces the launcher's backdrop in `LauncherPresenter`).** The side of the
   launcher that its slot shows while no instance covers it: a clickable backdrop, the launcher's
   name, an `EventManager`, and a `LauncherMovement` for `fader` and MCP `background_color`.
@@ -1156,11 +1156,22 @@ with itself.
 
 ### Phase 4: Migrate desktop controls, 3D hit testing, and protocol cleanup (`massive-desktop`, `massive-motion`, `massive-scene`, `massive-renderer`)
 
-Phase 4 lands in two steps. The first moves the desktop's state and its ownership to where the
-controls need them, while today's layout and hit testing keep working. The second is a single
-switch-over, so `DesktopLayoutState` (today's layout state table in
+Phase 4 lands in two steps.
+
+**Step 1** moves the desktop's state and its ownership to where the controls need them, while
+today's layout and hit testing keep working:
+
+- Add the content-to-slot index to `RuntimeConfiguration`.
+- Store views and per-view state plus `launcher` in `InstanceState`, `center_visor_instance` in
+  `InstanceStore`, and the focus slot per project in `NavigationState`.
+- Derive `DesktopTopology<'a>` from the configuration and the instances. `OrderedHierarchy` stays
+  for the layout, hit testing, the event router, and the boot replay's existence checks.
+- Update the state, the hierarchy, and the presenters in one handler per structural change, which
+  replaces `TopologyChange`. A debug check after each one verifies that they match.
+
+**Step 2** is a single switch-over, so `DesktopLayoutState` (today's layout state table in
 [layout_state.rs](../../desktop/src/desktop_system/layout_state.rs)) and the arrangement tree never
-coexist half-migrated.
+coexist half-migrated:
 
 - Install the arrangement tree (`current_layout::install`) in the desktop's task, inside its scene
   change queue, so a handle that drops sends its scene releases. Its duration and interpolation
@@ -1176,11 +1187,8 @@ coexist half-migrated.
   `text_location`, `LauncherFace`, `HostedView` with `fade_location` and today's instance
   background, `Badge`, `HoverOutline`), shrink `InstanceRoot` (with `HostedView::drop` resetting
   `view_parent_location`), collapse `DesktopTarget` and `FocusableTarget` into one 5-variant enum,
-  add the content-to-slot index to `RuntimeConfiguration`, move desktop/project/launcher key
-  handling to the desktop core keyed by target, store views and per-view state plus `launcher` in
-  `InstanceState`, `center_visor_view` in `InstanceStore`, and `last_focused_slot` per project in
-  the desktop core, and replace `OrderedHierarchy<DesktopTarget>`, `TopologyChange`,
-  `reparenting.rs`, `ProjectPart`, and `InstancePart` with derived `DesktopTopology<'a>`.
+  move the key handlers from the presenters to the controls of their levels, and remove
+  `OrderedHierarchy<DesktopTarget>`, `reparenting.rs`, `ProjectPart`, and `InstancePart`.
 - Switch [hit_tester.rs](../../desktop/src/hit_tester.rs) (keeping `EventRouter<DesktopTarget>` over
   `current_layout::hit_test::<DesktopTarget>` and
   `DesktopControl::layout_item_of`), [coordinate_mapper.rs](../../desktop/src/coordinate_mapper.rs),

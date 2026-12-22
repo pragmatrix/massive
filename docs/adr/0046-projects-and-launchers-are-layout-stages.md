@@ -20,7 +20,7 @@ presenter maps with a recursive control tree and adding a content-to-slot index 
 [ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md), moving the title bar
 inside `PanelControl` while keeping its click selection on the instance. Amends
 [ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md), moving
-desktop, project, and launcher key handlers into the desktop core keyed by target. Amends
+the key handlers of the desktop, project, and launcher levels to their controls. Amends
 [ADR 0022](archive/0022-presenters-own-the-layout-of-their-targets.md), where it describes how
 the desktop lays out projects and launchers. Amends
 [ADR 0043](archive/0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md),
@@ -238,7 +238,7 @@ says about where layout runs, its effect rank, and its reads still holds.
   and leave the target tree.
 - `DesktopTopology<'a>` becomes a zero-storage borrowed view over `(&'a RuntimeConfiguration,
   &'a InstanceStore)`, where `InstanceStore` holds `Map<InstanceId, InstanceState>`,
-  `Map<LaunchProfileId, Vec<InstanceId>>`, and per-launcher `center_visor_view` (so focus on
+  `Map<LaunchProfileId, Vec<InstanceId>>`, and per-launcher `center_visor_instance` (so focus on
   re-entry reads desktop-core state,
   [ADR 0045](0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md#L96-L98)). `DesktopTopology`
   answers every parent, child, ancestor, and depth query needed by focus, navigation, the key path
@@ -280,13 +280,13 @@ says about where layout runs, its effect rank, and its reads still holds.
     `Matrix` and `Visor` set `hit_testable = false`, preserving empty-matrix clicks selecting the
     project ([ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md)) and the
     desktop-plane fallback ([hit_tester.rs](../../desktop/src/hit_tester.rs#L38-L46)).
-- **Key handling:** Key handling for the desktop, project, and launcher levels lives in the desktop
-  core keyed by target (amending
-  [ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md)), since
-  those handlers read only their target id and `KeyContext`. `InstanceState` keeps `KeyHandler` for
+- **Key handling:** Each level keeps its own key handler
+  ([ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md)). The
+  handlers of the desktop, project, and launcher levels move from the presenters to
+  `DesktopControl`, `ProjectControl`, and `LauncherControl`. `InstanceState` keeps `KeyHandler` for
   instance shortcuts (`Cmd+T`, `Cmd+W`, `Cmd+Enter`).
-- **Views and per-instance state live in `InstanceState`:** Views and per-view state (creation info,
-  title, cursor, IME area, view size, held keys), together with `launcher`, `pacing`, `parameters`,
+- **Views and per-instance state live in `InstanceState`:** Views and per-view state (id, title,
+  cursor, IME area, held keys), together with `launcher`, `pacing`, `parameters`,
   `full_screen`, `nested_instances`, `parent_instance`, and unattached `InstanceRoot`s, live in
   `InstanceState` inside `InstanceStore` keyed by `InstanceId`. That lets `DesktopTopology`, focus,
   event forwarding, and command dispatch read every view even before it has panel and stack indices
@@ -342,9 +342,9 @@ pub trait Layouter: fmt::Debug + Send {
     `Matrix` computes the shared scale in one pass directly from its direct children's measured
     sizes and the slot extent.
   - **Connector lanes, center visor view, and remembered views:** `InstanceStore` holds each
-    launcher's `center_visor_view` and pushes it into `LauncherControl` when `layout_focus` changes.
-    `LauncherControl` updates each panel's `remembered_view` and title bar, and pushes the focus
-    state into its `Visor` layouter input. When panels, views, ports, or connectors change in
+    launcher's `center_visor_instance` and pushes it into `LauncherControl` when `layout_focus`
+    changes. `LauncherControl` updates each panel's `remembered_view` and title bar, and pushes the
+    focus state into its `Visor` layouter input. When panels, views, ports, or connectors change in
     Step 4, `LauncherControl` calls the connector overlay's pure route-topology function and pushes
     the resulting connector lane counts into its `Visor` layouter input.
   - **Environment inputs (`window_size`, `default_panel_size`):** Controls push them directly into
@@ -548,7 +548,7 @@ pub trait Layouter: fmt::Debug + Send {
   transforms and emits `SceneChange`s in one dense L1-hot pass with zero callbacks on moves.
 - **Multi-pass bidirectional `Layouter` protocol inside the layout processor ("two sides").**
   Arrangements would emit typed upward outputs (`own_columns`, `panel_structure`,
-  `center_visor_view`) and receive downward settled inputs (`shared_column_count`,
+  `center_visor_instance`) and receive downward settled inputs (`shared_column_count`,
   `connector_lanes`), iterating until convergence. Rejected. Every cross-level value in P1–P4
   depends on structure rather than measured sizes, and the owning composite controls
   (`ProjectControl`, `LauncherControl`), `InstanceStore`, and `RefreshColumnCount` can push those
