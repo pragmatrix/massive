@@ -21,7 +21,7 @@ use crate::desktop_system::{
     KeyOutcome, LayoutContext, McpActivation, Shortcut, StartInstance, TargetLayout,
     fullscreen_scale, place_container_children, view_size,
 };
-use crate::instance_store::{InstanceFullScreen, InstanceKind};
+use crate::instance_store::InstanceKind;
 use crate::policy::colors;
 use crate::policy::constants::{instance_title_bar, structural_animation};
 use crate::policy::when::{self, PressingCommandEnter};
@@ -398,15 +398,8 @@ impl InstancePresenter {
         )
     }
 
-    /// An assistant presents in its own temporary mode, a primary instance in its launcher's.
     fn presented_full_screen_mode(&self, context: &LayoutContext) -> FullScreenMode {
-        let instance = &context.instances[self.id];
-        match instance.full_screen {
-            InstanceFullScreen::Primary => {
-                context.configuration[instance.launcher].full_screen_mode
-            }
-            InstanceFullScreen::Assistant(mode) => mode,
-        }
+        context.instances[self.id].presented_full_screen_mode(context.configuration)
     }
 
     fn start_instance(&self, input: &KeyInput, context: &KeyContext<'_>) -> DesktopCommand {

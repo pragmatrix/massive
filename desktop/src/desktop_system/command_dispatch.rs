@@ -20,9 +20,9 @@ use crate::instance_presenter::InstanceRoot;
 use crate::instance_store::InstanceKind;
 use crate::policy::when::{self, ResizingWindow, TogglingFullScreen, Ungrouping};
 use crate::projects::{
-    DEFAULT_NEW_LAUNCHER_NAME, DEFAULT_NEW_PROJECT_NAME, LaunchProfile, LaunchProfileId,
-    LauncherPresenter, NamedProject, ProjectId, ProjectPresenter, ProjectSlot, SlotAssignment,
-    SlotContent, SlotPosition,
+    DEFAULT_NEW_LAUNCHER_NAME, DEFAULT_NEW_PROJECT_NAME, FullScreenMode, LaunchProfile,
+    LaunchProfileId, LauncherPresenter, NamedProject, ProjectId, ProjectPresenter, ProjectSlot,
+    SlotAssignment, SlotContent, SlotPosition,
 };
 use crate::security::{self, ConfiguringMcp, ResizingPanels};
 
@@ -452,17 +452,22 @@ impl DesktopSystem {
                     ResizingWindow::KeepLastSize => return Ok(ChangeOutput::default()),
                 }
                 self.window_state = window_state;
-                // In Full Screen Mode the view and the title bar are measured at window resolution
-                // (ADR 0014, ADR 0019). The measure pass keeps the cached sizes of measured
-                // children, so the view and the title bar are measured explicitly. Instances in the
-                // regular mode measure at the panel size, so their measurements stay unchanged.
-                for view in self
-                    .aggregates
-                    .instances
-                    .iter()
-                    .flat_map(|(instance, _)| self.instance_view_targets(instance))
-                {
-                    DesktopEffect::Measure(view).mark();
+                // Only instances in Full Screen Mode are measured at the window size (ADR 0014,
+                // ADR 0019). Measuring an instance does not measure its title bar and view again,
+                // so each of them is marked.
+                //
+                // Looking at every instance to find them is an accepted exception to the incremental
+                // work AGENTS.md asks for. Avoiding it needs a stored set of these instances.
+                let configuration = &self.aggregates.configuration;
+                for (instance, state) in self.aggregates.instances.iter() {
+                    match state.presented_full_screen_mode(configuration) {
+                        FullScreenMode::Regular => {}
+                        FullScreenMode::FullScreen => {
+                            for target in self.instance_view_targets(instance) {
+                                DesktopEffect::Measure(target).mark();
+                            }
+                        }
+                    }
                 }
                 DesktopEffect::UpdateDesiredCamera.mark();
                 DesktopEffect::LayoutZoomLevelIndicator.mark();

@@ -46,8 +46,8 @@ instance_manager)`, and `DesktopChange` has no `WindowResized` variant.
    layout of its last size (`when::resizing_window`,
    [ADR 0029](archive/0029-exceptional-desktop-behaviors-are-decided-by-the-desktop-policy.md)).
 2. Sets the desktop's window state.
-3. Marks the effects the resize needs. These are `Measure` for each instance's view targets,
-   `UpdateDesiredCamera` and `LayoutZoomLevelIndicator`.
+3. Marks the effects the resize needs. These are `Measure` for the view targets of each instance in
+   Full Screen Mode, `UpdateDesiredCamera` and `LayoutZoomLevelIndicator`.
 4. Runs those effects in a transaction that has no changes and does not animate, in the live effects
    mode.
 

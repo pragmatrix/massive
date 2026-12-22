@@ -9,7 +9,7 @@ use winit::keyboard::ModifiersState;
 use massive_applications::{InstanceId, InstanceParameters, ViewId};
 use massive_renderer::RenderPacing;
 
-use crate::projects::{FullScreenMode, LaunchProfileId};
+use crate::projects::{FullScreenMode, LaunchProfileId, RuntimeConfiguration};
 use crate::view_state::ViewState;
 
 /// The state of every running instance, and the order in which each launcher shows its own.
@@ -130,6 +130,20 @@ impl InstanceState {
         match self.full_screen {
             InstanceFullScreen::Primary => InstanceKind::Primary,
             InstanceFullScreen::Assistant(_) => InstanceKind::Assistant,
+        }
+    }
+
+    /// Returns the mode the instance presents in.
+    ///
+    /// An assistant has a temporary mode of its own. A primary instance presents in the mode of its
+    /// launcher (ADR 0014).
+    pub fn presented_full_screen_mode(
+        &self,
+        configuration: &RuntimeConfiguration,
+    ) -> FullScreenMode {
+        match self.full_screen {
+            InstanceFullScreen::Primary => configuration[self.launcher].full_screen_mode,
+            InstanceFullScreen::Assistant(mode) => mode,
         }
     }
 

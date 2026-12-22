@@ -326,6 +326,56 @@ async fn native_window_resize_remeasures_a_fullscreen_instance_at_window_resolut
     .await
 }
 
+/// Only instances in Full Screen Mode depend on the window size, so a window resize measures no
+/// other instance.
+#[tokio::test]
+async fn native_window_resize_measures_only_fullscreen_instances() -> Result<()> {
+    with_desktop_context(async {
+        let frame = massive_applications::begin_frame();
+        let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
+        let fullscreen = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
+        // An assistant starts in the regular mode, even in a launcher in Full Screen Mode.
+        let start_assistant = system.plan(
+            StartInstance {
+                launcher,
+                instance: uuid::Uuid::new_v4().into(),
+                root: Some(InstanceRoot::new().0),
+                parameters: Default::default(),
+                kind: InstanceKind::Assistant,
+                focus: FocusIntent::Follow,
+            }
+            .into(),
+        )?;
+        system.transact(
+            start_assistant,
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
+
+        let mut measured = Vec::new();
+        effects::scope(|| {
+            system.apply_change(
+                DesktopChange::WindowResized(WindowState::new(SizePx::new(2560, 1440), true)),
+                &mut instance_manager,
+            )?;
+            effects::run(|effect| {
+                if let DesktopEffect::Measure(target) = effect {
+                    measured.push(target);
+                }
+                Ok(())
+            })
+        })?;
+        assert_eq!(
+            measured,
+            [fullscreen.into(), DesktopTarget::title_bar(fullscreen)]
+        );
+
+        drop(frame.submission::<SceneChange>());
+        Ok(())
+    })
+    .await
+}
+
 /// A primary instance created in a Full Screen launcher spawns at window
 /// resolution and frames fullscreen from its view-less first commit;
 /// framing it at the panel distance dollies the camera out and back in when
