@@ -25,7 +25,6 @@ use massive_scene::{
     Change, Id, Location, LocationParent, LocationSpace, LocationTransition, SceneChange,
     TransitionKind,
 };
-use slotmap::Key;
 
 use super::arrangement_tree::with_tree;
 use super::current_layout::test_task::{with_layout_task, with_layout_task_collecting};
@@ -2208,9 +2207,11 @@ fn calls_of(arrangement: &Arrangement<Probe>) -> (u32, u32) {
 
 /// Returns the slot of the arena that the record of `item` occupies, whatever its version.
 fn slot_of(item: LayoutItemRef) -> u32 {
-    // A slot map key exposes no slot, so this reads the low half of its FFI form, where slotmap 1.1
-    // keeps it.
-    item.key().data().as_ffi() as u32
+    // Only the tree reads the key, but its debug form names the slot, such as `(3v1)` for slot 3.
+    let key = format!("{item:?}");
+    let slot = key.rsplit('(').next().and_then(|key| key.split('v').next());
+    slot.and_then(|slot| slot.parse().ok())
+        .expect("The debug form of a key names its slot")
 }
 
 /// Runs layout in an animating transaction and returns the scene changes the run sent.

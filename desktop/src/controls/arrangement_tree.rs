@@ -13,33 +13,29 @@ use std::num::NonZeroU32;
 use std::thread;
 use std::time::Duration;
 
+use massive_applications::task_context;
 use massive_geometry::{Size3, Transform, Vector3};
 use massive_layout::{ArrangementRule, ChildIndex, MeasuredLayout, Size};
 use massive_motion::Interpolation;
 use massive_scene::prelude::*;
 use massive_scene::{LocationParent, LocationSpace, Presence, TransitionKind};
-use slotmap::SparseSecondaryMap;
+use slotmap::{SecondaryMap, SparseSecondaryMap};
 use tokio::task_local;
 
-use super::{Anchor, Anchoring, Entry, Hit, LayoutItemRef, Resizes, TargetBox};
+use super::{Anchor, Anchoring, Entry, Hit, TargetBox};
 use layout_item_records::LayoutItemRecords;
 use layout_run::{Scratch, TransitionStyle, transition_timing};
 
 task_local! {
-    // A `RefCell`, because the task-local hands out a shared reference. Every handle call borrows
-    // it for its own change only, so a second borrow means a closure touched a layout item while
-    // `Arrangement::update` or `Arrangement::read` lent out a rule.
+    // Every call borrows the tree only while it runs. It is borrowed already when a closure passed
+    // to `Arrangement::update` or `Arrangement::read` touches a layout item.
     static TREE: RefCell<ArrangementTree>;
 }
 
-/// The only copy of a task's spatial structure: one record per layout item, with its containment,
-/// anchoring, owner, measurement, and placement (ADR 0052, P3).
+/// All layout items of a task, and what changed since the last layout run.
 ///
-/// Records sit in a slot map that reuses the slots of removed records, so creating an item
-/// allocates only while the arena grows, and a run reads each item's links, sizes, and location in
-/// one place. A parent or anchor always names a live record, because every change unlinks a record
-/// before it removes it. An owner may name a dropped item, because an outpost drops with its
-/// owner's control in any order of the control's fields (ADR 0052).
+/// The parent and the anchor that an item names always exist. Its owner may be dropped already,
+/// because a control drops its layout items in any order.
 #[derive(Debug)]
 pub struct ArrangementTree {
     records: LayoutItemRecords,
@@ -135,94 +131,205 @@ pub async fn scope<F: Future>(tree: ArrangementTree, future: F) -> F::Output {
 }
 
 slotmap::new_key_type! {
-    /// Names one layout item in the arrangement tree. Its version tells a dropped item from a
-    /// later one that reuses the slot.
+    /// Identifies a layout item.
+    ///
+    /// The key of a dropped item is not used again.
     pub struct LayoutItemKey;
 }
 
-/// A layout item's links, sizes, and scene location.
+/// A box that a control shows on screen, inside an arrangement or anchored to another item.
+///
+/// It stays in the layout until the control drops it.
+#[derive(Debug)]
+pub struct LayoutItem {
+    item: LayoutItemRef,
+}
+
+impl LayoutItem {
+    pub fn to_ref(&self) -> LayoutItemRef {
+        self.item
+    }
+}
+
+/// Removes the item from the tree, and detaches the items inside it and anchored to it.
+impl Drop for LayoutItem {
+    fn drop(&mut self) {
+        try_with_tree(|tree| tree.remove(self.item));
+    }
+}
+
+/// A reference to a layout item that another control may hold, to anchor to it or to read its box.
+///
+/// Once the item was dropped, its box is `None`, and anchoring to it panics.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct LayoutItemRef(LayoutItemKey);
+
+impl LayoutItemRef {
+    fn new(key: LayoutItemKey) -> Self {
+        Self(key)
+    }
+
+    /// Returns the item's key, also when the item was dropped.
+    fn key(self) -> LayoutItemKey {
+        self.0
+    }
+
+    /// Returns where the item is once its animations have ended, as of the last layout run.
+    ///
+    /// Returns `None` when that run did not place the item, and when the item or one above it got a
+    /// new parent or anchor since.
+    pub fn target_box(self) -> Option<TargetBox> {
+        with_tree(|tree| tree.target_box(self))
+    }
+}
+
+/// A new size of a layout item, for its control to apply.
+#[must_use]
+#[derive(Debug)]
+pub struct Resize {
+    size: Size<3>,
+    /// Whether the item just appeared, so there is no earlier size to animate from.
+    first_size: bool,
+}
+
+impl Resize {
+    /// Calls `apply` with the size.
+    ///
+    /// For an item that just appeared, the changes `apply` makes snap instead of animating.
+    pub fn apply<R>(self, apply: impl FnOnce(Size3) -> R) -> R {
+        let _first_size_snaps = self.first_size.then(task_context::snap_scope);
+        apply(self.size.into())
+    }
+}
+
+/// The layout items that a layout run resized.
+///
+/// [`current_layout::lay_out`](super::current_layout::lay_out) fills it. Pass the same one to every
+/// run, so layout does not allocate.
+#[derive(Debug, Default)]
+pub struct Resizes {
+    /// The items whose control has not taken the new size yet, with whether they just appeared.
+    ///
+    /// Not a sparse map, because a new panel size resizes every panel at once, and hashing makes
+    /// that about 40% slower (measured 2026-12-22 with 800 items).
+    first_sizes: SecondaryMap<LayoutItemKey, bool>,
+    /// All resized items, because iterating over `first_sizes` would visit every item of the tree.
+    resized: Vec<LayoutItemKey>,
+}
+
+impl Resizes {
+    /// Takes the new size of `item`.
+    ///
+    /// Returns `None` when its size did not change or was taken already.
+    pub fn take(&mut self, item: &LayoutItem) -> Option<Resize> {
+        let item = item.to_ref();
+        let first_size = self.first_sizes.remove(item.key())?;
+        let size = with_tree(|tree| tree.placed_size(item))
+            .expect("An item the run resized stays placed until the size walk ends");
+        Some(Resize { size, first_size })
+    }
+
+    /// Returns whether no item was resized.
+    pub fn is_empty(&self) -> bool {
+        self.resized.is_empty()
+    }
+
+    /// Adds a resized item.
+    ///
+    /// `first_size` says whether it just appeared.
+    fn insert(&mut self, key: LayoutItemKey, first_size: bool) {
+        self.first_sizes.insert(key, first_size);
+        self.resized.push(key);
+    }
+
+    /// Removes all items and returns those whose size no control took.
+    fn drain(&mut self) -> impl Iterator<Item = LayoutItemKey> {
+        let Self {
+            first_sizes,
+            resized,
+        } = self;
+        resized
+            .drain(..)
+            .filter(|&key| first_sizes.remove(key).is_some())
+    }
+}
+
+/// What the tree stores for one layout item.
 #[derive(Debug)]
 pub struct LayoutItemRecord {
     link: Link,
     kind: LayoutItemKind,
     location: ItemLocation,
-    /// The size the last run placed the item at, or `None` while no run places it. Nothing below an
-    /// unplaced item is placed.
+    /// The size the last run gave the item. `None` while the item is not placed, and then nothing
+    /// below it is placed either.
     placed: Option<Size<3>>,
-    /// How the location enters each time a run places the item while it is not placed.
+    /// How the item appears when a run places it after it was not placed.
     entry: Entry,
-    /// The run that last resized the item or an item it owns, so a run clears no stamps. `None`
-    /// until a run resizes it.
+    /// The last run that resized the item or an item it owns.
     resized_in_run: Option<RunNumber>,
-    /// Breaks ties between coplanar hits, where the higher layer wins.
+    /// Of several items in one plane, the one on the highest layer is hit.
     hit_layer: i16,
-    /// Whether hits on the items it contains count only inside its box.
+    /// Whether the items inside it can be hit only where they lie inside its box.
     clips_contained_hits: bool,
 }
 
-// Keeps an arena slot within four 64-byte cache lines. A slot is slotmap's private `Slot`, the
-// record followed by a `u32` version and padded to the record's alignment. Every layout item has a
-// record, so a large value that few items set stays boxed, and a field added inline fails here
-// instead of growing every slot.
+// Every layout item has a record, so records stay within four cache lines of 64 bytes. Box a large
+// field that few items use. The slot map adds a `u32` to each record.
 const _: () = assert!(
     (mem::size_of::<LayoutItemRecord>() + mem::size_of::<u32>())
         .next_multiple_of(mem::align_of::<LayoutItemRecord>())
         <= 4 * 64
 );
 
-/// Whether a layout item states its own size or arranges children, so a leaf has no rule and no
-/// children.
+/// What a layout item gets its size from.
 #[derive(Debug)]
 enum LayoutItemKind {
     Leaf {
         measured: MeasuredLayout<3>,
     },
     Arrangement {
-        /// `None` until the first run measures the arrangement, so no size is read before it is
-        /// real.
+        /// `None` until the first run.
         measured: Option<MeasuredLayout<3>>,
         rule: Box<dyn ArrangementRule>,
-        /// The records the arrangement contains, in its child order.
+        /// The items inside the arrangement, in order.
         children: Vec<LayoutItemKey>,
-        /// Whether a run has to place the children again, because the rule or the children
-        /// changed.
+        /// Whether the rule or the children changed since the children were placed.
         needs_place: bool,
     },
 }
 
-/// What places a layout item, and the owner its resizes go to next.
+/// How a layout item is attached to the tree.
 ///
-/// The owner lives in the link, because it holds only for the place the link describes, so every
-/// new link starts with the default owner. An `owner` is `Some` only for an outpost, whose owner is
-/// neither its parent nor its anchor, and it may name a dropped item (see `ArrangementTree`).
+/// `owner` is set only for an outpost, and every new link starts without one.
 #[derive(Debug)]
 enum Link {
-    /// No arrangement contains the item and nothing anchors it, so no run shows it and it has no
-    /// owner.
+    /// Not attached, so no run places it.
     Detached,
-    /// The arrangement `parent` names contains the item, and its rule places it.
+    /// Inside the arrangement `parent`.
     Contained {
         parent: LayoutItemKey,
         owner: Option<LayoutItemKey>,
     },
-    /// The item follows the anchor, and the anchoring says where it sits relative to it. Both are
-    /// boxed, because few items are anchored and they would make every record larger.
+    /// Anchored to another item or to a space. Boxed to keep the records small, because few items
+    /// are anchored.
     Anchored {
         to: Box<(Anchor, Anchoring)>,
         owner: Option<LayoutItemKey>,
     },
 }
 
-/// The handles of a layout item's scene location. Their values are where the last run placed the
-/// item, which target boxes read.
+/// The scene location that shows a layout item.
+///
+/// It holds where the item ends up, while the renderer may still animate it there.
 #[derive(Debug)]
 struct ItemLocation {
     location: Handle<Location>,
     transform: Handle<Transform>,
 }
 
-/// The invariant behind every read of a measured size inside a run, because each new arrangement
-/// is listed for the next run and a run measures children before their parents.
+/// The panic message for a size that is read too early.
+///
+/// A run measures all new arrangements before it reads their size.
 const MEASURED: &str = "A run measures an arrangement before reading its size";
 
 impl ArrangementTree {
@@ -246,14 +353,13 @@ impl ArrangementTree {
         !self.next_run.is_empty(&self.records)
     }
 
-    /// Creates a detached leaf of size `measured`.
-    pub fn create_leaf(&mut self, measured: MeasuredLayout<3>) -> LayoutItemRef {
+    /// Creates a leaf that is not attached yet.
+    pub fn create_leaf(&mut self, measured: MeasuredLayout<3>) -> LayoutItem {
         self.create_record(LayoutItemKind::Leaf { measured })
     }
 
-    /// Creates a detached arrangement of `rule`, which the next run measures, so a control that
-    /// inserts the children in the same transaction has it measured once, with them.
-    pub fn create_arrangement(&mut self, rule: Box<dyn ArrangementRule>) -> LayoutItemRef {
+    /// Creates an arrangement that is not attached yet.
+    pub fn create_arrangement(&mut self, rule: Box<dyn ArrangementRule>) -> LayoutItem {
         let kind = LayoutItemKind::Arrangement {
             measured: None,
             rule,
@@ -261,11 +367,11 @@ impl ArrangementTree {
             needs_place: false,
         };
         let arrangement = self.create_record(kind);
-        self.mark_changed(arrangement.key());
+        self.mark_changed(arrangement.item.key());
         arrangement
     }
 
-    /// Removes `item`'s record and detaches what hangs from it.
+    /// Removes `item` and detaches the items inside it and anchored to it.
     pub fn remove(&mut self, item: LayoutItemRef) {
         let key = self.live_key(item);
         self.unlink(key);
@@ -507,13 +613,15 @@ impl ArrangementTree {
             alpha: 0.0,
             ..presence
         };
+        // The fade runs at the root of the space. The renderer restarts a fade when something above
+        // it moves, and the control would then be dropped before the fade ends.
         record
             .location
             .transition(space.into(), faded, TransitionKind::Animate(timing));
         true
     }
 
-    fn create_record(&mut self, kind: LayoutItemKind) -> LayoutItemRef {
+    fn create_record(&mut self, kind: LayoutItemKind) -> LayoutItem {
         let record = LayoutItemRecord {
             link: Link::Detached,
             kind,
@@ -524,11 +632,12 @@ impl ArrangementTree {
             hit_layer: 0,
             clips_contained_hits: false,
         };
-        LayoutItemRef::new(self.records.insert(record))
+        LayoutItem {
+            item: LayoutItemRef::new(self.records.insert(record)),
+        }
     }
 
-    /// Takes the item `key` names out of its arrangement or off its anchor, and tells the
-    /// arrangement's rule that the child left.
+    /// Detaches the item `key` and tells the rule of its arrangement.
     fn unlink(&mut self, key: LayoutItemKey) {
         match self.records.replace_link(key, Link::Detached) {
             Link::Detached | Link::Anchored { .. } => {}

@@ -7,48 +7,49 @@ use massive_layout::{ArrangementRule, ChildIndex, MeasuredLayout};
 use super::arrangement_tree::with_tree;
 use super::{LayoutItem, LayoutItemRef};
 
-/// A layout item whose rule arranges children. It dereferences to its `LayoutItem`, mutably too.
-///
-/// The tree holds the rule, so a layout run reads it without calling into the control. The type
-/// parameter only lets the handle hand out the rule as the type the control created it with.
+/// A layout item that arranges other items by a rule `L`, such as a stack or a matrix.
 #[derive(Debug)]
 pub struct Arrangement<L> {
     item: LayoutItem,
+    /// The tree holds the rule itself.
     rule: PhantomData<fn(L)>,
 }
 
 impl<L: ArrangementRule> Arrangement<L> {
     pub fn new(rule: L) -> Self {
         Self {
-            item: LayoutItem::owning(with_tree(|tree| tree.create_arrangement(Box::new(rule)))),
+            item: with_tree(|tree| tree.create_arrangement(Box::new(rule))),
             rule: PhantomData,
         }
     }
 
-    /// Changes the rule's inputs in place and marks the arrangement as changed. `change` runs
-    /// while the tree is borrowed, so it must only set inputs, and touching, creating, or dropping
-    /// a layout item inside it panics.
+    /// Changes the rule and lays the arrangement out again in the next run.
+    ///
+    /// `change` must not touch any layout item, which panics.
     pub fn update(&mut self, change: impl FnOnce(&mut L)) {
         with_tree(|tree| tree.update_rule(self.item.to_ref(), change));
     }
 
-    /// Reads the rule and its children's measured sizes, such as for a matrix's area box. `read`
-    /// runs while the tree is borrowed, so it must only read, and touching, creating, or dropping
-    /// a layout item inside it panics.
+    /// Calls `read` with the rule and the sizes of the children, in order.
     ///
-    /// Returns `None` while a child has no measured size yet, which is a child arrangement created
-    /// since the last run, because the next run measures it.
+    /// Returns `None` while a child has not been measured yet, which the next run does.
+    ///
+    /// `read` must not touch any layout item, which panics.
     pub fn read<R>(&self, read: impl FnOnce(&L, &[MeasuredLayout<3>]) -> R) -> Option<R> {
         with_tree(|tree| tree.read_rule(self.item.to_ref(), read))
     }
 
-    /// Makes `child` the child at `index`, counted after the child left its old place, and
-    /// returns its owner to the default. Panics if that would close a cycle.
+    /// Inserts `child`, or moves it here from where it was.
+    ///
+    /// `index` counts the children without `child`, and `input` is what the rule needs to know
+    /// about it, such as its slot.
+    ///
+    /// Panics if the arrangement is inside `child`.
     pub fn insert_at(&mut self, index: ChildIndex, child: &mut LayoutItem, input: L::ChildInput) {
         self.to_arrangement_ref().insert_at(index, child, input);
     }
 
-    /// Inserts an outpost and names its owner in one call.
+    /// Inserts `child` as an outpost of `owner`. See [`LayoutItem::owned_by`].
     pub fn insert_outpost(
         &mut self,
         index: ChildIndex,
@@ -60,7 +61,7 @@ impl<L: ArrangementRule> Arrangement<L> {
             .insert_outpost(index, child, input, owner);
     }
 
-    /// Changes the input the rule keeps for `child`, such as a slot position after a swap.
+    /// Changes what the rule knows about `child`, such as its slot after a swap.
     pub fn set_child_input(&mut self, child: &LayoutItem, input: L::ChildInput) {
         with_tree(|tree| tree.set_child_input::<L>(self.item.to_ref(), child.to_ref(), input));
     }
@@ -91,10 +92,7 @@ impl<L> DerefMut for Arrangement<L> {
     }
 }
 
-/// Names another control's arrangement, so a control can insert children into it.
-///
-/// `Clone`, `Copy`, and `Debug` are implemented by hand, because derives would require them of the
-/// rule.
+/// A reference to an arrangement that another control may hold, to insert items into it.
 pub struct ArrangementRef<L> {
     item: LayoutItemRef,
     rule: PhantomData<fn(L)>,
@@ -105,7 +103,7 @@ impl<L: ArrangementRule> ArrangementRef<L> {
         with_tree(|tree| tree.insert_at::<L>(self.item, index, child.to_ref(), input, None));
     }
 
-    /// Inserts an outpost and names its owner in one call.
+    /// Inserts `child` as an outpost of `owner`. See [`LayoutItem::owned_by`].
     pub fn insert_outpost(
         self,
         index: ChildIndex,
@@ -118,6 +116,7 @@ impl<L: ArrangementRule> ArrangementRef<L> {
     }
 }
 
+// Implemented by hand, because a derive would demand the traits of `L` too.
 impl<L> Clone for ArrangementRef<L> {
     fn clone(&self) -> Self {
         *self
