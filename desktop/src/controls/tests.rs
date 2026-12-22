@@ -30,7 +30,8 @@ use super::arrangement_tree::with_tree;
 use super::current_layout::test_task::{with_layout_task, with_layout_task_collecting};
 use super::current_layout::{hit_test, hit_test_plane, lay_out, needs_layout};
 use super::{
-    Anchor, Anchoring, Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Leaf, Resizes, exit,
+    Anchor, Anchoring, Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Leaf, Resize,
+    Resizes, exit,
 };
 use counting_allocator::allocations_of;
 
@@ -460,9 +461,7 @@ async fn an_item_attached_again_at_its_last_size_gets_it_again_and_snaps_to_it()
         root.insert_at(0.into(), &mut item, 0);
         let (mut resizes, _) = lay_out_resizing();
 
-        let applied_in = resizes
-            .take(&item)
-            .map(|size| size.apply(|_| current_mode()));
+        let applied_in = resizes.take(&item).map(mode_applied_in);
         assert_eq!(applied_in, Some(AnimationMode::Snap));
         assert!(root.resized_below());
         assert_eq!(item.animation_mode(), AnimationMode::Animate);
@@ -2183,7 +2182,7 @@ impl Control for SizeRecorder {
 
     fn apply_layout(&mut self, resizes: &mut Resizes) {
         if let Some(resize) = resizes.take(&self.item) {
-            self.applied_in = Some(resize.apply(|_| current_mode()));
+            self.applied_in = Some(mode_applied_in(resize));
         }
     }
 }
@@ -2203,7 +2202,7 @@ impl Control for Panel {
 
     fn apply_layout(&mut self, resizes: &mut Resizes) {
         if let Some(resize) = resizes.take(&self.item) {
-            self.applied_in = Some(resize.apply(|_| current_mode()));
+            self.applied_in = Some(mode_applied_in(resize));
         }
         self.child.apply_layout(resizes);
     }
@@ -2415,6 +2414,11 @@ where
 /// Takes the scene changes the task queued so far.
 fn take_scene_changes() -> Vec<SceneChange> {
     task_context::take_changes::<SceneChange>().release()
+}
+
+/// Applies `resize` and returns the animation mode of a modification queued meanwhile.
+fn mode_applied_in(resize: Resize) -> AnimationMode {
+    resize.apply(|_| current_mode())
 }
 
 /// Returns the animation mode a modification queued now would take.

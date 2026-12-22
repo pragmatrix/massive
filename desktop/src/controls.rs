@@ -24,7 +24,7 @@ mod layout_item;
 mod tests;
 
 pub use arrangement::*;
-pub use arrangement_tree::{LayoutItem, LayoutItemRef, Resizes};
+pub use arrangement_tree::{LayoutItem, LayoutItemRef, Resize, Resizes};
 pub use control::*;
 pub use current_layout::Hit;
 pub use layout_item::*;
