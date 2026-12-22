@@ -6,6 +6,7 @@ use massive_applications::task_context;
 use massive_geometry::{Size3, Transform, TransformedBox, Vector3};
 use massive_layout::{MeasuredLayout, Size};
 use massive_scene::{Id, Location, LocationSpace};
+use slotmap::SecondaryMap;
 
 use super::arrangement_tree::{LayoutItemKey, try_with_tree, with_tree};
 
@@ -89,11 +90,6 @@ impl LayoutItem {
         with_tree(|tree| tree.measured_of(self.item))
     }
 
-    /// Takes the size the last run gave the item, if its control has not taken it yet.
-    pub fn take_resize(&mut self) -> Option<Resize> {
-        with_tree(|tree| tree.take_resize(self.item))
-    }
-
     /// Returns whether the last run resized the item or anything it owns.
     pub fn resized_below(&self) -> bool {
         with_tree(|tree| tree.resized_below(self.item))
@@ -167,6 +163,57 @@ impl Resize {
     pub fn apply<R>(self, apply: impl FnOnce(Size3) -> R) -> R {
         let _first_size_snaps = self.first_size.then(task_context::snap_scope);
         apply(self.size.into())
+    }
+}
+
+/// The layout items one layout run resized, whose controls take their sizes during the size walk.
+///
+/// It is separate from the arrangement tree, because a resize lasts only until the walk after its
+/// run ends. `current_layout::lay_out` fills and empties it, and reusing one keeps layout from
+/// allocating.
+#[derive(Debug, Default)]
+pub struct Resizes {
+    /// Whether an item's new size is its first, for each item whose control has not taken the size
+    /// yet. The size itself is the one the item is placed at.
+    ///
+    /// The map is not sparse, because a window resize fills it on every frame, and hashing the keys
+    /// makes that about 40% slower (measured 2026-12-22 with 800 items).
+    first_sizes: SecondaryMap<LayoutItemKey, bool>,
+    /// Every item the run resized, because going through a `SecondaryMap` visits the slot of every
+    /// layout item.
+    resized: Vec<LayoutItemKey>,
+}
+
+impl Resizes {
+    /// Takes the size the run gave `item`, or returns `None` when the run did not resize it or its
+    /// control took the size already.
+    pub fn take(&mut self, item: &LayoutItem) -> Option<Resize> {
+        let item = item.to_ref();
+        let first_size = self.first_sizes.remove(item.key())?;
+        let size = with_tree(|tree| tree.placed_size(item))?;
+        Some(Resize { size, first_size })
+    }
+
+    /// Returns whether the run resized no item.
+    pub fn is_empty(&self) -> bool {
+        self.resized.is_empty()
+    }
+
+    /// Adds the item `key` names. `first_size` says whether the run shows the item.
+    pub fn insert(&mut self, key: LayoutItemKey, first_size: bool) {
+        self.first_sizes.insert(key, first_size);
+        self.resized.push(key);
+    }
+
+    /// Removes all items, and returns those whose control did not take the size.
+    pub fn drain(&mut self) -> impl Iterator<Item = LayoutItemKey> {
+        let Self {
+            first_sizes,
+            resized,
+        } = self;
+        resized
+            .drain(..)
+            .filter(|&key| first_sizes.remove(key).is_some())
     }
 }
 

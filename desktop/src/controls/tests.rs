@@ -25,10 +25,11 @@ use massive_scene::{
 };
 use slotmap::Key;
 
+use super::arrangement_tree::with_tree;
 use super::current_layout::test_task::{with_layout_task, with_layout_task_collecting};
-use super::current_layout::{check_taken, hit_test, hit_test_plane, lay_out, needs_layout};
+use super::current_layout::{hit_test, hit_test_plane, lay_out, needs_layout};
 use super::{
-    Anchor, Anchoring, Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Leaf, exit,
+    Anchor, Anchoring, Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Leaf, Resizes, exit,
 };
 use counting_allocator::allocations_of;
 
@@ -47,9 +48,9 @@ async fn a_run_lays_out_only_what_its_changes_reach_and_stops_at_an_unchanged_si
         let middle_calls = calls_of(&middle);
 
         inner.set_measured(Size([30, 10, 0]));
-        let changes = lay_out_animating();
+        let (mut resizes, changes) = lay_out_resizing();
 
-        assert!(inner.take_resize().is_some());
+        assert!(resizes.take(&inner).is_some());
         assert_eq!(calls_of(&middle), (middle_calls.0 + 1, middle_calls.1 + 1));
         assert_eq!(
             calls_of(&root),
@@ -72,22 +73,16 @@ async fn a_move_only_run_changes_one_location_and_resizes_nothing() {
         root.insert_at(0.into(), &mut moved, 0);
         root.insert_at(1.into(), &mut kept, 100);
         lay_out_animating();
-        for item in [&mut *root, &mut *moved, &mut *kept] {
-            let _first_size = item.take_resize();
-        }
 
         root.set_child_input(&moved, 50);
-        let (resized, changes) = in_transaction::<SceneChange, _>(lay_out);
+        let (resizes, changes) = lay_out_resizing();
 
-        assert!(!resized);
+        assert!(resizes.is_empty());
         assert_eq!(changes.len(), 1);
         assert_eq!(
             transitions_of(&changes, moved.location()),
             [(translation(50), Kind::Animate)]
         );
-        for item in [&mut *root, &mut *moved, &mut *kept] {
-            assert!(item.take_resize().is_none());
-        }
         assert!(!root.resized_below());
     })
     .await;
@@ -231,7 +226,7 @@ async fn every_item_of_a_run_takes_the_transactions_mode() {
         root.set_child_input(&second, 110);
         let snapped = {
             let _snap = task_context::snap_scope();
-            lay_out();
+            lay_out_once();
             take_scene_changes()
         };
         root.set_child_input(&first, 20);
@@ -256,16 +251,16 @@ async fn a_first_resize_snaps_and_a_later_one_animates() {
         let mut root = root(Probe::extent());
         let mut item = leaf(10);
         root.insert_at(0.into(), &mut item, 0);
-        lay_out_animating();
-        let first = item
-            .take_resize()
+        let first = lay_out_resizing()
+            .0
+            .take(&item)
             .expect("the first size")
             .apply(|_| current_mode());
 
         item.set_measured(Size([20, 10, 0]));
-        lay_out_animating();
-        let later = item
-            .take_resize()
+        let later = lay_out_resizing()
+            .0
+            .take(&item)
             .expect("a later size")
             .apply(|_| current_mode());
 
@@ -284,7 +279,6 @@ async fn a_first_size_snaps_its_own_control_while_a_child_controls_later_resize_
         let mut child = SizeRecorder::new(leaf(10));
         root.insert_at(0.into(), &mut child.item, 0);
         lay_out_animating();
-        child.apply_layout();
 
         let mut panel = Panel {
             item: Arrangement::new(Probe::extent()),
@@ -294,8 +288,8 @@ async fn a_first_size_snaps_its_own_control_while_a_child_controls_later_resize_
         panel.item.insert_at(0.into(), &mut panel.child.item, 0);
         panel.child.item.set_measured(Size([20, 10, 0]));
         root.insert_at(0.into(), &mut panel.item, 0);
-        lay_out_animating();
-        panel.apply_layout();
+        let (mut resizes, _) = lay_out_resizing();
+        panel.apply_layout(&mut resizes);
 
         assert_eq!(panel.applied_in, Some(AnimationMode::Snap));
         assert_eq!(panel.child.applied_in, Some(AnimationMode::Animate));
@@ -416,47 +410,22 @@ async fn nothing_below_a_detached_item_is_placed_or_resized_until_it_is_attached
         panel.insert_at(0.into(), &mut title, 0);
         root.insert_at(0.into(), &mut panel, 0);
         lay_out_animating();
-        let _first_size = text.take_resize();
         panel.detach();
         lay_out_animating();
 
         text.set_measured(Size([20, 10, 0]));
-        let (resized, changes) = in_transaction::<SceneChange, _>(lay_out);
+        let (resizes, changes) = lay_out_resizing();
 
-        assert!(!resized);
-        assert!(text.take_resize().is_none());
+        assert!(resizes.is_empty());
         assert!(!changes.iter().any(|change| names(change, text.location())));
         root.insert_at(0.into(), &mut panel, 0);
-        lay_out_animating();
-        assert!(text.take_resize().is_some());
+        assert!(lay_out_resizing().0.take(&text).is_some());
     })
     .await;
 }
 
 #[tokio::test]
-async fn an_item_attached_again_at_its_last_size_reports_no_resize() {
-    with_layout_task(async {
-        let mut root = root(Probe::fixed([1000, 100, 0]));
-        let mut item = leaf(10);
-        root.insert_at(0.into(), &mut item, 0);
-        lay_out_animating();
-        let _first_size = item.take_resize();
-        item.detach();
-        lay_out_animating();
-
-        root.insert_at(0.into(), &mut item, 0);
-        let (resized, _) = in_transaction::<SceneChange, _>(lay_out);
-
-        assert!(!resized);
-        assert!(item.take_resize().is_none());
-        assert!(!root.resized_below());
-        assert_eq!(item.animation_mode(), AnimationMode::Animate);
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn an_item_detached_before_its_control_took_its_size_is_resized_when_attached_again() {
+async fn an_item_attached_again_at_its_last_size_gets_it_again_and_snaps_to_it() {
     with_layout_task(async {
         let mut root = root(Probe::fixed([1000, 100, 0]));
         let mut item = leaf(10);
@@ -466,10 +435,14 @@ async fn an_item_detached_before_its_control_took_its_size_is_resized_when_attac
         lay_out_animating();
 
         root.insert_at(0.into(), &mut item, 0);
-        lay_out_animating();
+        let (mut resizes, _) = lay_out_resizing();
 
+        let applied_in = resizes
+            .take(&item)
+            .map(|size| size.apply(|_| current_mode()));
+        assert_eq!(applied_in, Some(AnimationMode::Snap));
         assert!(root.resized_below());
-        assert!(item.take_resize().is_some());
+        assert_eq!(item.animation_mode(), AnimationMode::Animate);
     })
     .await;
 }
@@ -481,15 +454,14 @@ async fn an_item_attached_again_at_a_new_size_snaps_to_it() {
         let mut item = leaf(10);
         root.insert_at(0.into(), &mut item, 0);
         lay_out_animating();
-        let _first_size = item.take_resize();
         item.detach();
         lay_out_animating();
 
         item.set_measured(Size([20, 10, 0]));
         root.insert_at(0.into(), &mut item, 0);
-        lay_out_animating();
-        let applied_in = item
-            .take_resize()
+        let applied_in = lay_out_resizing()
+            .0
+            .take(&item)
             .expect("the new size")
             .apply(|_| current_mode());
 
@@ -533,15 +505,14 @@ async fn a_descendant_of_an_item_attached_again_enters_again_and_snaps_to_its_fi
         let transform = shown_at_once(&first_changes, item.location())
             .expect("is shown")
             .transform;
-        let _first_size = item.take_resize();
         panel.detach();
         lay_out_animating();
 
         item.set_measured(Size([20, 10, 0]));
         root.insert_at(0.into(), &mut panel, 0);
-        let changes = lay_out_animating();
-        let applied_in = item
-            .take_resize()
+        let (mut resizes, changes) = lay_out_resizing();
+        let applied_in = resizes
+            .take(&item)
             .expect("the new size")
             .apply(|_| current_mode());
 
@@ -571,16 +542,13 @@ async fn a_change_below_an_unchanged_arrangement_is_placed_when_its_detached_anc
         panel.insert_at(0.into(), &mut body, 0);
         root.insert_at(0.into(), &mut panel, 0);
         lay_out_animating();
-        let _first_size = text.take_resize();
         panel.detach();
         lay_out_animating();
         text.set_measured(Size([20, 10, 0]));
         lay_out_animating();
 
         root.insert_at(0.into(), &mut panel, 0);
-        lay_out_animating();
-
-        assert!(text.take_resize().is_some());
+        assert!(lay_out_resizing().0.take(&text).is_some());
     })
     .await;
 }
@@ -600,15 +568,14 @@ async fn a_change_below_an_unchanged_arrangement_is_placed_when_its_panel_moves_
         root.insert_at(0.into(), &mut anchor, 0);
         root.insert_at(1.into(), &mut panel, 10);
         lay_out_animating();
-        let _first_size = text.take_resize();
 
         let mut popup = Arrangement::new(Probe::extent());
         popup.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
         popup.insert_at(0.into(), &mut panel, 0);
         text.set_measured(Size([20, 10, 0]));
-        lay_out_animating();
+        let (mut resizes, _) = lay_out_resizing();
 
-        let new_size = text.take_resize().map(|resize| resize.apply(|size| size));
+        let new_size = resizes.take(&text).map(|resize| resize.apply(|size| size));
         assert_eq!(new_size, Some(Size3::from((20.0, 10.0, 0.0))));
     })
     .await;
@@ -807,16 +774,14 @@ async fn a_move_only_run_and_a_resize_run_allocate_nothing_once_warm() {
         let mut item_anchored = leaf(10);
         space_anchored.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
         item_anchored.anchor_to(resized.to_ref(), pinned(Vector3::X, Vector3::ZERO));
-        in_transaction::<DroppedChange, _>(lay_out);
-        for item in [
-            &mut moved,
-            &mut resized,
-            &mut space_anchored,
-            &mut item_anchored,
-        ] {
-            let _first_size = item.take_resize();
-        }
-        check_taken();
+        let mut resizes = Resizes::default();
+        in_transaction::<DroppedChange, _>(|| {
+            lay_out(&mut resizes, |resizes| {
+                for item in [&moved, &resized, &space_anchored, &item_anchored] {
+                    let _first_size = resizes.take(item);
+                }
+            });
+        });
 
         let mut runs = [0; 4];
         for (round, allocations) in runs.iter_mut().enumerate() {
@@ -825,11 +790,13 @@ async fn a_move_only_run_and_a_resize_run_allocate_nothing_once_warm() {
                 0 => root.set_child_input(&moved, step as i32),
                 _ => resized.set_measured(Size([10 + step, 10, 0])),
             }
-            let ((allocated, _), _) =
-                in_transaction::<DroppedChange, _>(|| allocations_of(lay_out));
+            let walk = |resizes: &mut Resizes| {
+                let _size = resizes.take(&resized);
+            };
+            let ((allocated, ()), _) = in_transaction::<DroppedChange, _>(|| {
+                allocations_of(|| lay_out(&mut resizes, walk))
+            });
             *allocations = allocated;
-            let _size = resized.take_resize();
-            check_taken();
         }
 
         // The first two runs warm the buffers of a move and a resize, so only the last two count.
@@ -1077,9 +1044,6 @@ async fn an_item_anchored_to_a_hidden_item_is_hidden_and_enters_with_it() {
         root.insert_at(0.into(), &mut panel, 0);
         anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
         lay_out_animating();
-        // Entering at the same size is then no resize.
-        let _panel_size = panel.take_resize();
-        let _anchor_size = anchor.take_resize();
 
         panel.detach();
         let hiding_changes = lay_out_animating();
@@ -1289,49 +1253,42 @@ async fn insert_at_panics_when_its_owner_chain_would_close_a_cycle() {
 
 #[tokio::test]
 #[should_panic(expected = "did not take the size")]
-async fn check_taken_panics_on_a_leaf_resize_that_no_control_took() {
+async fn a_leaf_whose_size_the_walk_leaves_panics() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
         let mut untaken = leaf(10);
         root.insert_at(0.into(), &mut untaken, 0);
-        lay_out_animating();
 
-        check_taken();
+        lay_out(&mut Resizes::default(), |_| {});
     })
     .await;
 }
 
 #[tokio::test]
-#[should_panic(expected = "did not take the size")]
-async fn check_taken_covers_every_run_since_the_last_check() {
+async fn an_arrangements_size_that_the_walk_leaves_is_forgotten() {
     with_layout_task(async {
-        let mut root = root(Probe::extent());
-        let mut untaken = leaf(10);
-        let mut moved = leaf(10);
-        root.insert_at(0.into(), &mut untaken, 0);
-        root.insert_at(1.into(), &mut moved, 20);
-        lay_out_animating();
-        let _first_size = moved.take_resize();
+        let root = root(Probe::extent());
+        let mut resizes = Resizes::default();
 
-        root.set_child_input(&moved, 30);
-        lay_out_animating();
+        lay_out(&mut resizes, |_| {});
 
-        check_taken();
+        assert!(resizes.take(&root).is_none());
     })
     .await;
 }
 
 #[tokio::test]
-async fn check_taken_passes_for_a_resized_leaf_whose_control_exited() {
+#[should_panic(expected = "changed the layout while it applied its size")]
+async fn a_walk_that_changes_a_measurement_panics() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
-        let mut control = SizeRecorder::new(leaf(10));
-        root.insert_at(0.into(), &mut control.item, 0);
-        lay_out_animating();
+        let mut item = leaf(10);
+        root.insert_at(0.into(), &mut item, 0);
 
-        exit_animating(control);
-
-        check_taken();
+        lay_out(&mut Resizes::default(), |resizes| {
+            let _first_size = resizes.take(&item);
+            item.set_measured(Size([20, 10, 0]));
+        });
     })
     .await;
 }
@@ -2039,8 +1996,8 @@ impl Control for SizeRecorder {
         &self.item
     }
 
-    fn apply_layout(&mut self) {
-        if let Some(resize) = self.item.take_resize() {
+    fn apply_layout(&mut self, resizes: &mut Resizes) {
+        if let Some(resize) = resizes.take(&self.item) {
             self.applied_in = Some(resize.apply(|_| current_mode()));
         }
     }
@@ -2059,11 +2016,11 @@ impl Control for Panel {
         &self.item
     }
 
-    fn apply_layout(&mut self) {
-        if let Some(resize) = self.item.take_resize() {
+    fn apply_layout(&mut self, resizes: &mut Resizes) {
+        if let Some(resize) = resizes.take(&self.item) {
             self.applied_in = Some(resize.apply(|_| current_mode()));
         }
-        self.child.apply_layout();
+        self.child.apply_layout(resizes);
     }
 }
 
@@ -2206,8 +2163,21 @@ fn slot_of(item: LayoutItemRef) -> u32 {
 
 /// Runs layout in an animating transaction and returns the scene changes the run sent.
 fn lay_out_animating() -> Vec<SceneChange> {
+    lay_out_resizing().1
+}
+
+/// Runs layout in an animating transaction and returns the items the run resized, which no size
+/// walk took, and the scene changes it sent.
+fn lay_out_resizing() -> (Resizes, Vec<SceneChange>) {
     take_scene_changes();
-    in_transaction(lay_out).1
+    in_transaction(lay_out_once)
+}
+
+/// Runs layout once, without a size walk, so a test need not take the sizes it does not check.
+fn lay_out_once() -> Resizes {
+    let mut resizes = Resizes::default();
+    with_tree(|tree| tree.lay_out(&mut resizes));
+    resizes
 }
 
 /// Exits `control` in a transaction of its own and returns the scene changes it sent.

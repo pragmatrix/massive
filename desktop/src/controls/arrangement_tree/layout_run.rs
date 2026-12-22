@@ -16,7 +16,7 @@ use massive_scene::{LocationParent, Presence, TransitionKind, TransitionTiming};
 use super::layout_item_records::{LayoutItemRecords, LinkCount};
 use super::{
     Anchor, ArrangementTree, Entry, Hit, LayoutItemKey, LayoutItemKind, LayoutItemRecord,
-    LayoutItemRef, Link, MEASURED, PlacedState, Resize, RunNumber, anchored_presence,
+    LayoutItemRef, Link, MEASURED, Resizes, RunNumber, anchored_presence,
 };
 
 /// How a run's structural animations move.
@@ -41,9 +41,6 @@ pub struct Scratch {
     measurements: Vec<MeasuredLayout<3>>,
     placements: Vec<Placement<Transform, 3>>,
     layout: LayoutScratch,
-    /// The leaves the runs since the last `check_taken` resized. Unlike the other buffers,
-    /// `check_taken` empties it, so it covers every run of a transaction.
-    resized_leaves: Vec<LayoutItemKey>,
     /// The hits of one hit test, without their targets, because only the frontmost one is read.
     pub hits: Vec<Hit<()>>,
 }
@@ -54,18 +51,17 @@ pub struct Scratch {
 struct LayoutRun<'a> {
     records: &'a mut LayoutItemRecords,
     scratch: &'a mut Scratch,
+    resizes: &'a mut Resizes,
     number: RunNumber,
     transition: TransitionStyle,
-    /// Whether any item got a new size.
-    resized: bool,
 }
 
 impl ArrangementTree {
     /// Lays out what changed since the last run, in the animation mode of the transaction that
-    /// calls it. Returns whether any item got a new size.
-    pub fn lay_out(&mut self) -> bool {
+    /// calls it, and adds the items it resizes to `resizes`.
+    pub fn lay_out(&mut self, resizes: &mut Resizes) {
         if !self.needs_layout() {
-            return false;
+            return;
         }
         let next_number = self
             .last_run
@@ -76,14 +72,12 @@ impl ArrangementTree {
         let mut run = LayoutRun {
             records: &mut self.records,
             scratch: &mut self.scratch,
+            resizes,
             number,
             transition: self.transition,
-            resized: false,
         };
         run.place_from_roots();
-        let resized = run.resized;
         self.hide_unplaced();
-        resized
     }
 
     /// Measures the changed items, children before their parents, and from each one its parents,
@@ -156,7 +150,7 @@ impl ArrangementTree {
                     .link
                     .item_above()
                     .map(|above| LocationParent::from(records[above].location.id()));
-                let was_placed = records[key].placed_size().is_some();
+                let was_placed = records[key].placed.is_some();
                 records[key].hide(location_above);
                 // Nothing below an unplaced item is placed. Only an exiting item, which is always
                 // listed, is unplaced before the items below it.
@@ -169,19 +163,13 @@ impl ArrangementTree {
         }
     }
 
-    /// Panics when a leaf that a run resized since the last check still holds its size, because
-    /// then the size walk never reached its control, which happens to an outpost that names no
-    /// owner. A leaf that no run places is exempt, because it is resized again when it is shown.
-    pub fn check_taken(&mut self) {
-        let Self {
-            records, scratch, ..
-        } = self;
-        for key in scratch.resized_leaves.drain(..) {
-            let Some(record) = records.get(key) else {
-                continue;
-            };
+    /// Empties `resizes`, and panics when it still holds a leaf. Then the size walk never reached
+    /// the leaf's control, which happens to an outpost that names no owner.
+    pub fn check_taken(&self, resizes: &mut Resizes) {
+        for key in resizes.drain() {
+            let kind = self.records.get(key).map(|record| &record.kind);
             assert!(
-                record.resize.is_none() || !records.ancestors_are_placed(key),
+                !matches!(kind, Some(LayoutItemKind::Leaf { .. })),
                 "A layout run resized a leaf whose control did not take the size, because the \
                  size walk never reached the control, such as for an outpost that names no owner \
                  (ADR 0052)"
@@ -278,7 +266,7 @@ impl LayoutRun<'_> {
             Anchor::LayoutItem(anchor) => {
                 let anchor = &self.records[anchor.key()];
                 let size = anchor
-                    .placed_size()
+                    .placed
                     .expect("An item whose ancestors are placed is placed");
                 (LocationParent::Location(anchor.location.id()), size)
             }
@@ -302,7 +290,7 @@ impl LayoutRun<'_> {
                 needs_place,
                 ..
             },
-            PlacedState::Placed { size: parent_size },
+            Some(parent_size),
         ) = (&mut record.kind, record.placed)
         else {
             unreachable!("Only a placed arrangement places its children");
@@ -342,8 +330,8 @@ impl LayoutRun<'_> {
     /// its location, and lists what has to be placed after it. The item enters when it is not
     /// placed, because no run placed it yet or a run hid it.
     ///
-    /// Stamps the item and its owners when its size changed, and lists a resized leaf in
-    /// `resized_leaves` for `check_taken`.
+    /// An item that enters or whose size changed is resized: it is added to `resizes`, and the
+    /// item and its owners are stamped.
     fn place_item(
         &mut self,
         key: LayoutItemKey,
@@ -352,20 +340,10 @@ impl LayoutRun<'_> {
         size: Size<3>,
     ) {
         let record = &self.records[key];
-        let (last_size, entering) = match record.placed {
-            PlacedState::Unplaced { last_size } => (last_size, true),
-            PlacedState::Placed { size } => (Some(size), false),
-        };
-        // A size that shows the item is a first size, and a first size its control has not taken
-        // yet stays one.
-        let first_size = entering
-            || record
-                .resize
-                .as_ref()
-                .is_some_and(|resize| resize.first_size);
-        // An item can be detached before its control took its size. Its old stamp leads no size
-        // walk to the control, so entering at the same size counts as a resize again.
-        let resized = last_size != Some(size) || (entering && record.resize.is_some());
+        let entering = record.placed.is_none();
+        // An item that enters always gets its size, because the record keeps none from before
+        // it was hidden.
+        let resized = record.placed != Some(size);
 
         if entering {
             self.enter(key, parent, presence, size);
@@ -374,19 +352,10 @@ impl LayoutRun<'_> {
         }
 
         if resized {
-            self.resized = true;
-            let record = &mut self.records[key];
-            record.resize = Some(Resize { size, first_size });
-            match record.kind {
-                LayoutItemKind::Leaf { .. } => self.scratch.resized_leaves.push(key),
-                LayoutItemKind::Arrangement { .. } => {}
-            }
+            self.resizes.insert(key, entering);
             self.stamp_owners(key);
-        }
-        // What is in or anchored to the item's box depends only on the size of the box, so a move
-        // alone takes it along.
-        let box_changed = entering || resized;
-        if box_changed {
+            // What is in or anchored to the item's box depends only on the size of the box, so a
+            // move alone takes it along.
             for &item in self.records.anchored_to(key) {
                 self.scratch
                     .place_order
@@ -394,7 +363,7 @@ impl LayoutRun<'_> {
             }
         }
         match self.records[key].kind {
-            LayoutItemKind::Arrangement { needs_place, .. } if box_changed || needs_place => {
+            LayoutItemKind::Arrangement { needs_place, .. } if resized || needs_place => {
                 self.scratch.arrangements_to_place.push(key);
             }
             LayoutItemKind::Leaf { .. } | LayoutItemKind::Arrangement { .. } => {}
@@ -411,7 +380,9 @@ impl LayoutRun<'_> {
         size: Size<3>,
     ) {
         let record = &self.records[key];
-        let first_placement = matches!(record.placed, PlacedState::Unplaced { last_size: None });
+        // An item that was placed before has a stamp. So does one whose outpost was placed first,
+        // and then a wrong leader is not logged.
+        let first_placement = record.resized_in_run.is_none();
         // The location shows at `shown_at` first. A transition then animates it from there, or lets
         // it follow.
         let (shown_at, transition) = match &record.entry {
@@ -432,7 +403,7 @@ impl LayoutRun<'_> {
             }
         };
         let record = &mut self.records[key];
-        record.placed = PlacedState::Placed { size };
+        record.placed = Some(size);
         record.location.show_at_once(parent, shown_at);
         if let Some(transition) = transition {
             record.location.transition(parent, presence, transition);
@@ -449,7 +420,7 @@ impl LayoutRun<'_> {
         size: Size<3>,
     ) {
         let record = &mut self.records[key];
-        record.placed = PlacedState::Placed { size };
+        record.placed = Some(size);
         let location = &mut record.location;
         if location.parent() == parent && location.presence() == presence {
             return;

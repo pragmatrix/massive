@@ -10,8 +10,8 @@ use massive_motion::Interpolation;
 use massive_renderer::RenderGeometry;
 use massive_scene::LocationSpace;
 
-use super::LayoutItemRef;
 use super::arrangement_tree::{self, ArrangementTree};
+use super::{LayoutItemRef, Resizes};
 
 /// The layout item a ray meets first.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -43,15 +43,24 @@ pub fn needs_layout() -> bool {
 }
 
 /// Lays out what changed since the last run, in the animation mode of the transaction that calls
-/// it. Returns whether any item got a new size.
-pub fn lay_out() -> bool {
-    arrangement_tree::with_tree(ArrangementTree::lay_out)
-}
-
-/// Panics if a leaf's resize was not taken, which catches an outpost without its owner. A
-/// leaf that no run places is exempt, because it is resized again when it is shown.
-pub fn check_taken() {
-    arrangement_tree::with_tree(ArrangementTree::check_taken);
+/// it. When the run resized an item, calls `walk` once, which passes `resizes` down the control
+/// tree so each control takes its size.
+///
+/// Panics when the walk changes the layout, because the result would then depend on how often
+/// layout repeats. Also panics when the walk leaves the size of a leaf, which catches an outpost
+/// without its owner.
+pub fn lay_out(resizes: &mut Resizes, walk: impl FnOnce(&mut Resizes)) {
+    arrangement_tree::with_tree(|tree| tree.lay_out(resizes));
+    if resizes.is_empty() {
+        return;
+    }
+    walk(resizes);
+    assert!(
+        !needs_layout(),
+        "A control changed the layout while it applied its size, such as by measuring, adding, or \
+         removing a layout item (ADR 0052)"
+    );
+    arrangement_tree::with_tree(|tree| tree.check_taken(resizes));
 }
 
 /// Finds the visible layout item with a hit target that the ray under `screen_point` meets first.

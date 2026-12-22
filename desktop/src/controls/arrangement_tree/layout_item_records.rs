@@ -115,7 +115,7 @@ impl LayoutItemRecords {
             return false;
         };
         loop {
-            if record.placed_size().is_none() || record.location.presence().alpha <= 0.0 {
+            if record.placed.is_none() || record.location.presence().alpha <= 0.0 {
                 return false;
             }
             match &record.link {
@@ -132,7 +132,7 @@ impl LayoutItemRecords {
     /// Returns the box the item `key` names is heading for, or `None` for a dropped item and for
     /// one without a target presence.
     pub fn target_box(&self, key: LayoutItemKey) -> Option<TargetBox> {
-        let size = self.get(key)?.placed_size()?;
+        let size = self.get(key)?.placed?;
         let (presence, space) = self.target_presence(key)?;
         let size = Size3::from(size);
         Some(TargetBox {
@@ -150,7 +150,7 @@ impl LayoutItemRecords {
     /// last run, because its location still sits in the old place.
     pub fn target_presence(&self, key: LayoutItemKey) -> Option<(Presence, LocationSpace)> {
         let mut record = self.get(key)?;
-        record.placed_size()?;
+        record.placed?;
         let mut location = &record.location;
         let mut presence = location.presence();
         loop {
@@ -166,7 +166,7 @@ impl LayoutItemRecords {
                 },
             };
             record = &self[above];
-            record.placed_size()?;
+            record.placed?;
             let above_location = &record.location;
             if location.parent() != above_location.id().into() {
                 return None;
@@ -179,9 +179,8 @@ impl LayoutItemRecords {
     /// Returns whether the item `key` names and every item above it, through parents and anchors,
     /// are placed, so the items below it may be placed. Nothing below a detached item is placed.
     pub fn ancestors_are_placed(&self, key: LayoutItemKey) -> bool {
-        self.upward(key).all(|(_, record)| {
-            record.placed_size().is_some() && !matches!(record.link, Link::Detached)
-        })
+        self.upward(key)
+            .all(|(_, record)| record.placed.is_some() && !matches!(record.link, Link::Detached))
     }
 
     /// Counts the parent and anchor links above the item `key` names.

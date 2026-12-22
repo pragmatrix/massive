@@ -236,12 +236,12 @@ shown, and showing it again counts as a first appearance.
   scene objects to `self.item.location()`, the location its layout item created together with
   itself.
 - **One size hook with zero per-control first-appearance code (P7):** After a layout run, the
-  desktop calls `Control::apply_layout` on its root control. A control takes the size the run gave
-  its layout item with `self.item.take_resize()`, applies it inside `Resize::apply`, and calls
-  `apply_layout` on its child controls. `Resize::apply` snaps an item's first size, so no control
-  carries first-appearance code of its own. A leaf's resize has to be taken. An arrangement's
-  resize may be taken by a control that draws at the arrangement's size, because the arrangement's
-  rule already placed its children with it.
+  desktop calls `Control::apply_layout` on its root control and passes it the run's `Resizes`. A
+  control takes the size the run gave its layout item with `resizes.take(&self.item)`, applies it
+  inside `Resize::apply`, and calls `apply_layout` on its child controls. `Resize::apply` snaps an
+  item's first size, so no control carries first-appearance code of its own. A leaf's resize has to
+  be taken. An arrangement's resize may be taken by a control that draws at the arrangement's size,
+  because the arrangement's rule already placed its children with it.
   - Inside `TitleBar::set_size`, `m.size.animate_with(a, RatioSize(size.xy()), ...)` snaps directly
     to the real first size with zero animation time allocated, and animates smoothly on every later
     resize using the exact same code path. `Option<Animated<RatioSizedRect>>` and
@@ -259,9 +259,10 @@ shown, and showing it again counts as a first appearance.
     plus `StartInstance`) start at their final value instead of animating out of constructor
     defaults. While shown, it returns `task_context::animation_mode()`. It returns `Snap` again
     while the item is hidden or detached, because nothing visible could animate, and showing the
-    item again applies its `Entry` again and snaps a changed first size. A size that did not change
-    while the item was hidden is not reported again. The handle reads whether a run shows the item
-    from the arrangement tree, so no copy of that fact can disagree.
+    item again applies its `Entry` again and gives its control its size again, which snaps. It does
+    so also when the size stayed the same, because the tree keeps no size of a hidden item. The
+    handle reads whether a run shows the item from the arrangement tree, so no copy of that fact can
+    disagree.
   - Explicit entry and one-shot animations (`TitleBar::fade_in`, `Badge::show`, and future flashes,
     shakes, or ripples) call `self.movement.modify(...)` directly. Because `TaskMovement::modify`
     captures `animation_mode()` when queued, `TitleBar::fade_in()` queued during `Group` keeps
@@ -372,10 +373,18 @@ shown, and showing it again counts as a first appearance.
 - **Ownership and resizes are checked.** `insert_at` and `anchor_to` panic when they would close a
   cycle of parents, anchors, or owners, and `owned_by` panics when it would close a cycle of owners.
   Each walks one or two chains of a desktop's depth on a structural change, so the checks stay in
-  release builds, where a cycle would hang every later walk. After its `apply_layout` loop, the
-  `Layout` effect calls `current_layout::check_taken`, which panics when a leaf's resize was not
-  taken. That catches an outpost that never named its owner, because the size walk then never
-  reaches its control. A leaf that no run places is exempt, such as one of an exiting control.
+  release builds, where a cycle would hang every later walk. After each size walk, `lay_out`
+  empties the `Resizes` and panics when they still hold a leaf. That catches an outpost that never
+  named its owner, because the size walk then never reaches its control.
+- **A transaction lays out once.** The size walk applies sizes and must not change the layout, so
+  the result never depends on how often layout repeats. `lay_out` panics when the walk left work for
+  another run. Today's effects keep the same order: in debug builds, an effect that marks an
+  earlier one panics
+  ([ADR 0043](archive/0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md)).
+- **A resize lasts for one layout.** `lay_out` fills the `Resizes`, passes them to the size
+  walk, and empties them after it. So a control can take a size only during the walk, no caller can
+  forget the check, and neither the tree nor a record holds a size that waits for its control. The
+  desktop owns the `Resizes`, so their memory is reused.
 - **A dropped parent or anchor detaches what hangs from it.** The next run hides a detached item at
   alpha 0 under the world root, so the dropped parent's location can end, and marks every item
   below it hidden too. A detached item has no target box and is not hit. Nothing below it
@@ -425,10 +434,8 @@ shown, and showing it again counts as a first appearance.
     position ([zoom_level_indicator.rs](../../desktop/src/desktop_system/zoom_level_indicator.rs)).
     A transaction whose changes left work for a run (`current_layout::needs_layout`) also marks
     `DesktopEffect::Layout` before effects run.
-  - `Layout` loops (`lay_out` + `apply_layout`) while `needs_layout` holds, so a size a control
-    applies that changes a measurement is laid out in the same transaction. The loop panics past a
-    bound, because a size that changes a measurement on every round never settles. `HostedView`
-    sends its `ViewEvent::Resized` itself when it takes its resize.
+  - `Layout` calls `lay_out` once, with `DesktopControl::apply_layout` as the size walk.
+    `HostedView` sends its `ViewEvent::Resized` itself when it takes its resize.
   - A transaction asserts at its end that `needs_layout` is false, which catches an item attached
     after the `Layout` effect ran.
   - `UpdateDesiredCamera` and `UpdateHover` declare `reads: &[Layout]`, so ADR 0043's automatic
@@ -656,10 +663,9 @@ custom `Movement`s while animation control lives outside `Control`:
 - `HostedView::apply_layout` takes its resize, updates `view_transform` to
   `Transform::from_translation(size.center())`, resizes `InstanceBackground` to
   `Rect::from_size(size.xy())`, and sends `ViewEvent::Resized` through a sender for its instance's
-  view events when `size` differs from `self.view_size`. The sender keeps only the latest size per
-  view until the transaction ends, so a size that a later round of the `Layout` loop replaces never
-  reaches the application. A send to an instance that has ended
-  fails, and `HostedView` ignores it, because the instance no longer has a view to resize.
+  view events when `size` differs from `self.view_size`. A transaction lays out once, so it sends
+  at most one size per view. A send to an instance that has ended fails, and `HostedView` ignores
+  it, because the instance no longer has a view to resize.
 - In Phase 4, each instance has one `PanelControl` laid out as a `VStack` over its `TitleBar` and
   its single `HostedView`, and `Visor` drives collapsed-visor placement visibility on each
   `PanelControl`'s `Location` (never conflicting with `fade_location`'s `view_alpha` because
@@ -830,8 +836,6 @@ impl LayoutItem {
     /// Returns the size the item last measured, such as for a selection outline over a matrix.
     /// `None` for an arrangement no layout run has measured yet.
     pub fn measured(&self) -> Option<MeasuredLayout<3>>;
-    /// Takes the size the last run gave the item, if its control has not taken it yet.
-    pub fn take_resize(&mut self) -> Option<Resize>;
     /// Returns whether the last run resized the item or anything it owns.
     pub fn resized_below(&self) -> bool;
     /// Returns `Snap` while no layout run shows the item, and the task's animation mode while one
@@ -852,6 +856,19 @@ impl LayoutItemRef {
     pub fn target_box(self) -> Option<TargetBox>;
 }
 
+/// The layout items one layout run resized, whose controls take their sizes during the size walk.
+///
+/// It is separate from the arrangement tree, because a resize lasts only until the walk after its
+/// run ends. `current_layout::lay_out` fills and empties it, and reusing one keeps layout from
+/// allocating.
+pub struct Resizes { /* private fields */ }
+
+impl Resizes {
+    /// Takes the size the run gave `item`, or returns `None` when the run did not resize it or its
+    /// control took the size already.
+    pub fn take(&mut self, item: &LayoutItem) -> Option<Resize>;
+}
+
 /// A size a layout run gave a layout item, which its control applies.
 #[must_use]
 pub struct Resize { size: Size<3>, first_size: bool }
@@ -859,7 +876,7 @@ pub struct Resize { size: Size<3>, first_size: bool }
 impl Resize {
     /// Applies the size, inside a snap scope when it is the item's first size, so no control has
     /// code of its own for its first appearance (P7). `apply` opens the scope and ends it, so it
-    /// covers neither code between `take_resize` and `apply` nor the child controls.
+    /// covers neither code between `Resizes::take` and `apply` nor the child controls.
     pub fn apply<R>(self, apply: impl FnOnce(Size3) -> R) -> R;
 }
 
@@ -991,11 +1008,13 @@ pub async fn install<F: Future>(
 /// Returns whether a layout run has anything to do.
 pub fn needs_layout() -> bool;
 /// Lays out what changed since the last run, in the animation mode of the transaction that calls
-/// it. Returns whether any item got a new size.
-pub fn lay_out() -> bool;
-/// Panics if a leaf's resize was not taken, which catches an outpost without its owner. A
-/// leaf that no run places is exempt, because it is resized again when it is shown.
-pub fn check_taken();
+/// it. When the run resized an item, calls `walk` once, which passes `resizes` down the control
+/// tree so each control takes its size.
+///
+/// Panics when the walk changes the layout, because the result would then depend on how often
+/// layout repeats. Also panics when the walk leaves the size of a leaf, which catches an outpost
+/// without its owner.
+pub fn lay_out(resizes: &mut Resizes, walk: impl FnOnce(&mut Resizes));
 /// Finds the visible layout item with a hit target that the ray under `screen_point` meets first.
 /// Panics when its target is not a `T`.
 pub fn hit_test<T: Any + Clone>(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit<T>>;
@@ -1009,9 +1028,10 @@ pub fn hit_test_plane(geometry: &RenderGeometry, screen_point: Point, item: Layo
 pub trait Control {
     /// Returns the outermost of the control's layout items.
     fn layout_item(&self) -> &LayoutItem;
-    /// Applies the sizes the last layout run gave the control's layout items, and lets the child
-    /// controls below a resized item do the same.
-    fn apply_layout(&mut self) {}
+    /// Takes the sizes of the control's layout items from `resizes` and applies them, and lets the
+    /// child controls below a resized item do the same. It must not change the layout, such as by
+    /// measuring, adding, or removing a layout item, because layout runs once per transaction.
+    fn apply_layout(&mut self, _resizes: &mut Resizes) {}
 }
 
 /// Takes a control out of layout at once and fades it out where the last run placed it. It drops at
@@ -1023,8 +1043,8 @@ pub fn exit(control: impl Control + Any + Send + Sync);
 A leaf control's `apply_layout`, for `TitleBar`:
 
 ```rust
-fn apply_layout(&mut self) {
-    if let Some(resize) = self.item.take_resize() {
+fn apply_layout(&mut self, resizes: &mut Resizes) {
+    if let Some(resize) = resizes.take(&self.item) {
         resize.apply(|size| self.set_size(size));
     }
 }
@@ -1034,12 +1054,12 @@ A composite control's `apply_layout`, for a `PanelControl` with a title bar and 
 not take its `VStack`'s resize, because the `VStack` already placed its children with it:
 
 ```rust
-fn apply_layout(&mut self) {
+fn apply_layout(&mut self, resizes: &mut Resizes) {
     if !self.item.resized_below() {
         return;
     }
-    self.title_bar.apply_layout();
-    self.view.apply_layout();
+    self.title_bar.apply_layout(resizes);
+    self.view.apply_layout(resizes);
 }
 ```
 
@@ -1066,10 +1086,10 @@ with itself.
   with `LayerSizing` are built in `massive-layout`. Add `ArrangementRule` next to them, with
   `ChildInput = ()` for the three layouters.
 - Build the arrangement tree and its handles (`LayoutItem`, `LayoutItemRef`, `Leaf`,
-  `Arrangement<L>`, `ArrangementRef<L>`, `Resize`), `current_layout` (`install`, `needs_layout`,
-  `lay_out`, `check_taken`, `hit_test`, `hit_test_plane`), anchoring, owners with `owned_by` and
-  the ownership and cycle checks, `exit`, `Control`, target boxes composed on
-  demand, and coplanar-safe 3D ray hit testing via `(projection * model).inverse()` with the
+  `Arrangement<L>`, `ArrangementRef<L>`, `Resizes`, `Resize`), `current_layout` (`install`,
+  `needs_layout`, `lay_out`, `hit_test`, `hit_test_plane`), anchoring, owners with `owned_by` and
+  the ownership and cycle checks, `exit`, `Control`, target boxes composed on demand, and
+  coplanar-safe 3D ray hit testing via `(projection * model).inverse()` with the
   `COPLANAR_T_EPSILON` tolerance, in a desktop-agnostic module inside `massive-desktop`.
 - The arrangement tree replaces what this phase first built. That is the layout change queue in
   `current_layout.rs`, `layout_change.rs`, and `layout_item_handle.rs` in `massive-desktop`, and
@@ -1104,7 +1124,8 @@ with itself.
     owner, a resize that follows a dropped owner
     panicking, and a resize of an outpost whose owner hangs from a detached item panicking;
   - `owned_by` panicking on a detached item;
-  - `check_taken` panicking on a leaf's resize that no control took;
+  - `lay_out` panicking on a leaf's size that the walk left, and on a walk that changes a
+    measurement;
   - `insert_at`, `anchor_to`, and `owned_by` panicking when they would close a cycle;
   - a stale `LayoutItemRef` whose record another item reuses returning `None`;
   - a dropped parent or anchor detaching and hiding what hangs from it, the items hidden with it
@@ -1113,8 +1134,6 @@ with itself.
   - `Arrangement::update` panicking with a message that names the cause when its closure touches a
     layout item;
   - a handle dropped after its tree, and one dropped while a panic unwinds, doing nothing;
-  - the `Layout` loop panicking past its bound when an applied size changes a measurement on every
-    round;
   - 3D AABB and planar ray hit testing at deep scale (`1e-8`), `COPLANAR_T_EPSILON` tie-breaking by
     `hit_layer` and `link_count`, the ray passing items without a hit target, a popover anchored
     inside a clipped list hit outside the list and winning coplanar ties, `hit_test_plane`, and
@@ -1157,8 +1176,8 @@ tree never coexist half-migrated.
   target boxes through `LayoutItemRef::target_box`. Delete `children_may_overflow()`,
   `hit_test_overflow_overlays_with_depth()`, `LayoutContext`, `TargetLayout`, `StructuralLocation`,
   and obsolete `DesktopEffect` variants (`Measure`, `Place`, `ApplyPlacement`,
-  `LayoutZoomLevelIndicator`). Add `DesktopEffect::Layout`, which loops while `needs_layout` holds
-  up to a bound and then calls `check_taken`, keeping `RefreshColumnCount`. Wire
+  `LayoutZoomLevelIndicator`). Add `DesktopEffect::Layout`, which calls `lay_out` with a
+  `Resizes` the desktop keeps, keeping `RefreshColumnCount`. Wire
   `DesktopChange::WindowResized`
   ([command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs#L476-L499)) to set the
   viewport leaf's measured size and mark `Layout` and `UpdateDesiredCamera`. Add the transaction-end
@@ -1315,11 +1334,19 @@ tree never coexist half-migrated.
   box, but that adds a special case to anchoring and a second way for the window size to enter
   layout. Rejected in favor of `DesktopControl`'s viewport leaf.
 - **A `Resize` that holds its snap scope while it lives.** Reading its size alone, such as
-  `take_resize().map(|r| r.size)`, would drop the scope before the size is applied, and holding it
-  across the child controls would snap theirs. Rejected in favor of `Resize::apply`.
+  `resizes.take(&item).map(|r| r.size)`, would drop the scope before the size is applied, and
+  holding it across the child controls would snap theirs. Rejected in favor of `Resize::apply`.
 - **A size sink per layout item instead of pulling sizes.** A closure cannot borrow the control
   that owns the item, so every control would move its size-dependent state into shared cells.
-  Rejected in favor of `take_resize` in `Control::apply_layout`.
+  Rejected in favor of `Resizes` passed to `Control::apply_layout`.
+- **Repeating the run and the size walk until nothing changes.** A control could then change its
+  measurement when it applies its size, such as a height that follows from the width. How often
+  layout repeats would depend on the controls, and it may never settle. Rejected in favor of one run
+  and one walk. A height that depends on the width needs a rule that measures with the available
+  width, which nothing needs yet.
+- **A size that waits on the item's record until its control takes it.** The control then decides
+  how long the record's field lasts, so every run needs special cases for a size nobody took, and
+  each caller has to remember a check. Rejected in favor of `Resizes`, which last for one walk.
 - **A stored table of target boxes.** A read costs a few nanoseconds instead of composing
   along the parent links, but moving an arrangement then rewrites the record of every item below it.
   Rejected, because reads happen only per pointer move or camera framing, while a move-only run

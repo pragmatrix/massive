@@ -181,11 +181,10 @@ says about where layout runs, its effect rank, and its reads still holds.
     automatic marking so both re-run right after layout, including in the `Setup` transaction.
     `RefreshColumnCount` remains in `DesktopEffect` because configuration planning and selection
     read `SharedColumnCounts` before layout runs.
-  - When `DesktopEffect::Layout` runs, it loops until the layout change queue is empty so any
-    changes queued by `Control::set_size` land in the same transaction. Each iteration calls
-    `LayoutProcessor::process`, which drains the pending `LayoutChange` queue into its dense
-    arrangement tree, runs incremental 3D (`RANK = 3`) bottom-up `measure` and top-down `place`
-    passes on affected arrangements, and in that same top-down pass:
+  - When `DesktopEffect::Layout` runs, it lays out once per transaction
+    ([ADR 0052](0052-controls.md)). It calls `LayoutProcessor::process`, which drains the pending
+    `LayoutChange` queue into its dense arrangement tree, runs incremental 3D (`RANK = 3`) bottom-up
+    `measure` and top-down `place` passes on affected arrangements, and in that same top-down pass:
     - Updates the settled 3D transform, size, visibility, clip volume, and coordinate space of every
       changed layout item in its dense table. Camera framing, hover, hit testing, and IME coordinate
       mapping read directly from this table.
@@ -199,7 +198,7 @@ says about where layout runs, its effect rank, and its reads still holds.
       `MeasuredLayout<3>` sizes to `Size3`, and invokes `Control::set_size`. On move-only layout
       passes where no size changed, such as expanding or collapsing a visor, `LayoutEvents` is empty
       and no size callbacks run. Pure arrangements never receive size callbacks.
-  - Once the drain loop finishes, the `Layout` effect sends any `ViewEvent::Resized` events recorded
+  - After the run, the `Layout` effect sends any `ViewEvent::Resized` events recorded
     by `HostedView` through `InstanceManager`
     ([layout_effects.rs](../../desktop/src/desktop_system/layout_effects.rs#L166-L179)).
 
