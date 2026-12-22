@@ -2,13 +2,12 @@
 //! it means (ADR 0052).
 
 use std::any::Any;
-use std::mem;
 
 use massive_geometry::{Point, RayHit};
 use massive_renderer::RenderGeometry;
 use massive_scene::LocationSpace;
 
-use super::layout_run::link_count_of;
+use super::layout_item_records::LayoutItemRecords;
 use super::{ArrangementTree, Hit, LayoutItemKey, LayoutItemRef, Link, TargetBox};
 
 /// How far the `t` of a hit may lie from the nearest one's to count as coplanar with it. Items in
@@ -26,13 +25,13 @@ impl ArrangementTree {
     /// Sets the layer that breaks ties between `item` and what is coplanar with it.
     pub fn set_hit_layer(&mut self, item: LayoutItemRef, layer: i16) {
         let key = self.live_key(item);
-        self.record_mut(key).hit_layer = layer;
+        self.records[key].hit_layer = layer;
     }
 
     /// Sets whether hits on the items `item` contains count only inside its box.
     pub fn set_clips_contained_hits(&mut self, item: LayoutItemRef, clips: bool) {
         let key = self.live_key(item);
-        self.record_mut(key).clips_contained_hits = clips;
+        self.records[key].clips_contained_hits = clips;
     }
 
     /// Finds the visible item with a hit target that the ray under `screen_point` meets first.
@@ -42,15 +41,18 @@ impl ArrangementTree {
         geometry: &RenderGeometry,
         screen_point: Point,
     ) -> Option<Hit<T>> {
-        let mut hits = mem::take(&mut self.scratch.hits);
-        hits.clear();
-        hits.extend(
-            self.hit_targets
+        let Self {
+            records,
+            hit_targets,
+            scratch,
+            ..
+        } = self;
+        scratch.hits.clear();
+        scratch.hits.extend(
+            hit_targets
                 .keys()
-                .filter_map(|key| self.hit_item(geometry, screen_point, key)),
+                .filter_map(|key| records.hit_item(geometry, screen_point, key)),
         );
-        let frontmost_hit = self.frontmost_hit(&hits);
-        self.scratch.hits = hits;
 
         let Hit {
             item,
@@ -58,8 +60,8 @@ impl ArrangementTree {
             local_pos,
             t,
             space,
-        } = frontmost_hit?;
-        let target: &T = self.hit_targets[item.key()]
+        } = records.frontmost_hit(&scratch.hits)?;
+        let target: &T = hit_targets[item.key()]
             .downcast_ref()
             .expect("A hit target is read as the type it was set with");
         Some(Hit {
@@ -70,7 +72,9 @@ impl ArrangementTree {
             space,
         })
     }
+}
 
+impl LayoutItemRecords {
     /// Returns where the ray under `screen_point` meets the item `key` names, or `None` when it
     /// misses the item or the item is invisible or clipped there.
     fn hit_item(
@@ -80,7 +84,7 @@ impl ArrangementTree {
         key: LayoutItemKey,
     ) -> Option<Hit<()>> {
         let item = LayoutItemRef::new(key);
-        let target = self.target_box(item).filter(|target| target.visible)?;
+        let target = self.target_box(key).filter(|target| target.visible)?;
         let RayHit { t, local_pos } = intersect(geometry, screen_point, &target)?;
         // Checked last, because few items are hit and the check walks up from each.
         if self.is_clipped(geometry, screen_point, key) {
@@ -104,10 +108,10 @@ impl ArrangementTree {
         key: LayoutItemKey,
     ) -> bool {
         let mut current = key;
-        while let Link::Contained { parent, .. } = self.record(current).link {
-            if self.record(parent).clips_contained_hits {
+        while let Link::Contained { parent, .. } = self[current].link {
+            if self[parent].clips_contained_hits {
                 let clip = self
-                    .target_box(LayoutItemRef::new(parent))
+                    .target_box(parent)
                     .expect("An item with a target box has one for every item above it");
                 if intersect(geometry, screen_point, &clip).is_none() {
                     return true;
@@ -141,11 +145,7 @@ impl ArrangementTree {
             .max_by_key(|hit| {
                 let key = hit.item.key();
                 // The key decides nothing but keeps the result from flickering.
-                (
-                    self.record(key).hit_layer,
-                    link_count_of(&self.records, key),
-                    key,
-                )
+                (self[key].hit_layer, self.link_count_of(key), key)
             })
             .copied()
     }

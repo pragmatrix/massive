@@ -12,13 +12,11 @@ use massive_geometry::{Size3, Transform};
 use massive_layout::{ChildPlacement, LayoutScratch, MeasuredLayout, Placement, Rect, Size};
 use massive_motion::{AnimationAllocation, Interpolation};
 use massive_scene::{LocationParent, Presence, TransitionKind, TransitionTiming};
-use slotmap::SlotMap;
 
-use super::layout_item_lists::LayoutItemLists;
+use super::layout_item_records::{LayoutItemRecords, LinkCount};
 use super::{
-    Anchor, ArrangementTree, Entry, Hit, LIVE_RECORD, LayoutItemKey, LayoutItemKind,
-    LayoutItemRecord, LayoutItemRef, Link, LocationState, MEASURED, Resize, RunNumber,
-    anchored_presence, is_at_or_below, record_in, record_in_mut, records_upward,
+    Anchor, ArrangementTree, Entry, Hit, LayoutItemKey, LayoutItemKind, LayoutItemRef, Link,
+    LocationState, MEASURED, Resize, RunNumber, anchored_presence,
 };
 
 /// How a run's structural animations move.
@@ -50,19 +48,11 @@ pub struct Scratch {
     pub hits: Vec<Hit<()>>,
 }
 
-/// The number of parent and anchor links above an item (ADR 0052's link count).
-///
-/// An item counts more than everything above it, so measuring reaches every child before its
-/// parent, and placing reaches every anchor before the items anchored to it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub struct LinkCount(usize);
-
 /// One layout run's placing: the records and buffers it works on, and what it found so far. It lives
 /// for one run, so its functions pass only what differs between their calls.
 #[derive(Debug)]
 struct LayoutRun<'a> {
-    records: &'a mut SlotMap<LayoutItemKey, LayoutItemRecord>,
-    anchored: &'a LayoutItemLists,
+    records: &'a mut LayoutItemRecords,
     scratch: &'a mut Scratch,
     number: RunNumber,
     transition: TransitionStyle,
@@ -85,7 +75,6 @@ impl ArrangementTree {
         self.measure_changed();
         let mut run = LayoutRun {
             records: &mut self.records,
-            anchored: &self.anchored,
             scratch: &mut self.scratch,
             number,
             transition: self.transition,
@@ -108,12 +97,12 @@ impl ArrangementTree {
             ..
         } = self;
         for key in next_run.changed.drain(..) {
-            if !records.contains_key(key) {
+            if !records.contains(key) {
                 continue;
             }
             scratch
                 .measure_order
-                .push((link_count_of(records, key), key));
+                .push((records.link_count_of(key), key));
         }
 
         while let Some((link_count, key)) = scratch.measure_order.pop() {
@@ -123,7 +112,7 @@ impl ArrangementTree {
                 scratch.measure_order.pop();
             }
             let size_changed = scratch.measure(records, key);
-            match record_in(records, key).link {
+            match records[key].link {
                 Link::Detached => {}
                 Link::Contained { parent, .. } if size_changed => {
                     scratch
@@ -143,34 +132,29 @@ impl ArrangementTree {
     /// Hiding follows placing, so an item moved into a placed arrangement is placed instead.
     fn hide_unplaced(&mut self) {
         let Self {
-            records,
-            anchored,
-            next_run,
-            ..
+            records, next_run, ..
         } = self;
         // Hiding is a structural change, not a per-frame one, so the walk below allocates.
         let mut below = Vec::new();
         for listed in next_run.created_or_relinked.drain(..) {
-            if !records.contains_key(listed) || ancestors_are_placed(records, listed) {
+            if !records.contains(listed) || records.ancestors_are_placed(listed) {
                 continue;
             }
             below.push(listed);
             while let Some(key) = below.pop() {
-                let location_above = record_in(records, key)
+                let location_above = records[key]
                     .link
                     .item_above()
-                    .map(|above| LocationParent::from(record_in(records, above).location.id()));
-                let was_placed = record_in(records, key).location.placed().is_some();
-                replace_location(records, key, |location| {
-                    location.into_unplaced(location_above)
-                });
+                    .map(|above| LocationParent::from(records[above].location.id()));
+                let was_placed = records[key].location.placed().is_some();
+                records.replace_location(key, |location| location.into_unplaced(location_above));
                 // Nothing below an unplaced item is placed. Only an exiting item, which is always
                 // listed, is unplaced before the items below it.
                 if !was_placed && key != listed {
                     continue;
                 }
-                below.extend(record_in(records, key).kind.children());
-                below.extend(anchored.of(key));
+                below.extend(records[key].kind.children());
+                below.extend(records.anchored_to(key));
             }
         }
     }
@@ -187,7 +171,7 @@ impl ArrangementTree {
                 continue;
             };
             assert!(
-                record.resize.is_none() || !ancestors_are_placed(records, key),
+                record.resize.is_none() || !records.ancestors_are_placed(key),
                 "A layout run resized a leaf whose control did not take the size, because the \
                  size walk never reached the control, such as for an outpost that names no owner \
                  (ADR 0052)"
@@ -201,25 +185,20 @@ impl Scratch {
     /// `None` while a child arrangement no run has measured yet is among them.
     pub fn child_measurements(
         &mut self,
-        records: &SlotMap<LayoutItemKey, LayoutItemRecord>,
+        records: &LayoutItemRecords,
         key: LayoutItemKey,
     ) -> Option<&[MeasuredLayout<3>]> {
         self.measurements.clear();
-        for &child in record_in(records, key).kind.children() {
-            self.measurements
-                .push(record_in(records, child).measured()?);
+        for &child in records[key].kind.children() {
+            self.measurements.push(records[child].measured()?);
         }
         Some(&self.measurements)
     }
 
     /// Measures the item `key` names again. Returns whether its measured size changed.
-    fn measure(
-        &mut self,
-        records: &mut SlotMap<LayoutItemKey, LayoutItemRecord>,
-        key: LayoutItemKey,
-    ) -> bool {
+    fn measure(&mut self, records: &mut LayoutItemRecords, key: LayoutItemKey) -> bool {
         self.child_measurements(records, key).expect(MEASURED);
-        let record = record_in_mut(records, key);
+        let record = &mut records[key];
         match &mut record.kind {
             // A listed leaf counts as resized, so its parent measures again.
             LayoutItemKind::Leaf { .. } => true,
@@ -245,12 +224,12 @@ impl LayoutRun<'_> {
     /// everything above it, so it is placed once.
     fn place_from_roots(&mut self) {
         while let Some(Reverse((_, key))) = self.scratch.place_order.pop() {
-            let record = record_in(self.records, key);
+            let record = &self.records[key];
             match (&record.link, &record.kind) {
                 (Link::Anchored { to, .. }, _) => match to.0 {
                     // The run that places the anchor again lists the item then.
                     Anchor::LayoutItem(anchor)
-                        if !ancestors_are_placed(self.records, anchor.key()) => {}
+                        if !self.records.ancestors_are_placed(anchor.key()) => {}
                     Anchor::LayoutItem(_) | Anchor::Space(_) => self.place_at_anchor(key),
                 },
                 // A root below an item that no run places keeps its `needs_place`, so attaching
@@ -260,7 +239,7 @@ impl LayoutRun<'_> {
                     LayoutItemKind::Arrangement {
                         needs_place: true, ..
                     },
-                ) if ancestors_are_placed(self.records, key) => {
+                ) if self.records.ancestors_are_placed(key) => {
                     self.scratch.arrangements_to_place.push(key);
                 }
                 (
@@ -279,7 +258,7 @@ impl LayoutRun<'_> {
 
     /// Places the anchored item `key` names, whose anchor is placed, at its anchor.
     fn place_at_anchor(&mut self, key: LayoutItemKey) {
-        let record = record_in(self.records, key);
+        let record = &self.records[key];
         let Link::Anchored { to, .. } = &record.link else {
             unreachable!("Only an anchored item is placed at an anchor");
         };
@@ -287,7 +266,7 @@ impl LayoutRun<'_> {
         let (parent, anchor_size) = match *anchor {
             Anchor::Space(space) => (space.into(), Size::EMPTY),
             Anchor::LayoutItem(anchor) => {
-                let (location, size) = record_in(self.records, anchor.key())
+                let (location, size) = self.records[anchor.key()]
                     .location
                     .placed()
                     .expect("An item whose ancestors are placed is placed");
@@ -305,7 +284,7 @@ impl LayoutRun<'_> {
             records, scratch, ..
         } = self;
         scratch.child_measurements(records, key).expect(MEASURED);
-        let record = record_in_mut(records, key);
+        let record = &mut records[key];
         let (
             LayoutItemKind::Arrangement {
                 measured,
@@ -339,7 +318,7 @@ impl LayoutRun<'_> {
         let parent = LocationParent::Location(location.id());
 
         for position in 0..self.scratch.placements.len() {
-            let child = record_in(self.records, key).kind.children()[position];
+            let child = self.records[key].kind.children()[position];
             let placement = self.scratch.placements[position];
             let size = placement.rect.size;
             // A layouter's transform applies around the center of the child's box, a location's
@@ -365,7 +344,7 @@ impl LayoutRun<'_> {
         presence: Presence,
         size: Size<3>,
     ) {
-        let record = record_in(self.records, key);
+        let record = &self.records[key];
         let (last_size, entering) = match &record.location {
             LocationState::Reserved(_) => (None, true),
             LocationState::Unplaced { size, .. } => (*size, true),
@@ -390,25 +369,25 @@ impl LayoutRun<'_> {
 
         if resized {
             self.resized = true;
-            let record = record_in_mut(self.records, key);
+            let record = &mut self.records[key];
             record.resize = Some(Resize { size, first_size });
             match record.kind {
                 LayoutItemKind::Leaf { .. } => self.scratch.resized_leaves.push(key),
                 LayoutItemKind::Arrangement { .. } => {}
             }
-            stamp_owners(self.records, key, self.number);
+            self.stamp_owners(key);
         }
         // What is in or anchored to the item's box depends only on the size of the box, so a move
         // alone takes it along.
         let box_changed = entering || resized;
         if box_changed {
-            for &item in self.anchored.of(key) {
+            for &item in self.records.anchored_to(key) {
                 self.scratch
                     .place_order
-                    .push(Reverse((link_count_of(self.records, item), item)));
+                    .push(Reverse((self.records.link_count_of(item), item)));
             }
         }
-        match record_in(self.records, key).kind {
+        match self.records[key].kind {
             LayoutItemKind::Arrangement { needs_place, .. } if box_changed || needs_place => {
                 self.scratch.arrangements_to_place.push(key);
             }
@@ -425,7 +404,7 @@ impl LayoutRun<'_> {
         presence: Presence,
         size: Size<3>,
     ) {
-        let record = record_in(self.records, key);
+        let record = &self.records[key];
         let first_placement = match &record.location {
             LocationState::Reserved(_) | LocationState::Unplaced { size: None, .. } => true,
             LocationState::Unplaced { size: Some(_), .. } | LocationState::Placed { .. } => false,
@@ -449,7 +428,7 @@ impl LayoutRun<'_> {
                 (presence, follow)
             }
         };
-        replace_location(self.records, key, |location| {
+        self.records.replace_location(key, |location| {
             let mut location = location.into_shown_at(parent, shown_at);
             if let Some(transition) = transition {
                 location.transition(parent, presence, transition);
@@ -470,7 +449,7 @@ impl LayoutRun<'_> {
         let LocationState::Placed {
             location,
             size: placed_size,
-        } = &mut record_in_mut(self.records, key).location
+        } = &mut self.records[key].location
         else {
             unreachable!("An item that is not placed enters instead");
         };
@@ -483,12 +462,41 @@ impl LayoutRun<'_> {
             None => location.show_at_once(parent, presence),
         }
     }
+
+    /// Stamps the item `key` names and every owner above it with the run, so the size walk reaches
+    /// its control. It stops at an owner the run stamped already.
+    fn stamp_owners(&mut self, key: LayoutItemKey) {
+        let mut current = key;
+        loop {
+            let record = &mut self.records[current];
+            record.resized_in_run = Some(self.number);
+            assert!(
+                !matches!(record.link, Link::Detached),
+                "An outpost was resized while its owner, or an item above its owner, is detached, \
+                 so the size walk cannot reach the outpost's control: attach the owner before the \
+                 outpost is shown (ADR 0052)"
+            );
+            let Some(next_owner) = record.link.next_owner() else {
+                return;
+            };
+            let next_record = self.records.get(next_owner).unwrap_or_else(|| {
+                panic!(
+                    "An outpost's owner was dropped before the outpost: an outpost drops no later \
+                     than its owner (ADR 0052)"
+                )
+            });
+            if next_record.resized_in_run == Some(self.number) {
+                return;
+            }
+            current = next_owner;
+        }
+    }
 }
 
 /// Returns the transition that lets the entering item `follower` names follow `leader`, or `None`
 /// when the run snaps or the leader is wrong.
 fn follow_transition(
-    records: &SlotMap<LayoutItemKey, LayoutItemRecord>,
+    records: &LayoutItemRecords,
     follower: LayoutItemKey,
     leader: LayoutItemRef,
     first_placement: bool,
@@ -510,7 +518,7 @@ fn follow_transition(
         // The run places the leader later, but its location has an id already, and the renderer
         // looks the leader up only after it applied the whole transaction.
         AnimationMode::Animate => Some(TransitionKind::Follow {
-            leader: record_in(records, leader.key()).location.id(),
+            leader: records[leader.key()].location.id(),
         }),
     }
 }
@@ -521,79 +529,12 @@ fn follow_transition(
 /// Any other leader leaves the follower entered at once, because following only shapes an
 /// animation, so a wrong leader costs that animation and not the process.
 fn leader_is_below(
-    records: &SlotMap<LayoutItemKey, LayoutItemRecord>,
+    records: &LayoutItemRecords,
     follower: LayoutItemKey,
     leader: LayoutItemRef,
 ) -> bool {
     let leader = leader.key();
-    records.contains_key(leader) && leader != follower && is_at_or_below(records, leader, follower)
-}
-
-/// Returns whether the item `key` names and every item above it, through parents and anchors, are
-/// placed, so the items below it may be placed. Nothing below a detached item is placed.
-fn ancestors_are_placed(
-    records: &SlotMap<LayoutItemKey, LayoutItemRecord>,
-    key: LayoutItemKey,
-) -> bool {
-    records_upward(records, key).all(|(_, record)| {
-        record.location.placed().is_some() && !matches!(record.link, Link::Detached)
-    })
-}
-
-/// Stamps the item `key` names and every owner above it with `run`, so the size walk reaches
-/// its control. It stops at an owner the run stamped already.
-fn stamp_owners(
-    records: &mut SlotMap<LayoutItemKey, LayoutItemRecord>,
-    key: LayoutItemKey,
-    run: RunNumber,
-) {
-    let mut current = key;
-    loop {
-        let record = record_in_mut(records, current);
-        record.resized_in_run = Some(run);
-        assert!(
-            !matches!(record.link, Link::Detached),
-            "An outpost was resized while its owner, or an item above its owner, is detached, so \
-             the size walk cannot reach the outpost's control: attach the owner before the \
-             outpost is shown (ADR 0052)"
-        );
-        let Some(next_owner) = record.link.next_owner() else {
-            return;
-        };
-        let next_record = records.get(next_owner).unwrap_or_else(|| {
-            panic!(
-                "An outpost's owner was dropped before the outpost: an outpost drops no later than \
-                 its owner (ADR 0052)"
-            )
-        });
-        if next_record.resized_in_run == Some(run) {
-            return;
-        }
-        current = next_owner;
-    }
-}
-
-/// Counts the parent and anchor links above the item `key` names.
-pub fn link_count_of(
-    records: &SlotMap<LayoutItemKey, LayoutItemRecord>,
-    key: LayoutItemKey,
-) -> LinkCount {
-    LinkCount(records_upward(records, key).count() - 1)
-}
-
-/// Moves the location of the item `key` names into the state `replace` returns for it.
-///
-/// The record leaves the arena while its location moves into the next state by value, because a
-/// created location has no placeholder to leave behind. `SlotMap::detach` keeps the key, so the
-/// links and references that hold it stay valid.
-pub fn replace_location(
-    records: &mut SlotMap<LayoutItemKey, LayoutItemRecord>,
-    key: LayoutItemKey,
-    replace: impl FnOnce(LocationState) -> LocationState,
-) {
-    let mut record = records.detach(key).expect(LIVE_RECORD);
-    record.location = replace(record.location);
-    records.reattach(key, record);
+    records.contains(leader) && leader != follower && records.is_at_or_below(leader, follower)
 }
 
 /// Returns the timing of a structural animation that starts in the current animation cycle, or
