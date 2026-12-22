@@ -47,7 +47,7 @@ pub struct ArrangementTree {
     /// `None` before the first run.
     last_run: Option<RunNumber>,
     transition: TransitionStyle,
-    /// What a hit means, for each item a ray can meet. Its type is erased, because the tree must
+    /// The hit targets of the items that can be hit. Their type is erased, because the tree must
     /// not know what is built with it and a task-local cannot be generic.
     ///
     /// Kept outside the records, because a hit test looks for the few items that have a target. The

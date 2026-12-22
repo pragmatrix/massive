@@ -593,7 +593,7 @@ A layout item whose owner is neither its parent nor its anchor, because it is pl
 _Avoid_: portal, overlay item, floating item
 
 **Hit target**:
-What a hit on a layout item means to whatever is built with the arrangement tree, such as a desktop target. A layout item without one is not hit (ADR 0052).
+The value a hit on a layout item returns, which names what the item stands for, such as a desktop target. A layout item without one is not hit (ADR 0052).
 _Avoid_: hit tag, mark
 
 **Hit layer**:

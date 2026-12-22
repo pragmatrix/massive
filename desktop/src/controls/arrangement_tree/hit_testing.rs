@@ -1,5 +1,5 @@
-//! Hit testing: finding the layout item under a point of the window, and what a hit on
-//! it means (ADR 0052).
+//! Hit testing: finding the layout item under a point of the window, and its hit target
+//! (ADR 0052).
 
 use std::any::Any;
 
@@ -16,13 +16,13 @@ use super::{ArrangementTree, Hit, LayoutItemKey, LayoutItemRef, Link, TargetBox}
 const COPLANAR_T_EPSILON: f64 = 1e-9;
 
 impl ArrangementTree {
-    /// Sets what a hit on `item` means, which lets a ray meet it.
+    /// Sets `item`'s hit target, the value a hit on it returns. Only an item with one can be hit.
     pub fn set_hit_target(&mut self, item: LayoutItemRef, target: impl Any + Send + Sync) {
         let key = self.live_key(item);
         self.hit_targets.insert(key, Box::new(target));
     }
 
-    /// Sets the layer that breaks ties between `item` and what is coplanar with it.
+    /// Sets `item`'s hit layer. Of several coplanar items, the one on the highest layer is hit.
     pub fn set_hit_layer(&mut self, item: LayoutItemRef, layer: i16) {
         let key = self.live_key(item);
         self.records[key].hit_layer = layer;

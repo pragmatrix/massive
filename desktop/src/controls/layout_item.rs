@@ -67,8 +67,8 @@ impl LayoutItem {
         with_tree(|tree| tree.set_entry(self.item, entry));
     }
 
-    /// Sets the item's hit target: what a hit on it means to whatever is built with the tree. A ray
-    /// does not meet an item without one.
+    /// Sets the item's hit target, the value a hit on it returns. It names what the item stands
+    /// for, such as a desktop target. Only an item with one can be hit.
     pub fn set_hit_target(&mut self, target: impl Any + Send + Sync) {
         with_tree(|tree| tree.set_hit_target(self.item, target));
     }
