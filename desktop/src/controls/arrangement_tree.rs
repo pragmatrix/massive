@@ -7,6 +7,7 @@ mod layout_run;
 
 use std::any::Any;
 use std::cell::{RefCell, RefMut};
+use std::collections::HashSet;
 use std::mem;
 use std::num::NonZeroU32;
 use std::thread;
@@ -485,26 +486,19 @@ impl ArrangementTree {
     /// long the fade takes, or `None` when nothing fades.
     pub fn fade_out(&mut self, item: LayoutItemRef) -> Option<Duration> {
         let item = self.live_key(item);
-        // Collected first, because taking an item out resets its owner.
-        let mut taken_out = self.records.outposts_of(item);
-        taken_out.push(item);
+        // Collected first, because taking an item out resets its owner. The item comes first,
+        // because it may be anchored to one of its outposts, and only a placed anchor shows it.
+        let mut taken_out = vec![item];
+        taken_out.extend(self.records.outposts_of(item));
+        let is_taken_out: HashSet<LayoutItemKey> = taken_out.iter().copied().collect();
         // An outpost below another item taken out fades with it. Taken out too, it would lose the
         // location above it, and the next run would hide it at once.
-        let topmost: Vec<LayoutItemKey> = taken_out
-            .iter()
-            .copied()
-            .filter(|&key| {
-                let above = self.records[key].link.item_above();
-                key == item
-                    || !above.is_some_and(|above| {
-                        taken_out
-                            .iter()
-                            .any(|&upper| self.records.is_at_or_below(above, upper))
-                    })
-            })
-            .collect();
+        taken_out.retain(|&key| {
+            let mut above = self.records.upward(key).skip(1);
+            key == item || !above.any(|(key, _)| is_taken_out.contains(&key))
+        });
         let mut fades = false;
-        for key in topmost {
+        for key in taken_out {
             fades |= self.fade_item(key);
         }
         fades.then_some(self.transition.duration)

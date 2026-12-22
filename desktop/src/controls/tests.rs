@@ -1657,6 +1657,31 @@ async fn an_item_inserted_again_below_an_item_that_then_exits_fades_with_it() {
 }
 
 #[tokio::test]
+async fn an_exiting_item_anchored_to_its_own_outpost_fades_out() {
+    with_layout_task(async {
+        let root = root(Probe::extent());
+        let mut item = Arrangement::new(Probe::extent());
+        let mut outpost = leaf(10);
+        let anchoring = pinned(Vector3::ZERO, Vector3::ZERO);
+        outpost.anchor_outpost(LocationSpace::World, anchoring, &item);
+        item.anchor_outpost(outpost.to_ref(), anchoring, &root);
+        lay_out_animating();
+        let locations = [item.location(), outpost.location()];
+
+        let changes = exit_animating(Composite {
+            item,
+            leaves: vec![outpost],
+        });
+
+        assert_eq!(
+            locations.map(|location| fade_outs_of(&changes, location).len()),
+            [1, 1]
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn an_item_moved_out_from_below_an_exited_item_enters() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
