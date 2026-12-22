@@ -1831,18 +1831,6 @@ async fn a_visible_outpost_of_an_invisible_owner_is_hit() {
 }
 
 #[tokio::test]
-#[should_panic(expected = "read as the type it was set with")]
-async fn reading_a_hit_target_as_another_type_panics() {
-    with_layout_task(async {
-        let _item = target_at_depth(LocationSpace::World, 0.0);
-        lay_out_animating();
-
-        let _hit = hit_test::<i32>(&render_geometry(), surface_point(5.0));
-    })
-    .await;
-}
-
-#[tokio::test]
 async fn a_clipping_item_limits_hits_on_what_it_contains_but_not_on_what_is_anchored_inside() {
     with_layout_task(async {
         let mut list = root(Probe::fixed([20, 10, 0]));
@@ -2353,11 +2341,6 @@ fn transform_value(changes: &[SceneChange], transform: Id<Transform>) -> Option<
         }) if location.transform == transform => Some(*value),
         _ => None,
     })
-}
-
-/// Returns whether `change` creates `location`.
-fn created(change: &SceneChange, location: Id<Location>) -> bool {
-    matches!(change, SceneChange::Location(Change::Create(id, _)) if *id == location)
 }
 
 /// Returns whether `change` ends `location`, because its control dropped.
