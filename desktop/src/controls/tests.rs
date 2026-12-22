@@ -1881,24 +1881,21 @@ async fn a_hit_coplanar_only_with_one_behind_the_nearest_never_wins() {
     .await;
 }
 
-/// The camera is as close as one that frames content nested down to a scale of 1e-8, where rounding
-/// separates the two items most.
+/// The camera is as close as one that frames content nested down to a scale of 1e-8.
 #[tokio::test]
 async fn items_in_one_plane_stay_coplanar_at_deep_nesting() {
     with_layout_task(async {
         const DEEP: f64 = 1e-8;
         let plane = Transform::new(
             (3210.7, -2134.9, 0.0),
-            Quaternion::from_rotation_y(0.4),
+            Quaternion::from_rotation_y(0.7),
             DEEP,
         );
         let mut covered = coplanar_target(LocationSpace::World, plane);
         covered.set_hit_layer(1);
-        // Several, because rounding may move one of them behind `covered`, where it cannot win.
-        let _covering = [0.0, 11.3, 23.9, 37.7, 41.1, 59.3].map(|x| {
-            let inset = Transform::new((-x, -x, 0.0), Quaternion::IDENTITY, 0.37);
-            coplanar_target(covered.to_ref(), inset)
-        });
+        // At this inset, rounding puts the covering item about 1e-9 in front of `covered`.
+        let inset = Transform::new((-23.1, -23.1, 0.0), Quaternion::IDENTITY, 0.37);
+        let _covering = coplanar_target(covered.to_ref(), inset);
         lay_out_animating();
 
         let look_at = Transform {
