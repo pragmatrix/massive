@@ -136,8 +136,8 @@ impl StructuralLocation {
 
     /// Moves the location under `new_parent` at `local` and shows it there at once.
     ///
-    /// The location's own animation ends, and from then on it moves with its new parent. The ungrouped project moves with the
-    /// content of one of its former slots this way.
+    /// The location's own animation ends, and from then on it moves with its new parent. The
+    /// ungrouped project moves with the content of one of its former slots this way.
     pub fn reparent_at_once(&mut self, new_parent: Id<Location>, local: Transform) {
         let presence = Presence {
             transform: local,

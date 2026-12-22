@@ -48,8 +48,8 @@ pub struct Scratch {
     pub hits: Vec<Hit<()>>,
 }
 
-/// One layout run's placing: the records and buffers it works on, and what it found so far. It lives
-/// for one run, so its functions pass only what differs between their calls.
+/// One layout run's placing: the records and buffers it works on, and what it found so far. It
+/// lives for one run, so its functions pass only what differs between their calls.
 #[derive(Debug)]
 struct LayoutRun<'a> {
     records: &'a mut LayoutItemRecords,
@@ -339,8 +339,8 @@ impl LayoutRun<'_> {
     }
 
     /// Places the item `key` names under `parent` at `presence` and `size`, sends what changed of
-    /// its location, and lists what has to be placed after it. The item enters when it is not placed,
-    /// because no run placed it yet or a run hid it.
+    /// its location, and lists what has to be placed after it. The item enters when it is not
+    /// placed, because no run placed it yet or a run hid it.
     ///
     /// Stamps the item and its owners when its size changed, and lists a resized leaf in
     /// `resized_leaves` for `check_taken`.
@@ -401,8 +401,8 @@ impl LayoutRun<'_> {
         }
     }
 
-    /// Shows the item `key` names, which is not placed, under `parent` at `presence`, in the way its
-    /// entry asks for.
+    /// Shows the item `key` names, which is not placed, under `parent` at `presence`, in the way
+    /// its entry asks for.
     fn enter(
         &mut self,
         key: LayoutItemKey,

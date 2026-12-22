@@ -2091,7 +2091,8 @@ impl From<SceneChange> for DroppedChange {
     }
 }
 
-/// The kind of a location transition that animates, without its timing, which each run allocates anew.
+/// The kind of a location transition that animates, without its timing, which each run allocates
+/// anew.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Kind {
     Animate,

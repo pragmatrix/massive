@@ -19,7 +19,7 @@ pub struct LayoutItem {
 impl LayoutItem {
     /// Takes ownership of the record that `item` names. Only the constructor that created the
     /// record calls it, because a second owner would remove the record twice.
-    pub(super) fn owning(item: LayoutItemRef) -> Self {
+    pub fn owning(item: LayoutItemRef) -> Self {
         Self { item }
     }
 
@@ -132,12 +132,12 @@ pub struct LayoutItemRef(LayoutItemKey);
 
 impl LayoutItemRef {
     /// Creates a reference to the item whose record has `key`.
-    pub(super) fn new(key: LayoutItemKey) -> Self {
+    pub fn new(key: LayoutItemKey) -> Self {
         Self(key)
     }
 
     /// Returns the key of the named item's record, which names no record once the item dropped.
-    pub(super) fn key(self) -> LayoutItemKey {
+    pub fn key(self) -> LayoutItemKey {
         self.0
     }
 
