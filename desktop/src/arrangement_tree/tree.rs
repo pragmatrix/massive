@@ -1,5 +1,5 @@
-//! The arrangement tree: all layout items of a task, how they are nested and anchored, and their
-//! sizes (ADR 0052).
+//! The tree itself: all layout items of a task, how they are nested and anchored, and their sizes
+//! (ADR 0052).
 //!
 //! A `LayoutItem` holds only a key. Its methods look up its record in the tree of the current task.
 

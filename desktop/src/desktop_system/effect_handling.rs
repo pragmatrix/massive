@@ -6,7 +6,7 @@ use anyhow::Result;
 use super::change::DesktopSystemEffect;
 use super::effects::DesktopEffect;
 use super::{DesktopSystem, TransactionContext, TransactionEffectsMode};
-use crate::controls::{Control, current_layout};
+use crate::arrangement_tree::{Control, current_layout};
 use crate::projects::ProjectId;
 
 impl DesktopSystem {

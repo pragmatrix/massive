@@ -7,7 +7,7 @@ use massive_geometry::{Transform, TransformedBox, Vector3};
 use massive_layout::MeasuredLayout;
 use massive_scene::{Id, Location, LocationSpace};
 
-use super::arrangement_tree::{LayoutItem, LayoutItemRef, with_tree};
+use super::tree::{LayoutItem, LayoutItemRef, with_tree};
 
 impl LayoutItem {
     /// Returns the scene location of the item, to attach visuals to.

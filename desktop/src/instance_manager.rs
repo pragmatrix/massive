@@ -23,7 +23,7 @@ use massive_scene::{Handle, Location};
 use massive_shell::Result;
 use massive_util::ChangeSet;
 
-use crate::desktop_controls::ApplicationView;
+use crate::controls::ApplicationView;
 
 /// Prefix for the OS thread name of each instance thread; the [`InstanceId`] follows
 /// its debug form.

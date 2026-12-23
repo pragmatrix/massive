@@ -10,7 +10,7 @@ use slotmap::SlotMap;
 
 use super::layout_item_lists::LayoutItemLists;
 use super::{Anchor, LayoutItemKey, LayoutItemRecord, Link};
-use crate::controls::TargetBox;
+use crate::arrangement_tree::TargetBox;
 
 /// The records of all layout items.
 ///

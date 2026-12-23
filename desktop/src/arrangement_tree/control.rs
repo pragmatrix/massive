@@ -3,7 +3,7 @@ use std::any::Any;
 use massive_applications::task_context::{TaskMovement, movement};
 use massive_motion::{Animated, Interpolation};
 
-use super::arrangement_tree::with_tree;
+use super::tree::with_tree;
 use super::{LayoutItem, Resizes};
 
 /// A part of the user interface with its state, visuals, and layout items.

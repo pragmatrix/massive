@@ -4,7 +4,7 @@ use massive_renderer::RenderGeometry;
 
 use super::*;
 use crate::HitTest;
-use crate::controls::TargetBox;
+use crate::arrangement_tree::TargetBox;
 use crate::hit_tester::HitTester;
 
 #[tokio::test]

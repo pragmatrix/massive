@@ -3,8 +3,8 @@ use derive_more::Constructor;
 use massive_geometry::{Point, Vector3};
 use massive_renderer::RenderGeometry;
 
-use crate::controls::current_layout;
-use crate::desktop_controls::DesktopControl;
+use crate::arrangement_tree::current_layout;
+use crate::controls::DesktopControl;
 use crate::desktop_system::DesktopTopology;
 use crate::{DesktopTarget, HitTest};
 

@@ -1189,14 +1189,14 @@ with itself.
   `Arrangement<L>`, `Resizes`, `Resize`), `current_layout` (`install`, `needs_layout`, `lay_out`,
   `hit_test`, `hit_test_plane`), anchoring, owners with `owned_by` and the ownership and cycle
   checks, `exit`, `Control`, target boxes composed on demand, and coplanar-safe 3D ray hit testing
-  in camera space with the `COPLANAR_T_EPSILON` tolerance, in a desktop-agnostic module inside
-  `massive-desktop`.
+  in camera space with the `COPLANAR_T_EPSILON` tolerance, in `massive-desktop`'s
+  `arrangement_tree` module, which imports nothing from the rest of the desktop.
 - The arrangement tree replaces what this phase first built. That is the layout change queue in
   `current_layout.rs`, `layout_change.rs`, and `layout_item_handle.rs` in `massive-desktop`, and
   `IdGenerator` and `IdSpace` in `massive-scene`, whose only user is that queue. The doc comments
   that name the layout processor or the layout change queue change with it
   ([layouters.rs](../../layout/src/layouters.rs), [id.rs](../../scene/src/id.rs), and
-  [controls.rs](../../desktop/src/controls.rs)).
+  [arrangement_tree.rs](../../desktop/src/arrangement_tree.rs)).
 - Land a target-based test query facade on today's code before Phase 4 so behavioral desktop system
   tests decouple from deleted internal fields before the switch-over.
 - *Verification:* unit tests for

@@ -26,9 +26,9 @@ use massive_scene::{
     TransitionKind,
 };
 
-use super::arrangement_tree::{Resize, with_tree};
 use super::current_layout::test_task::{with_layout_task, with_layout_task_collecting};
 use super::current_layout::{hit_test, hit_test_plane, lay_out, needs_layout};
+use super::tree::{Resize, with_tree};
 use super::{
     Anchor, Anchoring, Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Leaf, Resizes, exit,
 };

@@ -5,7 +5,7 @@ use massive_util::{CollectingSet, CollectingVec};
 
 use super::selection::Selection;
 use super::{DesktopTarget, InputFocus, KeyboardFocusReason};
-use crate::desktop_controls::InstanceRoot;
+use crate::controls::InstanceRoot;
 use crate::desktop_system::ZoomLevel;
 use crate::instance_store::InstanceKind;
 use crate::projects::{

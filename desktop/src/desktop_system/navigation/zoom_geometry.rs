@@ -7,7 +7,7 @@ use massive_geometry::{
 };
 use massive_scene::prelude::*;
 
-use crate::desktop_controls::DesktopControl;
+use crate::controls::DesktopControl;
 use crate::desktop_system::topology::DesktopTopology;
 use crate::desktop_system::{DesktopTarget, ZoomLevel};
 use crate::policy::constants::camera;

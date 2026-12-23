@@ -18,7 +18,7 @@ use super::{
     ConfigurationCommand, DesktopSystem, DesktopTarget, FocusIntent, KeyboardFocusReason,
     RunningInstances,
 };
-use crate::desktop_controls::DesktopControl;
+use crate::controls::DesktopControl;
 use crate::policy::constants;
 use crate::policy::when::{
     self, NestingProjects, RemovingSlotContent, SlotSuccessor, UngroupingProject,

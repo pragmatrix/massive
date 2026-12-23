@@ -15,8 +15,8 @@ use super::{
     KeyboardFocusReason, McpActivation, Planned, RunningInstances, SelectionOperation,
     StartInstance, ZoomLevel, view_size,
 };
-use crate::controls::exit;
-use crate::desktop_controls::{InstanceRoot, LauncherControl, SlotControl};
+use crate::arrangement_tree::exit;
+use crate::controls::{InstanceRoot, LauncherControl, SlotControl};
 use crate::instance_manager::{InstanceManager, ViewPath};
 use crate::instance_store::InstanceKind;
 use crate::policy::when::{self, ResizingWindow, TogglingFullScreen, Ungrouping};

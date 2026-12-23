@@ -5,7 +5,7 @@ use massive_geometry::{BoxPx, Point, Rect, SizePx, Vector3};
 use massive_renderer::RenderGeometry;
 
 use super::{DesktopSystem, DesktopTarget};
-use crate::desktop_controls::TITLE_SEPARATOR;
+use crate::controls::TITLE_SEPARATOR;
 use crate::instance_manager::ViewPath;
 use crate::window_state::WindowPresentationState;
 

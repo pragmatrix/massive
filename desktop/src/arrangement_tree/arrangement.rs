@@ -4,7 +4,7 @@ use std::ops::{Deref, DerefMut};
 use massive_layout::{ArrangementRule, ChildIndex, MeasuredLayout};
 
 use super::LayoutItem;
-use super::arrangement_tree::with_tree;
+use super::tree::with_tree;
 
 /// A layout item that arranges other items by a rule `L`, such as a stack or a matrix.
 #[derive(Debug)]

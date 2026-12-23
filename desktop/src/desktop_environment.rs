@@ -9,7 +9,7 @@ use massive_applications::{Application, DrawTarget, InstanceContext};
 use massive_shapes::FontPolicy;
 use massive_shell::{Result, shell};
 
-use crate::controls::current_layout;
+use crate::arrangement_tree::current_layout;
 use crate::policy::constants::structural_animation;
 use crate::tools::ToolCatalog;
 use crate::{application_registry::ApplicationRegistry, desktop::Desktop};

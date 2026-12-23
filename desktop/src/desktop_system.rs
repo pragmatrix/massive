@@ -67,8 +67,8 @@ pub use massive_applications::{Direction, SlotShift};
 pub use mcp_indicator::McpActivation;
 pub use target::DesktopTarget;
 
-use crate::controls::{Resizes, current_layout};
-use crate::desktop_controls::{
+use crate::arrangement_tree::{Resizes, current_layout};
+use crate::controls::{
     DesktopControl, InstanceControl, InstanceTitleBarMetrics, LauncherControl, ProjectControl,
     instance_extent,
 };

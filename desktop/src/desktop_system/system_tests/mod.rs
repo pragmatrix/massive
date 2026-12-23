@@ -21,7 +21,7 @@ use super::change::{
 use super::focus_input::pointer_press_focus;
 use super::*;
 use crate::application_registry::ApplicationRegistry;
-use crate::desktop_controls::{InstanceRoot, InstanceTitleBarMetrics};
+use crate::controls::{InstanceRoot, InstanceTitleBarMetrics};
 use crate::desktop_environment::DesktopEnvironment;
 use crate::instance_manager::InstanceManager;
 use crate::instance_store::InstanceKind;

@@ -10,4 +10,6 @@ pub use massive_motion::{Animated, AnimationProgress};
 pub use massive_scene::prelude::*;
 pub use massive_shapes::{self as shapes, IntoShape, Shape, Size as SizeExt};
 
-pub use super::{Anchoring, Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Leaf, Resizes};
+pub use crate::arrangement_tree::{
+    Anchoring, Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Leaf, Resizes,
+};

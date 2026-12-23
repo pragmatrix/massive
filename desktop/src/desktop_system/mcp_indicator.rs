@@ -9,7 +9,7 @@
 
 use massive_geometry::Color;
 
-use crate::desktop_controls::{ProjectControl, SlotControl};
+use crate::controls::{ProjectControl, SlotControl};
 use crate::desktop_system::{Aggregates, DesktopSystem};
 use crate::instance_store::{InstanceKind, InstanceStore};
 use crate::policy::colors;

@@ -18,7 +18,7 @@ The twelve issues below need decisions or fixes before Phase 3 proceeds.
   [task_context.rs](../../applications/src/task_context.rs#L88-L123),
   [instance_host.rs](../../shell/src/instance_host.rs#L101-L108),
   [current_queue.rs](../../scene/src/current_queue.rs#L37-L51),
-  [current_layout.rs](../../desktop/src/controls/current_layout.rs#L138).
+  [current_layout.rs](../../desktop/src/arrangement_tree/current_layout.rs#L138).
 - **Problem:** The design requires three task-locals to nest strictly as `CHANGES`, then
   `current_layout`, then `ANIMATION` (which owns `MovementRuntime`).
   The arrangement tree must drop inside `CHANGES` because its rows own `Handle<Location>`,

@@ -9,7 +9,7 @@ use massive_motion::Interpolation;
 use massive_renderer::RenderGeometry;
 use massive_scene::LocationSpace;
 
-use super::arrangement_tree::{self, ArrangementTree};
+use super::tree::{self, ArrangementTree};
 use super::{LayoutItemRef, Resizes};
 
 /// The layout item that a hit test found.
@@ -34,12 +34,12 @@ pub async fn install<F: Future>(
     future: F,
 ) -> F::Output {
     let tree = ArrangementTree::new(duration, interpolation);
-    arrangement_tree::scope(tree, future).await
+    tree::scope(tree, future).await
 }
 
 /// Returns whether a layout run has anything to do.
 pub fn needs_layout() -> bool {
-    arrangement_tree::with_tree(|tree| tree.needs_layout())
+    tree::with_tree(|tree| tree.needs_layout())
 }
 
 /// Lays out what changed since the last run.
@@ -52,7 +52,7 @@ pub fn needs_layout() -> bool {
 /// Panics when `walk` changes the layout, and when it does not reach a leaf that got a new size,
 /// such as an outpost without an owner.
 pub fn lay_out(resizes: &mut Resizes, walk: impl FnOnce(&mut Resizes)) {
-    arrangement_tree::with_tree(|tree| tree.lay_out(resizes));
+    tree::with_tree(|tree| tree.lay_out(resizes));
     if resizes.is_empty() {
         return;
     }
@@ -62,7 +62,7 @@ pub fn lay_out(resizes: &mut Resizes, walk: impl FnOnce(&mut Resizes)) {
         "A control changed the layout while it applied its size, such as by measuring, adding, or \
          removing a layout item (ADR 0052)"
     );
-    arrangement_tree::with_tree(|tree| tree.check_taken(resizes));
+    tree::with_tree(|tree| tree.check_taken(resizes));
 }
 
 /// Finds the frontmost layout item at `screen_point` that is visible and has a hit target.
@@ -71,7 +71,7 @@ pub fn lay_out(resizes: &mut Resizes, walk: impl FnOnce(&mut Resizes)) {
 ///
 /// Panics when the hit target is not a `T`.
 pub fn hit_test<T: Any + Clone>(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit<T>> {
-    arrangement_tree::with_tree(|tree| tree.hit_test(geometry, screen_point))
+    tree::with_tree(|tree| tree.hit_test(geometry, screen_point))
 }
 
 /// Returns the point of `item`'s plane at `screen_point`, in the item's coordinates, or `None` when

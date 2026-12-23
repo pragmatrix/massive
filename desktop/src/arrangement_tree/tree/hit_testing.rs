@@ -33,7 +33,7 @@ impl ArrangementTree {
         self.records[key].clips_contained_hits = clips;
     }
 
-    /// See [`current_layout::hit_test`](crate::controls::current_layout::hit_test).
+    /// See [`current_layout::hit_test`](crate::arrangement_tree::current_layout::hit_test).
     pub fn hit_test<T: Any + Clone>(
         &mut self,
         geometry: &RenderGeometry,

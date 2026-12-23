@@ -6,8 +6,8 @@ use massive_geometry::TransformedBox;
 use massive_scene::{Id, Location};
 
 use super::*;
-use crate::controls::{Control, LayoutItem, LayoutItemRef, TargetBox};
-use crate::desktop_controls::{InstanceControl, LauncherControl};
+use crate::arrangement_tree::{Control, LayoutItem, LayoutItemRef, TargetBox};
+use crate::controls::{InstanceControl, LauncherControl};
 
 impl DesktopSystem {
     /// Returns where layout last placed `target`.

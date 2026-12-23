@@ -8,7 +8,7 @@ use log::error;
 
 use massive_applications::InstanceId;
 
-use crate::desktop_controls::{DesktopControl, ProjectControl, SlotControl};
+use crate::controls::{DesktopControl, ProjectControl, SlotControl};
 use crate::desktop_system::DesktopTarget;
 use crate::focus_path::PathResolver;
 use crate::instance_store::InstanceStore;

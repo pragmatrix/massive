@@ -6,8 +6,8 @@ use massive_geometry::TransformedBox;
 
 use super::change::InstancePresentation;
 use super::{DesktopSystem, DesktopTarget, McpActivation};
-use crate::controls::Control;
-use crate::desktop_controls::InstanceControl;
+use crate::arrangement_tree::Control;
+use crate::controls::InstanceControl;
 use crate::instance_manager::{InstanceManager, ViewPath};
 use crate::instance_store::InstanceState;
 use crate::view_state::ViewState;

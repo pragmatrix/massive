@@ -20,7 +20,7 @@ use massive_renderer::RenderPacing;
 use massive_shell::{AsyncWindowRenderer, InstanceWindows, ShellWindow};
 
 use crate::DesktopEnvironment;
-use crate::desktop_controls::{InstanceRoot, InstanceTitleBarMetrics, instance_extent};
+use crate::controls::{InstanceRoot, InstanceTitleBarMetrics, instance_extent};
 use crate::desktop_system::change::{Changes, DesktopChange, DesktopSystemEffect};
 use crate::desktop_system::{
     DesktopCommand, DesktopSystem, FocusIntent, Planned, StartInstance, TransactionEffectsMode,
