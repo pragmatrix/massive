@@ -116,11 +116,11 @@ solution:
   ([dimensional_types.rs](../../layout/src/dimensional_types.rs)) are 3D-capable. Hit testing must
   work natively in 3D while preserving precision under fractal project nesting
   ([render_geometry.rs](../../renderer/src/render_geometry.rs)).
-- **Placement beyond one layout hierarchy (P10).** Today [hit_tester.rs](../../desktop/src/hit_tester.rs)
-  walks `OrderedHierarchy` and carries `children_may_overflow()` and
-  `hit_test_overflow_overlays_with_depth()` for visor panels. Camera-space badges, hover outlines,
-  popovers, command palettes, connectors, and free 3D objects must be placed and hit-tested by the
-  same mechanism as arranged controls.
+- **Placement beyond one layout hierarchy (P10).** Before Phase 4,
+  [hit_tester.rs](../../desktop/src/hit_tester.rs) walked `OrderedHierarchy` and carried
+  `children_may_overflow()` and `hit_test_overflow_overlays_with_depth()` for visor panels.
+  Camera-space badges, hover outlines, popovers, command palettes, connectors, and free 3D objects
+  must be placed and hit-tested by the same mechanism as arranged controls.
 
 ## Decision
 
@@ -185,11 +185,11 @@ visible itself. A setter called in the same transaction therefore animates.
   `DesktopControl` creates the root project, so the replay starts with the root's slots. Planning's
   liveness check (`plan_assign_slot` in
   [configuration_planning.rs](../../desktop/src/desktop_system/configuration_planning.rs)) asks
-  `DesktopControl` whether a control for the content exists. A debug check at the end of every
-  transaction, `Setup` included, compares the control tree with the derived topology in both
-  directions: every control is where the topology has its target, and every target of the topology
-  has a control. A check of the controls alone would miss a handler that forgets to create one. The
-  boot replay ends inside `Setup`, so the check holds there too.
+  `DesktopControl` whether a control for the content exists. In tests and debug builds, a check at
+  the end of every transaction, `Setup` included, compares the control tree with the derived
+  topology in both directions: every control is where the topology has its target, and every target
+  of the topology has a control. A check of the controls alone would miss a handler that forgets to
+  create one. The boot replay ends inside `Setup`, so the check holds there too.
 - **Pointer hits route through hit targets, keeping `EventRouter<DesktopTarget>` unchanged:**
   - The arrangement tree stays non-generic and geometry-only. A control gives the layout items it
     wants hit a **hit target**, an opaque value the tree only stores and returns, such as a
@@ -200,13 +200,15 @@ visible itself. A setter called in the same transaction therefore animates.
     tree erases the target's type, because it must not know what is built with it and its
     task-local cannot be generic.
   - The desktop controls give each item its target, passing it into the constructor of a child
-    control, so `TitleBar`, `LauncherFace`, `HostedView`, and `Badge` never know `DesktopTarget`
-    exists. `InstanceControl` gives its `TitleBar` the target `DesktopTarget::Instance(id)`,
-    preserving ADR 0019. `DesktopControl::layout_item_of(&target, config, instances)` resolves a
-    target to its `LayoutItemRef` for drag-capture plane hits (`current_layout::hit_test_plane`),
-    hover outline bounds, camera framing, and tests. Internal parts that no target names stay inside
-    their control, which answers for them, as `ProjectControl::matrix_area_box` does for the outline
-    of a selection. A drag reports every position, its first included, through `hit_test_plane` on
+    control, so `TitleBar`, `LauncherFace`, and `Badge` never know `DesktopTarget` exists.
+    `HostedView` sets its own target, because the target changes with the view it shows: it is the
+    view while there is one, and the instance otherwise. `InstanceControl` gives its `TitleBar` the
+    target `DesktopTarget::Instance(id)`, preserving ADR 0019.
+    `DesktopControl::layout_item_of(&target, config, instances)` resolves a target to its
+    `LayoutItemRef` for drag-capture plane hits (`current_layout::hit_test_plane`), hover outline
+    bounds, camera framing, and tests. Internal parts that no target names stay inside their
+    control, which answers for them, as `ProjectControl::matrix_area_box` does for the outline of a
+    selection. A drag reports every position, its first included, through `hit_test_plane` on
     the captured target's item, so one gesture keeps one frame.
   - `EventRouter<DesktopTarget>` therefore stays unchanged across drag capture, hover outlines,
     modifier forwarding, subtree removal cleanup, `HostedView` forwarding, and `LauncherFace`
@@ -542,21 +544,19 @@ custom `Movement`s while animation control lives outside `Control`:
   mode belongs to the whole transaction, because `TransactionContext` opens at most one
   `SnapScope`, which covers all of it. Layout runs in the transaction that changed it, so it reads
   `task_context::animation_mode()` when it lays out, and nothing stores a mode with a layout
-  change. Today's effect-driven layout keeps this rule, because its `Measure`, `Place`, and
-  `ApplyPlacement` effects run inside the transaction. A layout item's first placement snaps
-  because it has nothing to animate from, and its `Entry` can choose another first appearance. A
-  later placement has no way yet to snap inside an animating transaction. Movements differ,
-  because `TaskMovement::modify` runs its actions after the transaction ends and so stores the
-  mode it was queued in.
-- **Structural animations via the layout run (planned in Phases 3 and 4).** The layout
-  run will drive position, rotation, uniform scale, re-parenting, `Entry::From`, `Entry::Following`,
-  and placement visibility fades in each location's root space (`LocationSpace::World` or
-  `LocationSpace::Camera`), in the `AnimationMode` of the transaction that lays them out. A move
-  across spaces shows at once, because a structural animation runs within one space. The renderer
-  ends the animation of a location whose space changes, also when a location above it moved.
+  change. A layout item's first placement snaps because it has nothing to animate from, and its
+  `Entry` can choose another first appearance. A later placement has no way yet to snap inside an
+  animating transaction. Movements differ, because `TaskMovement::modify` runs its actions after the
+  transaction ends and so stores the mode it was queued in.
+- **Structural animations via the layout run.** The layout run drives position, rotation, uniform
+  scale, re-parenting, `Entry::From`, following, and placement visibility fades in each location's
+  root space (`LocationSpace::World` or `LocationSpace::Camera`), in the `AnimationMode` of the
+  transaction that lays them out. A move across spaces shows at once, because a structural
+  animation runs within one space. The renderer ends the animation of a location whose space
+  changes, also when a location above it moved.
 - **Client-side custom `Movement`s.** Local animations (`TitleBar`'s `RatioSize`, `fade_in`,
-  `fade_out`, `LauncherFace`'s fade and MCP color, `HostedView`'s fade and shown size, `Badge`'s
-  timeline, `HoverOutline`, and future custom 3D animations) stay in `Movement`s so they move
+  `LauncherFace`'s fade and MCP color, `HostedView`'s fade and shown size, `Badge`'s timeline,
+  `HoverOutline`, and future custom 3D animations) stay in `Movement`s so they move
   rigidly with a moving or `Follow`ing parent location without detaching into root space.
 
 ### Unified 3D geometry (`RANK = 3`) and precision-safe 3D ray hit testing
@@ -591,7 +591,7 @@ custom `Movement`s while animation control lives outside `Control`:
   ([ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md), the glossary's hover
   target in [GLOSSARY.md](../../GLOSSARY.md)), and a miss over empty window margins falls back to
   `hit_test_plane` on `DesktopControl`'s root layout item
-  ([hit_tester.rs](../../desktop/src/hit_tester.rs#L38-L46)).
+  (`HitTester::hit_test` in [hit_tester.rs](../../desktop/src/hit_tester.rs)).
 - **Deep-nesting ray precision:** Hit testing happens in camera space, where the ray keeps its
   precision at every zoom level. An item's transform still holds world coordinates, whose rounding
   grows with the zoom. Items in one plane therefore differ in `t` by up to `2e-8` at a scale of
@@ -912,11 +912,11 @@ impl<L: ArrangementRule> Arrangement<L> {
     /// while the tree is borrowed, so it must only set inputs, and touching, creating, or dropping
     /// a layout item inside it panics.
     pub fn update(&mut self, change: impl FnOnce(&mut L));
-    /// Reads the rule and its children's measured sizes, such as for `matrix_area_box`. `read`
-    /// runs while the tree is borrowed, so touching, creating, or dropping a layout item inside it
-    /// panics.
-    pub fn read<R>(&self, read: impl FnOnce(&L, &[MeasuredLayout<3>]) -> R) -> R;
-    /// Makes `child` the child at `position`, counted after the child left its old place, and
+    /// Reads the rule and its children's measured sizes, such as for `matrix_area_box`. Returns
+    /// `None` while a child has not been measured yet, which the next run does. `read` runs while
+    /// the tree is borrowed, so touching, creating, or dropping a layout item inside it panics.
+    pub fn read<R>(&self, read: impl FnOnce(&L, &[MeasuredLayout<3>]) -> R) -> Option<R>;
+    /// Makes `child` the child at `index`, counted after the child left its old place, and
     /// returns its owner to the default. Panics if that would close a cycle.
     pub fn insert_at(&mut self, index: ChildIndex, child: &mut LayoutItem, input: L::ChildInput);
     /// Changes the input the rule keeps for `child`, such as a slot position after a swap.

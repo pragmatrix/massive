@@ -281,7 +281,7 @@ says about where layout runs, its effect rank, and its reads still holds.
   - Every control's anchoring layout item is hit-testable by default. Only internal arrangements
     `Matrix` and `Visor` set `hit_testable = false`, preserving empty-matrix clicks selecting the
     project ([ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md)) and the
-    desktop-plane fallback ([hit_tester.rs](../../desktop/src/hit_tester.rs#L38-L46)).
+    desktop-plane fallback ([hit_tester.rs](../../desktop/src/hit_tester.rs)).
 - **Key handling:** Each level keeps its own key handler
   ([ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md)). The
   handlers of the desktop, project, launcher, and instance levels move from the presenters to

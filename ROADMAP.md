@@ -34,8 +34,8 @@ when.
 - **Wanted:** The desktop itself is a control, built like the projects it holds. It keeps its
   state, defines its arrangements and holds its child controls. Nothing at the top is special: the
   desktop holds projects the way a project holds nested projects.
-- **Today:** The desktop is a system of its own around its presenters. Layout, hit testing, the
-  camera and the commands belong to that system and not to a control.
+- **Today:** The desktop has a control that holds the root project and defines its arrangements. A
+  system of its own around that control still owns the camera, the focus and the commands.
 - **Source:** 2026-12-16, design session.
 
 ### P11: A change processor is one thing
@@ -44,10 +44,9 @@ when.
   stream of changes and knows only what flows through it, as the lifetime processor does
   ([ADR 0040][adr-0040]). Layout is not one, because the arrangement tree it lays out is the one
   source of spatial structure (P3).
-- **Today:** [ADR 0045][adr-0045] originally called such a step a stage, and an earlier draft of
+- **Before:** [ADR 0045][adr-0045] originally called such a step a stage, and an earlier draft of
   [ADR 0046][adr-0046] used the same word for a member of a tree whose members called each other
-  directly. In code, layout is still driven by desktop effects (`Measure`, `Place`,
-  `ApplyPlacement`).
+  directly. In code, desktop effects drove layout (`Measure`, `Place`, `ApplyPlacement`).
 - **Source:** 2026-12-16, design session, which also chose the name "change processor" over
   "stage". 2026-12-19, design session, which took layout out of the change processors, because a
   layout built as a change processor had to copy the control tree it received as changes.
@@ -66,7 +65,7 @@ when.
 
 - **Wanted:** Indicators fixed to the camera, tooltips, popovers, a command palette, connectors
   between branches, hover outlines and free 3D objects are placed and hit like everything else.
-- **Today:** Hit testing walks the target tree. It carries exceptions for what overflows its
+- **Before:** Hit testing walked the target tree. It carried exceptions for what overflowed its
   parent, such as the panels of a visor.
 - **Source:** 2026-12-12, [ADR 0052][adr-0052], Context.
 
@@ -74,10 +73,11 @@ when.
 
 - **Wanted:** Controls, layouters, placements and hit testing work in 3D, and 2D is the flat case.
   A 3D control or a 3D layouter needs no rewrite of what exists.
-- **Today:** The scene, the camera and the layout primitives are 3D, and the visor places its
-  panels in 3D. A placement is still a rectangle, and hit testing works on rectangles.
+- **Before:** The scene, the camera and the layout primitives were 3D, and the visor placed its
+  panels in 3D. A placement was still a rectangle, and hit testing worked on rectangles.
 - **Solved so far:** 2026-12-15, boxes in 3D and the rays that hit them
-  ([ADR 0052][adr-0052], Phase 1). The desktop does not use them yet.
+  ([ADR 0052][adr-0052], Phase 1). 2026-12-23, the desktop places and hits its controls with them
+  (Phase 4).
 - **Source:** 2026-12-12, [ADR 0052][adr-0052], Context.
 
 ### P8: One command is one step on screen
@@ -85,10 +85,10 @@ when.
 - **Wanted:** Everything that follows from one command or event shows as one step, whatever it
   adds, moves or changes. A transaction that adds something and then acts on it needs no particular
   order of its steps, and it is not split into several transactions.
-- **Today:** A transaction applies all its changes and computes the layout afterwards
-  ([ADR 0043][adr-0043]). A change that acts on something the same transaction added therefore
-  reaches it before it has a place. This works only because scene objects exist before layout has
-  run, which is the cause of P7. Solving P7 alone breaks it.
+- **Before:** A transaction applied all its changes and computed the layout afterwards
+  ([ADR 0043][adr-0043]). A change that acted on something the same transaction added therefore
+  reached it before it had a place. This worked only because scene objects existed before layout had
+  run, which was the cause of P7. Solving P7 alone would have broken it.
 - **Source:** 2026-12-12, [ADR 0052][adr-0052], Context. [ADR 0043][adr-0043], 2026-11-13. The
   design session of 2026-12-16 rejected a split of the startup transaction and an order among
   effects as workarounds.
@@ -99,8 +99,8 @@ when.
   control is one self-contained unit. It keeps its state, its drawing, its own animations and its
   input handling behind one interface, and it defines its own arrangements, built from layouters and
   other controls. It can be built, tested and reused on its own.
-- **Today:** Each presenter is tied to the desktop's commands. It mixes its state, its drawing and
-  the arrangement of its children.
+- **Before:** Each presenter was tied to the desktop's commands. It mixed its state, its drawing
+  and the arrangement of its children.
 - **Source:** 2026-12-12, [ADR 0052][adr-0052], Context. A control defines its own arrangements:
   design session, 2026-12-16.
 
@@ -109,8 +109,8 @@ when.
 - **Wanted:** Whatever is added becomes visible only where layout puts it. It arrives the way the
   change that added it asks for, such as fading in or starting at the instance that opened it. No
   control carries code of its own for its first appearance.
-- **Today:** Scene objects are created before layout has run, with a position and a size that no
-  layout chose. Every presenter and the renderer treat the first placement as a special case.
+- **Before:** Scene objects were created before layout had run, with a position and a size that no
+  layout chose. Every presenter and the renderer treated the first placement as a special case.
 - **Source:** 2026-12-02, [ADR 0050][adr-0050], Known limitation. [ADR 0052][adr-0052], Context,
   2026-12-12.
 
@@ -127,9 +127,9 @@ when.
   panels, not instances, connectors lie between views, and a nested instance's panels join its
   parent instance's visor. Layout gets the structure it needs, and every structure has one source,
   so none is a copy that a step of its own keeps up to date.
-- **Today:** One tree, the target tree, does five jobs. It holds the structure of projects,
-  launchers, instances and views. It carries the focus and the key path. Layout measures and places
-  along it, hit testing walks it, and scene locations hang along it.
+- **Before:** One tree, the target tree, did five jobs. It held the structure of projects,
+  launchers, instances and views. It carried the focus and the key path. Layout measured and placed
+  along it, hit testing walked it, and scene locations hung along it.
 - **Source:** 2026-11-14, [ADR 0046][adr-0046], Context. One source per structure: design session,
   2026-12-16.
 
@@ -141,7 +141,7 @@ when.
   testing, and MCP read only the placements that result, so they do not know what a matrix or a
   visor is. Selection is a matrix concept (ADR 0025) that spans unassigned slots and reads matrix
   geometry through a shared helper.
-- **Today:** The project's presenter places the matrix, and the launcher's presenter places the
+- **Before:** The project's presenter placed the matrix, and the launcher's presenter placed the
   visor. Both read the desktop's state through one shared context.
 - **Source:** 2026-11-14, [ADR 0046][adr-0046], Context.
 
