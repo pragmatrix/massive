@@ -89,9 +89,8 @@ impl<'a> ZoomGeometry<'a> {
     }
 
     /// The camera that frames an extended selection, its `outline`, with a margin around it (ADR
-    /// 0032). It faces the outline. The margin is a fraction of the
-    /// `slot_extent` in the outline's own coordinates, so a nested project scales it like its slots
-    /// (ADR 0015).
+    /// 0032). It faces the outline. The margin is a fraction of the `slot_extent` in the outline's
+    /// own coordinates, so a nested project scales it like its slots (ADR 0015).
     pub fn camera_for_selection(
         &self,
         outline: &TransformedBox,

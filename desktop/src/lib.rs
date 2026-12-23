@@ -1,5 +1,5 @@
 mod application_registry;
-// Outposts, hit layers, and hit clipping have no user yet besides the tests (ADR 0052).
+// `owned_by`, hit layers, and hit clipping have no user yet besides the tests (ADR 0052).
 #[cfg_attr(not(test), expect(dead_code))]
 mod arrangement_tree;
 mod controls;

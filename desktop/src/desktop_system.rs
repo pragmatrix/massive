@@ -129,13 +129,13 @@ impl ZoomLevel {
 }
 
 /// What the effects of a transaction read about it, and the snap scope of a transaction that does
-/// not animate. `transact` fixes it before the first change, because a re-parent decides at its
-/// change whether it animates (ADR 0052).
+/// not animate. `transact` fixes it before the first change, because a movement decides when it is
+/// modified whether it animates (ADR 0052).
 #[derive(Debug)]
 struct TransactionContext {
     effects_mode: TransactionEffectsMode,
-    /// The snap scope that stays open for the whole transaction, so that every re-parent,
-    /// placement and movement it sets shows at once. `None` when the transaction animates.
+    /// The snap scope that stays open for the whole transaction, so that its layout run and every
+    /// movement it modifies show at once. `None` when the transaction animates.
     presentation_snap: Option<SnapScope>,
 }
 

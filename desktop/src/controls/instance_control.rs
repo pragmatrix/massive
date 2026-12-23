@@ -120,12 +120,13 @@ impl InstanceControl {
             .set_background_color(mcp_activation.instance_title_bar_background(kind));
     }
 
-    /// Returns the text of the title bar.
+    /// Returns the layout item of the title bar.
     #[cfg(test)]
     pub fn title_bar_item(&self) -> &LayoutItem {
         self.title_bar.layout_item()
     }
 
+    /// Returns the text of the title bar.
     #[cfg(test)]
     pub fn title(&self) -> &str {
         self.title_bar.text()

@@ -1,5 +1,4 @@
-//! Handles the effects of a running transaction: dispatches each effect to its handler, and holds
-//! the handlers that are not about layout (ADR 0043).
+//! Handles the effects of a running transaction (ADR 0043).
 
 use anyhow::Result;
 

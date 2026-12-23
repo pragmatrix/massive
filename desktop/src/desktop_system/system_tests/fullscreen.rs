@@ -13,9 +13,6 @@ use super::*;
 
 /// Regression (ADR 0014): toggling Full Screen Mode must rescale the focused instance's
 /// view in the same transaction, not only after focus moved away and back.
-/// The fullscreen scale lives on the instance's view placement, so the
-/// toggle must invalidate the whole launcher subtree (views included), not
-/// just the launcher's own measurement.
 #[tokio::test]
 async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Result<()> {
     with_desktop_context(async {
