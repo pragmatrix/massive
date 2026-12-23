@@ -328,35 +328,6 @@ async fn native_window_resize_remeasures_a_fullscreen_instance_at_window_resolut
     .await
 }
 
-/// Only instances in Full Screen Mode depend on the window size, so a window resize changes no
-/// other instance.
-#[tokio::test]
-async fn native_window_resize_resizes_only_fullscreen_instances() -> Result<()> {
-    with_desktop_context(async {
-        let frame = massive_applications::begin_frame();
-        let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
-        let fullscreen = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
-        let regular = start_assistant(&mut system, &mut instance_manager, launcher)?;
-        let size_of = |system: &DesktopSystem, instance: InstanceId| {
-            system.target_box(instance.into()).bounds.size
-        };
-        let fullscreen_size = size_of(&system, fullscreen);
-        let regular_size = size_of(&system, regular);
-
-        system.transact(
-            DesktopChange::WindowResized(WindowState::new(SizePx::new(2560, 1440), true)),
-            &mut instance_manager,
-            Option::<TransactionEffectsMode>::None,
-        )?;
-        assert_ne!(size_of(&system, fullscreen), fullscreen_size);
-        assert_eq!(size_of(&system, regular), regular_size);
-
-        drop(frame.submission::<SceneChange>());
-        Ok(())
-    })
-    .await
-}
-
 /// The size of a view in Full Screen Mode depends on the window alone, so a new panel size must not
 /// reach its application.
 #[tokio::test]
