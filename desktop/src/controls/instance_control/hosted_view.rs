@@ -245,11 +245,13 @@ impl HostedViewMovement {
             return;
         }
         let scale = (size.width / self.extent.width).min(size.height / self.extent.height);
-        view_transform.update_if_changed(Transform::new(
-            size.center().with_z(0.0),
-            Quaternion::IDENTITY,
-            scale,
-        ));
+        let transform = Transform::new(size.center().with_z(0.0), Quaternion::IDENTITY, scale);
+        // The background depends on the same size and scale. While only the alpha fades, building it
+        // again would allocate in every frame.
+        if *view_transform.value() == transform {
+            return;
+        }
+        view_transform.update(transform);
         // The background is drawn at the view's scale, but it covers the whole size.
         background.set_shapes(background_shapes(size / scale));
     }

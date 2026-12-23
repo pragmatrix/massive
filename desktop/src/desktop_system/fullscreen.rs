@@ -12,7 +12,7 @@
 use massive_applications::InstanceId;
 use massive_geometry::SizePx;
 
-use super::DesktopSystem;
+use super::{Aggregates, DesktopSystem};
 use crate::projects::{FullScreenMode, LaunchProfileId};
 
 impl DesktopSystem {
@@ -44,9 +44,23 @@ impl DesktopSystem {
 
     /// Gives every view the size its instance presents at.
     pub fn update_all_view_sizes(&mut self) {
-        let instances: Vec<_> = self.aggregates.instances.iter().map(|(id, _)| id).collect();
-        for instance in instances {
-            self.update_view_size(instance);
+        let Aggregates {
+            configuration,
+            instances,
+            instance_title_bar_metrics,
+            ..
+        } = &self.aggregates;
+        for (instance, state) in instances.iter() {
+            let view_size = view_size(
+                state.presented_full_screen_mode(configuration),
+                self.default_view_size,
+                self.window_state.inner_size,
+                instance_title_bar_metrics.height,
+            );
+            self.control
+                .instance_mut(instance, configuration, instances)
+                .expect("a running instance has a control")
+                .set_view_size(view_size);
         }
     }
 }
