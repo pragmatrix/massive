@@ -1,10 +1,9 @@
-//! Hit testing: finding the layout item under a point of the window (ADR 0052).
+//! Hit testing: finding the layout item under a ray from the camera (ADR 0052).
 
 use std::any::Any;
 
-use massive_geometry::{Point, RayHit};
-use massive_renderer::{CameraRay, RenderGeometry};
-use massive_scene::LocationSpace;
+use massive_geometry::RayHit;
+use massive_scene::{CameraRay, LocationSpace};
 
 use super::layout_item_records::LayoutItemRecords;
 use super::{ArrangementTree, Hit, LayoutItemKey, LayoutItemRef, Link, TargetBox};
@@ -34,23 +33,18 @@ impl ArrangementTree {
     }
 
     /// See [`current_layout::hit_test`](crate::arrangement_tree::current_layout::hit_test).
-    pub fn hit_test<T: Any + Clone>(
-        &mut self,
-        geometry: &RenderGeometry,
-        screen_point: Point,
-    ) -> Option<Hit<T>> {
+    pub fn hit_test<T: Any + Clone>(&mut self, camera_ray: &CameraRay) -> Option<Hit<T>> {
         let Self {
             records,
             hit_targets,
             scratch,
             ..
         } = self;
-        let camera_ray = geometry.camera_ray(screen_point)?;
         scratch.hits.clear();
         scratch.hits.extend(
             hit_targets
                 .keys()
-                .filter_map(|key| records.hit_item(&camera_ray, key)),
+                .filter_map(|key| records.hit_item(camera_ray, key)),
         );
 
         let Hit {

@@ -3,10 +3,9 @@
 use std::any::Any;
 use std::future::Future;
 
-use massive_geometry::{Point, Vector3};
+use massive_geometry::Vector3;
 use massive_motion::MotionProfile;
-use massive_renderer::RenderGeometry;
-use massive_scene::LocationSpace;
+use massive_scene::{CameraRay, LocationSpace};
 
 use super::tree::{self, ArrangementTree};
 use super::{LayoutItemRef, Resizes};
@@ -60,30 +59,22 @@ pub fn lay_out(resizes: &mut Resizes, walk: impl FnOnce(&mut Resizes)) {
     tree::with_tree(|tree| tree.check_taken(resizes));
 }
 
-/// Finds the frontmost layout item at `screen_point` that is visible and has a hit target.
+/// Finds the frontmost layout item under `camera_ray` that is visible and has a hit target.
 ///
 /// Items in camera space are in front of items in world space.
 ///
 /// Panics when the hit target is not a `T`.
-pub fn hit_test<T: Any + Clone>(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit<T>> {
-    tree::with_tree(|tree| tree.hit_test(geometry, screen_point))
+pub fn hit_test<T: Any + Clone>(camera_ray: &CameraRay) -> Option<Hit<T>> {
+    tree::with_tree(|tree| tree.hit_test(camera_ray))
 }
 
-/// Returns the point of `item`'s plane at `screen_point`, in the item's coordinates, or `None` when
-/// the item is not visible.
+/// Returns where `camera_ray` meets the plane of `item`, in the item's coordinates, or `None` when
+/// it does not, or when the item is not visible.
 ///
 /// The point may lie outside the item, so a drag can follow the pointer after it left the item.
-pub fn hit_test_plane(
-    geometry: &RenderGeometry,
-    screen_point: Point,
-    item: LayoutItemRef,
-) -> Option<Vector3> {
+pub fn hit_test_plane(camera_ray: &CameraRay, item: LayoutItemRef) -> Option<Vector3> {
     let target = item.target_box().filter(|target| target.visible)?;
-    geometry.unproject_to_model_z0(
-        screen_point,
-        target.bounds.pivoted_at_origin(),
-        target.space,
-    )
+    camera_ray.intersect_model_z0(target.bounds.pivoted_at_origin(), target.space)
 }
 
 /// A task with an arrangement tree, for tests.

@@ -28,6 +28,7 @@
 //!   footprint and allocations.
 
 mod any_collector;
+mod camera_ray;
 mod change;
 mod change_surface;
 mod current_queue;
@@ -43,6 +44,7 @@ mod presence;
 mod render_change;
 
 pub use any_collector::AnyCollector;
+pub use camera_ray::CameraRay;
 pub use change::*;
 pub use change_surface::*;
 pub use current_queue::{CollectChange, register_current_queue};

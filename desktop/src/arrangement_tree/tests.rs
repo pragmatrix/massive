@@ -18,8 +18,8 @@ use massive_layout::{
 };
 use massive_renderer::RenderGeometry;
 use massive_scene::{
-    Change, Id, Location, LocationParent, LocationSpace, LocationTransition, SceneChange,
-    TransitionKind,
+    CameraRay, Change, Id, Location, LocationParent, LocationSpace, LocationTransition,
+    SceneChange, TransitionKind,
 };
 
 use super::current_layout::test_task::{with_layout_task, with_layout_task_collecting};
@@ -1470,7 +1470,8 @@ async fn items_in_one_plane_stay_coplanar_at_deep_nesting() {
         let distance = PixelCamera::pixel_perfect_distance(fovy) * DEEP;
         let camera = PixelCamera::look_at(look_at, distance, fovy);
         let geometry = RenderGeometry::new(SizePx::new(1000, 700), camera);
-        let hit = hit_test::<()>(&geometry, Point::new(530.0, 370.0));
+        let ray = geometry.camera_ray(Point::new(530.0, 370.0));
+        let hit = hit_test::<()>(&ray.expect("The surface is not empty"));
         assert_eq!(hit.map(|hit| hit.item), Some(covered.to_ref()));
     })
     .await;
@@ -1545,7 +1546,7 @@ async fn a_visible_outpost_of_an_invisible_owner_is_hit() {
         outpost.set_hit_target("outpost");
         lay_out_animating();
 
-        let hit = hit_test(&render_geometry(), surface_point(5.0)).expect("The outpost is hit");
+        let hit = hit_test(&camera_ray_at(5.0)).expect("The outpost is hit");
 
         assert_eq!((hit.item, hit.target), (outpost.to_ref(), "outpost"));
     })
@@ -1603,10 +1604,9 @@ async fn hit_test_plane_reaches_beyond_a_visible_items_box_and_not_into_an_invis
         let mut item = leaf(10);
         root.insert_at(0.into(), &mut item, 100);
         lay_out_animating();
-        let point = surface_point(300.0);
+        let camera_ray = camera_ray_at(300.0);
 
-        let position =
-            hit_test_plane(&render_geometry(), point, item.to_ref()).expect("The plane is hit");
+        let position = hit_test_plane(&camera_ray, item.to_ref()).expect("The plane is hit");
         assert!((position - Vector3::new(200.0, 5.0, 0.0)).length() < 1e-6);
 
         let anchoring = pinned(Vector3::ZERO, Vector3::ZERO);
@@ -1618,10 +1618,7 @@ async fn hit_test_plane_reaches_beyond_a_visible_items_box_and_not_into_an_invis
             },
         );
         lay_out_animating();
-        assert_eq!(
-            hit_test_plane(&render_geometry(), point, item.to_ref()),
-            None
-        );
+        assert_eq!(hit_test_plane(&camera_ray, item.to_ref()), None);
     })
     .await;
 }
@@ -1632,11 +1629,10 @@ async fn a_hit_test_allocates_nothing_once_warm() {
         let covered = target_at_depth(LocationSpace::World, 0.0);
         let covering = target_at_depth(covered.to_ref(), 0.0);
         lay_out_animating();
-        let geometry = render_geometry();
-        let point = surface_point(5.0);
-        hit_test::<()>(&geometry, point);
+        let camera_ray = camera_ray_at(5.0);
+        hit_test::<()>(&camera_ray);
 
-        let (allocations, hit) = allocations_of(|| hit_test::<()>(&geometry, point));
+        let (allocations, hit) = allocations_of(|| hit_test::<()>(&camera_ray));
 
         assert_eq!(hit.map(|hit| hit.item), Some(covering.to_ref()));
         assert_eq!(allocations, 0);
@@ -1835,25 +1831,21 @@ fn leaf_at_depth(anchor: impl Into<Anchor>, z: f64) -> Leaf {
     item
 }
 
-/// Returns the geometry of a window that shows the origin of both spaces at its center, where one
-/// unit is one pixel.
-fn render_geometry() -> RenderGeometry {
-    RenderGeometry::new(SizePx::new(1000, 700), PixelCamera::default())
-}
-
-/// Returns the surface pixel that shows the point `x` right of and 5 below the origin.
-fn surface_point(x: f64) -> Point {
-    Point::new(500.0 + x, 355.0)
+/// Returns the ray under the point `x` right of and 5 below the origin of both spaces, in a window
+/// that shows the origin at its center and one unit as one pixel.
+fn camera_ray_at(x: f64) -> CameraRay {
+    let geometry = RenderGeometry::new(SizePx::new(1000, 700), PixelCamera::default());
+    let ray = geometry.camera_ray(Point::new(500.0 + x, 355.0));
+    ray.expect("The surface is not empty")
 }
 
 fn item_hit_at(x: f64) -> Option<LayoutItemRef> {
-    hit_test::<()>(&render_geometry(), surface_point(x)).map(|hit| hit.item)
+    hit_test::<()>(&camera_ray_at(x)).map(|hit| hit.item)
 }
 
 /// Returns the z of a plane that a ray meets `t` later than the plane at z 0.
 fn z_behind(t: f64) -> f64 {
-    let ray = render_geometry().camera_ray(surface_point(5.0));
-    let ray = ray.expect("The surface is not empty");
+    let ray = camera_ray_at(5.0);
     let t_at = |z: f64| {
         let model = Transform::from_translation((0.0, 0.0, z));
         let bounds = Bounds3::new((-1e3, -1e3, 0.0), (1e3, 1e3, 0.0));
