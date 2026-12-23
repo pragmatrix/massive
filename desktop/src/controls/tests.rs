@@ -644,7 +644,7 @@ async fn an_item_moved_into_an_arrangement_detached_before_it_is_hidden() {
 }
 
 #[tokio::test]
-async fn an_item_detached_below_a_hidden_arrangement_leaves_its_location() {
+async fn detaching_an_arrangement_moves_the_items_below_it_to_the_world_root() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
         let mut panel = Arrangement::new(Probe::extent());
@@ -652,13 +652,10 @@ async fn an_item_detached_below_a_hidden_arrangement_leaves_its_location() {
         root.insert_at(0.into(), &mut panel, 0);
         panel.insert_at(0.into(), &mut item, 0);
         lay_out_animating();
+
         panel.detach();
-        let mut changes = lay_out_animating();
+        let changes = lay_out_animating();
 
-        item.detach();
-        changes.extend(lay_out_animating());
-
-        // Under the arrangement's location, it would show again together with the arrangement.
         let hidden = shown_at_once(&changes, item.location()).expect("is moved");
         assert_eq!(hidden.parent, LocationParent::Root(LocationSpace::World));
         assert_eq!(hidden.alpha(), 0.0);
