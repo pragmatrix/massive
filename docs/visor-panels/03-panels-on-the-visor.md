@@ -65,7 +65,7 @@ views.
   visor layouter lays out the whole arc ([06](06-visor-layouter.md)).
 - **A panel is a `PanelControl`, not a target.** Its instance and its panel index identify it within
   its launcher's visor ([ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md),
-  [ADR 0052](../adr/0052-controls.md)). If the application changes a panel index, the panel moves.
+  [ADR 0052](../adr/archive/0052-controls.md)). If the application changes a panel index, the panel moves.
 - **The visor stage joins the groups in the order of the instances.** A nested instance's group goes
   after the panel of its parent instance that the parent names
   ([ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md)).
@@ -83,7 +83,7 @@ views.
   The title bar is a node of the stage tree under its panel.
 - **A title bar belongs to its `PanelControl` and selects the instance.** Under the revised
   [ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md) and
-  [ADR 0052](../adr/0052-controls.md), a click on a panel's title bar selects the instance
+  [ADR 0052](../adr/archive/0052-controls.md), a click on a panel's title bar selects the instance
   ([ADR 0019](../adr/archive/0019-instance-title-bar-is-part-of-the-instance-extent.md)) rather
   than selecting a view directly. How multi-panel title bars and `Instance` targets interact is open
   before Step 3 of ADR 0046.

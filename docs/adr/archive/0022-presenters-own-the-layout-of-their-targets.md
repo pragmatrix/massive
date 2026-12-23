@@ -9,8 +9,8 @@ Amended by [ADR 0044](./0044-launchers-present-only-as-visors.md): launchers pre
 visors, so a launcher has no mode that decides its layout.
 
 Amended by [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) (proposed) and
-[ADR 0052](../0052-controls.md) (proposed). Presenters become recursive controls defining
-arrangements with pure 3D layouters, laid out by an in-task `LayoutProcessor`.
+[ADR 0052](0052-controls.md) (implemented). Presenters became recursive controls defining
+arrangements with pure 3D layouters, laid out by the task-local arrangement tree.
 
 Each desktop target is laid out by the presenter that draws it. A `TargetLayout` trait on the four owning presenters — desktop, project, launcher and instance — measures, places and applies their targets and decides whether a keyboard-focus change re-runs their layout, so everything about one presenter's layout lives in one impl instead of in parallel matches over every target.
 

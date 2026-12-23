@@ -5,7 +5,7 @@ bar that works the same for every application, where today nothing on the deskto
 
 ## Status: proposed
 
-Depends on [ADR 0052](0052-controls.md) (controls), and on an ADR for
+Depends on [ADR 0052](archive/0052-controls.md) (controls), and on an ADR for
 [P14](../../ROADMAP.md#p14-controls-take-text-input-keys-and-the-ime) that is not written yet,
 because the finder's query field is the first control that takes text input.
 
@@ -27,7 +27,7 @@ from:
   instance, an *attachment view*, that the desktop places next to the application's view. It
   searches only that view.
 
-Under [ADR 0052](0052-controls.md), a bar that the desktop draws in window space is a control
+Under [ADR 0052](archive/0052-controls.md), a bar that the desktop draws in window space is a control
 anchored to the desktop's viewport leaf in camera space, as `Badge` (the zoom level indicator) is,
 so the desktop finder needs no mechanism of its own. An application find bar needs secondary views
 of an instance, moving the keyboard focus between the views of one instance, and views that declare

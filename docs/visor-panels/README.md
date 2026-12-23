@@ -9,7 +9,7 @@ layout from the instance into the desktop and is recorded in
 [ADR 0050](../adr/archive/0050-structural-animations-run-in-the-renderer.md) moved structural
 animations into the renderer, and the revised
 [ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md) and
-[ADR 0052](../adr/0052-controls.md) replaced the stage tree, `SyncChildren`, `Stage` trait, and
+[ADR 0052](../adr/archive/0052-controls.md) replaced the stage tree, `SyncChildren`, `Stage` trait, and
 client-side placement movements across documents 03 and 05 to 08 with recursive controls,
 pure 3D layouters, and an in-task `LayoutProcessor`. Those documents still hold the detailed visor
 geometry, panel sliding, and connector routing designs, and need updating to match ADR 0046,
@@ -36,7 +36,7 @@ tree, a stage, a stage's parent side and child side, and the placed node.
   instance. A launcher's visor places the panels of all its instances side by side on one arc, with
   no space between them. Under the revised
   [ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md) and
-  [ADR 0052](../adr/0052-controls.md), a panel is a `PanelControl` rather than a target in the
+  [ADR 0052](../adr/archive/0052-controls.md), a panel is a `PanelControl` rather than a target in the
   target tree (identified within its launcher by its instance and panel index). This replaces the
   term "view column" of the first session and the earlier meaning of "panel", which was the rect
   that holds all of an instance's content.

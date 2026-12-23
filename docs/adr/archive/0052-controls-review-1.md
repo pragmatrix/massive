@@ -1,8 +1,8 @@
 # Review of ADR 0052 (Controls)
 
 Review findings for [ADR 0052](0052-controls.md) and its companion updates in
-[ADR 0046](0046-projects-and-launchers-are-layout-stages.md),
-[GLOSSARY.md](../../GLOSSARY.md), and [ROADMAP.md](../../ROADMAP.md).
+[ADR 0046](../0046-projects-and-launchers-are-layout-stages.md),
+[GLOSSARY.md](../../../GLOSSARY.md), and [ROADMAP.md](../../../ROADMAP.md).
 The shift from a queued layout change processor to a task-local arrangement tree that controls
 change directly removes duplicate child lists and per-pass boxing.
 `ReservedId<T>`, `LifetimeProcessor`, and post-subtree `Entry::Follow` align with
@@ -15,10 +15,10 @@ The twelve issues below need decisions or fixes before Phase 3 proceeds.
 
 - **Where:** [0052-controls.md](0052-controls.md#L395-L403),
   [L991-L992](0052-controls.md#L991-L992),
-  [task_context.rs](../../applications/src/task_context.rs#L88-L123),
-  [instance_host.rs](../../shell/src/instance_host.rs#L101-L108),
-  [current_queue.rs](../../scene/src/current_queue.rs#L37-L51),
-  [current_layout.rs](../../desktop/src/arrangement_tree/current_layout.rs#L138).
+  [task_context.rs](../../../applications/src/task_context.rs#L88-L123),
+  [instance_host.rs](../../../shell/src/instance_host.rs#L101-L108),
+  [current_queue.rs](../../../scene/src/current_queue.rs#L37-L51),
+  [current_layout.rs](../../../desktop/src/arrangement_tree/current_layout.rs#L138).
 - **Problem:** The design requires three task-locals to nest strictly as `CHANGES`, then
   `current_layout`, then `ANIMATION` (which owns `MovementRuntime`).
   The arrangement tree must drop inside `CHANGES` because its rows own `Handle<Location>`,
@@ -71,7 +71,7 @@ The twelve issues below need decisions or fixes before Phase 3 proceeds.
 - **Where:** [0052-controls.md](0052-controls.md#L386-L388),
   [L1023](0052-controls.md#L1023),
   [project_presenter.rs](../../desktop/src/projects/project_presenter.rs#L78-L100),
-  [configuration.rs](../../desktop/src/desktop_system/system_tests/configuration.rs#L388-L458).
+  [configuration.rs](../../../desktop/src/desktop_system/system_tests/configuration.rs#L388-L458).
 - **Problem:** ADR 0052 specifies that `Ungroup` hands the removed project to `exit`, so its header
   fades out where it was while the ungrouped slot moves.
   Phase 4 verification claims that all behavioral desktop system tests stay intact.
@@ -86,7 +86,7 @@ The twelve issues below need decisions or fixes before Phase 3 proceeds.
 
 - **Where:** [0052-controls.md](0052-controls.md#L560-L582),
   [instance_presenter.rs](../../desktop/src/instance_presenter.rs#L236-L239),
-  [handle.rs](../../scene/src/handle.rs#L16).
+  [handle.rs](../../../scene/src/handle.rs#L16).
 - **Problem:** `Handle<Location>` has a single owner and does not implement `Clone`.
   Starting the `view_alpha` movement on `view_parent_location` moves `view_parent_location` into
   the movement closure inside `MovementRuntime`, so `HostedView::drop` cannot call
@@ -206,7 +206,7 @@ The twelve issues below need decisions or fixes before Phase 3 proceeds.
 ### 10. Stale per-frame rule for `window_size`
 
 - **Where:** [0052-controls.md](0052-controls.md#L306-L309),
-  [0046-projects-and-launchers-are-layout-stages.md](0046-projects-and-launchers-are-layout-stages.md#L344-L346).
+  [0046-projects-and-launchers-are-layout-stages.md](../0046-projects-and-launchers-are-layout-stages.md#L344-L346).
 - **Problem:** The rule forbidding per-frame values such as `window_size` as rule inputs because
   they would re-measure an arrangement on every frame is left over from when `LayoutChange::Inputs`
   re-boxed the layouter on every frame.
@@ -220,9 +220,9 @@ The twelve issues below need decisions or fixes before Phase 3 proceeds.
 
 - **Where:** [0052-controls.md](0052-controls.md#L177-L178),
   [L614](0052-controls.md#L614),
-  [navigation.rs](../../desktop/src/desktop_system/navigation.rs#L190),
-  [focus_targets.rs](../../desktop/src/desktop_system/navigation/focus_targets.rs#L79),
-  [event_forwarding.rs](../../desktop/src/desktop_system/event_forwarding.rs#L126).
+  [navigation.rs](../../../desktop/src/desktop_system/navigation.rs#L190),
+  [focus_targets.rs](../../../desktop/src/desktop_system/navigation/focus_targets.rs#L79),
+  [event_forwarding.rs](../../../desktop/src/desktop_system/event_forwarding.rs#L126).
 - **Problem:** `center_visor_view` moves to `InstanceStore` so focus on re-entry reads desktop-core
   state, while `last_focused_slot` (read and written solely by navigation and event forwarding)
   stays on `ProjectControl`.
@@ -232,17 +232,17 @@ The twelve issues below need decisions or fixes before Phase 3 proceeds.
 ### 12. Status and cross-document drift
 
 - **Phase 2 is already implemented:** [0052-controls.md](0052-controls.md#L9),
-  [L935](0052-controls.md#L935), and [ROADMAP.md](../../ROADMAP.md#L175) still list Phase 2 as
+  [L935](0052-controls.md#L935), and [ROADMAP.md](../../../ROADMAP.md#L175) still list Phase 2 as
   pending, though [reserved_id.rs](../../scene/src/reserved_id.rs) and
-  [lifetime_processor.rs](../../scene/src/lifetime_processor.rs) already implement and test it.
-- **Removed terms remain in companion documents:** [ROADMAP.md](../../ROADMAP.md#L173) and
-  [L178](../../ROADMAP.md#L178) still use "layout processor", which [GLOSSARY.md](../../GLOSSARY.md#L561)
+  [lifetime_processor.rs](../../../scene/src/lifetime_processor.rs) already implement and test it.
+- **Removed terms remain in companion documents:** [ROADMAP.md](../../../ROADMAP.md#L173) and
+  [L178](../../../ROADMAP.md#L178) still use "layout processor", which [GLOSSARY.md](../../../GLOSSARY.md#L561)
   now places on the `_Avoid_` list.
-  [0046-projects-and-launchers-are-layout-stages.md](0046-projects-and-launchers-are-layout-stages.md#L96-L106)
+  [0046-projects-and-launchers-are-layout-stages.md](../0046-projects-and-launchers-are-layout-stages.md#L96-L106)
   still describes *"one in-task layout processor over a layout change queue"* right after the note
   saying layout is not a change processor, cites removed glossary terms (`layout change`,
   `layout events`, `layout processor`), and keeps `Direct`, `LayoutItemChange::Children`,
   `LayoutProcessor::item_path`, and `DesktopControl::target_at` in later sections.
-  [0054-the-desktop-finder-searches-what-views-show.md](0054-the-desktop-finder-searches-what-views-show.md#L30)
-  and [L50](0054-the-desktop-finder-searches-what-views-show.md#L50) still refer to `Direct`
+  [0054-the-desktop-finder-searches-what-views-show.md](../0054-the-desktop-finder-searches-what-views-show.md#L30)
+  and [L50](../0054-the-desktop-finder-searches-what-views-show.md#L50) still refer to `Direct`
   controls instead of anchored controls.

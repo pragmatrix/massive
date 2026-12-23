@@ -3,47 +3,50 @@
 **Solves:** Everything the desktop draws, from a title bar up to the desktop itself, is a reusable
 3D control that first becomes visible where layout puts it.
 
-## Status: proposed
+## Status: accepted, implemented
 
 Phase 1 (snap scopes and 3D box/ray geometry), Phase 3 (the arrangement tree and its layouters), and
 Phase 4 (the desktop's state and controls) are implemented. Phase 2 (reserved ids) is withdrawn.
-Designed together with [ADR 0046](0046-projects-and-launchers-are-layout-stages.md) (proposed),
+Three kinds of anchors and hit testing of shapes other than boxes are left to later ADRs (see
+Follow-ups).
+
+Designed together with [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) (proposed),
 where both ADRs define one unified architecture for controls, arrangements, pure 3D layouters, the
 task-local arrangement tree, and non-hierarchical 3D ray hit testing. Amends
-[ADR 0011](0011-desktop-is-a-fractal-of-projects-in-slots.md), replacing `Aggregates`' flat
+[ADR 0011](../0011-desktop-is-a-fractal-of-projects-in-slots.md), replacing `Aggregates`' flat
 presenter maps with a recursive control tree and adding a content-to-slot index on
 `RuntimeConfiguration`. Amends
-[ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md), moving the title bar
-inside `InstanceControl` while preserving its click selection on the instance through the hit target
+[ADR 0019](0019-instance-title-bar-is-part-of-the-instance-extent.md), moving the title bar inside
+`InstanceControl` while preserving its click selection on the instance through the hit target
 `InstanceControl` gives the title bar. Amends
-[ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md), moving
-each level's key handler from its presenter to its control. Amends
-[ADR 0022](archive/0022-presenters-own-the-layout-of-their-targets.md) and
-[ADR 0045](0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md), replacing presenters and visor
-stages with recursive controls and the arrangement tree. Amends
-[ADR 0043](archive/0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md),
+[ADR 0020](0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md), moving each
+level's key handler from its presenter to its control. Amends
+[ADR 0022](0022-presenters-own-the-layout-of-their-targets.md) and
+[ADR 0045](../0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md), replacing presenters and
+visor stages with recursive controls and the arrangement tree. Amends
+[ADR 0043](0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md),
 replacing `Measure`, `Place`, `ApplyPlacement`, and `LayoutZoomLevelIndicator` with
-`DesktopEffect::Layout`. Amends [ADR 0053](0053-a-window-resize-is-not-a-desktop-change.md), where
-`resize_window` will mark `Layout` and `UpdateDesiredCamera` once ADR 0053 lands (until then Phase 4
-uses today's `DesktopChange::WindowResized`). Amends
-[ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md), resolving its known
-limitation, replacing its root snap and `SnapPresentation` effect with snap scopes, and deleting
+`DesktopEffect::Layout`. Amends [ADR 0053](../0053-a-window-resize-is-not-a-desktop-change.md),
+where `resize_window` will mark `Layout` and `UpdateDesiredCamera` once ADR 0053 lands (until then
+Phase 4 uses today's `DesktopChange::WindowResized`). Amends
+[ADR 0050](0050-structural-animations-run-in-the-renderer.md), resolving its known limitation,
+replacing its root snap and `SnapPresentation` effect with snap scopes, and deleting
 `StructuralLocation` and `TransitionKind::AnimateFrom`.
 
 ## Problems this ADR should solve
 
-P6 to P12 of the [roadmap](../../ROADMAP.md), together with
-[ADR 0046](0046-projects-and-launchers-are-layout-stages.md). Phase 1 has solved P12 and, partly,
-P9. P10 is solved partly. Anchoring a layout item to a coordinate space or to another layout item
-lands in Phase 3, while three kinds of anchors are deferred (see Follow-ups). P11 is solved by
-keeping layout out of the change processors, because the arrangement tree is the one copy of
-spatial structure and controls change it directly. This design also keeps layout, controls, and
-hit testing independent of the desktop so it prepares for P13 (the desktop as a control) and P14
-(focusable controls that take keys and IME input).
+P6 to P12 of the [roadmap](../../../ROADMAP.md), together with
+[ADR 0046](../0046-projects-and-launchers-are-layout-stages.md). P6, P7, P8, and P12 are solved. P9
+is solved except that only boxes can be hit. P10 is solved partly. A layout item can be anchored to
+a coordinate space or to another layout item, while three kinds of anchors are deferred (see
+Follow-ups). P11 is solved by keeping layout out of the change processors, because the arrangement
+tree is the one copy of spatial structure and controls change it directly. This design also keeps
+layout, controls, and hit testing independent of the desktop so it prepares for P13 (the desktop as
+a control) and P14 (focusable controls that take keys and IME input).
 
 ## Context
 
-In [ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md), presenters are created
+In [ADR 0050](0050-structural-animations-run-in-the-renderer.md), presenters are created
 when a transaction applies its changes, before layout runs. Each presenter submits its scene handles
 at construction with placeholder values that no layout chose.
 
@@ -57,29 +60,29 @@ at construction with placeholder values that no layout chose.
   placement replaces the placeholder without snapping a concurrent `fade_in`.
 - `LauncherPresenter` starts with `Size::default()` and submits a zero-sized background `Rect`
   before layout sets its real rectangle
-  ([command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs),
+  ([command_dispatch.rs](../../../desktop/src/desktop_system/command_dispatch.rs),
   `launcher_presenter.rs`).
 - `massive-scene` and `massive-renderer` carry `TransitionKind::AnimateFrom` solely so an instance
   opened from another instance can start at the originating instance's center while taking its
   starting alpha from the first placement
-  ([location_transition.rs](../../scene/src/location_transition.rs),
-  [structural_animations.rs](../../renderer/src/scene/structural_animations.rs)). That alpha rule
+  ([location_transition.rs](../../../scene/src/location_transition.rs),
+  [structural_animations.rs](../../../renderer/src/scene/structural_animations.rs)). That alpha rule
   is required for hidden first placements into a collapsed visor (see the
-  [glossary](../../GLOSSARY.md)).
+  [glossary](../../../GLOSSARY.md)).
 
 Presenters must also exist before layout runs because change handlers and effects call them while a
 transaction applies its changes, before layout runs
-([ADR 0043](archive/0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md)):
+([ADR 0043](0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md)):
 
 - Starting an instance fades its launcher out, and hiding its last one fades the launcher in
-  (`fade_out` and `fade_in` in [presentation.rs](../../desktop/src/desktop_system/presentation.rs)).
+  (`fade_out` and `fade_in` in [presentation.rs](../../../desktop/src/desktop_system/presentation.rs)).
 - Grouping creates a project and immediately fades its header in and follows one of its slots
-  ([command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs)).
+  ([command_dispatch.rs](../../../desktop/src/desktop_system/command_dispatch.rs)).
 - Integrating an instance's submission presents and hides views and sets their titles in the same
   submission (`present_view`, `hide_view`, and `set_view_title` on `InstancePresenter`).
 - Refreshing the MCP indicators sets colors on launchers and instances and texts on project headers
   (`set_mcp_activation` and `set_header` in
-  [mcp_indicator.rs](../../desktop/src/desktop_system/mcp_indicator.rs)).
+  [mcp_indicator.rs](../../../desktop/src/desktop_system/mcp_indicator.rs)).
 
 An earlier draft of this ADR tried to solve these problems by restricting controls to leaves,
 splitting every control into state and a mounted `Control::Scene` updated by diffing, and deferring
@@ -111,13 +114,13 @@ solution:
   arrangements, and child controls behind one interface, with no `Control::Scene` split and no
   `animate: bool` or `snap()` methods.
 - **Native 3D space (`RANK = 3`) without precision loss at deep nesting.** Massive's scene, camera
-  ([pixel_camera.rs](../../geometry/src/pixel_camera.rs)), ray geometry
-  ([ray.rs](../../geometry/src/ray.rs)), and layout primitives
-  ([dimensional_types.rs](../../layout/src/dimensional_types.rs)) are 3D-capable. Hit testing must
+  ([pixel_camera.rs](../../../geometry/src/pixel_camera.rs)), ray geometry
+  ([ray.rs](../../../geometry/src/ray.rs)), and layout primitives
+  ([dimensional_types.rs](../../../layout/src/dimensional_types.rs)) are 3D-capable. Hit testing must
   work natively in 3D while preserving precision under fractal project nesting
-  ([render_geometry.rs](../../renderer/src/render_geometry.rs)).
+  ([render_geometry.rs](../../../renderer/src/render_geometry.rs)).
 - **Placement beyond one layout hierarchy (P10).** Before Phase 4,
-  [hit_tester.rs](../../desktop/src/hit_tester.rs) walked `OrderedHierarchy` and carried
+  [hit_tester.rs](../../../desktop/src/hit_tester.rs) walked `OrderedHierarchy` and carried
   `children_may_overflow()` and `hit_test_overflow_overlays_with_depth()` for visor panels.
   Camera-space badges, hover outlines, popovers, command palettes, connectors, and free 3D objects
   must be placed and hit-tested by the same mechanism as arranged controls.
@@ -126,7 +129,7 @@ solution:
 
 ### Terms
 
-The [glossary](../../GLOSSARY.md) defines **control**, **control tree**, **arrangement**,
+The [glossary](../../../GLOSSARY.md) defines **control**, **control tree**, **arrangement**,
 **arrangement tree**, **layouter**, **arrangement rule**, **layout item**, **detached item**,
 **layout run**, **anchor**, **anchoring**, **owner**, **outpost**, **hit target**, **hit
 layer**, **link count**, **coordinate space**, **target box**, **target tree**,
@@ -165,26 +168,26 @@ visible itself. A setter called in the same transaction therefore animates.
   re-entry reads desktop-core state). `NavigationState` keeps each project's focus slot, keyed by
   `ProjectId`, because only navigation and event forwarding use it. `InstanceState` holds
   non-visual per-instance and per-view state: `launcher: LaunchProfileId`, views and their per-view
-  state (id, title, cursor, IME area, held keys), `pacing`, `parameters`, `full_screen`,
-  `nested_instances`, and `parent_instance`.
+  state (id, title, cursor, IME area, held keys), `pacing`, `parameters`, and `full_screen`. Step 4
+  of ADR 0046 adds `nested_instances` and `parent_instance`.
 - Each level of the key path keeps its own key handler
-  ([ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md)). The
+  ([ADR 0020](0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md)). The
   `KeyHandler` impls of the desktop, project, launcher, and instance presenters move to
   `DesktopControl`, `ProjectControl`, `LauncherControl`, and `InstanceControl`, and the handler that
   forwards keys to the application moves to `HostedView`. One place that handles the keys of every
   level would have to know each level's shortcuts.
 - `RuntimeConfiguration` maintains an O(1) content-to-slot reverse index (`slot_of_content` in
-  [runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs)), and
+  [runtime_configuration.rs](../../../desktop/src/projects/runtime_configuration.rs)), and
   `InstanceState` stores its `launcher`. Structural changes mutate domain state
   (`RuntimeConfiguration` or `InstanceStore`) and `DesktopControl` together in one handler.
   Effects never make structural changes, because one made after `Layout` would leave layout work
   behind. Startup
   keeps the command replay and `RuntimeConfiguration`'s duplicate-id tolerance
   (`assign_slot` in
-  [runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs)).
+  [runtime_configuration.rs](../../../desktop/src/projects/runtime_configuration.rs)).
   `DesktopControl` creates the root project, so the replay starts with the root's slots. Planning's
   liveness check (`plan_assign_slot` in
-  [configuration_planning.rs](../../desktop/src/desktop_system/configuration_planning.rs)) asks
+  [configuration_planning.rs](../../../desktop/src/desktop_system/configuration_planning.rs)) asks
   `DesktopControl` whether a control for the content exists. In tests and debug builds, a check at
   the end of every transaction, `Setup` included, compares the control tree with the derived
   topology in both directions: every control is where the topology has its target, and every target
@@ -215,15 +218,15 @@ visible itself. A setter called in the same transaction therefore animates.
     clicks. `Control` omits `deliver_event`, `handle_event`, and `Action` until a control actually
     needs pointer handling of its own.
 - Spatial arrangement rules stay in pure 3D `Layouter`s
-  ([ADR 0046](0046-projects-and-launchers-are-layout-stages.md)). `SharedColumnCounts` and
+  ([ADR 0046](../0046-projects-and-launchers-are-layout-stages.md)). `SharedColumnCounts` and
   `DesktopEffect::RefreshColumnCount` stay because
-  [configuration_planning.rs](../../desktop/src/desktop_system/configuration_planning.rs) and
-  [selection.rs](../../desktop/src/desktop_system/selection.rs) read shared column counts before
+  [configuration_planning.rs](../../../desktop/src/desktop_system/configuration_planning.rs) and
+  [selection.rs](../../../desktop/src/desktop_system/selection.rs) read shared column counts before
   layout runs, and `RefreshColumnCount` pushes the updated `shared_column_count` into each affected
   `ProjectControl`'s `Matrix` rule through `Arrangement::update`. `selection_outline` and
   `selection_camera` compute selected slot bounds through a pure `matrix_area_box(matrix_inputs,
   matrix_measured_size, child_sizes, matrix_settled_box, rect)` helper shared with the `Matrix`
-  layouter (`matrix_layout.rs`). `InstanceStore` pushes `center_visor_instance` into
+  layouter (`matrix.rs`). `InstanceStore` pushes `center_visor_instance` into
   `LauncherControl`, and `LauncherControl` pushes focus into its `Visor` rule before layout runs.
 
 ### Single-struct controls with no `Control::Scene`, no `mount`/`update`, and no diffing
@@ -382,7 +385,7 @@ visible itself. A setter called in the same transaction therefore animates.
   the result never depends on how often layout repeats. `lay_out` panics when the walk left work for
   another run. Today's effects keep the same order: in debug builds, an effect that marks an
   earlier one panics
-  ([ADR 0043](archive/0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md)).
+  ([ADR 0043](0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md)).
 - **A resize lasts for one layout.** `lay_out` fills the `Resizes`, passes them to the size
   walk, and empties them after it. So a control can take a size only during the walk, no caller can
   forget the check, and neither the tree nor a record holds a size that waits for its control. The
@@ -443,9 +446,9 @@ visible itself. A setter called in the same transaction therefore animates.
   - On window resize, the non-animating transaction sets the window size as the measured size of
     `DesktopControl`'s viewport leaf. Phase 4 wires this on today's `DesktopChange::WindowResized`
     (handled in
-    [command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs)), marking
+    [command_dispatch.rs](../../../desktop/src/desktop_system/command_dispatch.rs)), marking
     `DesktopEffect::Layout` and `DesktopEffect::UpdateDesiredCamera` in place of `Measure` and
-    `LayoutZoomLevelIndicator`. When [ADR 0053](0053-a-window-resize-is-not-a-desktop-change.md)
+    `LayoutZoomLevelIndicator`. When [ADR 0053](../0053-a-window-resize-is-not-a-desktop-change.md)
     lands, `DesktopSystem::resize_window` marks the same two effects.
 - **Structural wiring and removal use layout items, not locations:**
   - Moving a control to another parent arrangement inserts its layout item into the destination
@@ -487,7 +490,7 @@ visible itself. A setter called in the same transaction therefore animates.
   - `Location`, `LocationParent`, `ResolvedLocation`, `Scene`, `LocationTransforms`, and
     `Renderer::render_pipeline_batches` gain zero `Option` wrappers and zero per-cycle branches.
 - **Answering ADR 0050's objections to a location that waits for its first placement:**
-  [ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md) rejected creating a location
+  [ADR 0050](0050-structural-animations-run-in-the-renderer.md) rejected creating a location
   at first placement for four reasons, and each is resolved here:
   - *`Option<StructuralLocation>` and readers handling absence:* `LayoutItem` provides a
     non-optional `Id<Location>` from construction, because its location exists from then on, so no
@@ -506,16 +509,16 @@ Phase 1 implemented snap scopes and `AnimationAllocation::Snap`. Controls remain
 custom `Movement`s while animation control lives outside `Control`:
 
 - **`AnimationAllocation` and `SnapScope` (implemented in Phase 1).**
-  `AnimationAllocator::allocate_animation_time` ([animated.rs](../../motion/src/animated.rs))
+  `AnimationAllocator::allocate_animation_time` ([animated.rs](../../../motion/src/animated.rs))
   returns `AnimationAllocation::Animate(Instant)` or `AnimationAllocation::Snap`. On `Snap`,
   `Animated::animate_with` shows the target at once without extending `AnimationCoordinator`'s
   ending time. A target the value already heads for is skipped before allocating, so setting an
   already-headed target inside a snap scope leaves that motion running.
 - **Task-local snap scopes (implemented in Phase 1).** `AnimationCoordinator`
-  ([animation_coordinator.rs](../../animation/src/animation_coordinator.rs)) counts open snap
+  ([animation_coordinator.rs](../../../animation/src/animation_coordinator.rs)) counts open snap
   scopes, opened by `task_context::snap_scope()` (`!Send` guard `SnapScope`).
   `Movement::queue_modification` stores the `AnimationMode` captured at queue time
-  ([movement_runtime.rs](../../animation/src/movement_runtime.rs)), and `TaskMovement::modify`
+  ([movement_runtime.rs](../../../animation/src/movement_runtime.rs)), and `TaskMovement::modify`
   reads the current task's mode. A scope therefore covers only the modifications queued inside it,
   leaving concurrent fades untouched during a window resize or a control's first `set_size`.
 - **One decision per transaction (implemented in Phase 1).** `TransactionContext` decides before
@@ -555,8 +558,8 @@ custom `Movement`s while animation control lives outside `Control`:
   which stays consistent because every location uses the origin pivot at both ends.
 - **Non-hierarchical 3D ray hit testing:** Hit testing no longer walks `OrderedHierarchy`.
   `DesktopTarget::children_may_overflow()` and `HitTester::hit_test_overflow_overlays_with_depth()`
-  ([target.rs](../../desktop/src/desktop_system/target.rs),
-  [hit_tester.rs](../../desktop/src/hit_tester.rs)) are removed.
+  ([target.rs](../../../desktop/src/desktop_system/target.rs),
+  [hit_tester.rs](../../../desktop/src/hit_tester.rs)) are removed.
 - **Target boxes and hit-testability:** Hit testing, camera framing, and IME coordinate mapping read
   an item's box from `LayoutItemRef::target_box()`. It is composed on demand along the item's parent
   and anchor links. It uses the values the item's scene locations were last placed at, which are
@@ -570,10 +573,10 @@ custom `Movement`s while animation control lives outside `Control`:
   hit until the next run has placed it there. A ray meets only items that have a hit target.
   `Matrix` and `Visor` have none, so clicking a project's empty matrix hits `ProjectControl`'s
   `VStack` and selects the project
-  ([ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md), the glossary's hover
-  target in [GLOSSARY.md](../../GLOSSARY.md)), and a miss over empty window margins falls back to
+  ([ADR 0019](0019-instance-title-bar-is-part-of-the-instance-extent.md), the glossary's hover
+  target in [GLOSSARY.md](../../../GLOSSARY.md)), and a miss over empty window margins falls back to
   `hit_test_plane` on `DesktopControl`'s root layout item
-  (`HitTester::hit_test` in [hit_tester.rs](../../desktop/src/hit_tester.rs)).
+  (`HitTester::hit_test` in [hit_tester.rs](../../../desktop/src/hit_tester.rs)).
 - **Deep-nesting ray precision:** Hit testing happens in camera space, where the ray keeps its
   precision at every zoom level. An item's transform still holds world coordinates, whose rounding
   grows with the zoom. Items in one plane therefore differ in `t` by up to `2e-8` at a scale of
@@ -581,7 +584,7 @@ custom `Movement`s while animation control lives outside `Control`:
   `CameraRay` under the pointer, from the near to the far plane, serves all items of a hit test. A
   world-space item is moved into camera space with `PixelCamera::view_transform`, and the ray is
   mapped into the item through the inverse of that transform
-  ([render_geometry.rs](../../renderer/src/render_geometry.rs)). In camera space an item has the
+  ([render_geometry.rs](../../../renderer/src/render_geometry.rs)). In camera space an item has the
   size it is shown at, while a ray in world space loses about 0.1 px at fractal scale `1e-8`. The
   ray's direction is not normalized, so the hit parameter `t` in `[0, 1]` is the fraction of the way
   from the near to the far plane and is comparable between layout items of different scales.
@@ -623,9 +626,9 @@ custom `Movement`s while animation control lives outside `Control`:
 ### External scene roots (`InstanceRoot` and `HostedView`)
 
 - A spawned instance still requires its `view_location` at spawn time
-  ([ADR 0040](archive/0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md)),
+  ([ADR 0040](0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md)),
   before `CreateView` or layout runs (at startup, even before `DesktopSystem::new` in
-  [desktop.rs](../../desktop/src/desktop.rs#L103)).
+  [desktop.rs](../../../desktop/src/desktop.rs#L103)).
 - `InstanceRoot::new` returns `(InstanceRoot, view_location)` holding `view_parent_location` created
   at `(LocationSpace::World, Transform::IDENTITY, alpha = 0.0)`, `view_transform`, `view_location`
   (relative to `view_parent_location`), and `background_location` (sharing `view_transform`,
@@ -665,7 +668,7 @@ custom `Movement`s while animation control lives outside `Control`:
 
 ### Startup stays one transaction
 
-- During startup in [desktop.rs](../../desktop/src/desktop.rs), the boot configuration replay, the
+- During startup in [desktop.rs](../../../desktop/src/desktop.rs), the boot configuration replay, the
   primary instance's `StartInstance`, and its `initial_submission` stay in one `Setup` transaction.
   Its structural changes build `DesktopControl`, `ProjectControl`s, `LauncherControl`s,
   `InstanceControl`, `TitleBar`, and `HostedView`, and show the first view and its title.
@@ -698,7 +701,7 @@ custom `Movement`s while animation control lives outside `Control`:
   `InstanceControl` on the `Visor` arrangement owns a `VStack` arrangement over its inline
   `TitleBar` and its `HostedView`. It gives its `TitleBar` the hit target
   `DesktopTarget::Instance(id)` per
-  [ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md), and composes the
+  [ADR 0019](0019-instance-title-bar-is-part-of-the-instance-extent.md), and composes the
   title from the view's title and the launcher's name. Each `HostedView` takes over the locations of
   its `InstanceRoot` and owns one movement for its fade and its shown size. The instance's
   non-visual state stays in `InstanceState` (see "Composite controls" above).
@@ -1162,8 +1165,8 @@ with itself.
   `current_layout.rs`, `layout_change.rs`, and `layout_item_handle.rs` in `massive-desktop`, and
   `IdGenerator` and `IdSpace` in `massive-scene`, whose only user is that queue. The doc comments
   that name the layout processor or the layout change queue change with it
-  ([layouters.rs](../../layout/src/layouters.rs), [id.rs](../../scene/src/id.rs), and
-  [arrangement_tree.rs](../../desktop/src/arrangement_tree.rs)).
+  ([layouters.rs](../../../layout/src/layouters.rs), [id.rs](../../../scene/src/id.rs), and
+  [arrangement_tree.rs](../../../desktop/src/arrangement_tree.rs)).
 - Land a target-based test query facade on today's code before Phase 4 so behavioral desktop system
   tests decouple from deleted internal fields before the switch-over.
 - *Verification:* unit tests for
@@ -1228,7 +1231,7 @@ today's layout and hit testing keep working:
 
 - Install the arrangement tree (`current_layout::install`) in the desktop's task, inside its scene
   change queue, so a handle that drops sends its scene releases. Its motion profile
-  is a tuning value in [constants.rs](../../desktop/src/policy/constants.rs).
+  is a tuning value in [constants.rs](../../../desktop/src/policy/constants.rs).
 - Give `HostedView` a sender for its instance's view events, so it sends `ViewEvent::Resized` when
   it takes its resize.
 - Implement pure 3D `Matrix` (plus shared `matrix_area_box` taking `matrix_measured_size`, with
@@ -1243,16 +1246,16 @@ today's layout and hit testing keep working:
   move the key handlers from the presenters to the controls of their levels, rename
   `default_panel_size` to `default_view_size` because a panel includes its title bar, and remove
   `OrderedHierarchy<DesktopTarget>`, `reparenting.rs`, `ProjectPart`, and `InstancePart`.
-- Switch [hit_tester.rs](../../desktop/src/hit_tester.rs) (keeping `EventRouter<DesktopTarget>` over
+- Switch [hit_tester.rs](../../../desktop/src/hit_tester.rs) (keeping `EventRouter<DesktopTarget>` over
   `current_layout::hit_test::<DesktopTarget>` and
   `DesktopControl::layout_item_of`), `coordinate_mapper.rs`, and
-  [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs) to read target
+  [zoom_geometry.rs](../../../desktop/src/desktop_system/navigation/zoom_geometry.rs) to read target
   boxes through `LayoutItemRef::target_box`. Delete `children_may_overflow()`,
   `hit_test_overflow_overlays_with_depth()`, `LayoutContext`, `TargetLayout`, `StructuralLocation`,
   and obsolete `DesktopEffect` variants (`Measure`, `Place`, `ApplyPlacement`,
   `LayoutZoomLevelIndicator`). Add `DesktopEffect::Layout`, which calls `lay_out` with a `Resizes`
   the desktop keeps, keeping `RefreshColumnCount`. Wire `DesktopChange::WindowResized` (handled in
-  [command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs)) to set the viewport
+  [command_dispatch.rs](../../../desktop/src/desktop_system/command_dispatch.rs)) to set the viewport
   leaf's measured size and mark `Layout` and `UpdateDesiredCamera`. Add the transaction-end checks
   that no layout work is left, and that the control tree and `DesktopTopology` match in both
   directions, so a missing control is found too.
@@ -1262,17 +1265,17 @@ today's layout and hit testing keep working:
 - *Verification:* full `just qa` and all behavioral desktop system tests (including
   `an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands` and `snap_scopes`).
   `the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one`
-  ([configuration.rs](../../desktop/src/desktop_system/system_tests/configuration.rs)) replaces
+  ([configuration.rs](../../../desktop/src/desktop_system/system_tests/configuration.rs)) replaces
   `an_ungrouped_project_stays_on_its_content_while_it_fades_out`. About 70 test sites that reach
   into deleted internals (`system.placement`, `DesktopTarget::title_bar`, `DesktopTarget::matrix`,
   `OrderedHierarchy`) migrate to the target-based test query facade, and
   `a_view_selects_itself_while_a_title_bar_selects_its_instance`
-  ([target.rs](../../desktop/src/desktop_system/target.rs)) becomes a test of the hit
+  ([target.rs](../../../desktop/src/desktop_system/target.rs)) becomes a test of the hit
   targets `InstanceControl` sets (`the_pointer_finds_a_view_but_the_instance_behind_its_title_bar`).
 
 ### After Phase 4
 
-[ADR 0046](0046-projects-and-launchers-are-layout-stages.md) continues this work with several panels
+[ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) continues this work with several panels
 per instance, connectors, and nested instances (its Steps 3 to 5).
 
 ## Consequences
@@ -1303,7 +1306,7 @@ per instance, connectors, and nested instances (its Steps 3 to 5).
   taking keys and IME input).
 - `TitleBar`'s client-side `RatioSize` movement stays in step with renderer structural animations
   because both evaluate at `RenderSubmission::animation_time`
-  ([ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md)). If ADR 0050's
+  ([ADR 0050](0050-structural-animations-run-in-the-renderer.md)). If ADR 0050's
   independent renderer clock follow-up is ever adopted, `RatioSize` will need to move to the
   renderer as well to stay in step.
 
@@ -1486,7 +1489,7 @@ per instance, connectors, and nested instances (its Steps 3 to 5).
   subsystems. Rejected in favor of anchoring inside the arrangement tree.
 - **Transforming one world-space ray per pointer event by `resolved_transform.inverse()`.**
   Loses ~0.1 px precision at deep fractal nesting (`1e-8` scale), as
-  [render_geometry.rs](../../renderer/src/render_geometry.rs) notes. Replaced by one ray in camera
+  [render_geometry.rs](../../../renderer/src/render_geometry.rs) notes. Replaced by one ray in camera
   space.
 - **Unprojecting each item through its own `(projection * model).inverse()`.** It was built first.
   At scale `1e-8` the `t` of two items in one plane differs by up to 1.6e-8, against 6.1e-10 in

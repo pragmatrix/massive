@@ -6,9 +6,10 @@ matrix or a visor arranges its children, and an instance can start nested instan
 
 ## Status: proposed
 
-Steps 1 and 2 are implemented ([ADR 0052](0052-controls.md), Phases 3 and 4). Steps 3 to 5 are open.
+Steps 1 and 2 are implemented ([ADR 0052](archive/0052-controls.md), Phases 3 and 4). Steps 3 to 5
+are open.
 
-[ADR 0052](0052-controls.md) replaces this ADR's layout mechanism. Where this ADR names a layout
+[ADR 0052](archive/0052-controls.md) replaces this ADR's layout mechanism. Where this ADR names a layout
 processor, layout changes, layout events, `LayoutItemHandle`, `Direct` placement, `HitResult`,
 `item_path`, `target_at`, or `hit_testable`, ADR 0052's arrangement tree, anchoring, and hit
 targets apply instead. Its arrangement rules keep their per-child inputs themselves, where this ADR
@@ -33,7 +34,7 @@ kinds, size and scale, navigation and focus, the layout step, and its consequenc
 [ADR 0014](archive/0014-fullscreen-mode-is-per-launcher-content-scaling.md), because Full Screen
 Mode now changes the visor layout.
 
-Designed together with [ADR 0052](0052-controls.md) (proposed) and built on
+Designed together with [ADR 0052](archive/0052-controls.md) (implemented) and built on
 [ADR 0050](archive/0050-structural-animations-run-in-the-renderer.md) (accepted, implemented).
 Because ADR 0050 moved structural animations into the renderer, structural locations no longer run
 client-side structural-animation movements or report per-cycle animated positions to the desktop
@@ -42,7 +43,7 @@ Step 4 connector live-position and arc-crossing amendment before Step 4 is built
 
 ## Problems this ADR should solve
 
-P1 to P4 and P11 of the [roadmap](../../ROADMAP.md), together with [ADR 0052](0052-controls.md).
+P1 to P4 and P11 of the [roadmap](../../ROADMAP.md), together with [ADR 0052](archive/0052-controls.md).
 
 ## Context
 
@@ -98,10 +99,10 @@ entries kept in sync with the target tree by a `SyncChildren` effect. Two proble
   renderer and knows only what flows through it, as the lifetime processor does
   ([ADR 0040](archive/0040-a-lifetime-processor-before-the-renderer-decides-when-scene-objects-end.md)).
   Layout is not one (P11), so it changes the arrangement tree directly
-  ([ADR 0052](0052-controls.md)).
+  ([ADR 0052](archive/0052-controls.md)).
 
 This revision replaces the stage tree with controls defining their own **arrangements**
-([ADR 0052](0052-controls.md)) in one task-local **arrangement tree** that controls change
+([ADR 0052](archive/0052-controls.md)) in one task-local **arrangement tree** that controls change
 directly.
 
 ## Decision
@@ -133,7 +134,7 @@ and **structural location**. This ADR also uses the terms below.
 
 ### Layout is an in-task change processor over layout changes
 
-[ADR 0052](0052-controls.md) replaces this section. Controls change the task-local arrangement tree
+[ADR 0052](archive/0052-controls.md) replaces this section. Controls change the task-local arrangement tree
 directly through layout item handles, and a layout run lays it out in the transaction that
 changed it, so there
 is no layout processor, no layout change queue, and no captured animation mode. What this section
@@ -154,7 +155,7 @@ says about where layout runs, its effect rank, and its reads still holds.
   `AnimationMode` when `process` runs. On animation cycles with no layout changes, such as pure
   application output or steady-state animations, the layout processor checks an empty queue and
   never scans or copies `Visual` scene changes.
-- Every arranged or directly placed entity ([ADR 0052](0052-controls.md)) is a **layout item**
+- Every arranged or directly placed entity ([ADR 0052](archive/0052-controls.md)) is a **layout item**
   owned by a non-`Clone` `LayoutItemHandle` whose dense `u32` `Id<LayoutItem>` is its structural
   identity. Creating, updating, exiting, or dropping the handle emits a `LayoutChange`.
 - The parent arrangement's child list (`LayoutItemChange::Children`) is the sole source of
@@ -180,7 +181,7 @@ says about where layout runs, its effect rank, and its reads still holds.
     `RefreshColumnCount` remains in `DesktopEffect` because configuration planning and selection
     read `SharedColumnCounts` before layout runs.
   - When `DesktopEffect::Layout` runs, it lays out once per transaction
-    ([ADR 0052](0052-controls.md)). It calls `LayoutProcessor::process`, which drains the pending
+    ([ADR 0052](archive/0052-controls.md)). It calls `LayoutProcessor::process`, which drains the pending
     `LayoutChange` queue into its dense arrangement tree, runs incremental 3D (`RANK = 3`) bottom-up
     `measure` and top-down `place` passes on affected arrangements, and in that same top-down pass:
     - Updates the settled 3D transform, size, visibility, clip volume, and coordinate space of every
@@ -189,7 +190,7 @@ says about where layout runs, its effect rank, and its reads still holds.
     - Emits `Transform`, `Location`, and `LocationTransition` `SceneChange`s directly into the
       task's scene change queue, honoring each layout item's resolved `AnimationMode`. Showing each
       layout item's `Location` top-down at its first placement removes
-      `TransitionKind::AnimateFrom` ([ADR 0052](0052-controls.md)).
+      `TransitionKind::AnimateFrom` ([ADR 0052](archive/0052-controls.md)).
     - Records only newly placed or resized layout items into a compact `LayoutEvents` buffer
       together with ancestor `changed_children_of` markers. When `!events.is_empty()`,
       `DesktopControl::apply_layout(&events)` walks only affected subtrees, converts integer
@@ -202,7 +203,7 @@ says about where layout runs, its effect rank, and its reads still holds.
 
 ### Projects and launchers are composite controls defining arrangements, not instances
 
-- Every visual level of the desktop is a **control** ([ADR 0052](0052-controls.md)) that defines
+- Every visual level of the desktop is a **control** ([ADR 0052](archive/0052-controls.md)) that defines
   its own arrangements and owns its child controls recursively.
   - `DesktopControl` owns its root arrangement, its root `ProjectControl`, its camera-space `Badge`
     (`Direct`), and its `HoverOutline` (no layout item, because it moves from target to target in
@@ -487,9 +488,9 @@ pub trait Layouter: fmt::Debug + Send {
 ### The work proceeds in steps (joint rollout with ADR 0052)
 
 1. Build `Layouter`, the arrangement tree, and the `Control` core in 3D (`RANK = 3`) with unit tests
-   ([ADR 0052](0052-controls.md), Phase 3). Land a target-based test query facade on today's
+   ([ADR 0052](archive/0052-controls.md), Phase 3). Land a target-based test query facade on today's
    code ahead of Step 2 so behavioral system tests decouple from internal fields before the switch.
-2. Switch the desktop over in the two steps of [ADR 0052](0052-controls.md), Phase 4: first its
+2. Switch the desktop over in the two steps of [ADR 0052](archive/0052-controls.md), Phase 4: first its
    state and ownership, then its layout and hit testing. Convert desktop presenters into recursive
    controls (`DesktopControl`, `ProjectControl`, `LauncherControl`, `InstanceControl`, `TitleBar`,
    `LauncherFace`, `HostedView`, `Badge`, `HoverOutline`) with pure `Matrix` and `Visor` layouters,

@@ -6,10 +6,10 @@ arranges a launcher's instances.
 ## Status: proposed
 
 Amended by [ADR 0046](0046-projects-and-launchers-are-layout-stages.md) (proposed) and
-[ADR 0052](0052-controls.md) (proposed). Applications are no longer multi-instance or multi-panel,
-every instance shares one instance scale across its panels, and layout moves into the desktop's
-arrangement tree. `LauncherControl`'s `Visor` layouter stacks and slides the panels, and its
-connector overlay routes and draws the connectors.
+[ADR 0052](archive/0052-controls.md) (implemented). Applications are no longer multi-instance or
+multi-panel, every instance shares one instance scale across its panels, and layout moves into the
+desktop's arrangement tree. `LauncherControl`'s `Visor` layouter stacks and slides the panels, and
+its connector overlay routes and draws the connectors.
 
 ## Problems this ADR should solve
 

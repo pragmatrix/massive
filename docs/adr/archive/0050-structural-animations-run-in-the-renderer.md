@@ -14,10 +14,10 @@ the location's root, as in ADR 0048, and not in ADR 0049's camera space (see "An
 world space"). What changes beyond that is where the motion runs, and what the desktop has to know
 for it.
 
-Amended by [ADR 0052](../0052-controls.md), whose first phase is built. Snap scopes replace the
+Amended by [ADR 0052](0052-controls.md), which is implemented. Snap scopes replace the
 root snap, the `SnapPresentation` effect, `TransitionKind::SnapSubtree` and the `animate`
-parameter of `set_presence`, which the listings below still show. Removing `StructuralLocation`
-and `TransitionKind::AnimateFrom` is open work of ADR 0052.
+parameter of `set_presence`, which the listings below still show. ADR 0052 also
+removed `StructuralLocation` and `TransitionKind::AnimateFrom`.
 
 ## Context
 
@@ -461,8 +461,8 @@ presenters ([layout_effects.rs](../../../desktop/src/desktop_system/layout_effec
 location therefore starts with a creation transform that no layout chose. That is the only reason
 for the `Unplaced` stage. Layout places a new location in the transaction that creates it, so its
 creation transform is never shown, but its first placement must not animate out of it.
-[ADR 0052](../0052-controls.md) proposes to create scene objects at their first placement, which
-removes the `Unplaced` stage.
+[ADR 0052](0052-controls.md) shows a scene object only from its first placement on, which removed
+the `Unplaced` stage.
 
 ## Follow-up: one animation clock
 
@@ -525,7 +525,7 @@ step further, to the renderer.
 - **Detect the first placement elsewhere.** The renderer could detect it from the visuals drawn
   below a location or from the scene change batch that creates it, and the desktop from its layout
   state. Rejected for the reasons in the considered options of
-  [ADR 0052](../0052-controls.md).
+  [ADR 0052](0052-controls.md).
 - **Animate in camera space, as ADR 0049 does.** An animation would start under the presented
   camera and aim at the camera's target view, which each submission would carry next to the
   presented one. Content that the layout moves while the camera zooms or pans sideways would then

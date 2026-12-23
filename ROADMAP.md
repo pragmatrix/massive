@@ -38,7 +38,7 @@ when.
   system of its own around that control still owns the camera, the focus and the commands.
 - **Source:** 2026-12-16, design session.
 
-### P11: A change processor is one thing
+### P11: A change processor is one thing (solved)
 
 - **Wanted:** A change processor is a step between a task and the renderer that re-processes a
   stream of changes and knows only what flows through it, as the lifetime processor does
@@ -47,6 +47,8 @@ when.
 - **Before:** [ADR 0045][adr-0045] originally called such a step a stage, and an earlier draft of
   [ADR 0046][adr-0046] used the same word for a member of a tree whose members called each other
   directly. In code, desktop effects drove layout (`Measure`, `Place`, `ApplyPlacement`).
+- **Solved:** 2026-12-23, by the arrangement tree, which controls change directly
+  ([ADR 0052][adr-0052], Phases 3 and 4).
 - **Source:** 2026-12-16, design session, which also chose the name "change processor" over
   "stage". 2026-12-19, design session, which took layout out of the change processors, because a
   layout built as a change processor had to copy the control tree it received as changes.
@@ -61,12 +63,14 @@ when.
 - **Solved:** 2026-12-15, by snap scopes ([ADR 0052][adr-0052], Phase 1).
 - **Source:** 2026-12-12, [ADR 0052][adr-0052], Context.
 
-### P10: Some things belong under no layout parent
+### P10: Some things belong under no layout parent (partly solved)
 
 - **Wanted:** Indicators fixed to the camera, tooltips, popovers, a command palette, connectors
   between branches, hover outlines and free 3D objects are placed and hit like everything else.
 - **Before:** Hit testing walked the target tree. It carried exceptions for what overflowed its
   parent, such as the panels of a visor.
+- **Solved so far:** 2026-12-23, a control can place an item in camera space or at another item, and
+  the item is hit like any other ([ADR 0052][adr-0052], Phases 3 and 4).
 - **Source:** 2026-12-12, [ADR 0052][adr-0052], Context.
 
 ### P9: Everything lives in one 3D space (partly solved)
@@ -80,7 +84,7 @@ when.
   (Phase 4).
 - **Source:** 2026-12-12, [ADR 0052][adr-0052], Context.
 
-### P8: One command is one step on screen
+### P8: One command is one step on screen (solved)
 
 - **Wanted:** Everything that follows from one command or event shows as one step, whatever it
   adds, moves or changes. A transaction that adds something and then acts on it needs no particular
@@ -89,11 +93,13 @@ when.
   ([ADR 0043][adr-0043]). A change that acted on something the same transaction added therefore
   reached it before it had a place. This worked only because scene objects existed before layout had
   run, which was the cause of P7. Solving P7 alone would have broken it.
+- **Solved:** 2026-12-23, by one layout run after all changes of a transaction, and by layout items
+  that have their location from the start ([ADR 0052][adr-0052], Phase 4).
 - **Source:** 2026-12-12, [ADR 0052][adr-0052], Context. [ADR 0043][adr-0043], 2026-11-13. The
   design session of 2026-12-16 rejected a split of the startup transaction and an order among
   effects as workarounds.
 
-### P6: The interface is built from reusable controls
+### P6: The interface is built from reusable controls (solved)
 
 - **Wanted:** A title bar, a launcher's background, a badge, and later a button, a label or a 3D
   control is one self-contained unit. It keeps its state, its drawing, its own animations and its
@@ -101,16 +107,20 @@ when.
   other controls. It can be built, tested and reused on its own.
 - **Before:** Each presenter was tied to the desktop's commands. It mixed its state, its drawing
   and the arrangement of its children.
+- **Solved:** 2026-12-23, by the desktop's controls, which replaced the presenters
+  ([ADR 0052][adr-0052], Phase 4).
 - **Source:** 2026-12-12, [ADR 0052][adr-0052], Context. A control defines its own arrangements:
   design session, 2026-12-16.
 
-### P7: A new thing first appears at its place
+### P7: A new thing first appears at its place (solved)
 
 - **Wanted:** Whatever is added becomes visible only where layout puts it. It arrives the way the
   change that added it asks for, such as fading in or starting at the instance that opened it. No
   control carries code of its own for its first appearance.
 - **Before:** Scene objects were created before layout had run, with a position and a size that no
   layout chose. Every presenter and the renderer treated the first placement as a special case.
+- **Solved:** 2026-12-23, by the layout run, which shows an item from its first placement on
+  ([ADR 0052][adr-0052], Phases 3 and 4).
 - **Source:** 2026-12-02, [ADR 0050][adr-0050], Known limitation. [ADR 0052][adr-0052], Context,
   2026-12-12.
 
@@ -169,7 +179,7 @@ when.
 | [0045 A visor is an arc of panels][adr-0045] | proposed, amended by ADR 0046 | P1 | |
 | [0046 Projects and launchers are arrangements in one arrangement tree][adr-0046] | proposed | P1, P2, P3, P4, P11 | Before Step 3: primary-view panel ownership, multi-panel `Instance` representation, multi-panel collapsed-visor rules, panel layouter, and where a scene root waits before its panel exists. Before Step 4: connector live-position tracking under ADR 0050. |
 | [0054 The desktop finder searches what views show][adr-0054] | proposed | P15 | All of it. Phase 1 waits for the ADR that solves P14. |
-| [0052 Controls][adr-0052] | proposed | P6, P7, P8, P9 (partly solved), P10 (partly), P11, P12 (solved) | Three kinds of anchors are deferred. |
+| [0052 Controls][adr-0052] | accepted, implemented | P6, P7, P8, P11, P12 (solved), P9, P10 (partly solved) | Three kinds of anchors, and hit testing of shapes other than boxes. |
 | None yet, see the [plan][out-of-process] | draft | P5 | |
 | None yet | | P14 | Depends on P6. ADR 0046 and ADR 0052 now settle controls and arrangements, so a text box ADR can build on them. |
 | None yet | | P13 | ADR 0052 makes `DesktopControl` a composite control over the desktop-agnostic arrangement tree and 3D hit testing. Moving camera and command orchestration out of `DesktopSystem` stays open. |
@@ -187,5 +197,5 @@ because the desktop finder's query field is the first control that takes text in
 [adr-0045]: docs/adr/0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md
 [adr-0046]: docs/adr/0046-projects-and-launchers-are-layout-stages.md
 [adr-0050]: docs/adr/archive/0050-structural-animations-run-in-the-renderer.md
-[adr-0052]: docs/adr/0052-controls.md
+[adr-0052]: docs/adr/archive/0052-controls.md
 [adr-0054]: docs/adr/0054-the-desktop-finder-searches-what-views-show.md

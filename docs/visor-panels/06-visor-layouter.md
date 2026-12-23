@@ -88,7 +88,7 @@ lane counts it receives.
   ([03](03-panels-on-the-visor.md)).
 - **A title bar per panel**, owned inline by `PanelControl` under the revised
   [ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md) and
-  [ADR 0052](../adr/0052-controls.md). It shows the title of the panel's remembered view and selects
+  [ADR 0052](../adr/archive/0052-controls.md). It shows the title of the panel's remembered view and selects
   the instance on click ([03](03-panels-on-the-visor.md)).
 - **Positions** for all views, relative to their panels.
 - **The panel structure**, reported to the parent side for the connector stage. It is the order of

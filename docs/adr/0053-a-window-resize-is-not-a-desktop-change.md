@@ -5,8 +5,8 @@ search its changes for a resize before it ran them.
 
 ## Status: proposed
 
-Amended by [ADR 0052](0052-controls.md) (proposed). Once both ADRs are implemented, `resize_window`
-pushes `window_size` to `DesktopControl` and marks `DesktopEffect::Layout` and
+Amended by [ADR 0052](archive/0052-controls.md) (implemented). Once this ADR is implemented,
+`resize_window` pushes `window_size` to `DesktopControl` and marks `DesktopEffect::Layout` and
 `UpdateDesiredCamera` instead of `Measure` and `LayoutZoomLevelIndicator` (until ADR 0053 lands,
 ADR 0052 Phase 4 wires the same behavior on `DesktopChange::WindowResized`).
 
@@ -22,7 +22,7 @@ makes the camera visibly leave the focused content
 
 A transaction decides whether it animates before its first change runs, because the snap scope that
 makes it not animate has to cover every value the transaction sets
-([ADR 0052](0052-controls.md)). As long as the resize is one change among others, the transaction
+([ADR 0052](archive/0052-controls.md)). As long as the resize is one change among others, the transaction
 can learn about it only by looking for it:
 
 - `DesktopSystem::transact` scans the changes for a `WindowResized` before the first one runs.
