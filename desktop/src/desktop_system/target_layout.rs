@@ -46,11 +46,11 @@ pub trait TargetLayout {
     ) -> Result<AppliedPlacement>;
 }
 
-/// The values layout reads beside the aggregates: the panel size, the window size, and the
+/// The values layout reads beside the aggregates: the default view size, the window size, and the
 /// instance layout treats as focused.
 #[derive(Debug, Clone, Copy)]
 pub struct LayoutInputs {
-    pub default_panel_size: SizePx,
+    pub default_view_size: SizePx,
     pub window_size: SizePx,
     /// The instance layout treats as focused, `None` when no instance is focused. Layout reads the
     /// layout focus here, not the live keyboard focus (ADR 0002).
@@ -65,7 +65,7 @@ pub struct LayoutContext<'a> {
     pub instances: &'a InstanceStore,
     /// How many columns each project's matrix lays out (ADR 0035).
     pub shared_column_counts: &'a SharedColumnCounts,
-    pub default_panel_size: SizePx,
+    pub default_view_size: SizePx,
     pub window_size: SizePx,
     /// The instance that holds the layout focus (ADR 0002), not the live keyboard focus. A visor
     /// expands while one of its instances holds it.

@@ -262,9 +262,9 @@ pub struct TransactionOutput {
 pub struct DesktopSystem {
     env: DesktopEnvironment,
 
-    default_panel_size: SizePx,
+    default_view_size: SizePx,
     /// The window state, committed by `DesktopChange::WindowResized` — the
-    /// constructor seeds it from the instance extent, the default panel size plus the title bar
+    /// constructor seeds it from the instance extent, the default view size plus the title bar
     /// (ADR 0014: the spawn path reads the inner size to seed a fullscreen instance's application
     /// canvas).
     window_state: WindowState,
@@ -337,7 +337,7 @@ impl Aggregates {
 impl DesktopSystem {
     pub fn new(
         env: DesktopEnvironment,
-        default_panel_size: SizePx,
+        default_view_size: SizePx,
         instance_title_bar_metrics: InstanceTitleBarMetrics,
         aggregate: RuntimeConfiguration,
     ) -> Result<Self> {
@@ -354,10 +354,10 @@ impl DesktopSystem {
         let mut system = Self {
             env,
 
-            default_panel_size,
-            // The window starts at the extent of an instance: its title bar and its panel (ADR 0019).
+            default_view_size,
+            // The window starts at the extent of an instance: its title bar and its view (ADR 0019).
             window_state: WindowState::new(
-                instance_extent(default_panel_size, instance_title_bar_metrics.height),
+                instance_extent(default_view_size, instance_title_bar_metrics.height),
                 false,
             ),
 

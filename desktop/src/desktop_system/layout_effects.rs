@@ -35,7 +35,7 @@ impl DesktopSystem {
     /// (ADR 0002).
     pub fn layout_inputs(&self) -> LayoutInputs {
         LayoutInputs {
-            default_panel_size: self.default_panel_size,
+            default_view_size: self.default_view_size,
             window_size: self.window_state.inner_size,
             focused_instance: self.layout_focus,
         }
@@ -219,7 +219,7 @@ fn layout_algorithm<'a>(
 impl Aggregates {
     pub(super) fn layout_context(&self, inputs: LayoutInputs) -> LayoutContext<'_> {
         let LayoutInputs {
-            default_panel_size,
+            default_view_size,
             window_size,
             focused_instance,
         } = inputs;
@@ -228,7 +228,7 @@ impl Aggregates {
             configuration: &self.configuration,
             instances: &self.instances,
             shared_column_counts: &self.shared_column_counts,
-            default_panel_size,
+            default_view_size,
             window_size,
             focused_instance,
             title_bar_metrics: self.instance_title_bar_metrics,

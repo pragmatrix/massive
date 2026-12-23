@@ -171,7 +171,7 @@ impl MatrixGrid {
 /// The extent of one slot, a launcher's default panel with its title bar: every column spans its
 /// width, and no slot's content presents larger.
 pub fn slot_extent(context: &LayoutContext) -> SizePx {
-    instance_extent(context.default_panel_size, context.title_bar_metrics.height)
+    instance_extent(context.default_view_size, context.title_bar_metrics.height)
 }
 
 /// Where content spanning `span` starts to sit centered in `extent`, on whole pixels so it stays on

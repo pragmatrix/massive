@@ -36,16 +36,16 @@ pub fn fullscreen_scale(panel_size: SizePx, view_size: SizePx) -> f64 {
     }
 }
 
-/// The size a view presents at in `mode` (ADR 0014, ADR 0019): the regular panel, or the window
+/// The size a view presents at in `mode` (ADR 0014, ADR 0019): the default size, or the window
 /// below the instance title bar. The title bar spans the same width.
 pub fn view_size(
     mode: FullScreenMode,
-    panel_size: SizePx,
+    default_view_size: SizePx,
     window_size: SizePx,
     title_bar_height: u32,
 ) -> SizePx {
     match mode {
-        FullScreenMode::Regular => panel_size,
+        FullScreenMode::Regular => default_view_size,
         FullScreenMode::FullScreen => SizePx::new(
             window_size.width,
             window_size.height.saturating_sub(title_bar_height),

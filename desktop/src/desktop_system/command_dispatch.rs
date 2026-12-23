@@ -112,14 +112,14 @@ impl DesktopSystem {
                 let mut changes: Changes = if let Some(view_parent) = view_parent {
                     // The spawned application's `size_px` seeds its canvas: a
                     // fullscreen primary instance presents at the window below its
-                    // title bar, not the panel, so it must start at that size or
+                    // title bar, not at the default size, so it must start at that size or
                     // its first frames render panel-sized and reflow on Resized
                     // (ADR 0014, ADR 0019).
                     let initial_size_px = view_size(
                         kind.initial_full_screen_mode(
                             self.aggregates.configuration[launcher].full_screen_mode,
                         ),
-                        self.default_panel_size,
+                        self.default_view_size,
                         self.window_state.inner_size,
                         self.aggregates.instance_title_bar_metrics.height,
                     );
@@ -480,7 +480,7 @@ impl DesktopSystem {
                 DesktopEffect::SetWindowFullScreen.mark();
             }
             DesktopChange::ResizeAll(size_px) => {
-                self.default_panel_size = size_px;
+                self.default_view_size = size_px;
                 // Root measurement otherwise reuses descendant measurements made for the previous
                 // panel extent, leaving project and matrix slots at their old sizes.
                 self.layout_state.clear();

@@ -299,7 +299,7 @@ impl TargetLayout for InstancePresenter {
     ) -> MeasuredLayout<2> {
         let size: LayoutSize<2> = match part {
             InstancePart::Instance => {
-                instance_extent(context.default_panel_size, context.title_bar_metrics.height).into()
+                instance_extent(context.default_view_size, context.title_bar_metrics.height).into()
             }
             // The bar spans the view and keeps its regular height on screen, because Full Screen
             // Mode scales it together with the view (ADR 0019).
@@ -398,7 +398,7 @@ impl InstancePresenter {
     fn view_size(&self, context: &LayoutContext) -> SizePx {
         view_size(
             self.presented_full_screen_mode(context),
-            context.default_panel_size,
+            context.default_view_size,
             context.window_size,
             context.title_bar_metrics.height,
         )
@@ -488,9 +488,9 @@ fn launcher_title(launcher_name: &str, kind: InstanceKind) -> String {
     }
 }
 
-/// The extent of an instance for a regular `panel_size`: its title bar above the panel (ADR 0019).
-pub fn instance_extent(panel_size: SizePx, title_bar_height: u32) -> SizePx {
-    SizePx::new(panel_size.width, panel_size.height + title_bar_height)
+/// The extent of an instance for a regular `view_size`: its title bar above the view (ADR 0019).
+pub fn instance_extent(view_size: SizePx, title_bar_height: u32) -> SizePx {
+    SizePx::new(view_size.width, view_size.height + title_bar_height)
 }
 
 /// The bar's sizes in pixels at regular presentation scale (ADR 0019). They follow the monitor's

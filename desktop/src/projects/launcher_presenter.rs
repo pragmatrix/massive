@@ -128,10 +128,10 @@ impl LauncherPresenter {
         children: &[MeasuredLayout<2>],
         center_index: usize,
         expanded: bool,
-        default_panel_size: SizePx,
+        default_view_size: SizePx,
         placements: &mut [Placement<Transform, 2>],
     ) {
-        let offset = centered_children_offset(children, default_panel_size.width as i32);
+        let offset = centered_children_offset(children, default_view_size.width as i32);
 
         let Some(summary) = visor_layout_summary(offset, children) else {
             place_container_children(
@@ -313,7 +313,7 @@ impl TargetLayout for LauncherPresenter {
             children.measurements,
             center_index,
             expanded,
-            context.default_panel_size,
+            context.default_view_size,
             children.placements,
         );
     }
