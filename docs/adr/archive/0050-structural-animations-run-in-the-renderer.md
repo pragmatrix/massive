@@ -151,8 +151,12 @@ cannot drift apart.
   has no motion of its own, and its new values reach the leader's animation through the composition.
   When the alpha changes, the following ends, and the location animates on its own from where it is
   shown. Otherwise a control that turns invisible while it follows would vanish at once.
-- **Ending.** Following ends when the leader's animation ends, also when an `AtOnce` ends it early,
-  and when the leader is no longer below the follower.
+- **The leader gets another place in the follower**, or moves out of it. The following ends, and
+  the follower animates from where it is shown to its own place, with the timing of the leader's
+  animation. Following on would fit the follower around the leader's new place at once. A project
+  whose leading slot moves into a new group would then jump to twice its size.
+- **Ending.** Following also ends when the leader's animation ends, even when an `AtOnce` ends it
+  early.
 
 ### Location transitions in the scene protocol
 

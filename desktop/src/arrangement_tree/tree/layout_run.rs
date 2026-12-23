@@ -70,7 +70,7 @@ impl ArrangementTree {
         };
         run.place_from_roots();
         self.hide_unplaced();
-        // Last, because an item that is placed later in the run would animate on its own again.
+        // Last, because an item that appears later in the run would stop following.
         self.start_following();
     }
 

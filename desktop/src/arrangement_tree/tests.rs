@@ -170,37 +170,6 @@ async fn an_item_that_would_follow_a_leader_not_below_it_enters_at_once() {
     .await;
 }
 
-/// The renderer ends the following when the item gets an animation of its own, so the run must send
-/// that one first.
-#[tokio::test]
-async fn an_item_that_moves_in_the_run_that_lets_it_follow_ends_up_following() {
-    with_layout_task(async {
-        let mut root = root(Probe::extent());
-        let mut follower = Arrangement::new(Probe::extent());
-        let mut leader = leaf(10);
-        follower.insert_at(0.into(), &mut leader, 0);
-        root.insert_at(0.into(), &mut follower, 0);
-        lay_out_animating();
-
-        root.set_child_input(&follower, 40);
-        follower.follow(leader.to_ref());
-        let changes = lay_out_animating();
-
-        let last_kind = changes
-            .iter()
-            .rev()
-            .find_map(|change| transition(change, follower.location()))
-            .map(|(_, kind)| kind);
-        assert_eq!(
-            last_kind,
-            Some(TransitionKind::Follow {
-                leader: leader.location()
-            })
-        );
-    })
-    .await;
-}
-
 #[tokio::test]
 async fn a_setter_snaps_until_a_run_shows_the_item() {
     with_layout_task(async {

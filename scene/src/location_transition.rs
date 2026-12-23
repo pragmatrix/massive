@@ -19,7 +19,8 @@ pub enum TransitionKind {
     ///
     /// While the leader is animating, the location has no animation of its own. It is shown where
     /// the leader's animation and the local transforms between the two put it, so both stay
-    /// attached through every interruption.
+    /// attached through every interruption. When the leader gets another place in the location, or
+    /// moves out of it, the location animates from where it is shown to its own presence instead.
     ///
     /// The leader's animation has no alpha for the location. An `Animate` that changes the
     /// location's alpha therefore ends the following and starts an animation of its own.

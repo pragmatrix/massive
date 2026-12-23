@@ -56,6 +56,8 @@ struct NextRun {
     /// Items that got a new parent or anchor, or lost theirs.
     relinked: Vec<LayoutItemKey>,
     /// Items that start to follow another item, each with its leader.
+    ///
+    /// They start at the end of the run, because a new item has no place in the scene before it.
     followers: Vec<(LayoutItemKey, LayoutItemRef)>,
 }
 

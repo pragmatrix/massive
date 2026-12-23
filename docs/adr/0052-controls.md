@@ -423,7 +423,7 @@ visible itself. A setter called in the same transaction therefore animates.
      move there at once too. A run that does not animate sends an `AtOnce` for each item below one
      that turns invisible or moves below an invisible one.
   6. It sends `TransitionKind::Follow` for each placed item that `follow` was called for since the
-     last run. This comes last, because an `Animate` sent later could end the following.
+     last run. This comes last, because an item that appears later in the run would stop following.
 
   Between runs, the tree keeps only flags on its item records and the lists of changed items, which
   each run empties. Its working memory is reused, so a run allocates nothing in steady state.
@@ -1163,8 +1163,8 @@ with itself.
   - a change below an arrangement that moves into a new popup in the same transaction reaching its
     item, and a run placing each arrangement below an anchored item once;
   - `Entry::From`, also on a location an earlier run created at alpha 0;
-  - `follow` with a leader added in the same transaction, with a dropped leader, with a leader that
-    is not below the follower, and for an item that moves in the same run;
+  - `follow` with a leader added in the same transaction, with a dropped leader, and with a leader
+    that is not below the follower;
   - a setter snapping before the first run, every item of a run taking the transaction's mode, and
     a first `Resize` snapping while a later one animates;
   - a rule's child inputs staying in line when a child drops itself, `set_child_input`, and a

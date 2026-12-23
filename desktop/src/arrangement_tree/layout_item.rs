@@ -67,6 +67,9 @@ impl LayoutItem {
     ///
     /// The item jumps to its place around `leader`, which must be below the item. If it is not, the
     /// item does not follow it, and the run logs a warning.
+    ///
+    /// When `leader` gets another place in the item, the item stops following and animates to its
+    /// own place.
     pub fn follow(&mut self, leader: LayoutItemRef) {
         with_tree(|tree| tree.follow(self.to_ref(), leader));
     }
