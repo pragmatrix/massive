@@ -97,12 +97,9 @@ impl HostedView {
         self.application_view = Some(application_view);
         self.movement.modify(|movement, context| {
             movement.alpha.snap(0.0);
-            movement.alpha.animate_with(
-                context,
-                1.0,
-                structural_animation::DURATION,
-                structural_animation::INTERPOLATION,
-            );
+            movement
+                .alpha
+                .animate_with(context, 1.0, structural_animation::PROFILE);
         });
     }
 
@@ -116,12 +113,9 @@ impl HostedView {
 
     fn set_size(&mut self, size: Size) {
         self.movement.modify(move |movement, context| {
-            movement.size.animate_with(
-                context,
-                RatioSize(size),
-                structural_animation::DURATION,
-                structural_animation::INTERPOLATION,
-            );
+            movement
+                .size
+                .animate_with(context, RatioSize(size), structural_animation::PROFILE);
         });
         if let Some(application_view) = &mut self.application_view {
             application_view.resize(SizePx::new(size.width as u32, size.height as u32));

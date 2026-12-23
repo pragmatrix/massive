@@ -245,7 +245,7 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
         // Halfway through the transition, `x` is still at its screen transform from before the
         // grouping.
         let mut frame = massive_applications::begin_frame();
-        frame.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION / 2);
+        frame.upgrade_to_refresh_cycle(start_time + structural_animation::PROFILE.duration / 2);
         scene.submit(&mut system, frame);
 
         let [x_screen_mid] = scene.screens([x_loc]);
@@ -255,7 +255,7 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
         );
         // Once the transition finishes, both launchers are shown at their placements.
         let mut frame = massive_applications::begin_frame();
-        frame.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION);
+        frame.upgrade_to_refresh_cycle(start_time + structural_animation::PROFILE.duration);
         let camera_end = scene.submit(&mut system, frame);
 
         let [x_screen_end, a1_screen_actual_end] = scene.screens([x_loc, a1_loc]);
@@ -330,7 +330,7 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
             TransactionEffectsMode::UserGestureActive,
         )?;
         let location = system.location_of(DesktopTarget::Instance(instance));
-        let release = task_context::animation_time() + structural_animation::DURATION;
+        let release = task_context::animation_time() + structural_animation::PROFILE.duration;
         scene.submit(&mut system, frame);
 
         scene.submit(&mut system, refresh_cycle_at(release));
@@ -354,7 +354,7 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
 
         scene.submit(
             &mut system,
-            refresh_cycle_at(release + structural_animation::DURATION / 2),
+            refresh_cycle_at(release + structural_animation::PROFILE.duration / 2),
         );
         let halfway_alpha = scene.alpha(location);
         assert!(
@@ -364,7 +364,7 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
 
         scene.submit(
             &mut system,
-            refresh_cycle_at(release + structural_animation::DURATION),
+            refresh_cycle_at(release + structural_animation::PROFILE.duration),
         );
         let expanded = system
             .target_box(DesktopTarget::Instance(instance))
@@ -518,7 +518,7 @@ async fn a_visor_stays_on_its_row_while_the_camera_is_retargeted() -> Result<()>
         navigate_down(&mut system, &mut instance_manager)?;
         scene.submit(&mut system, frame);
 
-        let end = time + 2 * structural_animation::DURATION;
+        let end = time + 2 * structural_animation::PROFILE.duration;
         while time < end {
             time += Duration::from_millis(16);
             refresh(&mut scene, &mut system, time);

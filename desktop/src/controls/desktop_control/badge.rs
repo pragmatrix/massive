@@ -114,8 +114,7 @@ impl BadgeMovement {
         self.timeline.animate_with(
             context,
             1.0,
-            zoom_level_indicator::DURATION,
-            Interpolation::Linear,
+            (zoom_level_indicator::DURATION, Interpolation::Linear),
         );
     }
 

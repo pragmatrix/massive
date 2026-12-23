@@ -5,9 +5,8 @@
 //! presence is kept, so the start of a later transition reads it there.
 
 use std::collections::HashMap;
-use std::time::Duration;
 
-use massive_motion::{Animated, Instant, Interpolation};
+use massive_motion::{Animated, Instant, MotionProfile};
 use massive_scene::{
     Id, Location, LocationParent, LocationSpace, LocationTransition, Presence, RenderChange,
     Transform, TransitionKind, TransitionTiming, Visual,
@@ -359,11 +358,9 @@ struct Animation {
     presence: Animated<Presence>,
     /// The space `presence` is in.
     space: LocationSpace,
-    /// The duration of the latest location transition. A retarget that comes without a transition
-    /// of its own, such as from a moving ancestor, animates with it.
-    duration: Duration,
-    /// The interpolation of the latest location transition, used like `duration`.
-    interpolation: Interpolation,
+    /// The motion profile of the latest location transition. A retarget that comes without a
+    /// transition of its own, such as from a moving ancestor, animates with it.
+    motion_profile: MotionProfile,
     /// The start time of a transition received in the current scene change batch, consumed by the
     /// next [`Self::aim_at`]. `None` once consumed.
     pending_start: Option<Instant>,
@@ -374,8 +371,7 @@ impl Animation {
         Self {
             presence: Animated::new(start),
             space,
-            duration: timing.duration,
-            interpolation: timing.interpolation,
+            motion_profile: timing.motion_profile,
             pending_start: Some(timing.start_time),
         }
     }
@@ -385,8 +381,7 @@ impl Animation {
     /// The running animation keeps its path if the target stays unchanged. The start time is
     /// consumed on the next [`Self::aim_at`].
     fn retime(&mut self, timing: TransitionTiming) {
-        self.duration = timing.duration;
-        self.interpolation = timing.interpolation;
+        self.motion_profile = timing.motion_profile;
         self.pending_start = Some(timing.start_time);
     }
 
@@ -399,7 +394,7 @@ impl Animation {
     fn aim_at(&mut self, animation_time: Instant, target: Presence) {
         let start_time = self.pending_start.take().unwrap_or(animation_time);
         self.presence
-            .animate_at(start_time, target, self.duration, self.interpolation);
+            .animate_at(start_time, target, self.motion_profile);
     }
 }
 
@@ -490,16 +485,17 @@ fn transform_relative_to(
 mod tests {
     use std::mem;
     use std::sync::OnceLock;
+    use std::time::Duration;
 
     use massive_geometry::{Quaternion, Transform};
-    use massive_motion::Ease;
+    use massive_motion::{Ease, Interpolation};
     use massive_scene::{RenderChange, RenderObjectChange, RenderSceneChange, id_generator};
 
     use super::*;
     use crate::scene::SceneState;
 
     const DURATION: Duration = Duration::from_millis(500);
-    const INTERPOLATION: Interpolation = Interpolation::CubicOut;
+    const MOTION_PROFILE: MotionProfile = MotionProfile::new(DURATION, Interpolation::CubicOut);
 
     const PARENT: u32 = 1;
     const CHILD: u32 = 2;
@@ -855,7 +851,7 @@ mod tests {
         animations.transition(
             PARENT,
             TransitionKind::Animate(TransitionTiming {
-                interpolation: OVERSHOOTING,
+                motion_profile: MotionProfile::new(DURATION, OVERSHOOTING),
                 ..timing(Duration::ZERO)
             }),
         );
@@ -1261,8 +1257,7 @@ mod tests {
     fn timing(start: Duration) -> TransitionTiming {
         TransitionTiming {
             start_time: self::start() + start,
-            duration: DURATION,
-            interpolation: INTERPOLATION,
+            motion_profile: MOTION_PROFILE,
         }
     }
 

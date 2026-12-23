@@ -85,8 +85,7 @@ impl LauncherFace {
                 movement.background_color.animate_with(
                     context,
                     color,
-                    mcp_indicator::COLOR_DURATION,
-                    mcp_indicator::COLOR_INTERPOLATION,
+                    mcp_indicator::COLOR_PROFILE,
                 );
             });
     }
@@ -102,12 +101,9 @@ impl LauncherFace {
     fn fade_to(&mut self, alpha: f32) {
         self.movement
             .queue_modification(self.item.animation_mode(), move |movement, context| {
-                movement.fader.animate_with(
-                    context,
-                    alpha,
-                    launcher::FADING_DURATION,
-                    launcher::FADING_INTERPOLATION,
-                );
+                movement
+                    .fader
+                    .animate_with(context, alpha, launcher::FADING_PROFILE);
             });
     }
 

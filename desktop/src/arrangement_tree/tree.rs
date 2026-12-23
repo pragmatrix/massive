@@ -12,12 +12,11 @@ use std::any::Any;
 use std::cell::{RefCell, RefMut};
 use std::mem;
 use std::thread;
-use std::time::Duration;
 
 use massive_applications::task_context;
 use massive_geometry::{Size3, Transform, Vector3};
 use massive_layout::{ArrangementRule, ChildIndex, MeasuredLayout, Size};
-use massive_motion::Interpolation;
+use massive_motion::MotionProfile;
 use massive_scene::prelude::*;
 use massive_scene::{LocationParent, LocationSpace, Presence, TransitionKind};
 use slotmap::{SecondaryMap, SparseSecondaryMap};
@@ -25,7 +24,7 @@ use tokio::task_local;
 
 use super::{Anchor, Anchoring, Entry, Hit, TargetBox};
 use layout_item_records::LayoutItemRecords;
-use layout_run::{Scratch, TransitionStyle};
+use layout_run::Scratch;
 
 task_local! {
     // Every call borrows the tree only while it runs. It is borrowed already when a closure passed
@@ -41,7 +40,8 @@ task_local! {
 pub struct ArrangementTree {
     records: LayoutItemRecords,
     next_run: NextRun,
-    transition: TransitionStyle,
+    /// How items move when a run animates.
+    motion_profile: MotionProfile,
     /// The hit targets of the items that have one. They are not part of the records, and the map is
     /// sparse, so a hit test visits only these items.
     hit_targets: SparseSecondaryMap<LayoutItemKey, Box<dyn Any + Send + Sync>>,
@@ -342,15 +342,12 @@ struct ItemLocation {
 const MEASURED: &str = "A run measures an arrangement before reading its size";
 
 impl ArrangementTree {
-    /// Creates an empty tree whose runs animate with `duration` and `interpolation`.
-    pub fn new(duration: Duration, interpolation: Interpolation) -> Self {
+    /// Creates an empty tree whose runs animate with `motion_profile`.
+    pub fn new(motion_profile: MotionProfile) -> Self {
         Self {
             records: LayoutItemRecords::default(),
             next_run: NextRun::default(),
-            transition: TransitionStyle {
-                duration,
-                interpolation,
-            },
+            motion_profile,
             hit_targets: SparseSecondaryMap::new(),
             scratch: Scratch::default(),
         }

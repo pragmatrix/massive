@@ -153,11 +153,7 @@ fn run(
 
 /// Runs `future` with the task context installed, as the desktop's task runs.
 async fn with_desktop_context<F: Future>(future: F) -> F::Output {
-    let with_layout = current_layout::install(
-        structural_animation::DURATION,
-        structural_animation::INTERPOLATION,
-        future,
-    );
+    let with_layout = current_layout::install(structural_animation::PROFILE, future);
     task_context::with_context(task_context(), with_layout).await
 }
 

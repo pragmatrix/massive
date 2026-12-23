@@ -1,7 +1,5 @@
-use std::time::Duration;
-
 use massive_geometry::Transform;
-use massive_motion::{Instant, Interpolation};
+use massive_motion::{Instant, MotionProfile};
 
 use crate::{Handle, Id, Location, LocationParent, Presence, SceneChange, current_queue};
 
@@ -36,8 +34,7 @@ pub enum TransitionKind {
 pub struct TransitionTiming {
     /// The animation time of the cycle that sent the transition.
     pub start_time: Instant,
-    pub duration: Duration,
-    pub interpolation: Interpolation,
+    pub motion_profile: MotionProfile,
 }
 
 /// One change that writes a location and its transform and says how the renderer shows the new

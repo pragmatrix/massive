@@ -516,6 +516,10 @@ _Avoid_: resolved change, renderer change
 How one animated value moves from where it is shown toward its target. It follows an interpolation path, shaped by an easing curve, and blends into a new path when the target changes before the value arrives. A motion depends on no animation cycle, so whoever holds the value can advance it to any time.
 _Avoid_: animation (the cycle runtime's term), tween
 
+**Motion profile**:
+How long a motion takes and how it eases. Motions that belong together share one, such as those of a layout change and of the controls that resize with it.
+_Avoid_: animation style, transition style
+
 **Animation cycle**:
 One pass of a task from an event to its frame submission, in which every animated value reads the same animation time. A cycle that starts with a display refresh is a refresh cycle, and any other is an event processing cycle.
 _Avoid_: tick, frame

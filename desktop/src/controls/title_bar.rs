@@ -123,8 +123,7 @@ impl TitleBar {
                 movement.background_color.animate_with(
                     context,
                     color,
-                    mcp_indicator::COLOR_DURATION,
-                    mcp_indicator::COLOR_INTERPOLATION,
+                    mcp_indicator::COLOR_PROFILE,
                 );
             });
     }
@@ -133,12 +132,9 @@ impl TitleBar {
     pub fn fade_in(&self) {
         self.movement.modify(|movement, context| {
             movement.alpha = 0.0.into();
-            movement.alpha.animate_with(
-                context,
-                1.0,
-                structural_animation::DURATION,
-                structural_animation::INTERPOLATION,
-            );
+            movement
+                .alpha
+                .animate_with(context, 1.0, structural_animation::PROFILE);
         });
     }
 
@@ -232,12 +228,9 @@ impl TitleBar {
                 .background
                 .update_with(|background| background.decal_order = Some(background_order));
             movement.move_to(context, place.inverse() * final_place, final_size);
-            movement.alpha.animate_with(
-                context,
-                0.0,
-                structural_animation::DURATION,
-                structural_animation::INTERPOLATION,
-            );
+            movement
+                .alpha
+                .animate_with(context, 0.0, structural_animation::PROFILE);
         });
         self.movement
             .release_when_settled((self.text_transform, self.text_visual));
@@ -245,12 +238,9 @@ impl TitleBar {
 
     fn set_size(&mut self, size: Size) {
         self.movement.modify(move |movement, context| {
-            movement.size.animate_with(
-                context,
-                RatioSize(size),
-                structural_animation::DURATION,
-                structural_animation::INTERPOLATION,
-            );
+            movement
+                .size
+                .animate_with(context, RatioSize(size), structural_animation::PROFILE);
         });
         // The text is fitted to the final size once, not to every step of the animation.
         self.size = Some(size);
@@ -316,18 +306,10 @@ impl TitleBarMovement {
         // swell or shrink on its way.
         self.place = (*self.place.latest()).into();
         self.size = (*self.size.latest()).into();
-        self.place.animate_with(
-            context,
-            place,
-            structural_animation::DURATION,
-            structural_animation::INTERPOLATION,
-        );
-        self.size.animate_with(
-            context,
-            RatioSize(size),
-            structural_animation::DURATION,
-            structural_animation::INTERPOLATION,
-        );
+        self.place
+            .animate_with(context, place, structural_animation::PROFILE);
+        self.size
+            .animate_with(context, RatioSize(size), structural_animation::PROFILE);
     }
 
     fn show(&mut self, progress: AnimationProgress) {

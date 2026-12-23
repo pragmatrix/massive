@@ -376,7 +376,7 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
             project_control(system, project).header_item().location()
         };
         // Later than now, because a frame in which nothing animates yet starts no earlier than now.
-        let start_time = task_context::animation_time() + structural_animation::DURATION;
+        let start_time = task_context::animation_time() + structural_animation::PROFILE.duration;
         scene.submit(&mut system, frame);
         // The camera keeps the slots where they are in the window, and so the header above them.
         let [mut inner_text, mut outer_text] = scene
@@ -390,8 +390,8 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
         let mut outer_before = outer_at_rest;
 
         for frame_index in 0..3 * FRAMES_PER_UNGROUPING {
-            let time =
-                start_time + structural_animation::DURATION * frame_index / FRAMES_PER_ANIMATION;
+            let time = start_time
+                + structural_animation::PROFILE.duration * frame_index / FRAMES_PER_ANIMATION;
             task_context::with_animation_and_movement(|animation, movements| {
                 animation.upgrade_to_refresh_cycle(time);
                 movements.apply_animations(animation.animation_time());
@@ -515,7 +515,7 @@ async fn quick_grouping_keeps_the_header_as_wide_as_the_slots() -> Result<()> {
             TransactionEffectsMode::Setup,
         )?;
         // Later than now, because a frame in which nothing animates yet starts no earlier than now.
-        let start_time = task_context::animation_time() + structural_animation::DURATION;
+        let start_time = task_context::animation_time() + structural_animation::PROFILE.duration;
         scene.submit(&mut system, frame);
         let [text] = scene.visuals_showing(&[header_text(&system)]);
         // The headers right above the slots, before and after the latest grouping.
@@ -523,8 +523,8 @@ async fn quick_grouping_keeps_the_header_as_wide_as_the_slots() -> Result<()> {
         let mut group_header = text.location;
 
         for frame_index in 0..3 * FRAMES_PER_GROUPING {
-            let time =
-                start_time + structural_animation::DURATION * frame_index / FRAMES_PER_ANIMATION;
+            let time = start_time
+                + structural_animation::PROFILE.duration * frame_index / FRAMES_PER_ANIMATION;
             task_context::with_animation_and_movement(|animation, movements| {
                 animation.upgrade_to_refresh_cycle(time);
                 movements.apply_animations(animation.animation_time());

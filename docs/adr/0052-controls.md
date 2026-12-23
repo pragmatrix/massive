@@ -1227,8 +1227,8 @@ today's layout and hit testing keep working:
 `layout_state.rs`) and the arrangement tree never coexist half-migrated:
 
 - Install the arrangement tree (`current_layout::install`) in the desktop's task, inside its scene
-  change queue, so a handle that drops sends its scene releases. Its duration and interpolation
-  are tuning values in [constants.rs](../../desktop/src/policy/constants.rs).
+  change queue, so a handle that drops sends its scene releases. Its motion profile
+  is a tuning value in [constants.rs](../../desktop/src/policy/constants.rs).
 - Give `HostedView` a sender for its instance's view events, so it sends `ViewEvent::Resized` when
   it takes its resize.
 - Implement pure 3D `Matrix` (plus shared `matrix_area_box` taking `matrix_measured_size`, with

@@ -9,10 +9,10 @@
 pub mod structural_animation {
     use std::time::Duration;
 
-    use massive_motion::Interpolation;
+    use massive_motion::{Interpolation, MotionProfile};
 
-    pub const DURATION: Duration = Duration::from_millis(500);
-    pub const INTERPOLATION: Interpolation = Interpolation::CubicOut;
+    pub const PROFILE: MotionProfile =
+        MotionProfile::new(Duration::from_millis(500), Interpolation::CubicOut);
 }
 
 /// The MCP activation indicator's color change when an MCP root starts or stops covering content
@@ -20,10 +20,10 @@ pub mod structural_animation {
 pub mod mcp_indicator {
     use std::time::Duration;
 
-    use massive_motion::Interpolation;
+    use massive_motion::{Interpolation, MotionProfile};
 
-    pub const COLOR_DURATION: Duration = Duration::from_millis(300);
-    pub const COLOR_INTERPOLATION: Interpolation = Interpolation::CubicOut;
+    pub const COLOR_PROFILE: MotionProfile =
+        MotionProfile::new(Duration::from_millis(300), Interpolation::CubicOut);
 }
 
 /// Limits on how deeply the desktop configuration nests, for every way it changes.
@@ -46,11 +46,11 @@ pub mod tools {
 pub mod hover_outline {
     use std::time::Duration;
 
-    use massive_motion::Interpolation;
+    use massive_motion::{Interpolation, MotionProfile};
 
-    /// How long the outline takes to fade or follow a new target.
-    pub const ANIMATION_DURATION: Duration = Duration::from_millis(250);
-    pub const INTERPOLATION: Interpolation = Interpolation::CubicOut;
+    /// How the outline fades or follows a new target.
+    pub const PROFILE: MotionProfile =
+        MotionProfile::new(Duration::from_millis(250), Interpolation::CubicOut);
     /// The outline's stroke width and its outset from the target, in pixels.
     pub const STROKE: (f64, f64) = (10.0, 10.0);
 }
@@ -132,12 +132,12 @@ pub mod matrix {
 pub mod launcher {
     use std::time::Duration;
 
-    use massive_motion::Interpolation;
+    use massive_motion::{Interpolation, MotionProfile};
 
-    /// How long the launcher's background and name take to fade when an instance appears or the
-    /// last one disappears.
-    pub const FADING_DURATION: Duration = Duration::from_millis(500);
-    pub const FADING_INTERPOLATION: Interpolation = Interpolation::CubicOut;
+    /// How the launcher's background and name fade when an instance appears or the last one
+    /// disappears.
+    pub const FADING_PROFILE: MotionProfile =
+        MotionProfile::new(Duration::from_millis(500), Interpolation::CubicOut);
     pub const NAME_FONT_SIZE: f32 = 256.0;
 }
 

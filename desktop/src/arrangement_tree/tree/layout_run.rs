@@ -6,13 +6,12 @@
 
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
-use std::time::Duration;
 
 use massive_animation::AnimationMode;
 use massive_applications::task_context;
 use massive_geometry::{Size3, Transform};
 use massive_layout::{ChildPlacement, LayoutScratch, MeasuredLayout, Placement, Rect, Size};
-use massive_motion::{AnimationAllocation, Interpolation};
+use massive_motion::{AnimationAllocation, MotionProfile};
 use massive_scene::{LocationParent, Presence, TransitionKind, TransitionTiming};
 
 use super::layout_item_records::{LayoutItemRecords, LinkCount};
@@ -20,13 +19,6 @@ use super::{
     Anchor, ArrangementTree, Entry, Hit, LayoutItemKey, LayoutItemKind, LayoutItemRecord,
     LayoutItemRef, Link, MEASURED, NewSize, Resizes, anchored_presence,
 };
-
-/// How items move when a run animates.
-#[derive(Debug, Clone, Copy)]
-pub struct TransitionStyle {
-    pub duration: Duration,
-    pub interpolation: Interpolation,
-}
 
 /// Buffers that layout runs and hit tests reuse, so they do not allocate.
 #[derive(Debug, Default)]
@@ -51,7 +43,7 @@ struct LayoutRun<'a> {
     records: &'a mut LayoutItemRecords,
     scratch: &'a mut Scratch,
     resizes: &'a mut Resizes,
-    transition: TransitionStyle,
+    motion_profile: MotionProfile,
 }
 
 impl ArrangementTree {
@@ -66,7 +58,7 @@ impl ArrangementTree {
             records: &mut self.records,
             scratch: &mut self.scratch,
             resizes,
-            transition: self.transition,
+            motion_profile: self.motion_profile,
         };
         run.place_from_roots();
         self.hide_unplaced();
@@ -382,7 +374,7 @@ impl LayoutRun<'_> {
         // The location appears at `shown_at`, and `transition` then moves it.
         let (shown_at, transition) = match &record.entry {
             Entry::AtOnce => (presence, None),
-            Entry::From(origin) => match transition_timing(self.transition) {
+            Entry::From(origin) => match transition_timing(self.motion_profile) {
                 Some(timing) => {
                     let shown_at = Presence {
                         transform: **origin,
@@ -415,7 +407,7 @@ impl LayoutRun<'_> {
         if location.parent() == parent && location.presence() == presence {
             return;
         }
-        match transition_timing(self.transition) {
+        match transition_timing(self.motion_profile) {
             Some(timing) => location.transition(parent, presence, TransitionKind::Animate(timing)),
             None => {
                 let moved = location.parent() != parent;
@@ -505,13 +497,12 @@ fn leader_is_below(
 ///
 /// Call it only to start an animation, because it keeps the task's animation cycles running until
 /// that animation would end.
-fn transition_timing(style: TransitionStyle) -> Option<TransitionTiming> {
-    match task_context::allocate_animation_time(style.duration) {
+fn transition_timing(motion_profile: MotionProfile) -> Option<TransitionTiming> {
+    match task_context::allocate_animation_time(motion_profile.duration) {
         AnimationAllocation::Snap => None,
         AnimationAllocation::Animate(start_time) => Some(TransitionTiming {
             start_time,
-            duration: style.duration,
-            interpolation: style.interpolation,
+            motion_profile,
         }),
     }
 }

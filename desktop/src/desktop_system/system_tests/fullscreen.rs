@@ -466,7 +466,8 @@ async fn full_screen_mode_toggles_in_a_window_no_higher_than_the_title_bar() -> 
         scene.submit(&mut system, frame);
 
         task_context::with_animation_and_movement(|animation, movements| {
-            animation.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION / 4);
+            animation
+                .upgrade_to_refresh_cycle(start_time + structural_animation::PROFILE.duration / 4);
             movements.apply_animations(animation.animation_time());
         });
         Ok(())
@@ -568,7 +569,7 @@ async fn a_full_screen_mode_toggle_keeps_a_view_where_it_is_shown() -> Result<()
         );
 
         task_context::with_animation_and_movement(|animation, movements| {
-            animation.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION);
+            animation.upgrade_to_refresh_cycle(start_time + structural_animation::PROFILE.duration);
             movements.apply_animations(animation.animation_time());
         });
         scene.submit(&mut system, massive_applications::begin_frame());

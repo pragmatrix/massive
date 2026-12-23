@@ -23,7 +23,7 @@ use massive_animation::Movement;
 use massive_applications::prelude::*;
 use massive_applications::{Application, InstanceContext, InstanceEvent, KeyEvent, ViewEvent};
 use massive_geometry::{SizePx, Vector3};
-use massive_motion::{Animated, Interpolation};
+use massive_motion::{Animated, Interpolation, MotionProfile};
 use massive_scene::prelude::*;
 use massive_scene::{Id, Location};
 use massive_shapes::{FontPolicy, Shape, ShapingContext, ShapingEngineKind};
@@ -35,7 +35,8 @@ use shared::gesture_transform::{GestureTransform, UpdateResponse};
 use shared::view_center::ViewCenter;
 
 const FADE_DURATION: Duration = Duration::from_millis(400);
-const VERTICAL_ALIGNMENT_DURATION: Duration = Duration::from_millis(400);
+const VERTICAL_ALIGNMENT_PROFILE: MotionProfile =
+    MotionProfile::new(Duration::from_millis(400), Interpolation::CubicOut);
 
 const MAX_LINES: usize = 32;
 
@@ -260,7 +261,7 @@ impl Logs {
         .completion_event(move || LogEvent::FadeCompleted(line_id))
         .mount();
         fader.modify(|fader, context| {
-            fader.animate_with(context, 1.0, FADE_DURATION, Interpolation::CubicOut);
+            fader.animate_with(context, 1.0, (FADE_DURATION, Interpolation::CubicOut));
         });
         self.lines.push_back(LogLine {
             id: line_id,
@@ -282,7 +283,7 @@ impl Logs {
             for line in self.lines.iter_mut().take(overhead_lines) {
                 if !line.fading_out {
                     line.fader.modify(|fader, context| {
-                        fader.animate_with(context, 0., FADE_DURATION, Interpolation::CubicIn);
+                        fader.animate_with(context, 0., (FADE_DURATION, Interpolation::CubicIn));
                     });
                     line.fading_out = true;
                 }
@@ -352,17 +353,13 @@ impl Logs {
         // While a size animation runs, it's fine that we don't.
         assert!(new_height.is_multiple_of(2));
         self.layout.modify(move |layout, context| {
-            layout.vertical_center.animate_with(
-                context,
-                -top_line_top,
-                VERTICAL_ALIGNMENT_DURATION,
-                Interpolation::CubicOut,
-            );
+            layout
+                .vertical_center
+                .animate_with(context, -top_line_top, VERTICAL_ALIGNMENT_PROFILE);
             layout.content_height.animate_with(
                 context,
                 new_height as f64,
-                VERTICAL_ALIGNMENT_DURATION,
-                Interpolation::CubicOut,
+                VERTICAL_ALIGNMENT_PROFILE,
             );
         });
     }

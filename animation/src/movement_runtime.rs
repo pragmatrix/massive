@@ -417,7 +417,10 @@ impl fmt::Debug for MovementAction {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use massive_motion::{Animated, Interpolation};
+    use massive_motion::{Animated, Interpolation, MotionProfile};
+
+    const MOTION_PROFILE: MotionProfile =
+        MotionProfile::new(Duration::from_secs(1), Interpolation::Linear);
 
     /// A modify reaches the scene in the same flush that runs it. A value change without an
     /// animation is shown, although no animation would ever apply it. A newly started animation
@@ -444,7 +447,7 @@ mod tests {
         assert_eq!(*drawn.lock(), Some(1.0));
 
         movement.queue_modification(AnimationMode::Animate, |value, context| {
-            value.animate_with(context, 2.0, Duration::from_secs(1), Interpolation::Linear)
+            value.animate_with(context, 2.0, MOTION_PROFILE)
         });
         runtime.run_actions(&mut coordinator);
         assert_eq!(*drawn.lock(), Some(1.0));
@@ -465,7 +468,7 @@ mod tests {
 
         coordinator.begin_cycle();
         movement.queue_modification(AnimationMode::Animate, |value, context| {
-            value.animate_with(context, 3.0, Duration::from_secs(1), Interpolation::Linear)
+            value.animate_with(context, 3.0, MOTION_PROFILE)
         });
         runtime.run_actions(&mut coordinator);
         assert_eq!(*drawn.lock(), Some(1.5));
@@ -488,7 +491,7 @@ mod tests {
         coordinator.begin_cycle();
 
         movement.queue_modification(AnimationMode::Animate, |value, context| {
-            value.animate_with(context, 0.0, Duration::from_secs(1), Interpolation::Linear)
+            value.animate_with(context, 0.0, MOTION_PROFILE)
         });
         movement.release_when_settled(held.clone());
         runtime.run_actions(&mut coordinator);
@@ -501,7 +504,7 @@ mod tests {
         assert_eq!(Arc::strong_count(&held), 2, "the fade is still running");
         coordinator.end_cycle();
 
-        coordinator.upgrade_to_refresh_cycle(start + Duration::from_secs(1));
+        coordinator.upgrade_to_refresh_cycle(start + MOTION_PROFILE.duration);
         runtime.apply_animations(coordinator.animation_time());
         assert_eq!(
             Arc::strong_count(&held),

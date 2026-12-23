@@ -241,8 +241,7 @@ The values and the kind travel in one change for three reasons:
 ```rust
 pub struct TransitionTiming {
     pub start_time: Instant,
-    pub duration: Duration,
-    pub interpolation: Interpolation,
+    pub motion_profile: MotionProfile,
 }
 ```
 
@@ -440,7 +439,7 @@ split along its module dependencies.
 - `massive-animation` keeps `animation_coordinator`, `movement_runtime` and `TimeScale`. It depends
   on `massive-motion` and does not re-export its types.
 - `massive-renderer` depends on `massive-motion` for animations. `massive-scene` depends on it for
-  the `Interpolation` in `TransitionTiming` and for `Presence`'s `Interpolatable` implementation.
+  the `MotionProfile` in `TransitionTiming` and for `Presence`'s `Interpolatable` implementation.
   Both edges point down a layer.
 
 ## Consequences

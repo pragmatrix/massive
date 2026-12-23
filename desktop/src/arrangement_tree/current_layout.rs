@@ -2,10 +2,9 @@
 
 use std::any::Any;
 use std::future::Future;
-use std::time::Duration;
 
 use massive_geometry::{Point, Vector3};
-use massive_motion::Interpolation;
+use massive_motion::MotionProfile;
 use massive_renderer::RenderGeometry;
 use massive_scene::LocationSpace;
 
@@ -27,13 +26,9 @@ pub struct Hit<T> {
 
 /// Runs `future` with an empty arrangement tree.
 ///
-/// The layout items it creates move with `duration` and `interpolation`.
-pub async fn install<F: Future>(
-    duration: Duration,
-    interpolation: Interpolation,
-    future: F,
-) -> F::Output {
-    let tree = ArrangementTree::new(duration, interpolation);
+/// The layout items it creates move with `motion_profile`.
+pub async fn install<F: Future>(motion_profile: MotionProfile, future: F) -> F::Output {
+    let tree = ArrangementTree::new(motion_profile);
     tree::scope(tree, future).await
 }
 
@@ -100,12 +95,15 @@ pub mod test_task {
 
     use massive_animation::{AnimationCoordinator, MovementRuntime};
     use massive_applications::task_context::{self, TaskContext};
-    use massive_motion::Interpolation;
+    use massive_motion::{Interpolation, MotionProfile};
     use massive_renderer::FontManager;
     use massive_scene::{AnyCollector, SceneChange};
     use massive_shapes::ShapingEngineKind;
 
     use super::install;
+
+    const MOTION_PROFILE: MotionProfile =
+        MotionProfile::new(Duration::from_millis(250), Interpolation::CubicOut);
 
     /// Runs `future` with a task context and an arrangement tree installed, as the desktop's task
     /// runs.
@@ -127,7 +125,7 @@ pub mod test_task {
             // Any engine compiled into this build works, because the tests never shape.
             FontManager::bare(ShapingEngineKind::available()[0]).new_shaping_context(),
         );
-        let layout = install(Duration::from_millis(250), Interpolation::CubicOut, future);
+        let layout = install(MOTION_PROFILE, future);
         task_context::with_context(context, layout).await
     }
 }

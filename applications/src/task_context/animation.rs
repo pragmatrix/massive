@@ -15,7 +15,7 @@ use massive_animation::{
 };
 use massive_motion::{
     Animated, AnimationAllocation, AnimationAllocator, AnimationProgress, Instant, Interpolatable,
-    Interpolation,
+    MotionProfile,
 };
 
 use super::ANIMATION;
@@ -153,7 +153,7 @@ where
 pub trait TaskAnimated<T> {
     /// Animate the value to `target`, or show `target` at once inside a snap scope. Does nothing
     /// when the value already goes there, so it can be called on every frame.
-    fn animate(&mut self, target: T, duration: Duration, interpolation: Interpolation);
+    fn animate(&mut self, target: T, motion_profile: impl Into<MotionProfile>);
 
     /// Advance the animation to the current frame and read the value.
     fn proceed(&mut self) -> &T;
@@ -163,8 +163,8 @@ impl<T> TaskAnimated<T> for Animated<T>
 where
     T: Send + Interpolatable + PartialEq + 'static,
 {
-    fn animate(&mut self, target: T, duration: Duration, interpolation: Interpolation) {
-        self.animate_with(&mut TaskAnimationAllocator, target, duration, interpolation);
+    fn animate(&mut self, target: T, motion_profile: impl Into<MotionProfile>) {
+        self.animate_with(&mut TaskAnimationAllocator, target, motion_profile);
     }
 
     fn proceed(&mut self) -> &T {

@@ -59,11 +59,8 @@ impl CameraPresentation {
         match (mode, self.desired) {
             (CameraPresentationMode::Animate, Some(desired)) => {
                 self.target = desired;
-                self.view.animate(
-                    desired.view_transform(),
-                    structural_animation::DURATION,
-                    structural_animation::INTERPOLATION,
-                );
+                self.view
+                    .animate(desired.view_transform(), structural_animation::PROFILE);
             }
             (CameraPresentationMode::Snap, Some(desired)) => {
                 self.target = desired;
@@ -154,7 +151,8 @@ mod tests {
             drop(frame.submission::<SceneChange>());
 
             let mut frame = begin_frame();
-            frame.upgrade_to_refresh_cycle(animation_start + structural_animation::DURATION);
+            frame
+                .upgrade_to_refresh_cycle(animation_start + structural_animation::PROFILE.duration);
             let _ = camera.present();
             camera.synchronize(CameraPresentationMode::Freeze);
             camera.synchronize(CameraPresentationMode::Animate);

@@ -74,8 +74,7 @@ impl DesktopEnvironment {
                 .take()
                 .expect("the shell runs one instance of the desktop");
             current_layout::install(
-                structural_animation::DURATION,
-                structural_animation::INTERPOLATION,
+                structural_animation::PROFILE,
                 environment.run_desktop(context),
             )
         })

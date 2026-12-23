@@ -72,29 +72,18 @@ impl HoverMovement {
         match outlined {
             Some(outlined) => {
                 let outline = TransformedRect::new(outlined.transform, outlined.size.xy());
-                self.alpha.animate_with(
-                    context,
-                    1.0,
-                    hover_outline::ANIMATION_DURATION,
-                    hover_outline::INTERPOLATION,
-                );
+                self.alpha
+                    .animate_with(context, 1.0, hover_outline::PROFILE);
                 if *self.alpha.latest() == 0.0 {
                     self.outline.snap(outline);
                 } else {
-                    self.outline.animate_with(
-                        context,
-                        outline,
-                        hover_outline::ANIMATION_DURATION,
-                        hover_outline::INTERPOLATION,
-                    );
+                    self.outline
+                        .animate_with(context, outline, hover_outline::PROFILE);
                 }
             }
-            None => self.alpha.animate_with(
-                context,
-                0.0,
-                hover_outline::ANIMATION_DURATION,
-                hover_outline::INTERPOLATION,
-            ),
+            None => self
+                .alpha
+                .animate_with(context, 0.0, hover_outline::PROFILE),
         }
     }
 }

@@ -438,8 +438,7 @@ mod tests {
         value.animate_with(
             allocator,
             1.0,
-            Duration::from_secs(1),
-            Interpolation::Linear,
+            (Duration::from_secs(1), Interpolation::Linear),
         );
     }
 

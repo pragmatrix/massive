@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use crate::time::Instant;
-use crate::{BlendedAnimation, Interpolatable, Interpolation};
+use crate::{BlendedAnimation, Interpolatable, MotionProfile};
 
 /// How far the motions of a movement advance when the movement is applied.
 #[derive(Debug, Copy, Clone)]
@@ -61,8 +61,7 @@ impl<T: Send + Interpolatable> Animated<T> {
         &mut self,
         context: &mut dyn AnimationAllocator,
         target_value: T,
-        duration: Duration,
-        interpolation: Interpolation,
+        motion_profile: impl Into<MotionProfile>,
     ) where
         T: 'static + PartialEq,
     {
@@ -70,14 +69,12 @@ impl<T: Send + Interpolatable> Animated<T> {
         if *self.target() == target_value {
             return;
         }
-        match context.allocate_animation_time(duration) {
-            AnimationAllocation::Animate(instant) => self.animation.animate_to(
-                self.value.clone(),
-                instant,
-                target_value,
-                duration,
-                interpolation,
-            ),
+        let motion_profile = motion_profile.into();
+        match context.allocate_animation_time(motion_profile.duration) {
+            AnimationAllocation::Animate(instant) => {
+                self.animation
+                    .animate_to(self.value.clone(), instant, target_value, motion_profile)
+            }
             AnimationAllocation::Snap => self.snap(target_value),
         }
     }
@@ -90,21 +87,15 @@ impl<T: Send + Interpolatable> Animated<T> {
         &mut self,
         instant: Instant,
         target_value: T,
-        duration: Duration,
-        interpolation: Interpolation,
+        motion_profile: impl Into<MotionProfile>,
     ) where
         T: 'static + PartialEq,
     {
         if *self.target() == target_value {
             return;
         }
-        self.animation.animate_to(
-            self.value.clone(),
-            instant,
-            target_value,
-            duration,
-            interpolation,
-        );
+        self.animation
+            .animate_to(self.value.clone(), instant, target_value, motion_profile);
     }
 
     pub fn snap(&mut self, value: T) {
@@ -153,16 +144,19 @@ impl<T: Send + Interpolatable> Animated<T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Interpolation;
+
+    const MOTION_PROFILE: MotionProfile =
+        MotionProfile::new(Duration::from_secs(1), Interpolation::Linear);
 
     /// A snapped motion shows its own target at once. It also ends a motion that is still running,
     /// which a motion that runs would blend into instead.
     #[test]
     fn a_snapped_motion_ends_a_running_one_at_its_own_target() {
-        let duration = Duration::from_secs(1);
         let mut value = Animated::new(0.0);
-        value.animate_at(Instant::now(), 1.0, duration, Interpolation::Linear);
+        value.animate_at(Instant::now(), 1.0, MOTION_PROFILE);
 
-        value.animate_with(&mut SnappingAllocator, 2.0, duration, Interpolation::Linear);
+        value.animate_with(&mut SnappingAllocator, 2.0, MOTION_PROFILE);
 
         assert_eq!(*value.latest(), 2.0);
         assert!(!value.is_animating());
@@ -172,11 +166,10 @@ mod tests {
     /// a snap scope does not cut off an animation the scope merely repeats.
     #[test]
     fn a_snap_to_the_target_already_headed_for_keeps_the_motion_running() {
-        let duration = Duration::from_secs(1);
         let mut value = Animated::new(0.0);
-        value.animate_at(Instant::now(), 1.0, duration, Interpolation::Linear);
+        value.animate_at(Instant::now(), 1.0, MOTION_PROFILE);
 
-        value.animate_with(&mut SnappingAllocator, 1.0, duration, Interpolation::Linear);
+        value.animate_with(&mut SnappingAllocator, 1.0, MOTION_PROFILE);
 
         assert!(value.is_animating());
     }
@@ -186,14 +179,13 @@ mod tests {
     #[test]
     fn re_issuing_the_target_every_frame_arrives_on_time() {
         let start = Instant::now();
-        let duration = Duration::from_secs(1);
         let mut value = Animated::new(0.0);
         let mut clock = FrameClock(start);
 
         for frame in 0..=10 {
-            clock.0 = start + duration * frame / 10;
+            clock.0 = start + MOTION_PROFILE.duration * frame / 10;
             value.proceed_with(clock.0);
-            value.animate_with(&mut clock, 1.0, duration, Interpolation::Linear);
+            value.animate_with(&mut clock, 1.0, MOTION_PROFILE);
         }
 
         assert_eq!(*value.latest(), 1.0);

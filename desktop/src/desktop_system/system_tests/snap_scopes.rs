@@ -66,7 +66,7 @@ async fn a_window_resize_leaves_a_fade_it_does_not_set_running() -> Result<()> {
         // The desktop's task advances its movements for a display refresh before it opens the
         // frame of that refresh cycle.
         task_context::with_animation_and_movement(|animation, movements| {
-            animation.upgrade_to_refresh_cycle(start + mcp_indicator::COLOR_DURATION / 2);
+            animation.upgrade_to_refresh_cycle(start + mcp_indicator::COLOR_PROFILE.duration / 2);
             movements.apply_animations(animation.animation_time());
         });
         let frame = massive_applications::begin_frame();
@@ -136,7 +136,7 @@ async fn a_window_resize_leaves_a_structural_animation_it_does_not_set_running()
         let placed = content_box.bounds.pivoted_at_origin().to_matrix4();
 
         let mut frame = massive_applications::begin_frame();
-        frame.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION / 4);
+        frame.upgrade_to_refresh_cycle(start_time + structural_animation::PROFILE.duration / 4);
         system.transact(
             DesktopChange::WindowResized(WindowState::new(SizePx::new(1300, 700), false)),
             &mut instance_manager,
@@ -154,7 +154,7 @@ async fn a_window_resize_leaves_a_structural_animation_it_does_not_set_running()
         );
 
         let mut frame = massive_applications::begin_frame();
-        frame.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION);
+        frame.upgrade_to_refresh_cycle(start_time + structural_animation::PROFILE.duration);
         scene.submit(&mut system, frame);
         let shown = scene.world_matrix(location);
         assert!(
