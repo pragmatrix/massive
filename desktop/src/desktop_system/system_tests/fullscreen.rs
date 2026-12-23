@@ -1,10 +1,14 @@
 use std::collections::HashMap;
 use std::convert::Infallible;
 
-use massive_applications::{Application, CreationMode, InstanceEvent, ViewEvent, ViewId};
+use massive_applications::{
+    Application, CreationMode, InstanceEvent, ViewChange, ViewEvent, ViewId,
+};
+use massive_geometry::Vector3;
 use tokio::sync::mpsc::UnboundedSender;
 
 use super::lookups::width_of;
+use super::rendered_scene::RenderedScene;
 use super::*;
 
 /// Regression (ADR 0014): toggling Full Screen Mode must rescale the focused instance's
@@ -324,8 +328,8 @@ async fn native_window_resize_remeasures_a_fullscreen_instance_at_window_resolut
     .await
 }
 
-/// Only instances in Full Screen Mode depend on the window size, so a window resize changes no other
-/// instance.
+/// Only instances in Full Screen Mode depend on the window size, so a window resize changes no
+/// other instance.
 #[tokio::test]
 async fn native_window_resize_resizes_only_fullscreen_instances() -> Result<()> {
     with_desktop_context(async {
@@ -460,6 +464,116 @@ async fn a_new_base_instance_in_a_fullscreen_launcher_frames_fullscreen_from_its
         );
 
         drop(frame.submission::<SceneChange>());
+        Ok(())
+    })
+    .await
+}
+
+/// A toggle changes the size of a view and the scale it is shown at, and the application draws at
+/// the new size only later. If one of them came alone, the view would jump to another size.
+#[tokio::test]
+async fn a_full_screen_mode_toggle_keeps_a_view_where_it_is_shown() -> Result<()> {
+    with_desktop_context(async {
+        let mut scene = RenderedScene::default();
+        let frame = massive_applications::begin_frame();
+        let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
+        let (root, view_location) = InstanceRoot::new();
+        let instance = uuid::Uuid::new_v4().into();
+        let start = system.plan(
+            StartInstance {
+                launcher,
+                instance,
+                root: Some(root),
+                parameters: Default::default(),
+                kind: InstanceKind::Primary,
+                focus: FocusIntent::Follow,
+            }
+            .into(),
+        )?;
+        system.transact(start, &mut instance_manager, TransactionEffectsMode::Setup)?;
+        deliver_view(&mut system, &mut instance_manager, instance)?;
+        let view = system.view_of(instance).unwrap();
+        let view_size = |system: &DesktopSystem| {
+            let size = system
+                .target_box(DesktopTarget::View(instance, view))
+                .bounds
+                .size
+                .xy();
+            SizePx::new(size.width as u32, size.height as u32)
+        };
+        let draw_at = |extent| InstanceChange::View(view, ViewChange::SetExtent(extent));
+        // The width and the center of what the application drew at `extent`.
+        let shown = |scene: &mut RenderedScene, extent: SizePx| {
+            let matrix = scene.world_matrix(view_location.id());
+            (
+                f64::from(extent.width) * matrix.x_axis.x,
+                matrix.w_axis.truncate(),
+            )
+        };
+        let assert_same = |(width, center): (f64, Vector3),
+                           (was_width, was_center): (f64, Vector3)| {
+            assert!((width - was_width).abs() < 1e-6, "{was_width} -> {width}");
+            assert!(
+                center.abs_diff_eq(was_center, 1e-6),
+                "{was_center} -> {center}"
+            );
+        };
+
+        let old_extent = view_size(&system);
+        submit(
+            &mut system,
+            &mut instance_manager,
+            instance,
+            draw_at(old_extent),
+        )?;
+        scene.submit(&mut system, frame);
+        let before = shown(&mut scene, old_extent);
+
+        let frame = massive_applications::begin_frame();
+        system.transact(
+            DesktopChange::ToggleFullScreenMode(ToggleFullScreenModeTarget::Launcher(launcher)),
+            &mut instance_manager,
+            TransactionEffectsMode::Normal,
+        )?;
+        let start_time = task_context::animation_time();
+        scene.submit(&mut system, frame);
+        assert_same(shown(&mut scene, old_extent), before);
+
+        let frame = massive_applications::begin_frame();
+        let extent = view_size(&system);
+        assert_ne!(extent, old_extent);
+        submit(
+            &mut system,
+            &mut instance_manager,
+            instance,
+            draw_at(extent),
+        )?;
+        scene.submit(&mut system, frame);
+        // The new extent has other proportions, so only the center stays exactly.
+        let (width, center) = shown(&mut scene, extent);
+        assert!(
+            (width / before.0 - 1.0).abs() < 0.05,
+            "{} -> {width}",
+            before.0
+        );
+        assert!(
+            center.abs_diff_eq(before.1, 1e-6),
+            "{} -> {center}",
+            before.1
+        );
+
+        task_context::with_animation_and_movement(|animation, movements| {
+            animation.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION);
+            movements.apply_animations(animation.animation_time());
+        });
+        scene.submit(&mut system, massive_applications::begin_frame());
+        let placed = system
+            .target_box(DesktopTarget::View(instance, view))
+            .bounds;
+        assert_same(
+            shown(&mut scene, extent),
+            (placed.size.xy().width, placed.transform.translate),
+        );
         Ok(())
     })
     .await

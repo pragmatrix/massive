@@ -406,9 +406,8 @@ impl HostedView {
 
     fn apply(&mut self, change: ViewChange) {
         match change {
-            ViewChange::Resize(extent) => {
-                warn!("The shell does not resize a view's window, so it ignores {extent:?}");
-            }
+            // The window shows the view unscaled, whatever extent it is drawn at.
+            ViewChange::SetExtent(_) => {}
             ViewChange::SetTitle(title) => self.window.set_title(&title),
             ViewChange::SetCursor(cursor) => self.window.set_cursor(cursor),
             ViewChange::SetImeArea(area) => {

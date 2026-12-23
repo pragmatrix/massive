@@ -769,10 +769,9 @@ impl DesktopSystem {
             .context("The instance does not show this view")?
             .window_state;
         match change {
-            ViewChange::Resize(_extends) => {
-                // Resize isn't supported yet.
-                todo!("View Resizes aren't supported yet");
-            }
+            ViewChange::SetExtent(extent) => self
+                .instance_control_mut(view_path.instance)
+                .set_view_extent(extent),
             ViewChange::SetTitle(title) => {
                 debug!("Setting title: {title}");
                 window_state.title.clone_from(&title);

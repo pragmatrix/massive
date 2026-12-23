@@ -92,6 +92,11 @@ impl InstanceControl {
         self.view.set_view_size(view_size);
     }
 
+    /// Sets the extent the application draws the view at.
+    pub fn set_view_extent(&mut self, extent: SizePx) {
+        self.view.set_extent(extent);
+    }
+
     /// Fades in the view the application created.
     pub fn show_view(&mut self, view: ApplicationView) {
         self.view.show(view);
