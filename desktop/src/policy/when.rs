@@ -233,15 +233,21 @@ pub fn booting(startup_resolves: bool) -> Booting {
 /// A candidate for the keyboard focus after the focused instance stops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceSuccessor {
-    /// The instance before it on the visor, or else the one after it.
-    Neighbor,
+    /// The instance before it on the visor.
+    Previous,
+    /// The instance after it on the visor.
+    Next,
     Launcher,
 }
 
 /// The candidates in order of preference. The first that exists takes the focus.
 #[must_use]
-pub fn stopping_focused_instance() -> [InstanceSuccessor; 2] {
-    [InstanceSuccessor::Neighbor, InstanceSuccessor::Launcher]
+pub fn stopping_focused_instance() -> [InstanceSuccessor; 3] {
+    [
+        InstanceSuccessor::Previous,
+        InstanceSuccessor::Next,
+        InstanceSuccessor::Launcher,
+    ]
 }
 
 /// A candidate for the keyboard focus after the focused slot is cleared.

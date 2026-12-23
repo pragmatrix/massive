@@ -166,31 +166,24 @@ impl<'a> DesktopTopology<'a> {
             return None;
         }
 
-        when::stopping_focused_instance()
-            .into_iter()
-            .find_map(|successor| match successor {
-                InstanceSuccessor::Neighbor => self
-                    .neighbor_of_instance(instance)
-                    .map(|neighbor| self.instance_focus_target(neighbor)),
-                InstanceSuccessor::Launcher => {
-                    Some(DesktopTarget::Launcher(self.instances[instance].launcher()))
-                }
-            })
-    }
-
-    /// Returns the instance next to `instance` on the visor: the one before it, or else the
-    /// one after it. `None` when the instance is alone.
-    fn neighbor_of_instance(self, instance: InstanceId) -> Option<InstanceId> {
-        let siblings = self
-            .instances
-            .of_launcher(self.instances[instance].launcher());
+        let launcher = self.instances[instance].launcher();
+        let siblings = self.instances.of_launcher(launcher);
         let index = siblings
             .iter()
             .position(|sibling| *sibling == instance)
             .expect("a running instance is on its launcher's visor");
-        let before = index.checked_sub(1).map(|before| siblings[before]);
-        let after = siblings.get(index + 1).copied();
-        before.or(after)
+        let sibling_target = |index: usize| {
+            let sibling = siblings.get(index)?;
+            Some(self.instance_focus_target(*sibling))
+        };
+
+        when::stopping_focused_instance()
+            .into_iter()
+            .find_map(|successor| match successor {
+                InstanceSuccessor::Previous => index.checked_sub(1).and_then(sibling_target),
+                InstanceSuccessor::Next => sibling_target(index + 1),
+                InstanceSuccessor::Launcher => Some(DesktopTarget::Launcher(launcher)),
+            })
     }
 
     /// Panics when `control` does not show exactly what is on the desktop, each in its place.
