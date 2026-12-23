@@ -12,8 +12,6 @@ use crate::desktop_system::{
     SelectionOperation, Shortcut, ZoomLevel,
 };
 use crate::instance_store::InstanceStore;
-use crate::policy::colors;
-use crate::policy::constants::{hover_outline, zoom_level_indicator};
 use crate::policy::when::{self, PressingEscape};
 use crate::projects::{LaunchProfileId, ProjectId, RuntimeConfiguration, SlotContent};
 
@@ -55,14 +53,14 @@ impl DesktopControl {
             },
             &item,
         );
-        let badge = Badge::new(viewport.to_ref(), badge_style());
+        let badge = Badge::new(viewport.to_ref(), BadgeStyle::default());
 
         Self {
             item,
             viewport,
             root,
             badge,
-            hover_outline: HoverOutline::new(hover_outline_style()),
+            hover_outline: HoverOutline::new(HoverOutlineStyle::default()),
         }
     }
 
@@ -296,28 +294,4 @@ fn zoom_level_text(zoom_level: ZoomLevel, project_depth: usize) -> String {
         ZoomLevel::Focus => "Instance",
     };
     format!("{label} {project_depth}")
-}
-
-fn badge_style() -> BadgeStyle {
-    BadgeStyle {
-        duration: zoom_level_indicator::DURATION,
-        fade_in: zoom_level_indicator::FADE_IN,
-        fade_out: zoom_level_indicator::FADE_OUT,
-        fade_interpolation: zoom_level_indicator::FADE_INTERPOLATION,
-        margin: zoom_level_indicator::MARGIN,
-        font_size: zoom_level_indicator::FONT_SIZE,
-        padding: zoom_level_indicator::PADDING,
-        corner_radius: zoom_level_indicator::CORNER_RADIUS,
-        background_color: colors::zoom_level_indicator::BACKGROUND
-            .with_alpha(colors::zoom_level_indicator::BACKGROUND_OPACITY),
-        text_color: colors::zoom_level_indicator::TEXT,
-    }
-}
-
-fn hover_outline_style() -> HoverOutlineStyle {
-    HoverOutlineStyle {
-        color: colors::hover_outline::OUTLINE,
-        stroke: hover_outline::STROKE,
-        motion_profile: hover_outline::PROFILE,
-    }
 }

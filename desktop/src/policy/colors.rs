@@ -9,13 +9,6 @@ pub mod desktop {
     pub const BACKGROUND: Color = Color::BLACK;
 }
 
-/// The outline drawn around the hovered or focused target.
-pub mod hover_outline {
-    use massive_geometry::Color;
-
-    pub const OUTLINE: Color = Color::rgb_u32(0xff0000);
-}
-
 /// An instance and its title bar (ADR 0019).
 pub mod instance {
     use massive_geometry::Color;
@@ -31,16 +24,6 @@ pub mod title_bar {
     use massive_geometry::Color;
 
     pub const TEXT: Color = Color::WHITE;
-}
-
-/// The badge that briefly shows the zoom level after it changes.
-pub mod zoom_level_indicator {
-    use massive_geometry::Color;
-
-    pub const BACKGROUND: Color = Color::rgb_u32(0x181818);
-    /// The background's opacity while the badge is fully shown.
-    pub const BACKGROUND_OPACITY: f32 = 0.85;
-    pub const TEXT: Color = Color::rgb_u32(0xf5f5f5);
 }
 
 /// A project's header.

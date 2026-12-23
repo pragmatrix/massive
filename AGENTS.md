@@ -47,7 +47,9 @@ descriptor, or MCP, and update it in the same change.
 ## Tuning values
 
 A size, duration, threshold, or easing curve that was picked by taste rather than derived lives in
-`desktop/src/policy/constants.rs`, and a color lives in `desktop/src/policy/colors.rs`.
+`desktop/src/policy/constants.rs`, and a color lives in `desktop/src/policy/colors.rs`. A control in
+`massive-controls` takes these values through its style. When it has a default style, that style
+holds them, and the desktop's policy holds only what differs from it.
 
 ## Command behavior
 

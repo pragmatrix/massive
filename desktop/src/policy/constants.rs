@@ -42,19 +42,6 @@ pub mod tools {
     pub const MAX_NAME_CHARS: usize = 1000;
 }
 
-/// The outline drawn around the hovered or focused target.
-pub mod hover_outline {
-    use std::time::Duration;
-
-    use massive_motion::{Interpolation, MotionProfile};
-
-    /// How the outline fades or follows a new target.
-    pub const PROFILE: MotionProfile =
-        MotionProfile::new(Duration::from_millis(250), Interpolation::CubicOut);
-    /// The outline's stroke width and its outset from the target, in pixels.
-    pub const STROKE: (f64, f64) = (10.0, 10.0);
-}
-
 /// When the pointer takes back its feedback after keyboard use.
 ///
 /// The mouse must move intentionally, which means at least the minimum distance within the maximum
@@ -84,27 +71,6 @@ pub mod instance_title_bar {
     pub const FONT_SIZE_AT_1X: f64 = 16.0;
     /// The horizontal indent of the title text.
     pub const INDENT_AT_1X: f64 = 8.0;
-}
-
-/// The badge that briefly shows the zoom level after it changes.
-pub mod zoom_level_indicator {
-    use std::time::Duration;
-
-    use massive_motion::Interpolation;
-
-    /// How long the badge is shown, including its fades.
-    pub const DURATION: Duration = Duration::from_millis(1375);
-    /// How long the badge fades in at the start of `DURATION`.
-    pub const FADE_IN: Duration = Duration::from_millis(125);
-    /// How long the badge fades out at the end of `DURATION`.
-    pub const FADE_OUT: Duration = Duration::from_millis(250);
-    pub const FADE_INTERPOLATION: Interpolation = Interpolation::CubicOut;
-    /// The badge's distance from the window's top right corner.
-    pub const MARGIN: f64 = 16.0;
-    pub const FONT_SIZE: f32 = 36.0;
-    /// The horizontal and vertical padding around the label.
-    pub const PADDING: (u32, u32) = (16, 12);
-    pub const CORNER_RADIUS: f32 = 8.0;
 }
 
 /// Where the camera points.

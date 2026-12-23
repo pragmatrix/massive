@@ -28,6 +28,23 @@ pub struct BadgeStyle {
     pub text_color: Color,
 }
 
+impl Default for BadgeStyle {
+    fn default() -> Self {
+        Self {
+            duration: Duration::from_millis(1375),
+            fade_in: Duration::from_millis(125),
+            fade_out: Duration::from_millis(250),
+            fade_interpolation: Interpolation::CubicOut,
+            margin: 16.0,
+            font_size: 36.0,
+            padding: (16, 12),
+            corner_radius: 8.0,
+            background_color: Color::rgb_u32(0x181818).with_alpha(0.85),
+            text_color: Color::rgb_u32(0xf5f5f5),
+        }
+    }
+}
+
 impl BadgeStyle {
     /// Returns the end of the fade-in on the badge's timeline, which runs from 0 to 1 over its
     /// duration.

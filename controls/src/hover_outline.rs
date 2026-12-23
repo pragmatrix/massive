@@ -1,7 +1,8 @@
 use std::sync::Arc;
+use std::time::Duration;
 
 use massive_geometry::{Color, Rect, TransformedBox, TransformedRect};
-use massive_motion::{AnimationAllocator, MotionProfile};
+use massive_motion::{AnimationAllocator, Interpolation, MotionProfile};
 use massive_shapes::StrokeRect;
 
 use crate::decal_orders;
@@ -16,6 +17,16 @@ pub struct HoverOutlineStyle {
     pub stroke: (f64, f64),
     /// How the outline fades, and moves to another box.
     pub motion_profile: MotionProfile,
+}
+
+impl Default for HoverOutlineStyle {
+    fn default() -> Self {
+        Self {
+            color: Color::rgb_u32(0xff0000),
+            stroke: (10.0, 10.0),
+            motion_profile: MotionProfile::new(Duration::from_millis(250), Interpolation::CubicOut),
+        }
+    }
 }
 
 /// An outline around one box, such as the one that the pointer hovers over.
