@@ -1,0 +1,23 @@
+[package]
+name = "massive-context"
+version = "0.1.0"
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+massive-animation.workspace = true
+massive-motion.workspace = true
+massive-scene.workspace = true
+# The shaping context, and the text builder that `TaskShaper` shapes.
+massive-shapes.workspace = true
+massive-util.workspace = true
+
+log.workspace = true
+# `task_local!` needs the runtime feature.
+tokio = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+# For the `Shaper: !Send` assertion.
+static_assertions.workspace = true

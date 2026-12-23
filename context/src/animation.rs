@@ -1,8 +1,8 @@
 //! The task's animation world: the frame-cycle protocol, movement mounting, and the traits that
 //! animate values on the task's clock.
 //!
-//! Crate-only on purpose (ADR 0008): animation access is gated on a live frame, so the witness
-//! that carries the gate must not be reachable by consumers.
+//! Private on purpose (ADR 0008): animation access is gated on a live frame, so the witness that
+//! carries the gate must not be reachable by consumers.
 
 use std::any::Any;
 use std::marker::PhantomData;
@@ -18,15 +18,15 @@ use massive_motion::{
     MotionProfile,
 };
 
-use super::ANIMATION;
+use crate::task_context::ANIMATION;
 
 /// The task's animation world, gated by the frame witness.
 #[derive(Debug)]
 pub struct AnimationState {
     coordinator: AnimationCoordinator,
     movement: MovementRuntime,
-    /// Public so [`Frame`](crate::Frame) releases its own witness under the borrow it already
-    /// holds; the crate-only module keeps it out of consumer reach.
+    /// Public so [`FrameCycle`](crate::FrameCycle) releases its own witness under the borrow it
+    /// already holds. The private module keeps it out of consumer reach.
     pub witness: Option<FrameWitness>,
 }
 
@@ -54,13 +54,9 @@ impl AnimationState {
         self.coordinator.cycle_time().is_some()
     }
 
-    /// Flush queued movement actions, then close the cycle and report how it ended.
-    ///
-    /// Actions are flushed first: completion events arrive during refresh cycles and may queue
-    /// successor actions, which must not wait for an unrelated event.
+    /// Runs the queued movement modifications, then closes the cycle and reports how it ended.
     pub fn flush_and_end_cycle(&mut self) -> CycleEnd {
-        self.movement.run_actions(&mut self.coordinator);
-        self.coordinator.end_cycle()
+        self.movement.flush_and_end_cycle(&mut self.coordinator)
     }
 }
 
@@ -207,7 +203,7 @@ impl TaskTimeScale for TimeScale {
 /// Mutably access the current task's animation coordinator. Requires a live frame.
 ///
 /// The frame witness is the only gate on animation state, so this panics without one.
-/// [`end_frame_cycle_detached`] and [`with_animation_and_movement`] are the frame-free alternatives.
+/// [`with_animation_and_movement`] is the frame-free alternative.
 pub fn with_frame_animation<R>(f: impl FnOnce(&mut AnimationCoordinator) -> R) -> R {
     with_animation_state(|state| {
         state.assert_frame_live();
@@ -232,15 +228,6 @@ pub fn end_frame_cycle() -> (Instant, CycleEnd) {
         let animation_time = state.coordinator.animation_time();
         (animation_time, state.flush_and_end_cycle())
     })
-}
-
-/// Ends the current animation cycle without a frame, for instance teardown.
-///
-/// Teardown runs after the run loop has returned, so normally no frame is live. It does not
-/// check for one, because during a panic unwind a frame can still be held, and teardown runs in a
-/// `Drop`, where a second panic would abort.
-pub fn end_frame_cycle_detached() -> CycleEnd {
-    with_animation_state(AnimationState::flush_and_end_cycle)
 }
 
 /// Acquire the frame witness and begin the animation cycle: the one opener of a frame.

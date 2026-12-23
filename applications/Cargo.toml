@@ -7,16 +7,14 @@ edition.workspace = true
 workspace = true
 
 [dependencies]
+massive-context.workspace = true
 massive-scene.workspace = true
 massive-geometry.workspace = true
 massive-animation.workspace = true
 massive-motion.workspace = true
 massive-util.workspace = true
-# Only here for the FontManager?
 massive-renderer.workspace = true
 massive-input.workspace = true
-# TaskShaper implements over the text-shaping builder.
-massive-shapes.workspace = true
 # The tool protocol's reserved error codes, which ToolErrorCode refuses.
 massive-protocol.workspace = true
 
@@ -31,7 +29,3 @@ uuid.workspace = true
 # Architecture: We should get rid of the winit dependency here. Current ViewEvent depends on it, 
 # and the converter does not seem to belong in this crate.
 winit.workspace = true
-
-[dev-dependencies]
-# Used only under `#[cfg(test)]` (Send/!Send pins in `task_context`).
-static_assertions.workspace = true

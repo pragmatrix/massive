@@ -50,7 +50,7 @@ use std::time::Duration;
 use massive_motion::{AnimationAllocation, AnimationAllocator, AnimationProgress, Instant};
 use parking_lot::Mutex;
 
-use crate::{AnimationCoordinator, AnimationMode};
+use crate::{AnimationCoordinator, AnimationMode, CycleEnd};
 
 pub struct MovementRuntime {
     movements: HashMap<MovementReference, MountedMovement>,
@@ -185,6 +185,15 @@ impl MovementRuntime {
                 }
             }
         }
+    }
+
+    /// Runs all queued actions, then ends the cycle and returns how it ended.
+    ///
+    /// The actions run first, because completion events arrive during refresh cycles and may queue
+    /// successor actions, which must not wait for an unrelated event.
+    pub fn flush_and_end_cycle(&mut self, coordinator: &mut AnimationCoordinator) -> CycleEnd {
+        self.run_actions(coordinator);
+        coordinator.end_cycle()
     }
 
     /// Advance all animating movements to the given instant.

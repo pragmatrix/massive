@@ -1,14 +1,4 @@
-//! Task-local access to the contexts owned by one UI task.
-//!
-//! The task's animation world lives in the crate-only [`animation`] module; the re-exports below
-//! are the consumer-facing part of it.
-//!
-//! Each trait named `Task` plus the type or capability it extends, such as [`TaskAnimated`], gives
-//! that type methods that read the task's contexts, so the call site names no shaper or clock
-//! (ADR 0008). They mirror methods that take the context explicitly, such as `animate_with`.
-//!
-//! These traits live here rather than next to their types in `massive-shapes`, `massive-motion`
-//! or `massive-animation`, because the task-locals they read are installed above those crates.
+//! The contexts of a UI task, how they are installed, and its change queue and fonts.
 
 use std::cell::RefCell;
 use std::fmt;
@@ -18,38 +8,20 @@ use std::sync::Once;
 use tokio::task_local;
 
 use massive_animation::{AnimationCoordinator, MovementRuntime};
-use massive_renderer::{FontManager, ShapingContext};
 use massive_scene::{AnyCollector, SceneChange, register_current_queue};
+use massive_shapes::{FontManager, ShapingContext};
 use massive_util::ChangeSet;
 
-pub(crate) mod animation;
-mod shaper;
-
-/// The animation accessors an application may call.
-pub use animation::{
-    SnapScope, TaskAnimated, TaskMovement, TaskMovementBuilder, TaskTimeScale,
-    allocate_animation_time, animation_mode, animation_time, movement, snap_scope,
-    with_animation_and_movement,
-};
-
-/// The owning shaping handle an application holds while it shapes, and the trait that shapes one
-/// text through it.
-pub use shaper::{Shaper, TaskShaper, shaper};
-
-/// The frame-cycle protocol: driven by [`Frame`](crate::Frame), not by applications.
-pub(crate) use animation::{
-    AnimationState, begin_frame_cycle, end_frame_cycle, end_frame_cycle_detached,
-    with_animation_state, with_frame_animation,
-};
+use crate::animation::AnimationState;
 
 task_local! {
     // A `RefCell`, because the task-local hands out a shared reference. Every access borrows it
     // for one push or drain only, so no handle code runs while the queue is borrowed (ADR 0040).
     static CHANGES: RefCell<AnyCollector>;
-    static ANIMATION: RefCell<AnimationState>;
+    pub static ANIMATION: RefCell<AnimationState>;
     // `Option` so an owning `Shaper` can move the context out and restore it on drop;
     // `fonts()` borrows the slot in place instead, so a manager read never creates a handle.
-    static SHAPER: RefCell<Option<ShapingContext>>;
+    pub static SHAPER: RefCell<Option<ShapingContext>>;
 }
 
 /// The contexts a UI task runs with: its change queue, animation coordinator, movement runtime,
@@ -192,7 +164,7 @@ fn collect_change(change: SceneChange) -> bool {
 }
 
 /// The font manager of the current task's shaping owner: the manager the shell built from the
-/// [`FontPolicy`](massive_renderer::FontPolicy) passed to `shell::run`.
+/// [`FontPolicy`](massive_shapes::FontPolicy) passed to `shell::run`.
 ///
 /// Reads the manager through the installed [`ShapingContext`], its owner, without taking the
 /// context out of the task-local or opening a [`Shaper`] handle.
@@ -201,6 +173,8 @@ fn collect_change(change: SceneChange) -> bool {
 /// long as it is open, so reading the manager while shaping is an inherent conflict and `fonts()`
 /// panics then. Install the task context with [`with_context`] before calling it, and drop any
 /// open handle first.
+///
+/// [`Shaper`]: crate::Shaper
 pub fn fonts() -> FontManager {
     SHAPER
         .try_with(|slot| {
@@ -244,10 +218,11 @@ mod tests {
 
     use massive_animation::{CycleEnd, Movement};
     use massive_motion::{Animated, AnimationAllocator, Instant, Interpolation};
-    use massive_renderer::{FontManager, RenderPacing, ShapingEngineKind};
-    use massive_scene::{AnyCollector, SceneChange};
+    use massive_shapes::ShapingEngineKind;
 
     use super::*;
+    use crate::animation::with_frame_animation;
+    use crate::{FrameCycle, TaskMovement, movement, snap_scope};
 
     fn contexts() -> TaskContext {
         TaskContext::new(
@@ -276,14 +251,14 @@ mod tests {
                 .unwrap_err();
             assert!(panic.is_panic());
 
-            let frame = crate::begin_frame();
+            let frame = FrameCycle::begin();
             with_frame_animation(|animation| {
                 animation.upgrade_to_refresh_cycle(Instant::now());
                 assert!(animation.is_refresh_cycle());
             });
 
             drop(frame);
-            let frame = crate::begin_frame();
+            let frame = FrameCycle::begin();
             with_frame_animation(|animation| {
                 assert!(!animation.is_refresh_cycle());
             });
@@ -296,8 +271,8 @@ mod tests {
     #[should_panic(expected = "while a frame begun at")]
     async fn double_begin_panics() {
         with_context(contexts(), async {
-            let _first = crate::begin_frame();
-            let _second = crate::begin_frame();
+            let _first = FrameCycle::begin();
+            let _second = FrameCycle::begin();
         })
         .await;
     }
@@ -306,31 +281,13 @@ mod tests {
     async fn dropped_frame_releases_the_witness() {
         with_context(contexts(), async {
             {
-                let frame = crate::begin_frame();
-                frame.submission::<SceneChange>();
+                let frame = FrameCycle::begin();
+                frame.end();
             }
             // The unsubmitted frame's drop must release the witness, not poison it: this begin
             // must not panic.
-            let frame = crate::begin_frame();
-            frame.submission::<SceneChange>();
-        })
-        .await;
-    }
-
-    #[tokio::test]
-    async fn detached_frame_end_closes_the_cycle_without_a_frame() {
-        with_context(contexts(), async {
-            // Only the detached form may close the cycle without a live frame.
-            assert_eq!(end_frame_cycle_detached(), CycleEnd::Settled);
-
-            // The gated end still refuses without a frame; its panic cannot be confused with
-            // re-entry, since no borrow is held here.
-            let panic = panic::catch_unwind(AssertUnwindSafe(end_frame_cycle));
-            assert!(panic.is_err());
-
-            // A live frame still ends through the gated path.
-            let frame = crate::begin_frame();
-            frame.submission::<SceneChange>();
+            let frame = FrameCycle::begin();
+            frame.end();
         })
         .await;
     }
@@ -338,22 +295,22 @@ mod tests {
     #[tokio::test]
     async fn nested_contexts_restore_the_outer_context() {
         with_context(contexts(), async {
-            let outer_frame = crate::begin_frame();
+            let outer_frame = FrameCycle::begin();
             with_frame_animation(|animation| {
                 animation.upgrade_to_refresh_cycle(Instant::now());
             });
             with_context(contexts(), async {
-                let inner_frame = crate::begin_frame();
+                let inner_frame = FrameCycle::begin();
                 assert!(!with_frame_animation(|animation| {
                     animation.is_refresh_cycle()
                 }));
-                inner_frame.submission::<SceneChange>();
+                inner_frame.end();
             })
             .await;
             assert!(with_frame_animation(
                 |animation| animation.is_refresh_cycle()
             ));
-            outer_frame.submission::<SceneChange>();
+            outer_frame.end();
         })
         .await;
     }
@@ -362,18 +319,18 @@ mod tests {
     async fn sibling_tasks_do_not_share_mutable_contexts() {
         with_context(contexts(), async {
             let first = tokio::spawn(with_context(contexts(), async {
-                let frame = crate::begin_frame();
+                let frame = FrameCycle::begin();
                 let upgraded = with_frame_animation(|animation| {
                     animation.upgrade_to_refresh_cycle(Instant::now());
                     animation.is_refresh_cycle()
                 });
-                frame.submission::<SceneChange>();
+                frame.end();
                 upgraded
             }));
             let second = tokio::spawn(with_context(contexts(), async {
-                let frame = crate::begin_frame();
+                let frame = FrameCycle::begin();
                 let fresh = with_frame_animation(|animation| animation.is_refresh_cycle());
-                frame.submission::<SceneChange>();
+                frame.end();
                 fresh
             }));
             assert!(first.await.unwrap());
@@ -385,12 +342,12 @@ mod tests {
     #[tokio::test]
     async fn mutable_access_rejects_reentry() {
         with_context(contexts(), async {
-            let frame = crate::begin_frame();
+            let frame = FrameCycle::begin();
             with_frame_animation(|_| {
                 let panic = panic::catch_unwind(AssertUnwindSafe(|| with_frame_animation(|_| ())));
                 assert!(panic.is_err());
             });
-            frame.submission::<SceneChange>();
+            frame.end();
         })
         .await;
     }
@@ -401,12 +358,12 @@ mod tests {
     async fn a_modification_queued_before_a_snap_scope_animates() {
         with_context(contexts(), async {
             let movement = mount_animated();
-            let frame = crate::begin_frame();
+            let frame = FrameCycle::begin();
             movement.modify(animate_to_one);
             let scope = snap_scope();
-            let (_, pacing) = frame.submission::<SceneChange>().into_parts();
+            let (_, cycle_end) = frame.end();
             drop(scope);
-            assert_eq!(pacing, RenderPacing::Smooth);
+            assert_eq!(cycle_end, CycleEnd::Animating);
         })
         .await;
     }
@@ -417,12 +374,12 @@ mod tests {
     async fn a_modification_queued_in_a_snap_scope_snaps_after_the_scope_ended() {
         with_context(contexts(), async {
             let movement = mount_animated();
-            let frame = crate::begin_frame();
+            let frame = FrameCycle::begin();
             let scope = snap_scope();
             movement.modify(animate_to_one);
             drop(scope);
-            let (_, pacing) = frame.submission::<SceneChange>().into_parts();
-            assert_eq!(pacing, RenderPacing::Fast);
+            let (_, cycle_end) = frame.end();
+            assert_eq!(cycle_end, CycleEnd::Settled);
         })
         .await;
     }

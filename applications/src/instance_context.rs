@@ -8,6 +8,7 @@ use log::{error, trace, warn};
 use serde::Serialize;
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use massive_animation::CycleEnd;
 use massive_renderer::RenderPacing;
 use massive_scene::{Handle, Location, SceneChange};
 use massive_util::{ChangeSet, CoalescingReceiver};
@@ -96,15 +97,23 @@ impl Drop for InstanceContext {
         // If the instance ends, we _must_ submit all pending changes. What drops after this
         // submission, the view parent included, its host collects from the task's final changes
         // (ADR 0040).
-        // Teardown runs after the run loop returned, so no frame is live. The detached frame end
-        // witnesses animation access for this one teardown (joining, not replacing, a frame held
-        // across a panic unwind), flushes queued movement actions, closes the cycle and never
-        // panics — this is a Drop. How the cycle ends is the final pacing.
-        let pacing = pacing_for(task_context::end_frame_cycle_detached());
+        // How the cycle ends is the final pacing.
+        let pacing = pacing_for(end_cycle_at_teardown());
         if let Err(e) = self.submit_with_pacing(pacing) {
             error!("Final instance submit error for {:?}: {e:?}", self.id);
         }
     }
+}
+
+/// Ends the current animation cycle without a frame.
+///
+/// Teardown runs after the run loop has returned, so normally no frame is live. It does not check
+/// for one, because during a panic unwind a frame can still be held, and teardown runs in a `Drop`,
+/// where a second panic would abort.
+fn end_cycle_at_teardown() -> CycleEnd {
+    task_context::with_animation_and_movement(|animation, movement| {
+        movement.flush_and_end_cycle(animation)
+    })
 }
 
 impl InstanceContext {
@@ -372,6 +381,22 @@ mod tests {
             let error = context.wait_for_events::<String>().await.unwrap_err();
 
             assert!(error.to_string().contains("wrong type"), "{error}");
+        })
+        .await
+    }
+
+    /// Teardown runs in a `Drop`, usually after the last frame but during a panic with one still
+    /// held, so it must panic in neither case.
+    #[tokio::test]
+    async fn teardown_ends_the_cycle_with_and_without_a_live_frame() {
+        with_context(instance_task_context(), async {
+            assert_eq!(end_cycle_at_teardown(), CycleEnd::Settled);
+
+            let held = begin_frame();
+            assert_eq!(end_cycle_at_teardown(), CycleEnd::Settled);
+            drop(held);
+
+            begin_frame().submission::<InstanceChange>();
         })
         .await
     }

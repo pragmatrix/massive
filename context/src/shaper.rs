@@ -8,7 +8,7 @@
 //! they would through a context they own.
 //!
 //! Only shaping opens a guard. A pure manager read goes through
-//! [`fonts()`](crate::task_context::fonts), which reads the installed [`ShapingContext`] in place.
+//! [`fonts()`](crate::fonts), which reads the installed [`ShapingContext`] in place.
 //! [`TaskShaper`] shapes a single text through a guard it opens and drops itself.
 
 use std::fmt;
@@ -19,7 +19,7 @@ use std::thread;
 
 use massive_shapes::{GlyphRun, ShapingContext, SizedTextShaper};
 
-use super::SHAPER;
+use crate::task_context::SHAPER;
 
 /// The task's shaping context, held for as long as the guard is open.
 pub struct Shaper {
@@ -149,16 +149,16 @@ mod tests {
     use massive_shapes::{FontManager, ShapingEngineKind, ShapingRequest, TextAttributes};
 
     use super::*;
-    use crate::task_context::{TaskContext, fonts, with_context};
+    use crate::{TaskContext, fonts, with_context};
 
     const JETBRAINS_MONO: &[u8] = include_bytes!(
-        "../../../assets/fonts/JetBrainsMono-2.304/fonts/variable/JetBrainsMono[wght].ttf"
+        "../../assets/fonts/JetBrainsMono-2.304/fonts/variable/JetBrainsMono[wght].ttf"
     );
 
     /// Fallback-only coverage: nothing selects this family by name, the shaper only reaches it
     /// when the requested family lacks the script (Takri).
     const TAKRI: &[u8] =
-        include_bytes!("../../../assets/fonts/NotoSansTakri/NotoSansTakri-Regular.ttf");
+        include_bytes!("../../assets/fonts/NotoSansTakri/NotoSansTakri-Regular.ttf");
 
     fn shaping_context_for(engine: ShapingEngineKind) -> ShapingContext {
         FontManager::bare(engine).new_shaping_context()

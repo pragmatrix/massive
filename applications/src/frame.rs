@@ -6,13 +6,11 @@
 //! [`Frame::render_submission`] expose the application task's scene queue.
 
 use std::fmt;
-use std::marker::PhantomData;
-use std::panic::Location;
 
 use anyhow::Result;
-use log::error;
 
 use massive_animation::CycleEnd;
+use massive_context::FrameCycle;
 use massive_motion::Instant;
 use massive_renderer::{RenderPacing, RenderSubmission, RenderTarget};
 use massive_scene::SceneChange;
@@ -28,11 +26,8 @@ impl<C> Change for C where C: From<SceneChange> + fmt::Debug + Send + 'static {}
 
 #[derive(Debug)]
 pub struct Frame {
-    created_at: &'static Location<'static>,
-    // `Frame` owns its task's frame witness and releases it on drop; a witness must never be
-    // released on behalf of another task, so the frame is confined to its task. The raw-pointer
-    // PhantomData makes `Frame` `!Send` and `!Sync` (a `*mut ()` is neither).
-    _not_send_sync: PhantomData<*mut ()>,
+    /// The frame cannot leave its task, because the cycle cannot.
+    cycle: FrameCycle,
 }
 
 #[derive(Debug)]
@@ -64,41 +59,20 @@ where
     }
 }
 
-/// Begin a frame: take the task's frame witness and return the [`Frame`] that owns it until it is
-/// submitted (or dropped).
+/// Begin a frame, which owns the task's animation cycle until it is submitted or dropped.
 ///
-/// Acquiring the witness opens the task's animation cycle as a side effect — the cycle's start
-/// time, and with it the frame's animation timestamp, is fixed here. A task context must be
-/// installed, because the witness lives in the task's animation state.
+/// The cycle's start time, and with it the frame's animation timestamp, is fixed here. A task
+/// context must be installed. Panics when another frame of the task is still live.
 #[track_caller]
 pub fn begin_frame() -> Frame {
-    let created_at = Location::caller();
-
-    // The returned site names the blocking frame so both frames appear in the panic.
-    if let Err(live_at) = task_context::begin_frame_cycle(created_at) {
-        panic!(
-            "begin_frame() attempted at {}:{}:{} while a frame begun at {}:{}:{} is still live \
-             (a frame must be submitted before the next one opens)",
-            created_at.file(),
-            created_at.line(),
-            created_at.column(),
-            live_at.file(),
-            live_at.line(),
-            live_at.column(),
-        );
-    }
-
     Frame {
-        created_at,
-        _not_send_sync: PhantomData,
+        cycle: FrameCycle::begin(),
     }
 }
 
 impl Frame {
     pub fn upgrade_to_refresh_cycle(&mut self, vblank_time: Instant) {
-        task_context::with_frame_animation(|animation| {
-            animation.upgrade_to_refresh_cycle(vblank_time)
-        });
+        self.cycle.upgrade_to_refresh_cycle(vblank_time);
     }
 
     /// Submit this frame's changes to `render_target` in one call: the application task's scene
@@ -115,7 +89,7 @@ impl Frame {
     /// End the animation cycle and drain the task's change queue into a submission of the
     /// change kind `C`.
     pub fn submission<C: Change>(self) -> FrameSubmission<C> {
-        let (animation_time, cycle_end) = task_context::end_frame_cycle();
+        let (animation_time, cycle_end) = self.cycle.end();
 
         FrameSubmission {
             changes: task_context::take_changes::<C>(),
@@ -135,28 +109,5 @@ pub fn pacing_for(cycle_end: CycleEnd) -> RenderPacing {
     match cycle_end {
         CycleEnd::Animating => RenderPacing::Smooth,
         CycleEnd::Settled => RenderPacing::Fast,
-    }
-}
-
-impl Drop for Frame {
-    // Release-only, unconditionally: frames are legitimately dropped unsubmitted on the normal
-    // quit paths (e.g. the desktop's CloseRequested return, which then opens further frames
-    // during shutdown), so a missing submit must never poison the witness for the next frame —
-    // nor leak this frame's open cycle into the next frame's start time.
-    fn drop(&mut self) {
-        // Only a submission closes the frame's cycle, so a cycle that is still open marks the
-        // frame as dropped unsubmitted. One borrow closes it and releases the witness.
-        task_context::with_animation_state(|state| {
-            if state.is_cycle_open() {
-                state.flush_and_end_cycle();
-                error!(
-                    "Frame was dropped without being submitted: {}:{}:{}",
-                    self.created_at.file(),
-                    self.created_at.line(),
-                    self.created_at.column(),
-                );
-            }
-            state.witness = None;
-        });
     }
 }

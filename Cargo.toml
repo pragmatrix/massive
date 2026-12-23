@@ -4,6 +4,7 @@ resolver = "3"
 members = [
     "animation",
     "applications",
+    "context",
     "desktop",
     "geometry",
     "input",
@@ -53,6 +54,7 @@ panic = "abort"
 [workspace.dependencies]
 massive-animation = { path = "animation" }
 massive-applications = { path = "applications" }
+massive-context = { path = "context" }
 massive-geometry = { path = "geometry" }
 massive-input = { path = "input" }
 massive-layout = { path = "layout" }
