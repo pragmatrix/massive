@@ -168,7 +168,7 @@ the same transaction therefore animates.
   `ProjectId`, because only navigation and event forwarding use it. `InstanceState` holds
   non-visual per-instance and per-view state: `launcher: LaunchProfileId`, views and their per-view
   state (id, title, cursor, IME area, held keys), `pacing`, `parameters`, `full_screen`,
-  `nested_instances`, `parent_instance`, and unattached `InstanceRoot`s.
+  `nested_instances`, and `parent_instance`.
 - Each level of the key path keeps its own key handler
   ([ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md)). The
   `KeyHandler` impls of the desktop, project, launcher, and instance presenters move to
@@ -274,13 +274,19 @@ the same transaction therefore animates.
   (such as editing one line in a multi-line text control, flashing a cursor, or fading a color)
   updates only the affected `Handle<Visual>` or `Movement` directly. It never touches the
   arrangement tree, never diffs unrelated state, and never triggers a control-tree walk.
-- **The size walk skips what no run resized (`O(k × depth)`):** The **size walk** is the desktop's
+- **The size walk skips what no run resized:** The **size walk** is the desktop's
   call of `apply_layout` down the control tree after a run. A layout run lists every layout item it
   resizes in `Resizes`, together with every item along its owner chain (see "Owners and outposts"
   below). `Resizes::affects` looks an item up there, so a control skips its child controls when
   neither its own item nor one it owns was resized. A move-only run, such as expanding or collapsing
   a visor, resizes nothing, and the desktop does not walk the control tree at all. A resizing run
-  walks only the paths to the resized items, even in large arrangements.
+  walks the paths to the resized items and checks every direct child of a control on them, so a
+  panel's resize costs one lookup for each panel of its launcher and each slot of the projects above
+  it. This is an accepted exception to incremental work. Visiting only the affected children would
+  need a map from layout item to child in every control.
+- **Child controls are kept in an `IndexMap` by id.** `ProjectControl` finds a slot control by its
+  `SlotContent` and `LauncherControl` a panel by its `InstanceId`, without a search. The size walk
+  visits them in a reproducible order, so applications get their resizes in that order too.
 
 ### The arrangement tree, the layout run, and effect order
 
@@ -325,7 +331,7 @@ the same transaction therefore animates.
   leaf, so a live resize re-places the items anchored to it and measures no arrangement.
 - **Per-child inputs stay in line with the children.** A rule (`ArrangementRule`, in
   `massive-layout` next to `Layouter`) declares the input it keeps for each child, such as a
-  `SlotPosition` and the slot kind in `Matrix`, or a panel descriptor in `Visor`. A child enters
+  `SlotPosition` and the slot kind in `Matrix`, or an `InstanceId` in `Visor`. A child enters
   only through its parent's typed handle, which demands the input, and
   `Arrangement::set_child_input` changes it later. A child's `ChildIndex` is its place in the child
   order, which a rule whose inputs place the children, such as `Matrix` with its `SlotPosition`s,
@@ -655,7 +661,11 @@ custom `Movement`s while animation control lives outside `Control`:
   ([instance_presenter.rs](../../desktop/src/instance_presenter.rs#L160-L162),
   [line 495](../../desktop/src/instance_presenter.rs#L495-L498),
   [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs#L133-L151)), and
-  keep `InstanceRoot` on `InstanceState` until `CreateView` arrives. `HostedView::new` will take
+  keep `InstanceRoot` in the panel, next to the leaf that reserves the view's space, until
+  `CreateView` arrives. It returns there when the application destroys its view. So the root is
+  always in exactly one place, which an `Option<InstanceRoot>` on `InstanceState` could not
+  guarantee. Phase 5 has to decide where a root waits that exists before its panel.
+  `HostedView::new` will take
   `InstanceRoot` over, create its own `fade_location` under `self.item.location()`, call
   `view_parent_location.set_parent(fade_location)` (plain update, working identically in `World`
   or `Camera` space), create today's `InstanceBackground` under `background_location` (replaced
@@ -716,7 +726,9 @@ custom `Movement`s while animation control lives outside `Control`:
   4, `PanelControl` on the `Visor` arrangement owns a `VStack` arrangement over its inline
   `TitleBar` and its `HostedView` (with no separate `content_location`). `PanelControl` gives its
   `TitleBar` the hit target `DesktopTarget::Instance(id)` per [ADR
-  0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md). Each `HostedView` owns
+  0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md). It takes the finished
+  text of the title bar through `set_title`. The desktop builds that text from the configuration and
+  the `InstanceState`, so no panel keeps a copy of its launcher's name. Each `HostedView` owns
   its `InstanceRoot`, `view_parent_location`, and `view_alpha` movement over `fade_location`. The
   instance's non-visual state stays in `InstanceState` (see "Composite controls" above).
 - **`TitleBar` (replaces `TitleBarPresenter`).** One struct holding `item: Leaf`,
@@ -1072,6 +1084,103 @@ fn apply_layout(&mut self, resizes: &mut Resizes) {
 }
 ```
 
+### The desktop controls (`massive-desktop`)
+
+"Concrete desktop controls" above describes what each control does. `TitleBar`, `LauncherFace`,
+`Badge`, and `HoverOutline` are leaf controls whose fields are listed there.
+
+```rust
+pub struct DesktopControl {
+    /// Anchored to world space. The root project is its only child.
+    item: Arrangement<VStack>,
+    /// Measured at the window size, in camera space.
+    viewport: Leaf,
+    root: ProjectControl,
+    badge: Badge,
+    hover_outline: HoverOutline,
+}
+
+pub struct ProjectControl {
+    id: ProjectId,
+    /// The header above the matrix.
+    item: Arrangement<VStack>,
+    header: TitleBar,
+    matrix: Arrangement<Matrix>,
+    slots: IndexMap<SlotContent, SlotControl>,
+}
+
+/// What fills a slot of a project's matrix.
+pub enum SlotControl {
+    Project(ProjectControl),
+    Launcher(LauncherControl),
+}
+
+pub struct LauncherControl {
+    id: LaunchProfileId,
+    /// The face behind the visor.
+    item: Arrangement<Layered>,
+    face: LauncherFace,
+    visor: Arrangement<Visor>,
+    panels: IndexMap<InstanceId, PanelControl>,
+}
+
+pub struct PanelControl {
+    id: InstanceId,
+    /// The title bar above the view.
+    item: Arrangement<VStack>,
+    title_bar: TitleBar,
+    view: PanelView,
+}
+
+/// What fills a panel below its title bar.
+pub enum PanelView {
+    /// Keeps the space free while the application shows no view.
+    Reserved { item: Leaf, root: InstanceRoot },
+    Hosted(HostedView),
+}
+
+/// Shows the view of an application and tells the application its size.
+pub struct HostedView {
+    item: Leaf,
+    events: ViewEventSender,
+    /// The size last sent to the application.
+    view_size: SizePx,
+    root: InstanceRoot,
+    background: InstanceBackground,
+    /// Owns the fade location.
+    view_alpha: Movement<Animated<f32>>,
+}
+
+/// Sends events to one view of one instance.
+pub struct ViewEventSender {
+    view: ViewId,
+    instance: UnboundedSender<InstanceMessage>,
+}
+
+/// The desktop's scene locations that an application's view hangs below.
+pub struct InstanceRoot {
+    view_parent_location: Handle<Location>,
+    view_transform: Handle<Transform>,
+    background_location: Handle<Location>,
+}
+
+/// Places a project's slots in columns and rows.
+pub struct Matrix {
+    /// One entry per child.
+    slots: Vec<(SlotPosition, SlotContent)>,
+    column_count: u32,
+    slot_extent: SizePx,
+}
+
+/// Places a launcher's panels on an arc.
+pub struct Visor {
+    /// One entry per child.
+    panels: Vec<InstanceId>,
+    center: Option<InstanceId>,
+    expanded: bool,
+}
+```
+
 ## Implementation plan (joint rollout with ADR 0046)
 
 ### Phase 1: Standalone foundations (implemented)
@@ -1179,7 +1288,7 @@ coexist half-migrated:
   it takes its resize.
 - Implement pure 3D `Matrix` (plus shared `matrix_area_box` taking `matrix_measured_size`, with
   `SlotPosition` and the slot kind as its child input, so it scales only nested projects) and
-  `Visor` rules (with a panel descriptor as child input, computing instance scale at place time and
+  `Visor` rules (with an `InstanceId` as child input, computing instance scale at place time and
   applying the hidden depth baseline).
 - Convert desktop presenters into recursive controls (`DesktopControl` with its viewport leaf,
   `ProjectControl`, `LauncherControl`, `PanelControl`, `TitleBar` with `fade_location` and
@@ -1428,8 +1537,8 @@ coexist half-migrated:
   type-erased arena boxes every leaf control, requires `Any` downcasting and manual subtree drops,
   and creates Rust `&mut self` versus `&mut arena` borrow conflicts when a composite control mutates
   its own child controls. Because the arrangement tree already keeps all 60–120 Hz hot paths in a
-  dense arena and the size walk skips what no run resized (`O(k × depth)`), recursive owned structs
-  match hot-path performance with far better Rust ergonomics. Rejected.
+  dense arena and the size walk skips what no run resized, recursive owned structs match hot-path
+  performance with far better Rust ergonomics. Rejected.
 - **Flat target-keyed `Aggregates` maps for controls.** Keeps `O(1)` hash lookup by target id, but
   prevents composite controls from owning or testing children standalone (P6, P13) and retains
   `ProjectMap` dual-borrow conflicts. Rejected.

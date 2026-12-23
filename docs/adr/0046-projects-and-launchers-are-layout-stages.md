@@ -286,7 +286,7 @@ says about where layout runs, its effect rank, and its reads still holds.
   `DesktopControl`, `ProjectControl`, `LauncherControl`, and `PanelControl`.
 - **Views and per-instance state live in `InstanceState`:** Views and per-view state (id, title,
   cursor, IME area, held keys), together with `launcher`, `pacing`, `parameters`,
-  `full_screen`, `nested_instances`, `parent_instance`, and unattached `InstanceRoot`s, live in
+  `full_screen`, `nested_instances`, and `parent_instance`, live in
   `InstanceState` inside `InstanceStore` keyed by `InstanceId`. That lets `DesktopTopology`, focus,
   event forwarding, and command dispatch read every view even before it has panel and stack indices
   or a `HostedView`.
