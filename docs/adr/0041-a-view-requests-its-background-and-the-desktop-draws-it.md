@@ -29,8 +29,8 @@ desktop and which shares the view transform. The background itself is still the 
 
 - A background belongs to a view, not to an instance. The view requests its color with
   `ViewBuilder::with_background_color`, and `ViewCreationInfo` carries the color to the host.
-- The desktop's `ViewPresenter` draws the background of each presented view, as a rectangle sized
-  to the view, in the requested color. A view that requests no color has no background.
+- The desktop draws the background of each presented view, as a rectangle sized to the view, in the
+  requested color. A view that requests no color has no background.
 - The background hangs below a location the desktop owns. That location shares the view
   transform with the view location, so it sits exactly where the view sits, but it never refers to
   the view location the instance owns. The background can then be created and dropped together

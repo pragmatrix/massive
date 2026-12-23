@@ -168,9 +168,8 @@ to the nearest depth-first launcher from the root when it does not resolve.
 
 ## Consequences
 
-- The topology helpers that type-enforced launcher-only matrices
-  (`launcher_of_instance`, `project_of_launcher`, `matrix_launchers`,
-  `launcher_instances`) classify slot content instead of assuming it.
+- The topology helpers that type-enforced launcher-only matrices classify slot
+  content instead of assuming it.
 - `project_of_target` answers the focused project's id for every target — one
   exception being documented: `Desktop` goes *down*, not up, resolving to the
   root project (a hit-test miss produces a `Desktop` target), and the exception

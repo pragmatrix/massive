@@ -5,7 +5,9 @@
 
 ## Status: proposed
 
-Phase 1 (snap scopes and 3D box/ray geometry) is implemented. Phase 2 (reserved ids) is withdrawn.
+Phase 1 (snap scopes and 3D box/ray geometry), Phase 3 (the arrangement tree and its layouters), and
+step 1 of Phase 4 (the desktop's state and its ownership) are implemented. Phase 2 (reserved ids) is
+withdrawn.
 Designed together with [ADR 0046](0046-projects-and-launchers-are-layout-stages.md) (proposed),
 where both ADRs define one unified architecture for controls, arrangements, pure 3D layouters, the
 task-local arrangement tree, and non-hierarchical 3D ray hit testing. Amends
@@ -175,20 +177,23 @@ the same transaction therefore animates.
   `DesktopControl`, `ProjectControl`, `LauncherControl`, and `PanelControl`, and the handler that
   forwards keys to the application moves to `HostedView`. One place that handles the keys of every
   level would have to know each level's shortcuts.
-- `RuntimeConfiguration` maintains an O(1) content-to-slot reverse index (replacing the linear scan
-  in [runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs#L868-L875)), and
+- `RuntimeConfiguration` maintains an O(1) content-to-slot reverse index (`slot_of_content` in
+  [runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs)), and
   `InstanceState` stores its `launcher`. Structural changes mutate domain state
   (`RuntimeConfiguration` or `InstanceStore`) and `DesktopControl` together in one handler.
   Effects never make structural changes, because one made after `Layout` would leave layout work
   behind. Startup
   keeps the command replay and `RuntimeConfiguration`'s duplicate-id tolerance
-  ([runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs#L171-L177)).
+  (`assign_slot` in
+  [runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs)).
   Planning's two liveness checks
-  ([configuration_planning.rs](../../desktop/src/desktop_system/configuration_planning.rs#L223) and
-  [line 425](../../desktop/src/desktop_system/configuration_planning.rs#L425)) ask `DesktopControl`
-  whether a control for the target exists. A debug check at the end of every transaction, `Setup`
-  included, verifies that the control tree matches the derived topology. The boot replay ends
-  inside `Setup`, so the check holds there too.
+  (`plan_root_creation` and `plan_assign_slot` in
+  [configuration_planning.rs](../../desktop/src/desktop_system/configuration_planning.rs)) ask
+  `DesktopControl` whether a control for the target exists. A debug check at the end of every
+  transaction, `Setup` included, compares the control tree with the derived topology in both
+  directions: every control is where the topology has its target, and every target of the topology
+  has a control. A check of the controls alone would miss a handler that forgets to create one. The
+  boot replay ends inside `Setup`, so the check holds there too.
 - **Pointer hits route through hit targets, keeping `EventRouter<DesktopTarget>` unchanged:**
   - The arrangement tree stays non-generic and geometry-only. A control gives the layout items it
     wants hit a **hit target**, an opaque value the tree only stores and returns, such as a
@@ -450,7 +455,8 @@ the same transaction therefore animates.
     marking re-runs both right after layout, including in the `Setup` transaction.
   - On window resize, the non-animating transaction sets the window size as the measured size of
     `DesktopControl`'s viewport leaf. Phase 4 wires this on today's `DesktopChange::WindowResized`
-    ([command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs#L476-L499)), marking
+    (handled in
+    [command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs)), marking
     `DesktopEffect::Layout` and `DesktopEffect::UpdateDesiredCamera` in place of `Measure` and
     `LayoutZoomLevelIndicator`. When [ADR 0053](0053-a-window-resize-is-not-a-desktop-change.md)
     lands, `DesktopSystem::resize_window` marks the same two effects.
@@ -658,9 +664,9 @@ custom `Movement`s while animation control lives outside `Control`:
   `HostedView`, `Renderer::render_pipeline_batches` skips all draws at `alpha == 0.0`.
 - `StartInstance` will immediately create the instance's primary `PanelControl`, reserving the
   default panel size with its `TitleBar` visible showing the launcher's title
-  ([instance_presenter.rs](../../desktop/src/instance_presenter.rs#L160-L162),
-  [line 495](../../desktop/src/instance_presenter.rs#L495-L498),
-  [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs#L133-L151)), and
+  (as `new` and `measure` of `InstancePresenter` in
+  [instance_presenter.rs](../../desktop/src/instance_presenter.rs) and `instance_camera` in
+  [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs) do today), and
   keep `InstanceRoot` in the panel, next to the leaf that reserves the view's space, until
   `CreateView` arrives. It returns there when the application destroys its view. So the root is
   always in exactly one place, which an `Option<InstanceRoot>` on `InstanceState` could not
@@ -1275,7 +1281,9 @@ today's layout and hit testing keep working:
 - Derive `DesktopTopology<'a>` from the configuration and the instances. `OrderedHierarchy` stays
   for the layout, hit testing, the event router, and the boot replay's existence checks.
 - Update the state, the hierarchy, and the presenters in one handler per structural change, which
-  replaces `TopologyChange`. A debug check after each one verifies that they match.
+  replaces `TopologyChange`. A debug check after each one verifies that everything in the hierarchy
+  is where the configuration and the instances have it, and that every presenter has a place in the
+  hierarchy. It does not report a slot or a presenter that is missing.
 
 **Step 2** is a single switch-over, so `DesktopLayoutState` (today's layout state table in
 [layout_state.rs](../../desktop/src/desktop_system/layout_state.rs)) and the arrangement tree never
@@ -1308,9 +1316,11 @@ coexist half-migrated:
   `LayoutZoomLevelIndicator`). Add `DesktopEffect::Layout`, which calls `lay_out` with a
   `Resizes` the desktop keeps, keeping `RefreshColumnCount`. Wire
   `DesktopChange::WindowResized`
-  ([command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs#L476-L499)) to set the
+  (handled in
+  [command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs)) to set the
   viewport leaf's measured size and mark `Layout` and `UpdateDesiredCamera`. Add the transaction-end
-  checks that no layout work is left and that the control tree matches `DesktopTopology`.
+  checks that no layout work is left, and that the control tree and `DesktopTopology` match in both
+  directions, so a missing control is found too.
 - Remove `TransitionKind::AnimateFrom` from `massive-scene` and `massive-renderer` (plus
   `local_starts` in `StructuralAnimations`), and replace `RatioSizedRect` with `RatioSize` in
   `massive-motion`.
@@ -1322,7 +1332,7 @@ coexist half-migrated:
   (`system.placement`, `DesktopTarget::title_bar`, `DesktopTarget::matrix`, `OrderedHierarchy`)
   migrate to the target-based test query facade, and
   `a_view_selects_itself_while_a_title_bar_selects_its_instance`
-  ([target.rs](../../desktop/src/desktop_system/target.rs#L157-L178)) becomes a test of the hit
+  ([target.rs](../../desktop/src/desktop_system/target.rs)) becomes a test of the hit
   targets `PanelControl` sets.
 
 ### Phases 5–7: Multi-view panels, connectors, and nested instances (ADR 0046 Steps 3–5)

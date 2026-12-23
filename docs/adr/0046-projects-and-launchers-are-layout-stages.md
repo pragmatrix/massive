@@ -243,16 +243,18 @@ says about where layout runs, its effect rank, and its reads still holds.
   [ADR 0045](0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md#L96-L98)). `DesktopTopology`
   answers every parent, child, ancestor, and depth query needed by focus, navigation, the key path
   (ADR 0020), the zoom chain, Esc, and MCP without keeping a duplicate hierarchy copy.
-- `RuntimeConfiguration` maintains an O(1) content-to-slot reverse index (replacing the linear scan
-  in [runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs#L868-L875)), and
+- `RuntimeConfiguration` maintains an O(1) content-to-slot reverse index (`slot_of_content` in
+  [runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs)), and
   `InstanceState` stores its `launcher: LaunchProfileId`. Startup keeps the command replay and
   `RuntimeConfiguration`'s duplicate-id tolerance
-  ([runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs#L171-L177)).
+  (`assign_slot` in
+  [runtime_configuration.rs](../../desktop/src/projects/runtime_configuration.rs)).
   Planning's two liveness checks
-  ([configuration_planning.rs](../../desktop/src/desktop_system/configuration_planning.rs#L223) and
-  [line 425](../../desktop/src/desktop_system/configuration_planning.rs#L425)) ask `DesktopControl`
-  whether a control for the target exists. Outside boot replay, a debug check at the end of every
-  transaction verifies that the control tree matches the derived topology.
+  (`plan_root_creation` and `plan_assign_slot` in
+  [configuration_planning.rs](../../desktop/src/desktop_system/configuration_planning.rs)) ask
+  `DesktopControl` whether a control for the target exists. A debug check at the end of every
+  transaction verifies that the control tree and the derived topology match in both directions (ADR
+  0052).
 - The **arrangement tree** lives inside `LayoutProcessor` and is built directly from the
   `LayoutItemHandle`s owned by the recursive **control tree** (`DesktopControl`).
 - Every structural change mutates domain state (`RuntimeConfiguration` or `InstanceStore`) and
@@ -373,7 +375,8 @@ pub trait Layouter: fmt::Debug + Send {
   the launcher's title and with `Entry::From(origin)` when started from another instance.
   `StartInstance` passes no instance scale, because the `Visor` layouter computes each instance's
   scale at place time. Focus camera framing and title bar metrics
-  ([zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs#L133-L151))
+  (`instance_camera` in
+  [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs))
   therefore exist as soon as the instance starts. An instance with one view declares nothing. Its
   primary view attaches to its panel when `CreateView` arrives, so the applications that run today
   do not change. Any other view stays unplaced until its instance gives it indices.
@@ -498,11 +501,13 @@ pub trait Layouter: fmt::Debug + Send {
    tree and `DesktopControl::layout_item_of`, replace `Measure`/`Place`/
    `ApplyPlacement`/`LayoutZoomLevelIndicator` with `DesktopEffect::Layout` (keeping
    `RefreshColumnCount`), push `window_size` from today's `DesktopChange::WindowResized`
-   ([command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs#L476-L499)), keep
+   (handled in [command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs)), keep
    today's instance background, remove `LayoutContext`, `TargetLayout`, and `StructuralLocation`,
    and delete `TransitionKind::AnimateFrom`. Today's behavioral desktop system tests guard this step
    (about 70 test sites that currently reach into deleted internals migrate to the query facade, and
-   the pinned test in [target.rs](../../desktop/src/desktop_system/target.rs#L157-L178) becomes a
+   the pinned test
+   `a_view_selects_itself_while_a_title_bar_selects_its_instance` in
+   [target.rs](../../desktop/src/desktop_system/target.rs) becomes a
    test of the hit targets `PanelControl` sets).
 3. Add view layout metadata (`panel_index`, `stack_index`, ports, connectors) in
    `massive-applications`, replace the single `ViewHost::view_parent`
@@ -515,7 +520,7 @@ pub trait Layouter: fmt::Debug + Send {
 4. Settle the Step 4 connector live-position and arc-crossing amendment, then implement the
    connector overlay and renderer connector shapes.
 5. Implement nested instances last, adding the `application` field to `StartInstance`
-   ([command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs#L385-L399)) and
+   ([commands.rs](../../desktop/src/desktop_system/commands.rs)) and
    updating both security documents (`massive/docs/security.md` and the client's `docs/security.md`)
    in the same change.
 
