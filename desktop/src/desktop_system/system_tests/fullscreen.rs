@@ -1,3 +1,9 @@
+use std::collections::HashMap;
+use std::convert::Infallible;
+
+use massive_applications::{Application, CreationMode, InstanceEvent, ViewEvent, ViewId};
+use tokio::sync::mpsc::UnboundedSender;
+
 use super::lookups::width_of;
 use super::*;
 
@@ -334,23 +340,7 @@ async fn native_window_resize_measures_only_fullscreen_instances() -> Result<()>
         let frame = massive_applications::begin_frame();
         let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
         let fullscreen = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
-        // An assistant starts in the regular mode, even in a launcher in Full Screen Mode.
-        let start_assistant = system.plan(
-            StartInstance {
-                launcher,
-                instance: uuid::Uuid::new_v4().into(),
-                root: Some(InstanceRoot::new().0),
-                parameters: Default::default(),
-                kind: InstanceKind::Assistant,
-                focus: FocusIntent::Follow,
-            }
-            .into(),
-        )?;
-        system.transact(
-            start_assistant,
-            &mut instance_manager,
-            TransactionEffectsMode::Setup,
-        )?;
+        start_assistant(&mut system, &mut instance_manager, launcher)?;
 
         let mut measured = Vec::new();
         effects::scope(|| {
@@ -369,6 +359,53 @@ async fn native_window_resize_measures_only_fullscreen_instances() -> Result<()>
             measured,
             [fullscreen.into(), DesktopTarget::title_bar(fullscreen)]
         );
+
+        drop(frame.submission::<SceneChange>());
+        Ok(())
+    })
+    .await
+}
+
+/// The size of a view in Full Screen Mode depends on the window alone, so a new panel size must not
+/// reach its application.
+#[tokio::test]
+async fn resizing_all_panels_resizes_only_the_views_outside_full_screen_mode() -> Result<()> {
+    with_desktop_context(async {
+        let frame = massive_applications::begin_frame();
+        let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
+        let fullscreen = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
+        let regular = start_assistant(&mut system, &mut instance_manager, launcher)?;
+        let (resizes_tx, mut resizes_rx) = unbounded_channel();
+        for instance in [fullscreen, regular] {
+            instance_manager.spawn(
+                instance,
+                &resize_reporting_application(resizes_tx.clone()),
+                CreationMode::Restore,
+                InstanceRoot::new().1,
+            )?;
+            deliver_view(&mut system, &mut instance_manager, instance)?;
+        }
+        drop(resizes_tx);
+
+        let panel_size = SizePx::new(640, 480);
+        system.transact(
+            DesktopChange::ResizeAll(panel_size),
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
+        instance_manager.request_shutdown_all()?;
+        let mut last_sizes = HashMap::new();
+        while let Some((view, size)) = resizes_rx.recv().await {
+            last_sizes.insert(view, size);
+        }
+
+        let last_size_of = |instance| last_sizes[&system.view_of(instance).unwrap()];
+        let title_bar_height = system.aggregates.instance_title_bar_metrics.height;
+        assert_eq!(
+            last_size_of(fullscreen),
+            SizePx::new(1000, 800 - title_bar_height)
+        );
+        assert_eq!(last_size_of(regular), panel_size);
 
         drop(frame.submission::<SceneChange>());
         Ok(())
@@ -439,4 +476,46 @@ async fn a_new_base_instance_in_a_fullscreen_launcher_frames_fullscreen_from_its
         Ok(())
     })
     .await
+}
+
+/// Starts an assistant instance.
+fn start_assistant(
+    system: &mut DesktopSystem,
+    instance_manager: &mut InstanceManager,
+    launcher: LaunchProfileId,
+) -> Result<InstanceId> {
+    let instance = uuid::Uuid::new_v4().into();
+    let start = system.plan(
+        StartInstance {
+            launcher,
+            instance,
+            root: Some(InstanceRoot::new().0),
+            parameters: Default::default(),
+            kind: InstanceKind::Assistant,
+            focus: FocusIntent::Follow,
+        }
+        .into(),
+    )?;
+    system.transact(start, instance_manager, TransactionEffectsMode::Setup)?;
+    Ok(instance)
+}
+
+/// Creates an application that reports every size its views get, until it is shut down.
+fn resize_reporting_application(resizes: UnboundedSender<(ViewId, SizePx)>) -> Application {
+    Application::new("reports-resizes", move |mut context| {
+        let resizes = resizes.clone();
+        async move {
+            loop {
+                for event in context.wait_for_events::<Infallible>().await? {
+                    match event {
+                        InstanceEvent::View(view, ViewEvent::Resized(size)) => {
+                            resizes.send((view, size))?;
+                        }
+                        InstanceEvent::Shutdown(_) => return Ok(()),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    })
 }

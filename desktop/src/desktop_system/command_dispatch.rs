@@ -29,7 +29,7 @@ use crate::security::{self, ConfiguringMcp, ResizingPanels};
 use massive_applications::prelude::*;
 use massive_applications::{
     ConfigurationRequest, ConfigurationTarget, CreationMode, InstanceChange, InstanceId,
-    InstanceSubmission, SlotShift, ViewChange, ViewEvent, ViewRole,
+    InstanceSubmission, SlotShift, ViewChange, ViewRole,
 };
 use massive_geometry::SizePx;
 
@@ -480,16 +480,6 @@ impl DesktopSystem {
             }
             DesktopChange::ResizeAll(size_px) => {
                 self.default_panel_size = size_px;
-                for (instance, state) in self.aggregates.instances.iter() {
-                    let Some(view) = &state.view else {
-                        continue;
-                    };
-                    if let Err(error) = instance_manager
-                        .send_view_event((instance, view.id()), ViewEvent::Resized(size_px))
-                    {
-                        warn!("Failed to resize instance {instance:?}: {error}");
-                    }
-                }
                 // Root measurement otherwise reuses descendant measurements made for the previous
                 // panel extent, leaving project and matrix slots at their old sizes.
                 self.layout_state.clear();

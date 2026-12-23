@@ -165,7 +165,7 @@ impl LayoutPass<'_> {
             }
             DesktopTarget::Instance(instance_id, part) => {
                 // An instance can end while the layout loop still re-places its view;
-                // event_forwarding and the ResizeAll arm tolerate the same race.
+                // event_forwarding tolerates the same race.
                 let Some(instance) = self.aggregates.instance_presenters.get_mut(&instance_id)
                 else {
                     assert!(matches!(part, InstancePart::View(_)), "Instance missing");
