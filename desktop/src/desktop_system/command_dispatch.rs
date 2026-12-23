@@ -15,7 +15,6 @@ use super::{
     KeyboardFocusReason, McpActivation, Planned, RunningInstances, SelectionOperation,
     StartInstance, ZoomLevel, view_size,
 };
-use crate::arrangement_tree::Control;
 use crate::controls::{InstanceRoot, LauncherControl, SlotControl};
 use crate::instance_manager::{InstanceManager, ViewPath};
 use crate::instance_store::InstanceKind;
@@ -32,6 +31,7 @@ use massive_applications::{
     ConfigurationRequest, ConfigurationTarget, CreationMode, InstanceChange, InstanceId,
     InstanceSubmission, SlotShift, ViewChange, ViewRole,
 };
+use massive_controls::Control;
 use massive_geometry::SizePx;
 
 /// The outcome of applying a change: its follow-up changes. The effects a change makes necessary

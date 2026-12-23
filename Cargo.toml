@@ -5,6 +5,7 @@ members = [
     "animation",
     "applications",
     "context",
+    "controls",
     "desktop",
     "geometry",
     "input",
@@ -55,6 +56,7 @@ panic = "abort"
 massive-animation = { path = "animation" }
 massive-applications = { path = "applications" }
 massive-context = { path = "context" }
+massive-controls = { path = "controls" }
 massive-geometry = { path = "geometry" }
 massive-input = { path = "input" }
 massive-layout = { path = "layout" }

@@ -12,8 +12,6 @@
 //! Layout finds the control of a resized item by walking up from the item. That fails for an item
 //! that is placed away from its control, such as a menu in an overlay. Such an item is called an
 //! outpost, and it names its owner, an item of the control it belongs to.
-//!
-//! The module imports nothing from the rest of the desktop, so it can become a crate of its own.
 
 mod arrangement;
 mod control;
@@ -27,4 +25,4 @@ pub use arrangement::*;
 pub use control::*;
 pub use current_layout::Hit;
 pub use layout_item::*;
-pub use tree::{LayoutItem, LayoutItemRef, Resizes};
+pub use tree::{LayoutItem, LayoutItemRef, Resize, Resizes};

@@ -2,10 +2,11 @@
 
 use anyhow::Result;
 
+use massive_controls::{Control, current_layout};
+
 use super::change::DesktopSystemEffect;
 use super::effects::DesktopEffect;
 use super::{DesktopSystem, TransactionContext, TransactionEffectsMode};
-use crate::arrangement_tree::{Control, current_layout};
 use crate::projects::ProjectId;
 
 impl DesktopSystem {

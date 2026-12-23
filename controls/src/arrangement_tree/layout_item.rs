@@ -2,7 +2,7 @@ use std::any::Any;
 use std::ops::{Deref, DerefMut};
 
 use massive_animation::AnimationMode;
-use massive_applications::task_context;
+use massive_context as task_context;
 use massive_geometry::{Transform, TransformedBox, Vector3};
 use massive_layout::MeasuredLayout;
 use massive_scene::{Id, Location, LocationSpace};
@@ -79,7 +79,7 @@ impl LayoutItem {
 
     /// Makes the item hittable.
     ///
-    /// A hit test returns `target`, which says what the item stands for, such as a desktop target.
+    /// A hit test returns `target`, which says what the item stands for.
     pub fn set_hit_target(&mut self, target: impl Any + Send + Sync) {
         with_tree(|tree| tree.set_hit_target(self.to_ref(), target));
     }

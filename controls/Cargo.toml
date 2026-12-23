@@ -1,0 +1,27 @@
+[package]
+name = "massive-controls"
+version = "0.1.0"
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+massive-animation.workspace = true
+# The animation time and the snap scopes of the task that a layout run belongs to.
+massive-context.workspace = true
+massive-geometry.workspace = true
+massive-layout.workspace = true
+massive-motion.workspace = true
+massive-scene.workspace = true
+
+log.workspace = true
+slotmap.workspace = true
+# `task_local!` needs the runtime feature.
+tokio = { workspace = true, features = ["rt"] }
+
+[dev-dependencies]
+# Computes the camera rays that the hit tests take.
+massive-renderer.workspace = true
+# The font manager that a task context needs.
+massive-shapes.workspace = true

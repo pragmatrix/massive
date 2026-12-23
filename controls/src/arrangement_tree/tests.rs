@@ -7,8 +7,7 @@ use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
 
 use massive_animation::AnimationMode;
-use massive_applications::begin_frame;
-use massive_applications::task_context;
+use massive_context::{self as task_context, FrameCycle};
 use massive_geometry::{
     Bounds3, PixelCamera, Point, Quaternion, Size3, SizePx, Transform, Vector3,
 };
@@ -746,7 +745,7 @@ async fn a_handle_dropped_while_a_panic_unwinds_does_nothing() {
         }));
 
         assert!(unwound.is_err());
-        assert_eq!(arrangement.len(), 1);
+        assert_eq!(arrangement.child_count(), 1);
     })
     .await;
 }
@@ -1927,9 +1926,10 @@ fn in_transaction<C, R>(run: impl FnOnce() -> R) -> (R, Vec<C>)
 where
     C: From<SceneChange> + fmt::Debug + Send + 'static,
 {
-    let frame = begin_frame();
+    let frame = FrameCycle::begin();
     let result = run();
-    (result, frame.submission::<C>().into_parts().0.release())
+    frame.end();
+    (result, task_context::take_changes::<C>().release())
 }
 
 /// Takes the scene changes the task queued so far.

@@ -120,7 +120,7 @@ impl ProjectControl {
     /// A control that was shown in another project animates to its new place.
     pub fn insert_slot(&mut self, position: SlotPosition, mut slot: SlotControl) {
         let content = slot.content();
-        let end = self.matrix.len().into();
+        let end = self.matrix.child_count().into();
         self.matrix
             .insert_at(end, slot.layout_item_mut(), (position, content));
         let replaced = self.slots.insert(content, slot);

@@ -40,6 +40,7 @@ use log::warn;
 
 use massive_applications::InstanceId;
 use massive_applications::task_context::{self, SnapScope};
+use massive_controls::{Resizes, current_layout};
 use massive_geometry::{PixelCamera, SizePx};
 use massive_renderer::RenderPacing;
 use massive_util::CollectingVec;
@@ -67,7 +68,6 @@ pub use massive_applications::{Direction, SlotShift};
 pub use mcp_indicator::McpActivation;
 pub use target::DesktopTarget;
 
-use crate::arrangement_tree::{Resizes, current_layout};
 use crate::controls::{
     DesktopControl, InstanceControl, InstanceTitleBarMetrics, LauncherControl, ProjectControl,
     instance_extent,

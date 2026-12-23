@@ -85,19 +85,17 @@ pub mod test_task {
     use std::time::Duration;
 
     use massive_animation::{AnimationCoordinator, MovementRuntime};
-    use massive_applications::task_context::{self, TaskContext};
+    use massive_context::{self as task_context, TaskContext};
     use massive_motion::{Interpolation, MotionProfile};
-    use massive_renderer::FontManager;
     use massive_scene::{AnyCollector, SceneChange};
-    use massive_shapes::ShapingEngineKind;
+    use massive_shapes::{FontManager, ShapingEngineKind};
 
     use super::install;
 
     const MOTION_PROFILE: MotionProfile =
         MotionProfile::new(Duration::from_millis(250), Interpolation::CubicOut);
 
-    /// Runs `future` with a task context and an arrangement tree installed, as the desktop's task
-    /// runs.
+    /// Runs `future` with a task context and an arrangement tree installed, as a UI task runs.
     pub async fn with_layout_task<F: Future>(future: F) -> F::Output {
         with_layout_task_collecting::<SceneChange, F>(future).await
     }

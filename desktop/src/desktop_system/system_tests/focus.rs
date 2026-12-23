@@ -1,10 +1,10 @@
 use std::time::Instant;
 
+use massive_controls::TargetBox;
 use massive_renderer::RenderGeometry;
 
 use super::*;
 use crate::HitTest;
-use crate::arrangement_tree::TargetBox;
 use crate::hit_tester::HitTester;
 
 #[tokio::test]

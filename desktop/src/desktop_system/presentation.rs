@@ -2,11 +2,11 @@ use anyhow::{Result, bail};
 use log::warn;
 
 use massive_applications::{InstanceId, ViewCreationInfo, ViewRole};
+use massive_controls::Control;
 use massive_geometry::TransformedBox;
 
 use super::change::InstancePresentation;
 use super::{DesktopSystem, DesktopTarget, McpActivation};
-use crate::arrangement_tree::Control;
 use crate::controls::{ApplicationView, InstanceControl};
 use crate::instance_manager::{InstanceManager, ViewPath};
 use crate::instance_store::InstanceState;

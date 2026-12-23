@@ -1,10 +1,10 @@
 use derive_more::Constructor;
 
+use massive_controls::current_layout;
 use massive_geometry::{Point, Vector3};
 use massive_renderer::RenderGeometry;
 use massive_scene::CameraRay;
 
-use crate::arrangement_tree::current_layout;
 use crate::controls::DesktopControl;
 use crate::desktop_system::DesktopTopology;
 use crate::{DesktopTarget, HitTest};

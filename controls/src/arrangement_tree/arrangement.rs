@@ -55,7 +55,7 @@ impl<L: ArrangementRule> Arrangement<L> {
         with_tree(|tree| tree.set_child_input::<L>(self.item.to_ref(), child.to_ref(), input));
     }
 
-    pub fn len(&self) -> usize {
+    pub fn child_count(&self) -> usize {
         with_tree(|tree| tree.child_count(self.item.to_ref()))
     }
 }

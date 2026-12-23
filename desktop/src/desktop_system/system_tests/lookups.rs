@@ -2,11 +2,11 @@
 //! the answer (ADR 0052).
 
 use massive_applications::ViewId;
+use massive_controls::{Control, LayoutItem, LayoutItemRef, TargetBox};
 use massive_geometry::TransformedBox;
 use massive_scene::{Id, Location};
 
 use super::*;
-use crate::arrangement_tree::{Control, LayoutItem, LayoutItemRef, TargetBox};
 use crate::controls::{InstanceControl, LauncherControl};
 
 impl DesktopSystem {
