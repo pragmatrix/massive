@@ -7,7 +7,7 @@ use massive_geometry::TransformedBox;
 use super::change::InstancePresentation;
 use super::{DesktopSystem, DesktopTarget, McpActivation};
 use crate::arrangement_tree::Control;
-use crate::controls::InstanceControl;
+use crate::controls::{ApplicationView, InstanceControl};
 use crate::instance_manager::{InstanceManager, ViewPath};
 use crate::instance_store::InstanceState;
 use crate::view_state::ViewState;
@@ -101,7 +101,8 @@ impl DesktopSystem {
 
         let view = view_creation_info.id;
         state.view = Some(ViewState::new(view));
-        let view = instance_manager.application_view(instance, view, view_creation_info.size());
+        let events = instance_manager.event_sender(instance);
+        let view = ApplicationView::new(view, events, view_creation_info.size());
         self.instance_control_mut(instance).show_view(view);
         Ok(())
     }

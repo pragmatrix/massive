@@ -17,13 +17,10 @@ use massive_applications::{
     Application, CreationMode, InstanceChange, InstanceContext, InstanceEnvironment,
     InstanceFuture, InstanceId, InstanceMessage, RuntimeKind, ViewEvent, ViewId,
 };
-use massive_geometry::SizePx;
 use massive_scene::AnyCollector;
 use massive_scene::{Handle, Location};
 use massive_shell::Result;
 use massive_util::ChangeSet;
-
-use crate::controls::ApplicationView;
 
 /// Prefix for the OS thread name of each instance thread; the [`InstanceId`] follows
 /// its debug form.
@@ -187,20 +184,14 @@ impl InstanceManager {
         self.instances.keys().copied()
     }
 
-    /// Returns what the desktop needs to reach `view`, which `instance` created with `size`.
-    pub fn application_view(
-        &self,
-        instance: InstanceId,
-        view: ViewId,
-        size: SizePx,
-    ) -> ApplicationView {
-        let instance = match self.instances.get(&instance) {
+    /// Returns the sender of the messages that `instance` receives, such as its view events.
+    pub fn event_sender(&self, instance: InstanceId) -> UnboundedSender<InstanceMessage> {
+        match self.instances.get(&instance) {
             Some(instance) => instance.events_tx.clone(),
             // The desktop integrates the last views of an instance after it has ended. Nobody
             // receives their events.
             None => unbounded_channel().0,
-        };
-        ApplicationView::new(view, instance, size)
+        }
     }
 
     pub fn send_view_event(&self, path: impl Into<ViewPath>, event: ViewEvent) -> Result<()> {
