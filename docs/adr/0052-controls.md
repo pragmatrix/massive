@@ -458,12 +458,19 @@ visible itself. A setter called in the same transaction therefore animates.
     leader was dropped or is not below it does not follow, and the run logs a warning, as view
     transitions, shared element transitions, and CSS anchor positioning fall back when a counterpart
     is missing.
-  - **`Ungroup`:** The moved slot leaves the removed project's matrix for the project's former
-    place in the parent arrangement, and the removed project is dropped at once with its header.
-    When the parent holds nothing else, its own header takes over that place
-    (`ProjectControl::take_over_header`): the parent follows the first moved slot, as a new group
-    does. The camera follows the moved slots, so a header left to itself would sweep through the
-    window from far outside, enlarged.
+  - **`Ungroup`:** The moved slot leaves the removed project's matrix for the project's former place
+    in the parent arrangement, and the removed project is dropped. A copy of its header below the
+    first moved slot's location fades out there (`TitleBar::fade_out_on`). When the parent holds
+    nothing else, its own header takes over that place (`ProjectControl::take_over_header`): the
+    parent follows the first moved slot, as a new group does. The removed project's header is drawn
+    over it, so one title turns into the other. When projects are ungrouped in quick succession, the
+    header of the deepest one is drawn on top, so each fade goes on when the next one starts. The
+    parent's header was shown above the removed project before, enlarged. A copy of it shrinks into
+    the new place while it fades out (`TitleBar::fade_out_toward`), as the view zooms out. The copy
+    hangs below the first moved slot's location, and one movement of the desktop animates its place
+    there together with its size, so its width on screen stays even through every interruption. The
+    real header cannot make that move, because it does not fade: when projects are ungrouped in
+    quick succession, it would sweep through the window from far outside.
 - **`massive-scene::Location` stays unchanged (16 B) and `TransitionKind::AnimateFrom` is deleted:**
   - A layout item creates its `Location` together with itself, at alpha 0 under the world root. The
     first run that places it shows it with `TransitionKind::AtOnce` at its real parent and real
@@ -1368,11 +1375,19 @@ per instance, connectors, and nested instances (its Steps 3 to 5).
   other layout items, but a record would have a state without a rule, and re-entering the same
   arrangement would need its own panic. Rejected, because a closure only needs to set inputs, and
   values it would read belong to measured sizes or anchoring.
-- **Fading `Ungroup`'s header out, where it was or on the moved slot.** Both were built. Where it
-  was, the header swept through the window at up to twice its size when nested projects were
-  ungrouped in quick succession, because the camera follows the slots. On the moved slot it stayed
-  in place, but the header of the next outer project still swept in the same way. Rejected in favor
-  of that header taking over the place, which leaves nothing to fade.
+- **Fading `Ungroup`'s header out where it was.** This was built, with `exit` (see Follow-ups). The
+  header swept through the window at up to twice its size when nested projects were ungrouped in
+  quick succession, because the camera follows the slots. Rejected in favor of a fade on the moved
+  slot.
+- **Dropping `Ungroup`'s header at once.** This was built, too. The parent's header appeared in its
+  place in the same frame, so the title switched abruptly. Rejected in favor of the same fade.
+- **Fading the parent's header at a constant size on `Ungroup`.** This was built, too. The enlarged
+  header stayed where the next outer header moves in, so up to three titles overlapped. Rejected in
+  favor of a copy that shrinks into the new place.
+- **Moving the fading header with a location transition.** The renderer animates each location in
+  world space, and a new animation eases differently from an interrupted one. The header swelled
+  from 654 to 909 pixels while the slots beside it kept their size (2026-12-23). Rejected in favor
+  of a movement relative to the moved slot.
 - **Visibility that follows the owner chain.** An outpost would also hide with a hidden or detached
   owner wherever it is placed, but that needs a visibility flag apart from the location's alpha and
   an update in every run that shows or hides an item. An outpost

@@ -1,6 +1,9 @@
 mod matrix;
 
 use std::collections::HashMap;
+use std::mem;
+#[cfg(test)]
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 
@@ -81,6 +84,12 @@ impl ProjectControl {
         self.header.layout_item()
     }
 
+    /// See [`TitleBar::text_shapes`].
+    #[cfg(test)]
+    pub fn header_text_shapes(&self) -> Arc<[Shape]> {
+        self.header.text_shapes()
+    }
+
     pub fn slot(&self, content: SlotContent) -> Option<&SlotControl> {
         self.slots.get(&content)
     }
@@ -125,9 +134,19 @@ impl ProjectControl {
             .expect("the content sits in a slot of this project")
     }
 
-    /// Takes the controls of all slots out of the project, to insert them elsewhere.
-    pub fn take_slots(&mut self) -> impl Iterator<Item = SlotControl> {
-        self.slots.drain(..).map(|(_, slot)| slot)
+    /// Fades the header out on the slot with `content`, and returns the controls of all slots, to
+    /// insert them elsewhere.
+    ///
+    /// The header moves along with that slot, so it stays above the slots while they move.
+    /// `nesting_depth` is the number of projects above this one.
+    pub fn fade_out_header_on(
+        self,
+        content: SlotContent,
+        nesting_depth: usize,
+    ) -> impl Iterator<Item = SlotControl> {
+        self.header
+            .fade_out_on(self.slots[&content].layout_item(), nesting_depth);
+        self.slots.into_values()
     }
 
     /// Moves the slot with `content` to `position`.
@@ -167,19 +186,30 @@ impl ProjectControl {
         self.header.fade_in();
     }
 
-    /// Shows the header where the header of an ungrouped project was, above the slot with `content`
-    /// that came out of it (ADR 0052).
+    /// Shows the header in place of the header of `ungrouped`, a nested project that gets
+    /// ungrouped, while the header at the old place moves there and fades out (ADR 0052).
     ///
-    /// The project must hold only the slots of the ungrouped one.
-    pub fn take_over_header(&mut self, content: SlotContent) {
-        // The header would widen slowly from its old width, so a new one starts at its full width.
-        self.header = TitleBar::new(self.header.style(), self.header.text());
+    /// `ungrouped` must be the only content. `first_content` is in one of its slots, and all of
+    /// them must move into this project before the next layout run. `nesting_depth` is the number
+    /// of projects above this one.
+    pub fn take_over_header(
+        &mut self,
+        ungrouped: &ProjectControl,
+        first_content: SlotContent,
+        nesting_depth: usize,
+    ) {
+        let first_slot = ungrouped.slots[&first_content].layout_item();
+        let header = TitleBar::new(self.header.style(), self.header.text());
+        mem::replace(&mut self.header, header).fade_out_toward(
+            &ungrouped.header,
+            first_slot,
+            nesting_depth,
+        );
         self.item
             .insert_at(0.into(), self.header.layout_item_mut(), ());
-        // The header's old place is far outside the window, because the camera shows the slots. On
-        // its way from there it would sweep through the window, enlarged.
-        let leader = self.slots[&content].layout_item().to_ref();
-        self.item.follow(leader);
+        // When projects are ungrouped in quick succession, the old place is far outside the window.
+        // A header that is not fading would sweep through the window from there, enlarged.
+        self.item.follow(first_slot.to_ref());
     }
 
     /// Returns the box that the columns and rows of `rect` cover, or `None` when `rect` reaches

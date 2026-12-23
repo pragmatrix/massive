@@ -2,6 +2,7 @@ use massive_applications::{AccessScope, McpConfiguration};
 
 use super::rendered_scene::RenderedScene;
 use super::*;
+use crate::controls::ProjectControl;
 
 /// Cmd+N inserts between the focused launcher and its right neighbour, which shifts on, and the
 /// new launcher takes the focus.
@@ -310,10 +311,12 @@ async fn ungroup_reverses_group() -> Result<()> {
 }
 
 /// The header of the next outer project appears right above the ungrouped slots at its normal size,
-/// also while the ungrouping before it still animates.
+/// also while the ungrouping before still animates. The header of the ungrouped project fades out
+/// over it, below those that fade out there already. The outer project's earlier header shrinks to
+/// that place while it fades out.
 ///
-/// Left to itself, it would come from far outside the window at several times that size, because the
-/// camera follows the slots.
+/// Left to themselves, both would sweep through the window at up to several times that size,
+/// because the camera follows the slots.
 #[tokio::test]
 async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() -> Result<()> {
     const NESTED: &str = r#"
@@ -350,24 +353,39 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
             &mut instance_manager,
             TransactionEffectsMode::Setup,
         )?;
-        // The header right above the slots, which is replaced with each ungrouping.
-        let header_location = |system: &DesktopSystem| {
-            let configuration = &system.aggregates.configuration;
+        // The texts of the headers right above the slots and of the project around.
+        let header_texts = |system: &DesktopSystem| {
             let project = system
                 .project_hosting(launcher)
                 .expect("a project hosts the launcher");
-            system
-                .control
-                .project(project, configuration)
-                .expect("the project is on the desktop")
-                .header_item()
-                .location()
+            let outer = system
+                .aggregates
+                .configuration
+                .slot_of_content(SlotContent::Project(project))
+                .expect("the project is nested")
+                .project;
+            [project, outer].map(|project| project_control(system, project).header_text_shapes())
+        };
+        // The header right above the slots. Each ungrouping puts another one there.
+        let header_location = |system: &DesktopSystem| {
+            let project = system
+                .project_hosting(launcher)
+                .expect("a project hosts the launcher");
+            project_control(system, project).header_item().location()
         };
         // Later than now, because a frame in which nothing animates yet starts no earlier than now.
         let start_time = task_context::animation_time() + structural_animation::DURATION;
         scene.submit(&mut system, frame);
         // The camera keeps the slots where they are in the window, and so the header above them.
-        let [at_rest] = scene.screens([header_location(&system)]);
+        let [mut inner_text, mut outer_text] = scene
+            .visuals_showing(&header_texts(&system))
+            .map(|text| text.location);
+        let [at_rest, inner_at_rest, outer_at_rest] =
+            scene.screens([header_location(&system), inner_text, outer_text]);
+        let mut fading_alpha = 1.0;
+        let mut fading_order = None;
+        // Where the outer header of the latest ungrouping was shown in the previous frame.
+        let mut outer_before = outer_at_rest;
 
         for frame_index in 0..3 * FRAMES_PER_UNGROUPING {
             let time =
@@ -377,7 +395,9 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
                 movements.apply_animations(animation.animation_time());
             });
             let frame = massive_applications::begin_frame();
+            let mut fading_texts = None;
             if frame_index % FRAMES_PER_UNGROUPING == 0 {
+                fading_texts = Some(header_texts(&system));
                 let project = system
                     .project_hosting(launcher)
                     .expect("a project hosts the launcher");
@@ -393,7 +413,20 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
                 )?;
             }
             scene.submit(&mut system, frame);
-            let [shown] = scene.screens([header_location(&system)]);
+            if let Some(texts) = fading_texts {
+                let [ungrouped, outer] = scene.visuals_showing(&texts);
+                assert!(
+                    fading_order.is_none() || ungrouped.decal_order < fading_order,
+                    "frame {frame_index}: the header covers one that fades out already"
+                );
+                fading_order = ungrouped.decal_order;
+                outer_text = outer.location;
+                if frame_index == 0 {
+                    inner_text = ungrouped.location;
+                }
+            }
+            let [shown, inner_shown, outer_shown] =
+                scene.screens([header_location(&system), inner_text, outer_text]);
             assert!(
                 shown.abs_diff_eq(at_rest, 1e-6),
                 "frame {frame_index}: the header is {:.2} times as large as at rest and {:.0} \
@@ -401,6 +434,27 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
                 shown.y_axis.length() / at_rest.y_axis.length(),
                 (shown.w_axis - at_rest.w_axis).length()
             );
+            assert!(
+                inner_shown.abs_diff_eq(inner_at_rest, 1e-6),
+                "frame {frame_index}: the header that fades out left its place"
+            );
+            if frame_index == 0 {
+                assert!(outer_shown.abs_diff_eq(outer_at_rest, 1e-6));
+            } else if frame_index % FRAMES_PER_UNGROUPING != 0 {
+                let [before, scale] =
+                    [outer_before, outer_shown].map(|shown| shown.y_axis.length());
+                assert!(
+                    inner_at_rest.y_axis.length() < scale && scale < before,
+                    "frame {frame_index}: the outer header goes from {before} to {scale}"
+                );
+            }
+            outer_before = outer_shown;
+            let inner_alpha = scene.alpha(inner_text);
+            assert!(
+                0.0 < inner_alpha && (inner_alpha < fading_alpha || frame_index == 0),
+                "frame {frame_index}: the alpha goes from {fading_alpha} to {inner_alpha}"
+            );
+            fading_alpha = inner_alpha;
         }
         assert_eq!(system.project_hosting(launcher), Some(ProjectId::ROOT));
         Ok(())
@@ -700,4 +754,11 @@ async fn mcp_is_configured_only_from_outside_every_mcp_root_and_roots_never_nest
         Ok(())
     })
     .await
+}
+
+fn project_control(system: &DesktopSystem, project: ProjectId) -> &ProjectControl {
+    system
+        .control
+        .project(project, &system.aggregates.configuration)
+        .expect("the project is on the desktop")
 }

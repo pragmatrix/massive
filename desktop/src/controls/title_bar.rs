@@ -1,4 +1,6 @@
 use std::iter;
+#[cfg(test)]
+use std::sync::Arc;
 
 use massive_geometry::Color;
 use massive_layout::MeasuredLayout;
@@ -9,6 +11,9 @@ use crate::policy::colors;
 use crate::policy::constants::{mcp_indicator, structural_animation};
 
 const TEXT_DECAL_ORDER: usize = 0;
+/// The lowest decal order of the bars that fade out. They cover a bar that is shown at the same
+/// place, with its text.
+const FIRST_FADING_DECAL_ORDER: usize = TEXT_DECAL_ORDER + 1;
 const ELLIPSIS: char = '…';
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -94,6 +99,12 @@ impl TitleBar {
         &self.text
     }
 
+    /// Returns the shapes of the text, which a bar that fades out still shows.
+    #[cfg(test)]
+    pub fn text_shapes(&self) -> Arc<[Shape]> {
+        self.text_visual.value().shapes.clone()
+    }
+
     pub fn set_text(&mut self, text: &str) {
         if self.text == text {
             return;
@@ -131,6 +142,131 @@ impl TitleBar {
                 structural_animation::INTERPOLATION,
             );
         });
+    }
+
+    /// Fades the bar out at its place on `carrier`, and drops it when the fade ends.
+    ///
+    /// The bar moves and scales along with `carrier`. When it is still animating, it jumps to its
+    /// final place, size, and colors first.
+    ///
+    /// It covers a bar that is shown at the same place. Of several bars that fade out there, the
+    /// one with the highest `nesting_depth` covers the others.
+    ///
+    /// It is dropped at once when it or `carrier` is not visible, when one of them got a new parent
+    /// or anchor since the last layout run, or when the transaction snaps.
+    pub fn fade_out_on(self, carrier: &LayoutItem, nesting_depth: usize) {
+        let Some(place) = self.place_on(carrier) else {
+            return;
+        };
+        let size = self.placed_size();
+        self.fade_out(carrier, place, place, size, nesting_depth);
+    }
+
+    /// Fades the bar out while it moves from its place on `carrier` to that of `destination`, and
+    /// drops it when the fade ends.
+    ///
+    /// It also takes the size of `destination`. Everything else is as for [`Self::fade_out_on`].
+    pub fn fade_out_toward(
+        self,
+        destination: &TitleBar,
+        carrier: &LayoutItem,
+        nesting_depth: usize,
+    ) {
+        let (Some(place), Some(destination_place)) =
+            (self.place_on(carrier), destination.place_on(carrier))
+        else {
+            return;
+        };
+        let final_size = destination.placed_size();
+        self.fade_out(carrier, place, destination_place, final_size, nesting_depth);
+    }
+
+    /// Returns where the bar is on `carrier` once both have stopped animating.
+    ///
+    /// Returns `None` when one of them is not visible, or got a new parent or anchor since the last
+    /// layout run.
+    fn place_on(&self, carrier: &LayoutItem) -> Option<Transform> {
+        let visible_box =
+            |item: &LayoutItem| item.to_ref().target_box().filter(|item| item.visible);
+        let bar_box = visible_box(&self.item)?.bounds;
+        let carrier_box = visible_box(carrier)?.bounds;
+        Some(carrier_box.pivoted_at_origin().inverse() * bar_box.pivoted_at_origin())
+    }
+
+    /// Returns the size of a bar that a layout run placed.
+    fn placed_size(&self) -> Size {
+        self.size
+            .expect("a placed bar took its size in the transaction that placed it")
+    }
+
+    /// Fades out a copy of the bar, while it moves from `place` on `carrier` to `final_place` and
+    /// takes `final_size`.
+    ///
+    /// The bar itself ends at once, and its layout item with it.
+    fn fade_out(
+        self,
+        carrier: &LayoutItem,
+        place: Transform,
+        final_place: Transform,
+        final_size: Size,
+        nesting_depth: usize,
+    ) {
+        // On screen, the copy is as large as its size times its scale. Both therefore animate in
+        // one movement, on `carrier`. A renderer animation of the scale would ease differently as
+        // soon as one of them gets interrupted, and the copy would swell or shrink in between.
+        let mut transform = place.submit();
+        let mut location = transform
+            .to_location()
+            .relative_to(carrier.location())
+            .submit();
+        let text_location = self
+            .text_transform
+            .to_location()
+            .relative_to(&location)
+            .submit();
+        // Each bar takes two decal orders, so its background also covers the texts of lower bars.
+        let background_order = FIRST_FADING_DECAL_ORDER + 2 * nesting_depth;
+        let background_color = self.style.background_color;
+        let mut background = Visual::new(&location, [])
+            .with_decal_order(background_order)
+            .submit();
+        let text = Visual::new(&text_location, self.text_visual.value().shapes.clone())
+            .with_decal_order(background_order + 1)
+            .submit();
+
+        let initial = FadeOutMovement {
+            place: place.into(),
+            size: RatioSize(self.placed_size()).into(),
+            alpha: 1.0.into(),
+        };
+        let fade = movement(initial, move |movement, progress| {
+            transform.update_if_changed(*movement.place.proceed_with(progress));
+            let RatioSize(size) = *movement.size.proceed_with(progress);
+            background.set_shapes([background_shape(size, background_color)].into());
+            location.set_alpha(*movement.alpha.proceed_with(progress));
+        })
+        .mount();
+        fade.modify(move |movement, context| {
+            movement.place.animate_with(
+                context,
+                final_place,
+                structural_animation::DURATION,
+                structural_animation::INTERPOLATION,
+            );
+            movement.size.animate_with(
+                context,
+                RatioSize(final_size),
+                structural_animation::DURATION,
+                structural_animation::INTERPOLATION,
+            );
+            movement.alpha.animate_with(
+                context,
+                0.0,
+                structural_animation::DURATION,
+                structural_animation::INTERPOLATION,
+            );
+        });
+        fade.release_when_settled(text);
     }
 
     fn set_size(&mut self, size: Size) {
@@ -189,6 +325,15 @@ struct TitleBarMovement {
     size: Animated<RatioSize>,
     /// Lives in the movement, because the movement redraws the background on every step.
     background_color: Animated<Color>,
+    alpha: Animated<f32>,
+}
+
+/// Moves the copy of a bar that fades out.
+#[derive(Debug)]
+struct FadeOutMovement {
+    place: Animated<Transform>,
+    /// Interpolates by ratio, as the scale of `place` does.
+    size: Animated<RatioSize>,
     alpha: Animated<f32>,
 }
 

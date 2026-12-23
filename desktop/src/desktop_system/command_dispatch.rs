@@ -615,15 +615,17 @@ impl DesktopSystem {
                     .control
                     .project_mut(slot.project, configuration)
                     .expect("the project of an ungrouped slot has a control");
-                let SlotControl::Project(mut ungrouped) = parent.take_slot(project.into()) else {
+                let SlotControl::Project(ungrouped) = parent.take_slot(project.into()) else {
                     unreachable!("an ungrouped slot holds a project");
                 };
-                let fills_parent = parent.slots().next().is_none();
-                for slot in ungrouped.take_slots() {
-                    parent.insert_slot(position_of(slot.content(), configuration), slot);
+                // Ungrouping runs from the inside out. The header of a deeper project then covers
+                // those of the projects around it, so each fade goes on when the next one starts.
+                let parent_depth = configuration.project_depth(slot.project);
+                if parent.slots().next().is_none() {
+                    parent.take_over_header(&ungrouped, first_content, parent_depth);
                 }
-                if fills_parent {
-                    parent.take_over_header(first_content);
+                for slot in ungrouped.fade_out_header_on(first_content, parent_depth + 1) {
+                    parent.insert_slot(position_of(slot.content(), configuration), slot);
                 }
                 self.move_focus_out_of(project.into(), slot.project.into(), instance_manager)?;
                 self.check_not_focused(project.into())?;

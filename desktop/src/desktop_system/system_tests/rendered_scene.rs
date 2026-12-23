@@ -1,7 +1,10 @@
+use std::sync::Arc;
+
 use massive_applications::{Frame, task_context};
 use massive_geometry::{Matrix4, Transform};
 use massive_renderer::SceneState;
-use massive_scene::{Id, LifetimeProcessor, Location, LocationSpace, SceneChange};
+use massive_scene::{Id, LifetimeProcessor, Location, LocationSpace, SceneChange, Visual};
+use massive_shapes::Shape;
 
 use crate::desktop_system::DesktopSystem;
 
@@ -26,6 +29,25 @@ impl RenderedScene {
         self.state.apply_changes(changes, animation_time);
         self.camera_view = camera.view_transform();
         self.camera_view
+    }
+
+    /// Returns the visual that shows each of `shapes`, compared by the allocation they share with
+    /// it.
+    ///
+    /// It searches only the visuals that changed since the last call.
+    pub fn visuals_showing<const N: usize>(&mut self, shapes: &[Arc<[Shape]>; N]) -> [Visual; N] {
+        let changed: Vec<_> = self
+            .state
+            .take_changed_visuals()
+            .filter_map(|(_, visual)| visual)
+            .collect();
+        shapes.each_ref().map(|shapes| {
+            changed
+                .iter()
+                .find(|visual| Arc::ptr_eq(&visual.shapes, shapes))
+                .map(|&visual| visual.clone())
+                .expect("a changed visual shows the shapes")
+        })
     }
 
     /// Returns the world matrix of `location`.
