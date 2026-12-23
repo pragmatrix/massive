@@ -204,6 +204,11 @@ impl DesktopSystem {
             .get_mut(instance)
             .expect("the instance was found above")
             .view = None;
+        self.aggregates
+            .instance_presenters
+            .get_mut(&instance)
+            .expect("a running instance has a presenter")
+            .set_view_title("");
 
         self.aggregates.debug_assert_structure_matches();
         Ok(())

@@ -36,6 +36,11 @@ impl DesktopSystem {
         Some(self.aggregates.instances[instance].view.as_ref()?.id())
     }
 
+    /// Returns the text in the title bar of `instance`.
+    pub fn title_of(&self, instance: InstanceId) -> &str {
+        self.aggregates.instance_presenters[&instance].title()
+    }
+
     /// Returns the scene location that shows `target`.
     pub fn location_of(&self, target: FocusableTarget) -> Id<Location> {
         match target {

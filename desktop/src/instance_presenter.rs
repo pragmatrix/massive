@@ -187,6 +187,12 @@ impl InstancePresenter {
         &self.location
     }
 
+    /// Returns the text of the title bar.
+    #[cfg(test)]
+    pub fn title(&self) -> &str {
+        self.title_bar.text()
+    }
+
     /// The placement transform layout last gave the instance. The renderer may still animate
     /// toward it (ADR 0050).
     pub fn target_transform(&self) -> Transform {

@@ -1,3 +1,5 @@
+use massive_applications::ViewChange;
+
 use super::lookups::width_of;
 use super::*;
 
@@ -106,6 +108,38 @@ async fn sibling_projects_lay_out_the_columns_of_the_widest_one() -> Result<()> 
         let two_columns = widths(&system);
         assert!(two_columns.iter().all(|&width| width == two_columns[0]));
         assert!(two_columns[0] < three_columns[0]);
+        Ok(())
+    })
+    .await
+}
+
+/// The title belongs to the view, so without the view the title bar shows only the launcher's name.
+#[tokio::test]
+async fn a_destroyed_view_takes_its_title_out_of_the_title_bar() -> Result<()> {
+    with_desktop_context(async {
+        let frame = massive_applications::begin_frame();
+        let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
+        let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
+        let title_without_view = system.title_of(instance).to_string();
+        deliver_view(&mut system, &mut instance_manager, instance)?;
+        let view = system.view_of(instance).expect("the view was delivered");
+        submit(
+            &mut system,
+            &mut instance_manager,
+            instance,
+            InstanceChange::View(view, ViewChange::SetTitle("notes".into())),
+        )?;
+        assert_ne!(system.title_of(instance), title_without_view);
+
+        submit(
+            &mut system,
+            &mut instance_manager,
+            instance,
+            InstanceChange::DestroyView(view),
+        )?;
+        assert_eq!(system.title_of(instance), title_without_view);
+
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await

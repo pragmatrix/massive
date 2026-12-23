@@ -85,6 +85,12 @@ impl TitleBarPresenter {
         self.measured_size
     }
 
+    /// Returns the whole text, also where the bar shows it elided.
+    #[cfg(test)]
+    pub fn text(&self) -> &str {
+        &self.content
+    }
+
     pub fn set_text(&mut self, text: &str) {
         if self.content == text {
             return;
