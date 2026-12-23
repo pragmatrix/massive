@@ -6,6 +6,8 @@ matrix or a visor arranges its children, and an instance can start nested instan
 
 ## Status: proposed
 
+Steps 1 and 2 are implemented ([ADR 0052](0052-controls.md), Phases 3 and 4). Steps 3 to 5 are open.
+
 [ADR 0052](0052-controls.md) replaces this ADR's layout mechanism. Where this ADR names a layout
 processor, layout changes, layout events, `LayoutItemHandle`, `Direct` placement, `HitResult`,
 `item_path`, `target_at`, or `hit_testable`, ADR 0052's arrangement tree, anchoring, and hit
@@ -211,10 +213,13 @@ says about where layout runs, its effect rank, and its reads still holds.
     so the launcher always measures one slot extent from `LauncherFace`) over its clickable
     `LauncherFace` control and its `Visor` arrangement, owns its `InstanceControl`s, and owns its
     connector overlay in Step 4. In Step 2, an `InstanceControl` is a `VStack` arrangement over a
-    `TitleBar` control and one `HostedView` control. From Step 3 on, it owns one `PanelControl` per
-    panel ([ADR 0052](0052-controls.md)). `StartInstance` creates it immediately, reserving the
-    space of the view with its `TitleBar` visible showing the launcher's title before `CreateView`
-    arrives.
+    `TitleBar` control and one `HostedView` control. `StartInstance` creates it immediately,
+    reserving the space of the view with its `TitleBar` visible showing the launcher's title before
+    `CreateView` arrives.
+  - From Step 3 on, `InstanceControl` owns one `PanelControl` per panel, each with a title bar and
+    its views. An instance then has several outermost layout items, so `InstanceControl` can no
+    longer implement `Control`, which names one. It forwards `apply_layout` to its panels and lets
+    each of them exit.
 - Neither projects nor launchers are instances. Everything runs in the desktop's task, and one
   layout processor pass measures and places every arrangement in one animation cycle.
 - `MoveSlot`, `Group`, and `Ungroup` move slot controls between `ProjectControl`s and update the
@@ -639,6 +644,8 @@ pub trait Layouter: fmt::Debug + Send {
 - **Before Step 3:** How a collapsed visor behaves when an instance's center visor view and primary
   view sit in different panels, and whether Step 3 introduces a dedicated panel layouter for
   multi-view panels.
+- **Before Step 3:** Where the scene root of an instance waits that exists before its panel. Today
+  the instance's one `HostedView` holds it from the start.
 - **Before Step 4:** How a connector obtains live animated panel and view positions under ADR 0050,
   and how a connector crosses from one panel to the next on the arc.
 - How a visor gets rows so a parent instance can place nested instances below its own panels when

@@ -167,9 +167,9 @@ when.
 | ADR | Status | Should solve | What is open |
 | --- | --- | --- | --- |
 | [0045 A visor is an arc of panels][adr-0045] | proposed, amended by ADR 0046 | P1 | |
-| [0046 Projects and launchers are arrangements in one arrangement tree][adr-0046] | proposed | P1, P2, P3, P4, P11 | Before Step 3: primary-view panel ownership, multi-panel `Instance` representation, multi-panel collapsed-visor rules, and panel layouter. Before Step 4: connector live-position tracking under ADR 0050. |
+| [0046 Projects and launchers are arrangements in one arrangement tree][adr-0046] | proposed | P1, P2, P3, P4, P11 | Before Step 3: primary-view panel ownership, multi-panel `Instance` representation, multi-panel collapsed-visor rules, panel layouter, and where a scene root waits before its panel exists. Before Step 4: connector live-position tracking under ADR 0050. |
 | [0054 The desktop finder searches what views show][adr-0054] | proposed | P15 | All of it. Phase 1 waits for the ADR that solves P14. |
-| [0052 Controls][adr-0052] | proposed | P6, P7, P8, P9 (partly solved), P10 (partly), P11, P12 (solved) | Phase 5 onward (several panels per instance, nested instances, and connectors). Three kinds of anchors are deferred. |
+| [0052 Controls][adr-0052] | proposed | P6, P7, P8, P9 (partly solved), P10 (partly), P11, P12 (solved) | Three kinds of anchors are deferred. |
 | None yet, see the [plan][out-of-process] | draft | P5 | |
 | None yet | | P14 | Depends on P6. ADR 0046 and ADR 0052 now settle controls and arrangements, so a text box ADR can build on them. |
 | None yet | | P13 | ADR 0052 makes `DesktopControl` a composite control over the desktop-agnostic arrangement tree and 3D hit testing. Moving camera and command orchestration out of `DesktopSystem` stays open. |

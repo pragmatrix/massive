@@ -222,8 +222,7 @@ visible itself. A setter called in the same transaction therefore animates.
   `selection_camera` compute selected slot bounds through a pure `matrix_area_box(matrix_inputs,
   matrix_measured_size, child_sizes, matrix_settled_box, rect)` helper shared with the `Matrix`
   layouter (`matrix_layout.rs`). `InstanceStore` pushes `center_visor_instance` into
-  `LauncherControl`, and `LauncherControl` pushes focus and (in Phase 6) `connector_lanes` into its
-  `Visor` rule before layout runs.
+  `LauncherControl`, and `LauncherControl` pushes focus into its `Visor` rule before layout runs.
 
 ### Single-struct controls with no `Control::Scene`, no `mount`/`update`, and no diffing
 
@@ -655,12 +654,10 @@ custom `Movement`s while animation control lives outside `Control`:
   launcher's title, and its `HostedView`. `HostedView` lives as long as the instance's control. It
   keeps the space of the view free until `CreateView` arrives, and again after the application
   destroyed its view. So the root is always in exactly one place, which an `Option<InstanceRoot>` on
-  `InstanceState` could not guarantee. Phase 5 has to decide where a root waits that exists before
-  its panel. `HostedView::new` takes `InstanceRoot` over, creates its own `fade_location` under
-  `self.item.location()`, calls `view_parent_location.set_parent(fade_location)` (plain update,
-  working identically in `World` or `Camera` space), and creates today's instance background under
-  `background_location` (replaced per view by
-  [ADR 0041](0041-a-view-requests-its-background-and-the-desktop-draws-it.md) in Phase 5).
+  `InstanceState` could not guarantee. `HostedView::new` takes `InstanceRoot` over, creates its own
+  `fade_location` under `self.item.location()`, calls
+  `view_parent_location.set_parent(fade_location)` (plain update, working identically in `World` or
+  `Camera` space), and creates the instance's background under `background_location`.
   `HostedView::show` animates its movement's `alpha` (`0.0 → 1.0`) on `fade_location`, which fades
   both `view_location` and `background_location`. The movement owns `fade_location`, and
   `HostedView` keeps `view_parent_location`, because a `Handle<Location>` has one owner and `drop`
@@ -682,8 +679,7 @@ custom `Movement`s while animation control lives outside `Control`:
 - Each instance has one `InstanceControl` laid out as a `VStack` over its `TitleBar` and its single
   `HostedView`, and `Visor` drives collapsed-visor placement visibility on each `InstanceControl`'s
   `Location` (never conflicting with `fade_location`'s alpha because `Location::resolve`
-  multiplies parent and child alphas). Multi-panel collapsed-visor rules are deferred to Phase 5
-  ([ADR 0046](0046-projects-and-launchers-are-layout-stages.md), Open questions).
+  multiplies parent and child alphas).
 
 ### Startup stays one transaction
 
@@ -711,8 +707,8 @@ custom `Movement`s while animation control lives outside `Control`:
 - **`LauncherControl` (replaces `LauncherPresenter`).** Owns a `Layered` arrangement (with
   `LayerSizing::PrimaryChild`) over its inline `LauncherFace` control, inserted as
   `LayerRole::Primary`, and its `Visor` arrangement (without a hit target), owns its
-  `InstanceControl`s (created on `StartInstance`, see "External scene roots") and (in Phase 6)
-  connector overlay, and receives `center_visor_instance` from `InstanceStore`.
+  `InstanceControl`s (created on `StartInstance`, see "External scene roots"), and receives
+  `center_visor_instance` from `InstanceStore`.
 - **`LauncherFace` (replaces the launcher's backdrop in `LauncherPresenter`).** The side of the
   launcher that its slot shows while no instance covers it: a clickable backdrop, the launcher's
   name, an `EventManager`, and a `LauncherMovement` for `fader` and MCP `background_color`.
@@ -724,11 +720,6 @@ custom `Movement`s while animation control lives outside `Control`:
   title from the view's title and the launcher's name. Each `HostedView` takes over the locations of
   its `InstanceRoot` and owns one movement for its fade and its shown size. The instance's
   non-visual state stays in `InstanceState` (see "Composite controls" above).
-
-  From Phase 5 on, an instance may have several panels. `InstanceControl` then owns one
-  `PanelControl` per panel, each with a title bar and its views. An instance then has several
-  outermost layout items, so `InstanceControl` can no longer implement `Control`, which names one.
-  It forwards `apply_layout` to its panels and lets each of them exit.
 - **`TitleBar` (replaces `TitleBarPresenter`).** One struct holding `item: Leaf`,
   `fade_location: Handle<Location>` (owned internally because the layout run writes the alpha of
   `item`'s own location, matching
@@ -1308,20 +1299,10 @@ today's layout and hit testing keep working:
   ([target.rs](../../desktop/src/desktop_system/target.rs)) becomes a test of the hit
   targets `InstanceControl` sets (`the_pointer_finds_a_view_but_the_instance_behind_its_title_bar`).
 
-### Phases 5–7: Multi-view panels, connectors, and nested instances (ADR 0046 Steps 3–5)
+### After Phase 4
 
-- **Phase 5:** View layout metadata (`panel_index`, `stack_index`, ports, connectors) in
-  `massive-applications`, replacing the single `ViewHost::view_parent`
-  ([instance_context.rs](../../applications/src/instance_context.rs)) with per-view desktop-owned
-  parent locations so an instance's views can live in separate `PanelControl`s, which
-  `InstanceControl` owns, replacing the instance background per view per
-  [ADR 0041](0041-a-view-requests-its-background-and-the-desktop-draws-it.md), settling ADR 0046's
-  deferred multi-panel questions, plus multiple `HostedView`s per `PanelControl` and multiple panels
-  per instance on `Visor`.
-- **Phase 6:** Settle the Step 4 connector live-position and arc-crossing amendment, then implement
-  the connector overlay and renderer connector shapes.
-- **Phase 7:** Nested instances, adding the `application` field to `StartInstance` and updating
-  `docs/security.md` in the same change.
+[ADR 0046](0046-projects-and-launchers-are-layout-stages.md) continues this work with several panels
+per instance, connectors, and nested instances (its Steps 3 to 5).
 
 ## Consequences
 
