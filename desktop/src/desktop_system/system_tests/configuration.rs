@@ -1,7 +1,6 @@
-use std::mem;
-
 use massive_applications::{AccessScope, McpConfiguration};
 
+use super::lookups::width_of;
 use super::rendered_scene::RenderedScene;
 use super::*;
 use crate::controls::ProjectControl;
@@ -315,7 +314,7 @@ async fn ungroup_reverses_group() -> Result<()> {
 /// The header of the next outer project appears right above the ungrouped slots at its normal size,
 /// also while the ungrouping before still animates. The header of the ungrouped project fades out
 /// over it, below those that fade out there already. The outer project's earlier header shrinks to
-/// that place while it fades out.
+/// that place while it fades out, and goes on from where the ungrouping before had moved it.
 ///
 /// Left to themselves, both would sweep through the window at up to several times that size,
 /// because the camera follows the slots.
@@ -355,19 +354,21 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
             &mut instance_manager,
             TransactionEffectsMode::Setup,
         )?;
-        // The texts of the headers right above the slots and of the project around.
-        let header_texts = |system: &DesktopSystem| {
-            let project = system
-                .project_hosting(launcher)
-                .expect("a project hosts the launcher");
-            let outer = system
+        let project_around = |project: ProjectId| {
+            system
                 .aggregates
                 .configuration
                 .slot_of_content(SlotContent::Project(project))
                 .expect("the project is nested")
-                .project;
-            [project, outer].map(|project| project_control(system, project).header_text_shapes())
+                .project
         };
+        let inner = system
+            .project_hosting(launcher)
+            .expect("a project hosts the launcher");
+        let middle = project_around(inner);
+        let projects = [inner, middle, project_around(middle), ProjectId::ROOT];
+        let header_texts =
+            projects.map(|project| project_control(&system, project).header_text_shapes());
         // The header right above the slots. Each ungrouping puts another one there.
         let header_location = |system: &DesktopSystem| {
             let project = system
@@ -379,15 +380,21 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
         let start_time = task_context::animation_time() + structural_animation::PROFILE.duration;
         scene.submit(&mut system, frame);
         // The camera keeps the slots where they are in the window, and so the header above them.
-        let [mut inner_text, mut outer_text] = scene
-            .visuals_showing(&header_texts(&system))
+        let [inner_text, middle_text, outer_text, root_text] = scene
+            .visuals_showing(&header_texts)
             .map(|text| text.location);
-        let [at_rest, inner_at_rest, outer_at_rest] =
-            scene.screens([header_location(&system), inner_text, outer_text]);
+        let [at_rest, texts_at_rest @ ..] = scene.screens([
+            header_location(&system),
+            inner_text,
+            middle_text,
+            outer_text,
+            root_text,
+        ]);
+        let [inner_at_rest, middle_at_rest, ..] = texts_at_rest;
         let mut fading_alpha = 1.0;
         let mut fading_order = None;
-        // Where the outer header of the latest ungrouping was shown in the previous frame.
-        let mut outer_before = outer_at_rest;
+        // Where the headers the test began with were shown in the previous frame.
+        let mut texts_before = texts_at_rest;
 
         for frame_index in 0..3 * FRAMES_PER_UNGROUPING {
             let time = start_time
@@ -397,12 +404,12 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
                 movements.apply_animations(animation.animation_time());
             });
             let frame = massive_applications::begin_frame();
-            let mut fading_texts = None;
+            let mut fading_text = None;
             if frame_index % FRAMES_PER_UNGROUPING == 0 {
-                fading_texts = Some(header_texts(&system));
                 let project = system
                     .project_hosting(launcher)
                     .expect("a project hosts the launcher");
+                fading_text = Some(project_control(&system, project).header_text_shapes());
                 let ungroup = ConfigurationCommand::Ungroup {
                     project,
                     focus: FocusIntent::Keep,
@@ -415,20 +422,25 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
                 )?;
             }
             scene.submit(&mut system, frame);
-            if let Some(texts) = fading_texts {
-                let [ungrouped, outer] = scene.visuals_showing(&texts);
+            if let Some(text) = fading_text {
+                let [ungrouped] = scene.visuals_showing(&[text]);
                 assert!(
                     fading_order.is_none() || ungrouped.decal_order < fading_order,
                     "frame {frame_index}: the header covers one that fades out already"
                 );
                 fading_order = ungrouped.decal_order;
-                outer_text = outer.location;
-                if frame_index == 0 {
-                    inner_text = ungrouped.location;
-                }
             }
-            let [shown, inner_shown, outer_shown] =
-                scene.screens([header_location(&system), inner_text, outer_text]);
+            let [shown, texts_shown @ ..] = scene.screens([
+                header_location(&system),
+                inner_text,
+                middle_text,
+                outer_text,
+                root_text,
+            ]);
+            let [inner_shown, ..] = texts_shown;
+            // The header of the project that the latest ungrouping moved the slots into.
+            let outer = (frame_index / FRAMES_PER_UNGROUPING + 1) as usize;
+            let [outer_before, outer_shown] = [texts_before, texts_shown].map(|texts| texts[outer]);
             assert!(
                 shown.abs_diff_eq(at_rest, 1e-6),
                 "frame {frame_index}: the header is {:.2} times as large as at rest and {:.0} \
@@ -441,8 +453,16 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
                 "frame {frame_index}: the header that fades out left its place"
             );
             if frame_index == 0 {
-                assert!(outer_shown.abs_diff_eq(outer_at_rest, 1e-6));
-            } else if frame_index % FRAMES_PER_UNGROUPING != 0 {
+                assert!(outer_shown.abs_diff_eq(outer_before, 1e-6));
+            } else if frame_index % FRAMES_PER_UNGROUPING == 0 {
+                // The ungrouping before moves it to the place of the middle header.
+                let left = (middle_at_rest.w_axis - outer_before.w_axis).length();
+                let moved = (outer_shown.w_axis - outer_before.w_axis).length();
+                assert!(
+                    moved < 0.5 * left,
+                    "frame {frame_index}: the outer header jumps {moved:.0} of {left:.0} pixels"
+                );
+            } else {
                 let [before, scale] =
                     [outer_before, outer_shown].map(|shown| shown.y_axis.length());
                 assert!(
@@ -450,7 +470,7 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
                     "frame {frame_index}: the outer header goes from {before} to {scale}"
                 );
             }
-            outer_before = outer_shown;
+            texts_before = texts_shown;
             let inner_alpha = scene.alpha(inner_text);
             assert!(
                 0.0 < inner_alpha && (inner_alpha < fading_alpha || frame_index == 0),
@@ -464,8 +484,8 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
     .await
 }
 
-/// The header of the project whose slots get grouped never starts right of these slots, also while
-/// the grouping before still animates.
+/// The header of a project always covers the width of its slots while they get grouped, also when
+/// the next grouping comes before the last one has ended.
 ///
 /// Grouping two launchers changes a header's proportions. A header whose size and scale animate
 /// apart gets narrower than the slots on its way.
@@ -493,13 +513,18 @@ async fn quick_grouping_keeps_the_header_as_wide_as_the_slots() -> Result<()> {
             .configuration
             .boot_launcher()
             .expect("the test configuration has a startup launcher");
-        // The text of the header right above the slots.
-        let header_text = |system: &DesktopSystem| {
-            let project = system
-                .project_hosting(launcher)
-                .expect("a project hosts the launcher");
-            project_control(system, project).header_text_shapes()
-        };
+        let project = system
+            .project_hosting(launcher)
+            .expect("a project hosts the launcher");
+        let [first_slot, last_slot] = system
+            .aggregates
+            .configuration
+            .ordered_slots_of(project)
+            .map(|(_, content)| content.target())
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("the project holds two launchers");
+        let slot_width = width_of(system.target_box(last_slot));
         system.transact(
             set_focus(
                 Some(DesktopTarget::Launcher(launcher)),
@@ -517,10 +542,10 @@ async fn quick_grouping_keeps_the_header_as_wide_as_the_slots() -> Result<()> {
         // Later than now, because a frame in which nothing animates yet starts no earlier than now.
         let start_time = task_context::animation_time() + structural_animation::PROFILE.duration;
         scene.submit(&mut system, frame);
-        let [text] = scene.visuals_showing(&[header_text(&system)]);
-        // The headers right above the slots, before and after the latest grouping.
-        let mut parent_header = text.location;
-        let mut group_header = text.location;
+        let header_text = project_control(&system, project).header_text_shapes();
+        let [header] = scene
+            .visuals_showing(&[header_text])
+            .map(|text| text.location);
 
         for frame_index in 0..3 * FRAMES_PER_GROUPING {
             let time = start_time
@@ -541,16 +566,20 @@ async fn quick_grouping_keeps_the_header_as_wide_as_the_slots() -> Result<()> {
                 )?;
             }
             scene.submit(&mut system, frame);
-            if frame_index % FRAMES_PER_GROUPING == 0 {
-                let [text] = scene.visuals_showing(&[header_text(&system)]);
-                parent_header = mem::replace(&mut group_header, text.location);
-            }
-            let slot = system.location_of(DesktopTarget::Launcher(launcher));
-            let [slot, header] = scene.screens([slot, parent_header]);
+            let [first, last, header_shown] = scene.screens([
+                system.location_of(first_slot),
+                system.location_of(last_slot),
+                header,
+            ]);
+            let slots_start = first.w_axis.x;
+            let slots_end = last.w_axis.x + slot_width * last.x_axis.length();
+            let header_start = header_shown.w_axis.x;
+            let header_end =
+                header_start + scene.background_width(header) * header_shown.x_axis.length();
             assert!(
-                header.w_axis.x <= slot.w_axis.x + 0.01,
-                "frame {frame_index}: the header starts {:.1} pixels right of the slots",
-                header.w_axis.x - slot.w_axis.x
+                header_start <= slots_start + 0.01 && slots_end <= header_end + 0.01,
+                "frame {frame_index}: the header goes from {header_start:.1} to {header_end:.1}, \
+                 but the slots from {slots_start:.1} to {slots_end:.1}"
             );
         }
         Ok(())
