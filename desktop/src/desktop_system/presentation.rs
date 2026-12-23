@@ -1,118 +1,57 @@
-use anyhow::Result;
-use anyhow::bail;
+use anyhow::{Result, bail};
 use log::warn;
 
 use massive_applications::{InstanceId, ViewCreationInfo, ViewRole};
-use massive_geometry::{Transform, Vector3};
-use massive_layout::Placement;
+use massive_geometry::TransformedBox;
 
 use super::change::InstancePresentation;
-use super::effects::DesktopEffect;
-use super::selection::Selection;
-use super::{DesktopLayoutState, DesktopTarget, FocusableTarget, LayoutContext};
+use super::{DesktopSystem, DesktopTarget, McpActivation};
+use crate::controls::Control;
+use crate::desktop_controls::InstanceControl;
 use crate::instance_manager::{InstanceManager, ViewPath};
-use crate::instance_presenter::InstancePresenter;
 use crate::instance_store::InstanceState;
-use crate::projects::{LaunchProfileId, matrix_area_placement};
 use crate::view_state::ViewState;
 
-use super::DesktopSystem;
-
-#[derive(Debug)]
-pub struct OriginationDetails {
-    pub insertion_pos: usize,
-    pub initial_center_translation: Option<Vector3>,
-}
-
 impl DesktopSystem {
-    /// Adds a started instance to its launcher, which fades out behind it.
-    pub fn present_instance(&mut self, presentation: InstancePresentation) -> Result<()> {
+    /// Adds a started instance to its launcher.
+    pub fn present_instance(&mut self, presentation: InstancePresentation) {
         let InstancePresentation {
-            launcher: launcher_id,
+            launcher,
             position,
-            initial_center_translation,
+            originator,
             instance,
             root,
             parameters,
             kind,
         } = presentation;
-        let mcp_activation = self.mcp_activation(
-            self.aggregates
-                .topology()
-                .project_of_target(FocusableTarget::Launcher(launcher_id)),
-        );
-        let launcher = self
-            .aggregates
-            .launchers
-            .get(&launcher_id)
-            .expect("Launcher not found");
-        let launcher_name = self
-            .aggregates
-            .configuration
-            .launcher(launcher_id)
-            .expect("Launcher not found")
-            .name
-            .clone();
-
-        let presenter = InstancePresenter::new(
-            instance,
-            initial_center_translation,
-            root,
-            launcher.location(),
-            kind,
-            &launcher_name,
-            mcp_activation,
-            self.aggregates.instance_title_bar_metrics,
-        );
-
-        self.aggregates
-            .instance_presenters
-            .insert(instance, presenter)?;
         self.aggregates.instances.insert(
             instance,
             position,
-            InstanceState::new(launcher_id, parameters, kind),
+            InstanceState::new(launcher, parameters, kind),
         );
-        let hierarchy = &mut self.aggregates.hierarchy;
-        hierarchy.insert_at(launcher_id.into(), position, instance.into())?;
-        // ADR 0019: The title bar exists with the instance, ahead of its view.
-        hierarchy.add(instance.into(), DesktopTarget::title_bar(instance))?;
-        DesktopEffect::Measure(launcher_id.into()).mark();
 
-        // Architecture: This should be a kind of rule applied implicitly.
-        // Inform the launcher to fade out.
-        self.aggregates
-            .launchers
-            .get_mut(&launcher_id)
-            .expect("Launcher not found")
-            .fade_out();
-
-        self.aggregates.debug_assert_structure_matches();
-        Ok(())
-    }
-
-    pub fn get_origination_details(
-        &self,
-        launcher: LaunchProfileId,
-        originator: InstanceId,
-    ) -> OriginationDetails {
-        let originating_presenter = self.aggregates.instance_presenters.get(&originator);
-
-        let initial_center_translation =
-            originating_presenter.map(|presenter| presenter.target_transform().translate);
-
-        let instances = self.aggregates.instances.of_launcher(launcher);
-
-        let insertion_pos = instances
-            .iter()
-            .position(|i| *i == originator)
-            .map(|i| i + 1)
-            .unwrap_or(instances.len());
-
-        OriginationDetails {
-            insertion_pos,
-            initial_center_translation,
-        }
+        let configuration = &self.aggregates.configuration;
+        let project = self
+            .aggregates
+            .topology()
+            .project_of_target(launcher.into());
+        let control = InstanceControl::new(
+            instance,
+            root,
+            kind,
+            &configuration[launcher].name,
+            McpActivation::of(project, configuration),
+            self.aggregates.instance_title_bar_metrics,
+            self.view_size_of(instance),
+        );
+        let originator = originator
+            .and_then(|originator| {
+                self.control
+                    .instance(originator, configuration, &self.aggregates.instances)
+            })
+            .map(|originator| originator.layout_item().to_ref());
+        self.launcher_control_mut(launcher)
+            .insert_instance(position, instance, control, originator);
     }
 
     /// Removes a stopped instance. Its launcher fades back in when it was the last one there.
@@ -124,22 +63,21 @@ impl DesktopSystem {
         let launcher = self.aggregates.instances[instance].launcher();
         self.move_focus_out_of(
             instance.into(),
-            FocusableTarget::Launcher(launcher),
+            DesktopTarget::Launcher(launcher),
             instance_manager,
         )?;
-        self.remove_target(&instance.into())?;
-        self.aggregates.instance_presenters.remove(&instance)?;
-        self.aggregates.instances.remove(instance);
+        self.check_not_focused(instance.into())?;
 
-        if self.aggregates.instances.of_launcher(launcher).is_empty() {
-            self.aggregates
-                .launchers
-                .get_mut(&launcher)
-                .expect("Launcher not found")
-                .fade_in();
+        let was_focused = self
+            .layout_focus
+            .take_if(|focused| *focused == instance)
+            .is_some();
+        let control = self.launcher_control_mut(launcher);
+        control.remove_instance(instance);
+        if was_focused {
+            control.set_expanded(false);
         }
-
-        self.aggregates.debug_assert_structure_matches();
+        self.aggregates.instances.remove(instance);
         Ok(())
     }
 
@@ -149,6 +87,7 @@ impl DesktopSystem {
         &mut self,
         instance: InstanceId,
         view_creation_info: &ViewCreationInfo,
+        instance_manager: &InstanceManager,
     ) -> Result<()> {
         let Some(state) = self.aggregates.instances.get_mut(instance) else {
             bail!("Instance not found (present_view)");
@@ -162,17 +101,8 @@ impl DesktopSystem {
 
         let view = view_creation_info.id;
         state.view = Some(ViewState::new(view));
-        self.aggregates
-            .instance_presenters
-            .get_mut(&instance)
-            .expect("a running instance has a presenter")
-            .present_view(view_creation_info.size());
-        self.aggregates
-            .hierarchy
-            .add(instance.into(), DesktopTarget::view(instance, view))?;
-        DesktopEffect::Measure(instance.into()).mark();
-
-        self.aggregates.debug_assert_structure_matches();
+        let view = instance_manager.application_view(instance, view, view_creation_info.size());
+        self.instance_control_mut(instance).show_view(view);
         Ok(())
     }
 
@@ -184,80 +114,64 @@ impl DesktopSystem {
             // Robustness: Decide if this should return an error.
             return Ok(());
         }
-        let target = FocusableTarget::View(instance, view);
+        let target = DesktopTarget::View(instance, view);
         if !self.aggregates.topology().exists(target) {
             bail!("Invalid view: The instance does not show it");
         }
 
         // Feature: this should initiate a disappearing animation?
         self.move_focus_out_of(target, instance.into(), instance_manager)?;
-        self.remove_target(&target.into())?;
+        self.check_not_focused(target)?;
         self.aggregates
             .instances
             .get_mut(instance)
             .expect("the instance was found above")
             .view = None;
-        self.aggregates
-            .instance_presenters
-            .get_mut(&instance)
-            .expect("a running instance has a presenter")
-            .set_view_title("");
-
-        self.aggregates.debug_assert_structure_matches();
+        self.instance_control_mut(instance).remove_view();
         Ok(())
     }
 
-    /// The hover outline follows pointer focus, or keyboard focus during keyboard navigation. A
-    /// selection beyond the focused slot widens the keyboard focus's outline to the selection
-    /// (ADR 0025).
-    pub fn hover_placement(&self) -> Option<Placement<Transform, 2>> {
-        if self.event_router.pointer_focus().is_none()
-            && let Some(focused) = self.keyboard_focus.hover_outline_focus()
-            && let Some(placement) = selection_outline(
-                &self.selection,
-                &self.layout_state,
-                focused,
-                &self.aggregates.layout_context(self.layout_inputs()),
-            )
-        {
-            return Some(placement);
+    /// Returns the box that the hover outline marks: the pointer focus, or else the keyboard focus
+    /// during keyboard navigation. A selection beyond the focused slot widens the keyboard focus's
+    /// outline to the selection (ADR 0025).
+    pub fn hover_outline(&self) -> Option<TransformedBox> {
+        let target = match self.event_router.pointer_focus() {
+            Some(&target) => target,
+            None => {
+                let focused = self.keyboard_focus.hover_outline_focus()?;
+                if let Some(outline) = self.selection_outline(focused) {
+                    return Some(outline);
+                }
+                focused
+            }
+        };
+        // A view is outlined together with its title bar (ADR 0019).
+        let outlined = match target {
+            DesktopTarget::Desktop => return None,
+            DesktopTarget::View(instance, _) => instance.into(),
+            DesktopTarget::Project(_) | DesktopTarget::Launcher(_) | DesktopTarget::Instance(_) => {
+                target
+            }
+        };
+        let item = self
+            .control
+            .layout_item_of(outlined, self.aggregates.topology())?;
+        Some(item.target_box()?.bounds)
+    }
+
+    /// Returns the box of the selection around the `focused` target. `None` when only the focused
+    /// slot is selected, so the outline marks the focused target as usual.
+    ///
+    /// The hover outline and the camera both read it (ADR 0025, ADR 0032).
+    pub fn selection_outline(&self, focused: DesktopTarget) -> Option<TransformedBox> {
+        if !self.selection.is_extended() {
+            return None;
         }
-        let target = self.hover_target()?;
-        match &target {
-            DesktopTarget::Project(..)
-            | DesktopTarget::Launcher(_)
-            | DesktopTarget::Instance(..) => Some(self.placement(&target)),
-            DesktopTarget::Desktop => None,
-        }
+        let (project, rect) = self
+            .selection
+            .selected_rect(focused, &self.selection_context())?;
+        self.control
+            .project(project, &self.aggregates.configuration)?
+            .matrix_area_box(rect)
     }
-
-    fn hover_target(&self) -> Option<DesktopTarget> {
-        let target = self.event_router.pointer_focus().cloned().or_else(|| {
-            self.keyboard_focus
-                .hover_outline_focus()
-                .map(DesktopTarget::from)
-        })?;
-
-        // The outline marks what a click selects; a view outlines its whole instance (ADR 0019).
-        Some(match target.selected_target() {
-            FocusableTarget::View(instance, _) => instance.into(),
-            target => target.into(),
-        })
-    }
-}
-
-/// Where the outline of the selection around the `focused` target goes, in the coordinates of the
-/// layout root. `None` when only the focused slot is selected, so the outline marks the focused
-/// target as usual. The hover outline and the camera's framing both read it (ADR 0025, ADR 0032).
-pub fn selection_outline(
-    selection: &Selection,
-    layout_state: &DesktopLayoutState,
-    focused: FocusableTarget,
-    context: &LayoutContext,
-) -> Option<Placement<Transform, 2>> {
-    if !selection.is_extended() {
-        return None;
-    }
-    let (project, rect) = selection.selected_rect(focused, &context.into())?;
-    matrix_area_placement(project, rect, layout_state, context)
 }

@@ -1,14 +1,18 @@
+mod matrix;
+
 use indexmap::IndexMap;
 
 use massive_geometry::{SizePx, TransformedBox};
 use massive_layout::VStack;
 
+use matrix::Matrix;
+
+use super::SlotControl;
 use super::title_bar::{TitleBar, TitleBarHeight, TitleBarStyle};
-use super::{Matrix, SlotControl};
 use crate::controls::{Arrangement, Control, Entry, LayoutItem, Resizes};
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
-    DesktopCommand, FocusableTarget, KeyContext, KeyFocus, KeyHandler, KeyInput, KeyOutcome,
+    DesktopCommand, DesktopTarget, KeyContext, KeyFocus, KeyHandler, KeyInput, KeyOutcome,
     McpActivation, SelectionOperation, Shortcut,
 };
 use crate::policy::constants::project;
@@ -48,7 +52,7 @@ impl ProjectControl {
             spacing: project::HEADER_SPACING,
             padding: (padding, padding).into(),
         });
-        item.set_hit_target(FocusableTarget::Project(id));
+        item.set_hit_target(DesktopTarget::Project(id));
         item.insert_at(0.into(), header.layout_item_mut(), ());
         item.insert_at(1.into(), &mut matrix, ());
 
@@ -77,8 +81,8 @@ impl ProjectControl {
         self.slots.get_mut(&content)
     }
 
-    pub fn slots(&self) -> impl Iterator<Item = (SlotContent, &SlotControl)> {
-        self.slots.iter().map(|(&content, slot)| (content, slot))
+    pub fn slots(&self) -> impl Iterator<Item = &SlotControl> {
+        self.slots.values()
     }
 
     pub fn slots_mut(&mut self) -> impl Iterator<Item = &mut SlotControl> {
@@ -102,6 +106,11 @@ impl ProjectControl {
         self.slots
             .swap_remove(&content)
             .expect("the content sits in a slot of this project")
+    }
+
+    /// Takes the controls of all slots out of the project, to insert them elsewhere.
+    pub fn take_slots(&mut self) -> impl Iterator<Item = SlotControl> {
+        self.slots.drain(..).map(|(_, slot)| slot)
     }
 
     /// Moves the slot with `content` to `position`.
@@ -148,12 +157,6 @@ impl ProjectControl {
         let measured_size = self.matrix.measured()?.size;
         self.matrix
             .read(|matrix, children| matrix.area_box(children, measured_size, matrix_box, rect))?
-    }
-
-    /// Returns the header's text.
-    #[cfg(test)]
-    pub fn header_text(&self) -> &str {
-        self.header.text()
     }
 }
 

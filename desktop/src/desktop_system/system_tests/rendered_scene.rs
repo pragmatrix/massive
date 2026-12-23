@@ -30,14 +30,25 @@ impl RenderedScene {
 
     /// Returns the world matrix of `location`.
     pub fn world_matrix(&mut self, location: Id<Location>) -> Matrix4 {
-        self.state.resolve_locations([location].into_iter());
+        let [matrix] = self.world_matrices([location]);
+        matrix
+    }
+
+    /// Returns the world matrix of each location.
+    ///
+    /// The scene resolves locations once per submission, so all locations a test needs from one
+    /// submission go into one call.
+    pub fn world_matrices<const N: usize>(&mut self, locations: [Id<Location>; N]) -> [Matrix4; N] {
+        self.state.resolve_locations(locations.into_iter());
         let resolved = self.state.locations();
-        assert_eq!(
-            resolved.get_space(location),
-            LocationSpace::World,
-            "the location resolves in camera space"
-        );
-        *resolved.get_matrix(location)
+        locations.map(|location| {
+            assert_eq!(
+                resolved.get_space(location),
+                LocationSpace::World,
+                "the location resolves in camera space"
+            );
+            *resolved.get_matrix(location)
+        })
     }
 
     /// Returns the alpha the renderer shows `location` with, its own multiplied by its ancestors'.

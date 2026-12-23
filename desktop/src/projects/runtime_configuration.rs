@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use massive_applications::{Direction, McpConfiguration};
 
-use crate::desktop_system::{ConfigurationCommand, DesktopTarget, FocusableTarget, SlotShift};
+use crate::desktop_system::{ConfigurationCommand, DesktopTarget, SlotShift};
 use crate::policy::when::{self, Booting};
 
 /// Spawn parameters of a launcher, passed to the spawned application. A value is any JSON value, and
@@ -214,7 +214,7 @@ impl RuntimeConfiguration {
     /// is not stored, so clearing it again does nothing.
     ///
     /// Returns the content that left the configuration: the slot's content and, for a nested
-    /// project, everything below it. The caller removes their presenters.
+    /// project, everything below it. The caller removes their controls.
     pub fn clear_slot(&mut self, slot: ProjectSlot) -> RemovedContent {
         let mut removed = RemovedContent::default();
         let Some(content) = self.take_slot(slot).map(|slot| slot.content()) else {
@@ -696,13 +696,6 @@ impl RuntimeConfiguration {
     /// (ADR 0012).
     pub fn has_launcher(&self) -> bool {
         self.projects.values().any(|project| project.has_launcher())
-    }
-
-    /// All launchers in the configuration, grouped by project document order.
-    pub fn launchers(&self) -> impl Iterator<Item = &Launcher> + '_ {
-        self.projects
-            .values()
-            .flat_map(|project| project.launchers())
     }
 
     /// How many launchers the configuration defines across all projects.
@@ -1255,8 +1248,7 @@ impl Launcher {
     }
 }
 
-/// The spawnable profile of a launcher, carried by changes and shown by the
-/// `LauncherPresenter`.
+/// What a launcher starts, and under which name it is shown.
 #[derive(Debug, Clone)]
 pub struct LaunchProfile {
     pub name: String,
@@ -1294,20 +1286,10 @@ pub enum SlotContent {
 }
 
 impl SlotContent {
-    /// The topology target that presents this content, mirroring
-    /// [`SlotPayload::target`].
     pub fn target(self) -> DesktopTarget {
         match self {
-            SlotContent::Launcher(launcher) => DesktopTarget::Launcher(launcher),
+            SlotContent::Launcher(launcher) => launcher.into(),
             SlotContent::Project(project) => project.into(),
-        }
-    }
-
-    /// The keyboard-focus target for this content: a project is focused as a slot.
-    pub fn focusable_target(self) -> FocusableTarget {
-        match self {
-            SlotContent::Launcher(launcher) => FocusableTarget::Launcher(launcher),
-            SlotContent::Project(project) => FocusableTarget::Project(project),
         }
     }
 }

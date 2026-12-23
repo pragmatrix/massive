@@ -1,20 +1,24 @@
+mod badge;
+mod hover_outline;
+
+use massive_applications::InstanceId;
 use massive_geometry::{SizePx, Transform, TransformedBox, Vector3};
 use massive_layout::{Size as LayoutSize, VStack};
 use massive_scene::LocationSpace;
 
-use super::badge::Badge;
-use super::hover_outline::HoverOutline;
+use badge::Badge;
+use hover_outline::HoverOutline;
+
 use super::{InstanceControl, LauncherControl, ProjectControl, SlotControl};
-use crate::controls::{Anchoring, Arrangement, Control, LayoutItem, Leaf, Resizes};
+use crate::controls::{Anchoring, Arrangement, Control, LayoutItem, LayoutItemRef, Leaf, Resizes};
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
-    DesktopCommand, KeyContext, KeyHandler, KeyInput, KeyOutcome, SelectionOperation, Shortcut,
-    ZoomLevel,
+    DesktopCommand, DesktopTarget, DesktopTopology, KeyContext, KeyHandler, KeyInput, KeyOutcome,
+    SelectionOperation, Shortcut, ZoomLevel,
 };
 use crate::instance_store::InstanceStore;
 use crate::policy::when::{self, PressingEscape};
 use crate::projects::{LaunchProfileId, ProjectId, RuntimeConfiguration, SlotContent};
-use massive_applications::InstanceId;
 
 /// Shows the desktop: the root project, and what lies over the whole window.
 #[derive(Debug)]
@@ -63,6 +67,11 @@ impl DesktopControl {
             badge,
             hover_outline: HoverOutline::new(),
         }
+    }
+
+    /// Returns the control of the root project.
+    pub fn root(&self) -> &ProjectControl {
+        &self.root
     }
 
     pub fn project(
@@ -134,6 +143,33 @@ impl DesktopControl {
         let launcher = instances.get(instance)?.launcher();
         self.launcher_mut(launcher, configuration)?
             .instance_mut(instance)
+    }
+
+    /// Returns the layout item that shows `target`, or `None` when nothing shows it.
+    pub fn layout_item_of(
+        &self,
+        target: DesktopTarget,
+        topology: DesktopTopology<'_>,
+    ) -> Option<LayoutItemRef> {
+        let DesktopTopology {
+            configuration,
+            instances,
+        } = topology;
+        let item = match target {
+            DesktopTarget::Desktop => self.layout_item(),
+            DesktopTarget::Project(project) => self.project(project, configuration)?.layout_item(),
+            DesktopTarget::Launcher(launcher) => {
+                self.launcher(launcher, configuration)?.layout_item()
+            }
+            DesktopTarget::Instance(instance) => self
+                .instance(instance, configuration, instances)?
+                .layout_item(),
+            DesktopTarget::View(instance, _) => self
+                .instance(instance, configuration, instances)?
+                .view()
+                .layout_item(),
+        };
+        Some(item.to_ref())
     }
 
     /// Finds the control of `content` by following the configuration from the root project.

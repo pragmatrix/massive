@@ -40,16 +40,14 @@ fn two_launchers() -> Result<TwoLaunchers> {
 fn boot(config: &str) -> Result<(DesktopSystem, InstanceManager)> {
     let (mut system, receiver) = system_from(config);
     let mut instance_manager = instance_manager(&receiver);
-    for command in projects::to_commands(&system.aggregates.configuration) {
-        run(&mut system, &mut instance_manager, command.into())?;
-    }
+    replay_boot(&mut system, &mut instance_manager)?;
     Ok((system, instance_manager))
 }
 
 fn focus(
     system: &mut DesktopSystem,
     instance_manager: &mut InstanceManager,
-    target: FocusableTarget,
+    target: DesktopTarget,
 ) -> Result<()> {
     system.transact(
         set_focus(Some(target), KeyboardFocusReason::InputTransition),
@@ -86,14 +84,14 @@ async fn extending_from_an_instance_starts_at_its_launcher_until_the_focus_moves
         focus(
             &mut system,
             &mut instance_manager,
-            FocusableTarget::Instance(instance),
+            DesktopTarget::Instance(instance),
         )?;
         let columns = |columns| Selection::from_diagonal(vec2(columns, 0));
 
         extend(&mut system, &mut instance_manager, Direction::Right)?;
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Launcher(a))
+            Some(DesktopTarget::Launcher(a))
         );
         assert_eq!(system.selection, columns(1));
 
@@ -132,19 +130,17 @@ async fn the_outline_covers_the_selected_slots() -> Result<()> {
         focus(
             &mut system,
             &mut instance_manager,
-            FocusableTarget::Launcher(a),
+            DesktopTarget::Launcher(a),
         )?;
 
         extend(&mut system, &mut instance_manager, Direction::Right)?;
 
-        let outline = system
-            .hover_outline_box()
-            .expect("the selection is outlined");
-        let a = system.target_box(FocusableTarget::Launcher(a));
-        let b = system.target_box(FocusableTarget::Launcher(b));
+        let outline = system.hover_outline().expect("the selection is outlined");
+        let a = system.target_box(DesktopTarget::Launcher(a));
+        let b = system.target_box(DesktopTarget::Launcher(b));
         let between = (a.bounds.transform.translate + b.bounds.transform.translate) * 0.5;
-        assert!((outline.bounds.transform.translate - between).length() < 1e-6);
-        assert!(width_of(outline) > width_of(a) + width_of(b));
+        assert!((outline.transform.translate - between).length() < 1e-6);
+        assert!(outline.size.xy().width > width_of(a) + width_of(b));
 
         Ok(())
     })
@@ -171,7 +167,7 @@ async fn the_camera_encloses_a_selection_beyond_the_view() -> Result<()> {
         focus(
             &mut system,
             &mut instance_manager,
-            FocusableTarget::Launcher(b),
+            DesktopTarget::Launcher(b),
         )?;
         run(
             &mut system,
@@ -179,13 +175,13 @@ async fn the_camera_encloses_a_selection_beyond_the_view() -> Result<()> {
             DesktopCommand::Zoom(Zoom::Out),
         )?;
         assert_eq!(system.zoom_level, ZoomLevel::Row);
-        let row_camera = system.camera_framing().desired_camera();
+        let row_camera = system.desired_camera();
 
         extend(&mut system, &mut instance_manager, Direction::Right)?;
-        assert_eq!(system.camera_framing().desired_camera(), row_camera);
+        assert_eq!(system.desired_camera(), row_camera);
 
         extend(&mut system, &mut instance_manager, Direction::Right)?;
-        let camera = system.camera_framing().desired_camera().unwrap();
+        let camera = system.desired_camera().unwrap();
         let row_camera = row_camera.unwrap();
         assert!(camera.distance > row_camera.distance);
         assert!(camera.look_at.translate.x > row_camera.look_at.translate.x);
@@ -211,7 +207,7 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
         focus(
             &mut system,
             &mut instance_manager,
-            FocusableTarget::Launcher(a),
+            DesktopTarget::Launcher(a),
         )?;
         extend(&mut system, &mut instance_manager, Direction::Right)?;
 
@@ -237,7 +233,7 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
         );
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Project(group))
+            Some(DesktopTarget::Project(group))
         );
         assert_eq!(system.selection, Selection::default());
 
@@ -258,7 +254,7 @@ async fn grouping_a_selection_and_ungrouping_it_selects_the_slots_again() -> Res
         );
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Launcher(a))
+            Some(DesktopTarget::Launcher(a))
         );
         assert_eq!(system.selection, Selection::from_diagonal(vec2(1, 0)));
 
@@ -281,7 +277,7 @@ async fn the_outline_reads_a_slot_added_in_the_same_transaction() -> Result<()> 
         focus(
             &mut system,
             &mut instance_manager,
-            FocusableTarget::Launcher(a),
+            DesktopTarget::Launcher(a),
         )?;
 
         // The selection comes after the added launcher, because the launcher takes the focus and
@@ -297,7 +293,7 @@ async fn the_outline_reads_a_slot_added_in_the_same_transaction() -> Result<()> 
         )?;
 
         assert_ne!(system.selection, Selection::default());
-        assert!(system.hover_outline_box().is_some());
+        assert!(system.hover_outline().is_some());
 
         Ok(())
     })
@@ -319,7 +315,7 @@ async fn selecting_all_slots_of_a_project_ungroups_it() -> Result<()> {
         focus(
             &mut system,
             &mut instance_manager,
-            FocusableTarget::Launcher(a),
+            DesktopTarget::Launcher(a),
         )?;
         extend(&mut system, &mut instance_manager, Direction::Right)?;
         run(
@@ -331,7 +327,7 @@ async fn selecting_all_slots_of_a_project_ungroups_it() -> Result<()> {
         focus(
             &mut system,
             &mut instance_manager,
-            FocusableTarget::Launcher(a),
+            DesktopTarget::Launcher(a),
         )?;
         extend(&mut system, &mut instance_manager, Direction::Right)?;
         run(
@@ -369,7 +365,7 @@ async fn selecting_all_root_slots_ungroups_the_focused_project() -> Result<()> {
         focus(
             &mut system,
             &mut instance_manager,
-            FocusableTarget::Launcher(a),
+            DesktopTarget::Launcher(a),
         )?;
         run(
             &mut system,
@@ -385,7 +381,7 @@ async fn selecting_all_root_slots_ungroups_the_focused_project() -> Result<()> {
         focus(
             &mut system,
             &mut instance_manager,
-            FocusableTarget::Project(group),
+            DesktopTarget::Project(group),
         )?;
         extend(&mut system, &mut instance_manager, Direction::Right)?;
         run(
@@ -431,24 +427,24 @@ async fn cmd_a_selects_all_slots_around_a_launcher_but_not_from_an_instance() ->
         focus(
             &mut system,
             &mut instance_manager,
-            FocusableTarget::Instance(instance),
+            DesktopTarget::Instance(instance),
         )?;
         press_cmd_a(&mut system, &mut instance_manager)?;
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Instance(instance))
+            Some(DesktopTarget::Instance(instance))
         );
         assert_eq!(system.selection, Selection::default());
 
         focus(
             &mut system,
             &mut instance_manager,
-            FocusableTarget::Launcher(b),
+            DesktopTarget::Launcher(b),
         )?;
         press_cmd_a(&mut system, &mut instance_manager)?;
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Launcher(b))
+            Some(DesktopTarget::Launcher(b))
         );
         assert_eq!(system.selection, Selection::from_diagonal(vec2(-1, 0)));
 
@@ -492,7 +488,7 @@ async fn a_moved_selection_takes_the_focus_and_the_selection_along() -> Result<(
             "#,
         )?;
         let [a, b, c] = [0, 1, 2].map(|column| root_content(&system, column).unwrap());
-        focus(&mut system, &mut instance_manager, a.focusable_target())?;
+        focus(&mut system, &mut instance_manager, a.target())?;
         extend(&mut system, &mut instance_manager, Direction::Right)?;
         let selection = system.selection;
 
@@ -501,7 +497,7 @@ async fn a_moved_selection_takes_the_focus_and_the_selection_along() -> Result<(
             [0, 1, 2].map(|column| root_content(&system, column)),
             [Some(c), Some(a), Some(b)]
         );
-        assert_eq!(system.keyboard_focus.focused(), Some(a.focusable_target()));
+        assert_eq!(system.keyboard_focus.focused(), Some(a.target()));
         assert_eq!(system.selection, selection);
 
         move_selection(&mut system, &mut instance_manager, Direction::Right)?;
@@ -544,7 +540,7 @@ async fn a_selection_reaches_the_columns_a_wider_sibling_shares() -> Result<()> 
                 .content_at((narrow, SlotPosition::new(column, 0)))
         };
         let n = narrow_content(&system, 0).expect("the narrow project holds a launcher");
-        focus(&mut system, &mut instance_manager, n.focusable_target())?;
+        focus(&mut system, &mut instance_manager, n.target())?;
 
         for _ in 0..3 {
             move_selection(&mut system, &mut instance_manager, Direction::Right)?;
@@ -558,11 +554,9 @@ async fn a_selection_reaches_the_columns_a_wider_sibling_shares() -> Result<()> 
         let SlotContent::Launcher(launcher) = n else {
             panic!("n is a launcher");
         };
-        let slot = system.target_box(FocusableTarget::Launcher(launcher));
-        let outline = system
-            .hover_outline_box()
-            .expect("the selection is outlined");
-        assert!(width_of(outline) > width_of(slot));
+        let slot = system.target_box(DesktopTarget::Launcher(launcher));
+        let outline = system.hover_outline().expect("the selection is outlined");
+        assert!(outline.size.xy().width > width_of(slot));
 
         Ok(())
     })

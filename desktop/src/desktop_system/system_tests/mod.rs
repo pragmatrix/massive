@@ -21,10 +21,11 @@ use super::change::{
 use super::focus_input::pointer_press_focus;
 use super::*;
 use crate::application_registry::ApplicationRegistry;
+use crate::desktop_controls::{InstanceRoot, InstanceTitleBarMetrics};
 use crate::desktop_environment::DesktopEnvironment;
 use crate::instance_manager::InstanceManager;
-use crate::instance_presenter::{InstanceRoot, InstanceTitleBarMetrics};
 use crate::instance_store::InstanceKind;
+use crate::policy::constants::structural_animation;
 use crate::projects::persistence::parse_configuration;
 use crate::projects::{
     self, FullScreenMode, NamedProject, ProjectSlot, ProjectSlots, SlotAssignment, SlotContent,
@@ -82,14 +83,7 @@ fn nested_siblings() -> Result<NestedSiblings> {
 fn nested_siblings_with(applications: Vec<Application>) -> Result<NestedSiblings> {
     let (mut system, receiver) = system_with_applications(NESTED_SIBLINGS_CONFIG, applications);
     let mut instance_manager = instance_manager(&receiver);
-    for command in projects::to_commands(&system.aggregates.configuration) {
-        let changes = system.plan(command.into())?;
-        system.transact(
-            changes,
-            &mut instance_manager,
-            TransactionEffectsMode::Setup,
-        )?;
-    }
+    replay_boot(&mut system, &mut instance_manager)?;
 
     let launcher_a = system
         .aggregates
@@ -122,7 +116,7 @@ fn nested_siblings_with(applications: Vec<Application>) -> Result<NestedSiblings
     let instance_b = start_instance(&mut system, &mut instance_manager, launcher_b, 0)?;
     system.transact(
         set_focus(
-            Some(FocusableTarget::Instance(instance_a)),
+            Some(DesktopTarget::Instance(instance_a)),
             KeyboardFocusReason::InputTransition,
         ),
         &mut instance_manager,
@@ -137,6 +131,16 @@ fn nested_siblings_with(applications: Vec<Application>) -> Result<NestedSiblings
     })
 }
 
+/// Builds what the configuration has on the desktop, in one transaction as the desktop does.
+fn replay_boot(system: &mut DesktopSystem, instance_manager: &mut InstanceManager) -> Result<()> {
+    let mut changes = Changes::Empty;
+    for command in projects::to_commands(&system.aggregates.configuration) {
+        changes += system.plan(command.into())?;
+    }
+    system.transact(changes, instance_manager, TransactionEffectsMode::Setup)?;
+    Ok(())
+}
+
 fn run(
     system: &mut DesktopSystem,
     instance_manager: &mut InstanceManager,
@@ -149,7 +153,12 @@ fn run(
 
 /// Runs `future` with the task context installed, as the desktop's task runs.
 async fn with_desktop_context<F: Future>(future: F) -> F::Output {
-    task_context::with_context(task_context(), future).await
+    let with_layout = current_layout::install(
+        structural_animation::DURATION,
+        structural_animation::INTERPOLATION,
+        future,
+    );
+    task_context::with_context(task_context(), with_layout).await
 }
 
 fn task_context() -> TaskContext {
@@ -203,8 +212,7 @@ fn system_with_applications(
         SizePx::new(800, 600),
         InstanceTitleBarMetrics::from_scale_factor(TEST_SCALE_FACTOR),
         aggregate,
-    )
-    .unwrap();
+    );
     (system, receiver)
 }
 
@@ -225,14 +233,7 @@ fn instance_manager(
 fn fullscreen_system(config: &str) -> Result<(DesktopSystem, InstanceManager, LaunchProfileId)> {
     let (mut system, receiver) = system_from(config);
     let mut instance_manager = instance_manager(&receiver);
-    for command in projects::to_commands(&system.aggregates.configuration) {
-        let changes = system.plan(command.into())?;
-        system.transact(
-            changes,
-            &mut instance_manager,
-            TransactionEffectsMode::Setup,
-        )?;
-    }
+    replay_boot(&mut system, &mut instance_manager)?;
     system.transact(
         DesktopChange::WindowResized(WindowState::new(SizePx::new(1000, 800), false)),
         &mut instance_manager,
@@ -266,7 +267,7 @@ fn start_instance(
         InstancePresentation {
             launcher,
             position,
-            initial_center_translation: None,
+            originator: None,
             instance,
             root: InstanceRoot::new().0,
             parameters: Default::default(),
@@ -276,7 +277,7 @@ fn start_instance(
     )
     .into();
     changes += set_focus(
-        Some(FocusableTarget::Instance(instance)),
+        Some(DesktopTarget::Instance(instance)),
         KeyboardFocusReason::PresentInstance,
     );
     system.transact(changes, instance_manager, TransactionEffectsMode::Setup)?;
@@ -342,7 +343,6 @@ fn submit(
 
 fn camera_distance(system: &DesktopSystem) -> f64 {
     system
-        .camera_framing()
         .desired_camera()
         .expect("a focused instance resolves a camera")
         .distance

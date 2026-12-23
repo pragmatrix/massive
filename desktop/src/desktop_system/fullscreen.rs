@@ -3,27 +3,51 @@
 //!
 //! The mode exists per launcher — one value shared by all of its primary instances,
 //! persisted with the desktop configuration — and per assistant instance, where
-//! it is temporary. It is a pure content scale, analogous to the nested-project
-//! slot scale: launcher presentation and visor layout are untouched, and the
-//! camera resolves a focused full-screen instance as pixel-perfect at that scale
-//! automatically. Focus, navigation, zoom, and resize never change the mode; the
-//! only mutator is the `ToggleFullScreenMode` command.
+//! it is temporary. The instance is laid out at the window's size, and the visor
+//! scales it down to its slot, so the camera resolves a focused full-screen
+//! instance as pixel-perfect at that scale automatically. Focus, navigation,
+//! zoom, and resize never change the mode; the only mutator is the
+//! `ToggleFullScreenMode` command.
 
 use massive_applications::InstanceId;
 use massive_geometry::SizePx;
 
 use super::DesktopSystem;
-use crate::projects::FullScreenMode;
+use crate::projects::{FullScreenMode, LaunchProfileId};
 
 impl DesktopSystem {
     /// Flips `instance`'s temporary Full Screen Mode. Only assistant instances
     /// carry one; a primary instance always follows its launcher.
-    pub(super) fn toggle_assistant_full_screen_mode(&mut self, instance: InstanceId) {
+    pub fn toggle_assistant_full_screen_mode(&mut self, instance: InstanceId) {
         self.aggregates
             .instances
             .get_mut(instance)
             .expect("a toggled assistant instance runs")
             .toggle_full_screen_mode();
+        self.update_view_size(instance);
+    }
+
+    /// Flips the Full Screen Mode that the primary instances of `launcher` share.
+    pub fn toggle_launcher_full_screen_mode(&mut self, launcher: LaunchProfileId) {
+        let mode = &mut self
+            .aggregates
+            .configuration
+            .launcher_mut(launcher)
+            .expect("the launcher of a focused target is in the configuration")
+            .full_screen_mode;
+        *mode = mode.toggled();
+        let instances = self.aggregates.instances.of_launcher(launcher).to_vec();
+        for instance in instances {
+            self.update_view_size(instance);
+        }
+    }
+
+    /// Gives every view the size its instance presents at.
+    pub fn update_all_view_sizes(&mut self) {
+        let instances: Vec<_> = self.aggregates.instances.iter().map(|(id, _)| id).collect();
+        for instance in instances {
+            self.update_view_size(instance);
+        }
     }
 }
 

@@ -1,3 +1,5 @@
+use derive_more::From;
+
 use massive_geometry::SizePx;
 
 use super::{LauncherControl, ProjectControl};
@@ -5,7 +7,7 @@ use crate::controls::{Control, LayoutItem, Resizes};
 use crate::projects::SlotContent;
 
 /// Shows what a slot holds.
-#[derive(Debug)]
+#[derive(Debug, From)]
 pub enum SlotControl {
     Project(ProjectControl),
     Launcher(LauncherControl),

@@ -2,7 +2,7 @@ use anyhow::Result;
 use log::warn;
 use massive_applications::{InstanceId, ViewEvent, ViewId};
 
-use super::{Aggregates, Commands, DesktopSystem, DesktopTarget, InstancePart, ProjectPart};
+use super::{Commands, DesktopSystem, DesktopTarget};
 use crate::instance_manager::InstanceManager;
 use crate::projects::SlotContent;
 use crate::targeted_event::{EventTransitions, TargetedEvent, convert_to_targeted_events};
@@ -20,8 +20,11 @@ impl DesktopSystem {
         // (and are in sync).
         let keyboard_modifiers = self.event_router.keyboard_modifiers();
 
-        let targeted_events =
-            convert_to_targeted_events(transitions, keyboard_modifiers, &self.aggregates.hierarchy);
+        let targeted_events = convert_to_targeted_events(
+            transitions,
+            keyboard_modifiers,
+            &self.aggregates.topology(),
+        );
 
         // Robustness: While we need to forward all transitions we currently process only one intent.
         for event in targeted_events {
@@ -43,24 +46,21 @@ impl DesktopSystem {
         // Design: This is the only place where we get the proper unfocus traversal for free. But I
         // don't like that.
         if matches!(&event, ViewEvent::Focused(false)) {
-            self.remember_unfocused_project_slot(&target);
+            self.remember_unfocused_project_slot(target);
         }
 
         // Route to the appropriate handler based on the last target in the path
         match target {
             DesktopTarget::Launcher(launcher_id) => {
-                // The configuration (params) and the presenter are separate fields of the
-                // same aggregate struct, so split borrows keep both readable in one call.
-                let Aggregates {
-                    launchers,
-                    configuration,
-                    ..
-                } = &mut self.aggregates;
-                let params = &configuration[launcher_id];
-                let launcher = launchers.get_mut(&launcher_id).expect("Launcher not found");
-                return launcher.process(event, &params.params);
+                let configuration = &self.aggregates.configuration;
+                let params = &configuration[launcher_id].params;
+                let launcher = self
+                    .control
+                    .launcher_mut(launcher_id, configuration)
+                    .expect("a launcher that receives an event has a control");
+                return Ok(launcher.process(event, params));
             }
-            DesktopTarget::Instance(instance, InstancePart::View(view_id)) => {
+            DesktopTarget::View(instance, view_id) => {
                 for event in self.view_events_for((instance, view_id), event) {
                     // Hit testing already returned view-local coordinates.
                     if let Err(e) =
@@ -72,7 +72,7 @@ impl DesktopSystem {
                     }
                 }
             }
-            _ => {}
+            DesktopTarget::Desktop | DesktopTarget::Project(_) | DesktopTarget::Instance(_) => {}
         }
 
         Ok(Commands::Empty)
@@ -100,11 +100,11 @@ impl DesktopSystem {
         }
     }
 
-    fn remember_unfocused_project_slot(&mut self, target: &DesktopTarget) {
+    fn remember_unfocused_project_slot(&mut self, target: DesktopTarget) {
         let content = match target {
-            DesktopTarget::Launcher(launcher) => SlotContent::Launcher(*launcher),
-            DesktopTarget::Project(project, ProjectPart::Project) => SlotContent::Project(*project),
-            _ => return,
+            DesktopTarget::Launcher(launcher) => SlotContent::Launcher(launcher),
+            DesktopTarget::Project(project) => SlotContent::Project(project),
+            DesktopTarget::Desktop | DesktopTarget::Instance(_) | DesktopTarget::View(..) => return,
         };
         // The root project sits in no slot, and neither does a project that is just being
         // ungrouped.

@@ -1,10 +1,8 @@
-use std::{fmt, hash, iter};
+use std::iter;
 
 use derive_more::{Deref, From, Into};
 
-use massive_layout::LayoutTopology;
-
-/// A path into a focus tree / hierarchy.
+/// The path from the outermost target to the focused one.
 #[derive(Debug, Clone, PartialEq, Eq, Deref, From, Into)]
 pub struct FocusPath<T>(Vec<T>);
 
@@ -76,26 +74,12 @@ pub enum FocusTransition<T> {
 }
 
 pub trait PathResolver<Id: Clone> {
-    fn parent(&self, id: &Id) -> Option<&Id>;
+    fn parent(&self, id: &Id) -> Option<Id>;
 
-    fn resolve_path<'a>(&'a self, id: Option<&'a Id>) -> FocusPath<Id>
-    where
-        Id: 'a,
-    {
-        let mut v: Vec<_> = iter::successors(id, |id| self.parent(id))
-            .cloned()
-            .collect();
+    fn resolve_path(&self, id: Option<&Id>) -> FocusPath<Id> {
+        let mut v: Vec<_> = iter::successors(id.cloned(), |id| self.parent(id)).collect();
         v.reverse();
         v.into()
-    }
-}
-
-impl<T, Id: fmt::Debug + Clone + Eq + hash::Hash> PathResolver<Id> for T
-where
-    T: LayoutTopology<Id> + ?Sized,
-{
-    fn parent(&self, id: &Id) -> Option<&Id> {
-        self.parent_of(id)
     }
 }
 

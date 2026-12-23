@@ -2,7 +2,7 @@
 //! entered without a direction (ADR 0018). Shared by zoom and slot removal.
 
 use crate::desktop_system::topology::DesktopTopology;
-use crate::desktop_system::{FocusableTarget, NavigationState};
+use crate::desktop_system::{DesktopTarget, NavigationState};
 use crate::projects::{LaunchProfileId, ProjectId, SlotContent};
 
 /// Resolves the focus target a slot, launcher or project lands on.
@@ -22,16 +22,16 @@ impl<'a> FocusTargets<'a> {
 
     /// Lands focus on a slot's content without a direction: a launcher focuses its center
     /// instance, else its first instance, else itself; a project is focused as a slot (ADR 0018).
-    pub fn slot_focus_target(&self, content: SlotContent) -> FocusableTarget {
+    pub fn slot_focus_target(&self, content: SlotContent) -> DesktopTarget {
         match content {
             SlotContent::Launcher(launcher) => self.focus_target_for_launcher(launcher),
-            SlotContent::Project(project) => FocusableTarget::Project(project),
+            SlotContent::Project(project) => DesktopTarget::Project(project),
         }
     }
 
     /// The leaf a project is entered down to: its focus slots followed through nested projects,
     /// else its first launcher depth first, else the project itself.
-    pub fn focus_target_for_project(&self, project: ProjectId) -> FocusableTarget {
+    pub fn focus_target_for_project(&self, project: ProjectId) -> DesktopTarget {
         if let Some(content) = self.last_focused_content(project) {
             return self.focus_target_for_slot(content);
         }
@@ -40,7 +40,7 @@ impl<'a> FocusTargets<'a> {
             return self.focus_target_for_launcher(launcher);
         }
 
-        FocusableTarget::Project(project)
+        DesktopTarget::Project(project)
     }
 
     /// The content a zoom into `project` lands on: its focus slot, else its first slot.
@@ -53,13 +53,13 @@ impl<'a> FocusTargets<'a> {
         })
     }
 
-    fn focus_target_for_launcher(&self, launcher: LaunchProfileId) -> FocusableTarget {
+    fn focus_target_for_launcher(&self, launcher: LaunchProfileId) -> DesktopTarget {
         let instances = self.topology.instances;
         instances
             .center_visor_instance(launcher)
             .or_else(|| instances.of_launcher(launcher).first().copied())
             .map(|instance| self.topology.instance_focus_target(instance))
-            .unwrap_or(FocusableTarget::Launcher(launcher))
+            .unwrap_or(DesktopTarget::Launcher(launcher))
     }
 
     fn last_focused_content(&self, project: ProjectId) -> Option<SlotContent> {
@@ -67,7 +67,7 @@ impl<'a> FocusTargets<'a> {
         self.topology.configuration.content_at((project, slot))
     }
 
-    fn focus_target_for_slot(&self, content: SlotContent) -> FocusableTarget {
+    fn focus_target_for_slot(&self, content: SlotContent) -> DesktopTarget {
         match content {
             SlotContent::Launcher(launcher) => self.focus_target_for_launcher(launcher),
             SlotContent::Project(project) => self.focus_target_for_project(project),

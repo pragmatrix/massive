@@ -1,6 +1,6 @@
 //! The keyboard focus state (ADR 0021): which target receives keys, what the window focus restores,
-//! and where the last typed key went. Like the event router it knows no hierarchy, so its rules
-//! stay testable as values; the desktop system applies the changes it returns.
+//! and where the last typed key went. Like the event router it does not know what lies where,
+//! so its rules stay testable as values; the desktop system applies the changes it returns.
 
 use std::mem;
 
@@ -8,12 +8,12 @@ use log::warn;
 
 use massive_applications::ViewId;
 
-use super::{DesktopTarget, FocusableTarget};
+use super::DesktopTarget;
 use crate::targeted_event::EventTransition;
 
 #[derive(Debug, Default)]
 pub struct KeyboardFocus {
-    focused: Option<FocusableTarget>,
+    focused: Option<DesktopTarget>,
     window: WindowFocus,
     input_focus: InputFocus,
 }
@@ -21,8 +21,8 @@ pub struct KeyboardFocus {
 /// The previous and next keyboard-focused targets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyboardFocusChange {
-    pub from: Option<FocusableTarget>,
-    pub to: Option<FocusableTarget>,
+    pub from: Option<DesktopTarget>,
+    pub to: Option<DesktopTarget>,
 }
 
 /// Where the last typed key went (ADR 0020). The hover outline marks the keyboard focus only while
@@ -39,7 +39,7 @@ pub enum InputFocus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowFocusRequest {
     Clear,
-    Restore(FocusableTarget),
+    Restore(DesktopTarget),
 }
 
 /// The window focus; everything below the window is unfocused while it is unfocused.
@@ -53,23 +53,23 @@ enum WindowFocus {
     #[default]
     Focused,
     Unfocused {
-        restore: Option<FocusableTarget>,
+        restore: Option<DesktopTarget>,
     },
 }
 
 impl KeyboardFocus {
-    pub fn focused(&self) -> Option<FocusableTarget> {
+    pub fn focused(&self) -> Option<DesktopTarget> {
         self.focused
     }
 
     /// The keyboard focus the hover outline marks: an application that received the last key shows
     /// its own feedback.
-    pub fn hover_outline_focus(&self) -> Option<FocusableTarget> {
+    pub fn hover_outline_focus(&self) -> Option<DesktopTarget> {
         self.focused
             .filter(|focused| !self.input_focus.is_application_at(*focused))
     }
 
-    pub fn focus(&mut self, target: Option<FocusableTarget>) -> Option<KeyboardFocusChange> {
+    pub fn focus(&mut self, target: Option<DesktopTarget>) -> Option<KeyboardFocusChange> {
         if self.focused == target {
             return None;
         }
@@ -109,26 +109,23 @@ impl KeyboardFocus {
     }
 
     /// The focus regaining the window focus restores; `None` while the window is focused.
-    pub fn window_restore(&self) -> Option<FocusableTarget> {
+    pub fn window_restore(&self) -> Option<DesktopTarget> {
         match self.window {
             WindowFocus::Focused => None,
             WindowFocus::Unfocused { restore } => restore,
         }
     }
 
-    /// Retargets the restored focus, so it never refers to a target that left the hierarchy.
-    pub fn set_window_restore(&mut self, target: Option<FocusableTarget>) {
+    /// Retargets the restored focus, so it never refers to a removed target.
+    pub fn set_window_restore(&mut self, target: Option<DesktopTarget>) {
         let WindowFocus::Unfocused { restore } = &mut self.window else {
             panic!("The window focus restores a focus only while the window is unfocused");
         };
         *restore = target;
     }
 
-    /// Asserts that no focus state refers to a target that leaves the hierarchy.
-    pub fn assert_not_referenced(&self, target: &DesktopTarget) {
-        let Some(target) = target.as_focusable() else {
-            return;
-        };
+    /// Asserts that no focus state refers to `target`, which is about to be removed.
+    pub fn assert_not_referenced(&self, target: DesktopTarget) {
         assert_ne!(
             self.focused,
             Some(target),
@@ -147,10 +144,10 @@ impl KeyboardFocus {
 impl InputFocus {
     /// The keyboard focus can move without a key, so the application only holds the input focus
     /// while it is still the keyboard-focused view.
-    fn is_application_at(&self, keyboard_focus: FocusableTarget) -> bool {
+    fn is_application_at(&self, keyboard_focus: DesktopTarget) -> bool {
         matches!(
             (self, keyboard_focus),
-            (Self::Application(view), FocusableTarget::View(_, focused)) if *view == focused
+            (Self::Application(view), DesktopTarget::View(_, focused)) if *view == focused
         )
     }
 }
@@ -158,8 +155,8 @@ impl InputFocus {
 impl From<KeyboardFocusChange> for EventTransition<DesktopTarget> {
     fn from(change: KeyboardFocusChange) -> Self {
         Self::ChangeKeyboardFocus {
-            from: change.from.map(Into::into),
-            to: change.to.map(Into::into),
+            from: change.from,
+            to: change.to,
         }
     }
 }
@@ -171,16 +168,16 @@ mod tests {
 
     #[test]
     fn regaining_the_window_focus_restores_the_lost_focus_unless_a_newer_one_is_set() {
-        let mut focus = focused_on(FocusableTarget::Desktop);
+        let mut focus = focused_on(DesktopTarget::Desktop);
         focus.set_window_focus(false);
         focus.focus(None);
         assert_eq!(
             focus.set_window_focus(true),
-            Some(WindowFocusRequest::Restore(FocusableTarget::Desktop))
+            Some(WindowFocusRequest::Restore(DesktopTarget::Desktop))
         );
 
-        let view = FocusableTarget::View(InstanceId::from(uuid::Uuid::new_v4()), ViewId::new());
-        let mut focus = focused_on(FocusableTarget::Desktop);
+        let view = DesktopTarget::View(InstanceId::from(uuid::Uuid::new_v4()), ViewId::new());
+        let mut focus = focused_on(DesktopTarget::Desktop);
         focus.set_window_focus(false);
         focus.focus(Some(view));
         assert_eq!(focus.set_window_focus(true), None);
@@ -190,19 +187,19 @@ mod tests {
     #[test]
     fn only_the_application_at_the_focused_view_hides_the_outline() {
         let (instance, view) = (InstanceId::from(uuid::Uuid::new_v4()), ViewId::new());
-        let mut focus = focused_on(FocusableTarget::View(instance, view));
+        let mut focus = focused_on(DesktopTarget::View(instance, view));
 
         focus.set_input_focus(InputFocus::Application(ViewId::new()));
         assert_eq!(
             focus.hover_outline_focus(),
-            Some(FocusableTarget::View(instance, view))
+            Some(DesktopTarget::View(instance, view))
         );
 
         focus.set_input_focus(InputFocus::Application(view));
         assert_eq!(focus.hover_outline_focus(), None);
     }
 
-    fn focused_on(target: FocusableTarget) -> KeyboardFocus {
+    fn focused_on(target: DesktopTarget) -> KeyboardFocus {
         let mut focus = KeyboardFocus::default();
         focus.focus(Some(target));
         focus

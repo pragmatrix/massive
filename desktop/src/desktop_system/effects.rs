@@ -7,7 +7,6 @@ use std::sync::LazyLock;
 use strum::{EnumDiscriminants, VariantArray};
 use tokio::task_local;
 
-use super::DesktopTarget;
 use crate::effect_scheduler::{self, Effect, EffectGraph, EffectKind, PendingEffects};
 use crate::projects::ProjectId;
 
@@ -25,15 +24,12 @@ pub enum DesktopEffect {
     /// Shows the zoom level indicator for the focused target, except in setup transactions
     /// (ADR 0018).
     ShowZoomLevel,
-    Measure(DesktopTarget),
-    Place(DesktopTarget),
-    ApplyPlacement(DesktopTarget),
-    /// Resolves the camera's desired view, once all placements are final.
+    /// Lays out what changed, and gives the controls their new sizes.
+    Layout,
+    /// Resolves the camera's desired view, once layout has run.
     UpdateDesiredCamera,
     /// Moves the presented camera toward the desired view in the transaction's camera mode.
     SynchronizeCamera,
-    /// Places the zoom level indicator in the window's top-right corner at the current window size.
-    LayoutZoomLevelIndicator,
     /// Moves the hover outline to the pointer focus, or to the keyboard focus or selection.
     UpdateHover,
     /// Asks the host to set the opposite of the window's recorded fullscreen state.
@@ -57,19 +53,14 @@ impl EffectKind for DesktopEffectKind {
         match self {
             RefreshColumnCount | RefreshMcpIndicators | ShowZoomLevel => &[],
             // A matrix lays out its column count, and a header measures its MCP indicator text.
-            // A target is measured from the sizes of its children.
-            Measure => &[RefreshColumnCount, RefreshMcpIndicators, Measure],
-            // A child is placed within the placement of its parent.
-            Place => &[Measure, Place],
-            ApplyPlacement => &[Place],
-            // The camera frames the placed focus. Setting the selection marks it, because the camera
-            // keeps the selection in view (ADR 0032).
-            UpdateDesiredCamera => &[Measure, Place],
+            Layout => &[RefreshColumnCount, RefreshMcpIndicators],
+            // The camera frames the focus where it was laid out. Setting the selection marks it,
+            // because the camera keeps the selection in view (ADR 0032).
+            UpdateDesiredCamera => &[Layout],
             SynchronizeCamera => &[UpdateDesiredCamera],
-            LayoutZoomLevelIndicator => &[ShowZoomLevel],
-            // The hover outline marks a placement, the selection, or the keyboard focus. Changes of the
-            // selection and the focus mark it directly.
-            UpdateHover => &[Place],
+            // The outline surrounds what was laid out. Changes of the selection and the focus mark
+            // it directly.
+            UpdateHover => &[Layout],
             SetWindowFullScreen | AnnounceMcpRoot | PersistConfiguration => &[],
         }
     }
@@ -88,12 +79,11 @@ impl Effect for DesktopEffect {
             ShowZoomLevel => Some(Self::ShowZoomLevel),
             UpdateDesiredCamera => Some(Self::UpdateDesiredCamera),
             SynchronizeCamera => Some(Self::SynchronizeCamera),
-            LayoutZoomLevelIndicator => Some(Self::LayoutZoomLevelIndicator),
+            Layout => Some(Self::Layout),
             UpdateHover => Some(Self::UpdateHover),
             SetWindowFullScreen => Some(Self::SetWindowFullScreen),
             PersistConfiguration => Some(Self::PersistConfiguration),
-            RefreshColumnCount | RefreshMcpIndicators | Measure | Place | ApplyPlacement
-            | AnnounceMcpRoot => None,
+            RefreshColumnCount | RefreshMcpIndicators | AnnounceMcpRoot => None,
         }
     }
 }
@@ -102,17 +92,6 @@ impl DesktopEffect {
     /// Marks this effect in the current transaction (ADR 0043).
     pub fn mark(self) {
         effect_scheduler::mark(&PENDING, self);
-    }
-
-    /// The target the effect works on, if its subject is one. A later change of the same
-    /// transaction may have removed it.
-    pub fn target(&self) -> Option<&DesktopTarget> {
-        match self {
-            Self::Measure(target) | Self::Place(target) | Self::ApplyPlacement(target) => {
-                Some(target)
-            }
-            _ => None,
-        }
     }
 }
 
@@ -127,16 +106,6 @@ static GRAPH: LazyLock<EffectGraph<DesktopEffect>> = LazyLock::new(EffectGraph::
 /// Runs `f` as one transaction, in which the desktop's effects can be marked.
 pub fn scope<R>(f: impl FnOnce() -> R) -> R {
     effect_scheduler::scope(&PENDING, &GRAPH, f)
-}
-
-/// Drops the pending effects that `keep` rejects, between a transaction's changes and its effects.
-///
-/// All changes of a transaction run before its effects (ADR 0043). So an earlier change can mark an
-/// effect for a target that a later change of the same transaction removes, such as `Measure` of a
-/// launcher whose slot the next change clears. Handling it would work on a target the hierarchy no
-/// longer has, so `transact` drops such effects here.
-pub fn retain(keep: impl FnMut(&DesktopEffect) -> bool) {
-    effect_scheduler::retain(&PENDING, keep);
 }
 
 /// Handles the pending effects of the current transaction until none are pending.

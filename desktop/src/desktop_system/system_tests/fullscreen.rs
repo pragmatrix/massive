@@ -18,12 +18,7 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
         let (mut system, receiver) = system();
         let mut instance_manager = instance_manager(&receiver);
         let frame = massive_applications::begin_frame();
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            // Tests at panel size: the system's constructor already
-            // committed the 800×600 window state.
-            let changes = system.plan(command.into())?;
-            system.transact(changes, &mut instance_manager, TransactionEffectsMode::Setup)?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
 
         // A native fullscreen 1000×800 window on the 800×600 panel: the fullscreen toggle
         // frames content at the window, so the tests need the larger state
@@ -75,7 +70,7 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
             .view_of(instance)
             .expect("the initial submission created a primary view");
         let scale_before = system
-            .target_box(FocusableTarget::View(instance, view))
+            .target_box(DesktopTarget::View(instance, view))
             .bounds
             .transform
             .scale;
@@ -89,7 +84,7 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
 )?;
 
         let scale_after = system
-            .target_box(FocusableTarget::View(instance, view))
+            .target_box(DesktopTarget::View(instance, view))
             .bounds
             .transform
             .scale;
@@ -145,7 +140,7 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
             .view_of(instance_b)
             .expect("the second instance created a primary view");
         let view_b_width_fullscreen =
-            width_of(system.target_box(FocusableTarget::View(instance_b, view_b)));
+            width_of(system.target_box(DesktopTarget::View(instance_b, view_b)));
 
         let changes = system.plan(DesktopCommand::ToggleFullScreen)?;
         system.transact(
@@ -155,7 +150,7 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
 )?;
 
         let view_b_width_after =
-            width_of(system.target_box(FocusableTarget::View(instance_b, view_b)));
+            width_of(system.target_box(DesktopTarget::View(instance_b, view_b)));
         assert!(
             system.aggregates.configuration[launcher].full_screen_mode
                 == FullScreenMode::Regular,
@@ -275,10 +270,7 @@ async fn native_fullscreen_resize_keeps_the_presented_camera_on_the_focused_inst
             drop(frame.submission::<SceneChange>());
             assert_eq!(system.keyboard_focus.focused(), focused);
             assert_eq!(system.zoom_level, ZoomLevel::Focus);
-            let desired = system
-                .camera_framing()
-                .desired_camera()
-                .expect("the instance is focused");
+            let desired = system.desired_camera().expect("the instance is focused");
             assert_eq!(
                 system.camera_view(),
                 desired.view_transform(),
@@ -316,7 +308,7 @@ async fn native_window_resize_remeasures_a_fullscreen_instance_at_window_resolut
 
         let window_width = f64::from(window_size.width);
         assert_eq!(
-            width_of(system.target_box(FocusableTarget::View(instance, view))),
+            width_of(system.target_box(DesktopTarget::View(instance, view))),
             window_width,
             "the view must be measured at the resized window's width"
         );
@@ -332,33 +324,28 @@ async fn native_window_resize_remeasures_a_fullscreen_instance_at_window_resolut
     .await
 }
 
-/// Only instances in Full Screen Mode depend on the window size, so a window resize measures no
-/// other instance.
+/// Only instances in Full Screen Mode depend on the window size, so a window resize changes no other
+/// instance.
 #[tokio::test]
-async fn native_window_resize_measures_only_fullscreen_instances() -> Result<()> {
+async fn native_window_resize_resizes_only_fullscreen_instances() -> Result<()> {
     with_desktop_context(async {
         let frame = massive_applications::begin_frame();
         let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
         let fullscreen = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
-        start_assistant(&mut system, &mut instance_manager, launcher)?;
+        let regular = start_assistant(&mut system, &mut instance_manager, launcher)?;
+        let size_of = |system: &DesktopSystem, instance: InstanceId| {
+            system.target_box(instance.into()).bounds.size
+        };
+        let fullscreen_size = size_of(&system, fullscreen);
+        let regular_size = size_of(&system, regular);
 
-        let mut measured = Vec::new();
-        effects::scope(|| {
-            system.apply_change(
-                DesktopChange::WindowResized(WindowState::new(SizePx::new(2560, 1440), true)),
-                &mut instance_manager,
-            )?;
-            effects::run(|effect| {
-                if let DesktopEffect::Measure(target) = effect {
-                    measured.push(target);
-                }
-                Ok(())
-            })
-        })?;
-        assert_eq!(
-            measured,
-            [fullscreen.into(), DesktopTarget::title_bar(fullscreen)]
-        );
+        system.transact(
+            DesktopChange::WindowResized(WindowState::new(SizePx::new(2560, 1440), true)),
+            &mut instance_manager,
+            Option::<TransactionEffectsMode>::None,
+        )?;
+        assert_ne!(size_of(&system, fullscreen), fullscreen_size);
+        assert_eq!(size_of(&system, regular), regular_size);
 
         drop(frame.submission::<SceneChange>());
         Ok(())

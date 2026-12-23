@@ -316,7 +316,7 @@ async fn a_slot_tool_acts_only_inside_its_mcp_root() -> Result<()> {
         );
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Instance(instance_a))
+            Some(DesktopTarget::Instance(instance_a))
         );
         Ok(())
     })
@@ -510,7 +510,7 @@ async fn a_slot_tool_leaves_a_selection_in_another_project_alone() -> Result<()>
         let labs_a = project_at(&system, "/labs-a");
         system.transact(
             set_focus(
-                Some(FocusableTarget::Project(labs_a)),
+                Some(DesktopTarget::Project(labs_a)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -584,7 +584,7 @@ async fn ungrouping_the_project_that_holds_the_selection_collapses_it() -> Resul
         };
         system.transact(
             set_focus(
-                Some(FocusableTarget::Launcher(first)),
+                Some(DesktopTarget::Launcher(first)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -802,7 +802,7 @@ async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
         )?;
         let labs_a = project_at(&system, "/labs-a");
         let shell_a = system.launcher_of(instance_a);
-        let focused = Some(FocusableTarget::Instance(instance_a));
+        let focused = Some(DesktopTarget::Instance(instance_a));
 
         let start = serde_json::json!({ "launcher_id": uuid::Uuid::from(shell_a).to_string() });
         let ToolCallPlan::Issue {

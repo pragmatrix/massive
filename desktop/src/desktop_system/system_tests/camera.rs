@@ -11,20 +11,12 @@ async fn startup_setup_snaps_camera_to_the_focused_instance() -> Result<()> {
             .boot_launcher()
             .expect("the test configuration has a startup launcher");
         let frame = massive_applications::begin_frame();
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            let changes = system.plan(command.into())?;
-            system.transact(
-                changes,
-                &mut instance_manager,
-                TransactionEffectsMode::Setup,
-            )?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
 
         let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
         deliver_view(&mut system, &mut instance_manager, instance)?;
 
         let expected = system
-            .camera_framing()
             .desired_camera()
             .expect("a focused target must have a camera");
         drop(frame.submission::<SceneChange>());
@@ -47,14 +39,7 @@ async fn nested_project_launcher_scene_transform_matches_its_placement() -> Resu
         let (mut system, receiver) = system_from(NESTED_PROJECT_CONFIG);
         let mut instance_manager = instance_manager(&receiver);
         let frame = massive_applications::begin_frame();
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            let changes = system.plan(command.into())?;
-            system.transact(
-                changes,
-                &mut instance_manager,
-                TransactionEffectsMode::Setup,
-            )?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
 
         let launcher = system
             .aggregates
@@ -64,11 +49,11 @@ async fn nested_project_launcher_scene_transform_matches_its_placement() -> Resu
         // Submitting the frame runs the queued movements that move the launcher's scene transform.
         let mut scene = super::rendered_scene::RenderedScene::default();
         scene.submit(&mut system, frame);
-        let location = system.location_of(FocusableTarget::Launcher(launcher));
+        let location = system.location_of(DesktopTarget::Launcher(launcher));
         let resolved = scene.world_matrix(location);
 
         let expected = system
-            .target_box(FocusableTarget::Launcher(launcher))
+            .target_box(DesktopTarget::Launcher(launcher))
             .bounds
             .pivoted_at_origin()
             .to_matrix4();
@@ -145,7 +130,7 @@ async fn the_camera_catches_up_with_the_focus_after_a_gesture() -> Result<()> {
 
         system.transact(
             set_focus(
-                Some(FocusableTarget::Instance(instance_b)),
+                Some(DesktopTarget::Instance(instance_b)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -163,7 +148,6 @@ async fn the_camera_catches_up_with_the_focus_after_a_gesture() -> Result<()> {
             TransactionEffectsMode::Normal,
         )?;
         let desired = system
-            .camera_framing()
             .desired_camera()
             .expect("a focused target has a camera");
         assert_ne!(desired, before);
@@ -197,14 +181,7 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
         let (mut system, receiver) = system_from(GROUPING_CONFIG);
         let mut instance_manager = instance_manager(&receiver);
         let frame = massive_applications::begin_frame();
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            let changes = system.plan(command.into())?;
-            system.transact(
-                changes,
-                &mut instance_manager,
-                TransactionEffectsMode::Setup,
-            )?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
         let labs = system
             .aggregates
             .configuration
@@ -229,12 +206,12 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
         deliver_view(&mut system, &mut instance_manager, instance)?;
         let camera_0 = scene.submit(&mut system, frame);
         let a1_start_world = system
-            .target_box(FocusableTarget::Launcher(a1))
+            .target_box(DesktopTarget::Launcher(a1))
             .bounds
             .pivoted_at_origin();
 
-        let x_loc = system.location_of(FocusableTarget::Launcher(x));
-        let a1_loc = system.location_of(FocusableTarget::Launcher(a1));
+        let x_loc = system.location_of(DesktopTarget::Launcher(x));
+        let a1_loc = system.location_of(DesktopTarget::Launcher(a1));
         let [x_screen_0, a1_screen_0] = scene.screens([x_loc, a1_loc]);
         let a1_start_screen = camera_0 * a1_start_world;
         assert!(a1_screen_0.abs_diff_eq(a1_start_screen.to_matrix4(), 1e-6));
@@ -257,11 +234,10 @@ async fn grouping_while_camera_tracks_focused_sibling_keeps_framed_content_still
         scene.submit(&mut system, frame);
 
         let desired_camera = system
-            .camera_framing()
             .desired_camera()
             .expect("focused instance has a camera");
         let a1_end_world = system
-            .target_box(FocusableTarget::Launcher(a1))
+            .target_box(DesktopTarget::Launcher(a1))
             .bounds
             .pivoted_at_origin();
         let a1_screen_end = (desired_camera.view_transform() * a1_end_world).to_matrix4();
@@ -323,7 +299,7 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
         // Focusing `instance_b` collapses the visor of `instance_a`'s launcher.
         system.transact(
             set_focus(
-                Some(FocusableTarget::Instance(instance_b)),
+                Some(DesktopTarget::Instance(instance_b)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -353,7 +329,7 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
             &mut instance_manager,
             TransactionEffectsMode::UserGestureActive,
         )?;
-        let location = system.location_of(FocusableTarget::Instance(instance));
+        let location = system.location_of(DesktopTarget::Instance(instance));
         let release = task_context::animation_time() + structural_animation::DURATION;
         scene.submit(&mut system, frame);
 
@@ -391,9 +367,9 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
             refresh_cycle_at(release + structural_animation::DURATION),
         );
         let expanded = system
-            .target_box(FocusableTarget::Instance(instance))
+            .target_box(DesktopTarget::Instance(instance))
             .bounds
-            .transform;
+            .pivoted_at_origin();
         assert_eq!(scene.alpha(location), 1.0);
         assert!(
             scene
@@ -440,14 +416,7 @@ async fn a_visor_stays_on_its_row_while_the_camera_is_retargeted() -> Result<()>
         let (mut system, receiver) = system_from(STACKED_PROJECTS_CONFIG);
         let mut instance_manager = instance_manager(&receiver);
         let frame = massive_applications::begin_frame();
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            let changes = system.plan(command.into())?;
-            system.transact(
-                changes,
-                &mut instance_manager,
-                TransactionEffectsMode::Setup,
-            )?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
         let launchers: Vec<LaunchProfileId> = system
             .aggregates
             .configuration
@@ -476,7 +445,7 @@ async fn a_visor_stays_on_its_row_while_the_camera_is_retargeted() -> Result<()>
         }
         system.transact(
             set_focus(
-                Some(FocusableTarget::Instance(instances[1].1)),
+                Some(DesktopTarget::Instance(instances[1].1)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -488,8 +457,8 @@ async fn a_visor_stays_on_its_row_while_the_camera_is_retargeted() -> Result<()>
         let pairs: [_; 9] = array::from_fn(|n| {
             let (launcher, instance) = instances[n];
             (
-                system.location_of(FocusableTarget::Instance(instance)),
-                system.location_of(FocusableTarget::Launcher(launcher)),
+                system.location_of(DesktopTarget::Instance(instance)),
+                system.location_of(DesktopTarget::Launcher(launcher)),
             )
         });
         // Each instance's matrix relative to its launcher on screen. Its height is the instance's

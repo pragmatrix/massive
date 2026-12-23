@@ -1,3 +1,5 @@
+mod hosted_view;
+
 use uuid::Uuid;
 
 use massive_applications::{InstanceId, InstanceParameters};
@@ -5,16 +7,17 @@ use massive_geometry::{Size3, SizePx};
 use massive_layout::{Size as LayoutSize, VStack};
 
 use super::title_bar::{TitleBar, TitleBarHeight, TitleBarStyle};
-use super::{ApplicationView, HostedView, InstanceRoot};
 use crate::controls::{Arrangement, Control, LayoutItem, Resizes};
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
-    DesktopCommand, FocusIntent, FocusableTarget, KeyContext, KeyHandler, KeyInput, KeyOutcome,
+    DesktopCommand, DesktopTarget, FocusIntent, KeyContext, KeyHandler, KeyInput, KeyOutcome,
     McpActivation, Shortcut, StartInstance,
 };
 use crate::instance_store::InstanceKind;
 use crate::policy::constants::instance_title_bar;
 use crate::policy::when::{self, PressingCommandEnter};
+
+pub use hosted_view::{ApplicationView, HostedView, InstanceRoot};
 
 /// Separates the parts of a title, in the title bar as well as in the window title.
 pub const TITLE_SEPARATOR: &str = "  ·  ";
@@ -52,7 +55,7 @@ impl InstanceControl {
         let mut title_bar = TitleBar::new(style, &title_bar_text("", &launcher_title));
         title_bar
             .layout_item_mut()
-            .set_hit_target(FocusableTarget::Instance(id));
+            .set_hit_target(DesktopTarget::Instance(id));
         let mut view = HostedView::new(id, view_size, root);
 
         let mut item = Arrangement::new(VStack::default());
@@ -113,6 +116,11 @@ impl InstanceControl {
     }
 
     /// Returns the text of the title bar.
+    #[cfg(test)]
+    pub fn title_bar_item(&self) -> &LayoutItem {
+        self.title_bar.layout_item()
+    }
+
     #[cfg(test)]
     pub fn title(&self) -> &str {
         self.title_bar.text()

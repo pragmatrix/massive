@@ -5,8 +5,8 @@ use anyhow::Result;
 
 use super::change::DesktopSystemEffect;
 use super::effects::DesktopEffect;
-use super::{DesktopSystem, DesktopTarget, TransactionContext, TransactionEffectsMode};
-use crate::instance_manager::InstanceManager;
+use super::{DesktopSystem, TransactionContext, TransactionEffectsMode};
+use crate::controls::{Control, current_layout};
 use crate::projects::ProjectId;
 
 impl DesktopSystem {
@@ -16,7 +16,6 @@ impl DesktopSystem {
         &mut self,
         effect: DesktopEffect,
         context: &TransactionContext,
-        instance_manager: &InstanceManager,
         system_effects: &mut Vec<DesktopSystemEffect>,
     ) -> Result<()> {
         match effect {
@@ -25,22 +24,16 @@ impl DesktopSystem {
                 self.refresh_mcp_indicators_effect(project)
             }
             DesktopEffect::ShowZoomLevel => self.show_zoom_level_effect(context.effects_mode),
-            DesktopEffect::Measure(target) => self.layout_pass().measure(target),
-            DesktopEffect::Place(root) => self.layout_pass().place(root),
-            DesktopEffect::ApplyPlacement(target) => {
-                self.layout_pass().apply(target, instance_manager)?
+            DesktopEffect::Layout => {
+                let control = &mut self.control;
+                current_layout::lay_out(&mut self.resizes, |resizes| control.apply_layout(resizes));
             }
             DesktopEffect::UpdateDesiredCamera => {
-                let desired = self.camera_framing().desired_camera();
+                let desired = self.desired_camera();
                 self.camera.set_desired(desired);
             }
             DesktopEffect::SynchronizeCamera => self.camera.synchronize(context.camera_mode()),
-            DesktopEffect::LayoutZoomLevelIndicator => self
-                .zoom_level_indicator
-                .sync_layout(self.window_state.inner_size),
-            DesktopEffect::UpdateHover => self
-                .desktop_presenter
-                .set_hover_placement(self.hover_placement()),
+            DesktopEffect::UpdateHover => self.control.set_hover_outline(self.hover_outline()),
             // The host records the live state before every event, and the window changes it only
             // after the transaction, so handling this twice asks for the same state.
             DesktopEffect::SetWindowFullScreen => system_effects.push(
@@ -69,12 +62,12 @@ impl DesktopSystem {
         if effects_mode != TransactionEffectsMode::Setup
             && let Some((zoom_level, project_depth)) = self.zoom_navigation().focused_zoom_level()
         {
-            self.zoom_level_indicator.show(zoom_level, project_depth);
+            self.control.show_zoom_level(zoom_level, project_depth);
         }
     }
 
-    /// Refreshes the shared column counts around `project`, whose slots changed, and measures the
-    /// matrices whose count changed. The configuration already holds the transaction's changes, so
+    /// Refreshes the shared column counts around `project`, whose slots changed, and hands each
+    /// changed count to its matrix. The configuration already holds the transaction's changes, so
     /// it names the project's current parent. A project the transaction removed loses its counts,
     /// and the refresh of the project that hosted it updates its former siblings (ADR 0035).
     fn refresh_column_count_effect(&mut self, project: ProjectId) {
@@ -91,10 +84,17 @@ impl DesktopSystem {
             parent.is_some() || project == ProjectId::ROOT,
             "every configured project but the root sits in a slot"
         );
-        aggregates
-            .shared_column_counts
-            .refresh(project, parent, &aggregates.configuration)
-            .into_iter()
-            .for_each(|project| DesktopEffect::Measure(DesktopTarget::matrix(project)).mark());
+        let changed =
+            aggregates
+                .shared_column_counts
+                .refresh(project, parent, &aggregates.configuration);
+        for project in changed {
+            let column_count = self
+                .aggregates
+                .shared_column_counts
+                .shared_column_count(project);
+            self.project_control_mut(project)
+                .set_column_count(column_count);
+        }
     }
 }

@@ -5,7 +5,7 @@ use massive_applications::InstanceId;
 
 use super::{HorizontalDirection, VerticalDirection, horizontal, vertical};
 use crate::desktop_system::topology::DesktopTopology;
-use crate::desktop_system::{Direction, FocusableTarget};
+use crate::desktop_system::{DesktopTarget, Direction};
 use crate::projects::{LaunchProfileId, ProjectId, ProjectSlot, SlotContent, SlotPosition};
 
 #[derive(Debug, Clone, Copy)]
@@ -16,7 +16,7 @@ pub struct MatrixNavigation<'a> {
 /// The outcome of a navigation lookup.
 #[derive(Debug, Clone)]
 pub struct NavigationStep {
-    pub target: FocusableTarget,
+    pub target: DesktopTarget,
     /// The slot the search escaped to in an ancestor matrix, if the target was
     /// not found in the origin's own matrix.
     pub escaped_from: Option<SlotPosition>,
@@ -54,7 +54,7 @@ impl<'a> MatrixNavigation<'a> {
         loop {
             if let Some(content) = self.navigate_within_matrix(slot, direction, preferred_column) {
                 return Some(NavigationStep {
-                    target: content.focusable_target(),
+                    target: content.target(),
                     escaped_from,
                 });
             }
@@ -82,14 +82,13 @@ impl<'a> MatrixNavigation<'a> {
         direction: Direction,
         preferred_column: Option<u32>,
     ) -> Option<NavigationStep> {
-        // Existence is answered from the configuration aggregate; presenters are not
-        // consulted along this path.
+        // A launcher that left the configuration leads nowhere.
         let _ = self.topology.configuration.launcher(launcher_id)?;
         let instances = self.topology.instances.of_launcher(launcher_id);
         if let Some(horizontal) = horizontal(direction) {
             return horizontal_child_neighbor(instances, index, horizontal)
                 .map(|instance| NavigationStep {
-                    target: FocusableTarget::Instance(instance),
+                    target: DesktopTarget::Instance(instance),
                     escaped_from: None,
                 })
                 .or_else(|| self.navigate_from_slot(launcher_id, direction, preferred_column));
@@ -365,11 +364,11 @@ mod tests {
             )
         }
 
-        fn target_at(&self, project: ProjectId, slot: (u32, u32)) -> FocusableTarget {
+        fn target_at(&self, project: ProjectId, slot: (u32, u32)) -> DesktopTarget {
             self.configuration
                 .content_at((project, slot.into()))
                 .unwrap()
-                .focusable_target()
+                .target()
         }
     }
 
@@ -431,7 +430,7 @@ mod tests {
             .navigate(fixture.labs, (0, 0), Direction::Down, None)
             .unwrap_or_else(|| panic!("labs (0,0) has `inner` below"));
 
-        assert_eq!(step.target, FocusableTarget::Project(fixture.inner));
+        assert_eq!(step.target, DesktopTarget::Project(fixture.inner));
         assert_eq!(step.escaped_from, None);
     }
 

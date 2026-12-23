@@ -8,7 +8,7 @@ use euclid::{point2, vec2};
 
 use super::change::{Changes, ConfigurationChange, DesktopChange, move_slots_within, set_focus};
 use super::selection::Selection;
-use super::{FocusIntent, FocusableTarget, KeyboardFocusReason};
+use super::{DesktopTarget, FocusIntent, KeyboardFocusReason};
 use crate::policy::when::UngroupingFocus;
 use crate::projects::{
     NamedProject, ProjectId, ProjectSlot, ProjectSlots, RuntimeConfiguration, SlotContent,
@@ -29,7 +29,7 @@ pub fn plan(
     };
     if focus == FocusIntent::Follow {
         changes += set_focus(
-            Some(FocusableTarget::Project(project)),
+            Some(DesktopTarget::Project(project)),
             KeyboardFocusReason::AddSlotContent,
         );
     }
@@ -68,10 +68,7 @@ pub fn plan_ungroup(
         UngroupingFocus::MoveToUngroupedSlots => {
             let (focused, selection) =
                 ungrouped_focus(project, slot, &moves, &destinations, configuration);
-            changes += set_focus(
-                Some(focused.focusable_target()),
-                KeyboardFocusReason::Ungroup,
-            );
+            changes += set_focus(Some(focused.target()), KeyboardFocusReason::Ungroup);
             selection
         }
         UngroupingFocus::Keep => None,

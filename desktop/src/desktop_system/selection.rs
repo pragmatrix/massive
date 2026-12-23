@@ -8,7 +8,7 @@ use euclid::{Vector2D, vec2};
 use super::change::{Changes, DesktopChange, set_focus};
 use super::effects::DesktopEffect;
 use super::topology::DesktopTopology;
-use super::{DesktopSystem, Direction, FocusableTarget, KeyboardFocusReason, LayoutContext};
+use super::{DesktopSystem, DesktopTarget, Direction, KeyboardFocusReason};
 use crate::projects::{
     MatrixPoint, MatrixRect, MatrixUnit, ProjectId, ProjectSlots, SharedColumnCounts, SlotContent,
     SlotPosition, matrix_bounding_box,
@@ -83,7 +83,7 @@ impl Selection {
     pub fn plan_extend(
         &self,
         direction: Direction,
-        focused: Option<FocusableTarget>,
+        focused: Option<DesktopTarget>,
         context: &SelectionContext,
     ) -> Changes {
         let Some(focused) = focused else {
@@ -110,7 +110,7 @@ impl Selection {
     /// the focused slot asks for this, so the focus always sits in a slot of `project`.
     pub fn plan_select_all(
         project: ProjectId,
-        focused: Option<FocusableTarget>,
+        focused: Option<DesktopTarget>,
         context: &SelectionContext,
     ) -> Changes {
         let focused = focused.expect("selecting all starts from the keyboard focus");
@@ -134,7 +134,7 @@ impl Selection {
     /// The project whose assigned slots all lie in the selection around the `focused` target.
     pub fn fully_selected_project(
         &self,
-        focused: FocusableTarget,
+        focused: DesktopTarget,
         context: &SelectionContext,
     ) -> Option<ProjectId> {
         let selected = self.selected_slots(focused, context)?;
@@ -154,7 +154,7 @@ impl Selection {
     /// sits in no slot.
     pub fn selected_slots(
         &self,
-        focused: FocusableTarget,
+        focused: DesktopTarget,
         context: &SelectionContext,
     ) -> Option<ProjectSlots> {
         let (project, rect) = self.selected_rect(focused, context)?;
@@ -175,7 +175,7 @@ impl Selection {
     /// `None` when the focus sits in no slot.
     pub fn selected_rect(
         &self,
-        focused: FocusableTarget,
+        focused: DesktopTarget,
         context: &SelectionContext,
     ) -> Option<(ProjectId, MatrixRect)> {
         let (_, slot) = context.topology.slot_of_target(focused)?;
@@ -251,26 +251,14 @@ pub struct SelectionContext<'a> {
     pub shared_column_counts: &'a SharedColumnCounts,
 }
 
-impl<'a> From<&LayoutContext<'a>> for SelectionContext<'a> {
-    fn from(context: &LayoutContext<'a>) -> Self {
-        Self {
-            topology: context.topology(),
-            shared_column_counts: context.shared_column_counts,
-        }
-    }
-}
-
 /// Plans setting `selection` around the slot of `content`, which the `focused` target belongs to.
 /// When an instance has the focus, its launcher takes it, so that the focus and the selection
 /// outline mark the same slot (ADR 0025). The selection comes last, so that it survives that
 /// focus change.
-fn plan_selection(selection: Selection, focused: FocusableTarget, content: SlotContent) -> Changes {
+fn plan_selection(selection: Selection, focused: DesktopTarget, content: SlotContent) -> Changes {
     let mut changes = Changes::Empty;
-    if focused != content.focusable_target() {
-        changes += set_focus(
-            Some(content.focusable_target()),
-            KeyboardFocusReason::ExtendSelection,
-        );
+    if focused != content.target() {
+        changes += set_focus(Some(content.target()), KeyboardFocusReason::ExtendSelection);
     }
     changes <<= DesktopChange::SetSelection(selection);
     changes

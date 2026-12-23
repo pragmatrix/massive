@@ -16,9 +16,7 @@ async fn add_launcher_inserts_right_of_the_focused_slot_and_focuses_it() -> Resu
             "#,
         );
         let mut instance_manager = instance_manager(&receiver);
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            run(&mut system, &mut instance_manager, command.into())?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
         let at = |column| SlotPosition::new(column, 0);
         let a = system.aggregates.configuration.boot_launcher().unwrap();
         let b = system
@@ -28,7 +26,7 @@ async fn add_launcher_inserts_right_of_the_focused_slot_and_focuses_it() -> Resu
             .unwrap();
         system.transact(
             set_focus(
-                Some(FocusableTarget::Launcher(a)),
+                Some(DesktopTarget::Launcher(a)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -50,7 +48,7 @@ async fn add_launcher_inserts_right_of_the_focused_slot_and_focuses_it() -> Resu
         assert_eq!(configuration.content_at((ProjectId::ROOT, at(2))), Some(b));
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Launcher(added))
+            Some(DesktopTarget::Launcher(added))
         );
 
         Ok(())
@@ -107,7 +105,7 @@ async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
         assert_eq!(system.launcher_of(instance_a), launcher_a);
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Instance(instance_a))
+            Some(DesktopTarget::Instance(instance_a))
         );
 
         Ok(())
@@ -158,7 +156,7 @@ async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
         );
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Instance(instance_a))
+            Some(DesktopTarget::Instance(instance_a))
         );
 
         Ok(())
@@ -208,7 +206,7 @@ async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<(
         assert_eq!(system.project_hosting(launcher_a), Some(group));
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Project(group))
+            Some(DesktopTarget::Project(group))
         );
 
         Ok(())
@@ -217,9 +215,8 @@ async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<(
 }
 
 /// Grouping a project's first slot leaves the slot's placement relative to its matrix as it was,
-/// so layout marks no placement to apply for it. The scene still shows the slot in the group,
-/// because the re-parent moves the slot's presenter under the group's matrix, and a setup
-/// transaction shows it there at once.
+/// so only its parent changes. The scene still shows the slot in the group, because layout moves
+/// its location under the group's matrix, and a setup transaction shows it there at once.
 #[tokio::test]
 async fn a_grouped_slot_that_keeps_its_placement_is_shown_in_the_group() -> Result<()> {
     with_desktop_context(async {
@@ -231,24 +228,25 @@ async fn a_grouped_slot_that_keeps_its_placement_is_shown_in_the_group() -> Resu
             ..
         } = nested_siblings()?;
         let launcher_a = system.launcher_of(instance_a);
-        let placement_in_matrix = system.placement_in_matrix(launcher_a);
+        let box_in_project = system.box_in_project(launcher_a);
 
         run(
             &mut system,
             &mut instance_manager,
             DesktopCommand::ConfigureSelection(SelectionOperation::Group),
         )?;
-        assert_eq!(
-            system.placement_in_matrix(launcher_a),
-            placement_in_matrix,
+        let moved_by = system.box_in_project(launcher_a).transform.translate
+            - box_in_project.transform.translate;
+        assert!(
+            moved_by.length() < 1e-6,
             "the test needs a slot whose placement in its matrix stays the same"
         );
 
         let mut scene = RenderedScene::default();
         scene.submit(&mut system, frame);
-        let shown = scene.world_matrix(system.location_of(FocusableTarget::Launcher(launcher_a)));
+        let shown = scene.world_matrix(system.location_of(DesktopTarget::Launcher(launcher_a)));
         let placed = system
-            .target_box(FocusableTarget::Launcher(launcher_a))
+            .target_box(DesktopTarget::Launcher(launcher_a))
             .bounds
             .pivoted_at_origin()
             .to_matrix4();
@@ -283,7 +281,7 @@ async fn ungroup_reverses_group() -> Result<()> {
             &mut instance_manager,
             DesktopCommand::ConfigureSelection(SelectionOperation::Group),
         )?;
-        let Some(FocusableTarget::Project(group)) = system.keyboard_focus.focused() else {
+        let Some(DesktopTarget::Project(group)) = system.keyboard_focus.focused() else {
             panic!("grouping focuses the new project");
         };
 
@@ -296,11 +294,11 @@ async fn ungroup_reverses_group() -> Result<()> {
         let configuration = &system.aggregates.configuration;
         assert_eq!(configuration.slot_of_content(launcher_a), Some(slot_a));
         assert!(configuration.project(group).is_none());
-        assert!(!system.has_target(FocusableTarget::Project(group)));
+        assert!(!system.has_target(DesktopTarget::Project(group)));
         assert_eq!(system.launcher_of(instance_a), launcher_a);
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Launcher(launcher_a))
+            Some(DesktopTarget::Launcher(launcher_a))
         );
 
         Ok(())
@@ -308,13 +306,9 @@ async fn ungroup_reverses_group() -> Result<()> {
     .await
 }
 
-/// An ungrouped project fades out on the content of one of its slots, where it was shown before
-/// the ungrouping.
-///
-/// Its transform relative to that content is captured at the `Ungroup` change. Captured after the
-/// placements are applied, which move the content, it would make the project jump off its slots.
+/// An ungrouped project fades out where it was, while its content moves away (ADR 0052).
 #[tokio::test]
-async fn an_ungrouped_project_stays_on_its_content_while_it_fades_out() -> Result<()> {
+async fn an_ungrouped_project_fades_out_where_it_was() -> Result<()> {
     use crate::policy::constants::structural_animation;
 
     with_desktop_context(async {
@@ -331,18 +325,11 @@ async fn an_ungrouped_project_stays_on_its_content_while_it_fades_out() -> Resul
             .project_hosting(launcher_b)
             .expect("a project hosts the launcher");
         let locations = [
-            system.location_of(FocusableTarget::Project(project)),
-            system.location_of(FocusableTarget::Launcher(launcher_b)),
+            system.location_of(DesktopTarget::Project(project)),
+            system.location_of(DesktopTarget::Launcher(launcher_b)),
         ];
-        let placement_in_project = system.placement_in_matrix(launcher_b);
-        // Submits `frame` and returns the project's world matrix and its matrix relative to its
-        // content, as the scene shows them.
-        let mut shown = |system: &mut DesktopSystem, frame| {
-            let view = scene.submit(system, frame).to_matrix4();
-            let [project, content] = scene.screens(locations);
-            (view.inverse() * project, content.inverse() * project)
-        };
-        let (world_before, _) = shown(&mut system, frame);
+        scene.submit(&mut system, frame);
+        let [project_before, content_before] = scene.world_matrices(locations);
 
         let frame = massive_applications::begin_frame();
         let changes = system.plan(
@@ -357,25 +344,23 @@ async fn an_ungrouped_project_stays_on_its_content_while_it_fades_out() -> Resul
             &mut instance_manager,
             TransactionEffectsMode::Normal,
         )?;
-        assert_ne!(
-            system.placement_in_matrix(launcher_b),
-            placement_in_project,
-            "the test needs content whose placement the ungrouping changes"
-        );
         let start_time = task_context::animation_time();
-        let (world_at_start, in_content_at_start) = shown(&mut system, frame);
-        assert!(
-            world_at_start.abs_diff_eq(world_before, 1e-6),
-            "the project jumped from {world_before:?} to {world_at_start:?}"
-        );
+        scene.submit(&mut system, frame);
 
         let mut frame = massive_applications::begin_frame();
         frame.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION / 4);
-        let (_, in_content_moving) = shown(&mut system, frame);
+        scene.submit(&mut system, frame);
+        let [project_fading, content_moving] = scene.world_matrices(locations);
         assert!(
-            in_content_moving.abs_diff_eq(in_content_at_start, 1e-6),
-            "the project left its content: {in_content_at_start:?} became {in_content_moving:?}"
+            project_fading.abs_diff_eq(project_before, 1e-6),
+            "the project moved from {project_before:?} to {project_fading:?}"
         );
+        assert!(
+            !content_moving.abs_diff_eq(content_before, 1e-6),
+            "the test needs content that the ungrouping moves"
+        );
+        let alpha = scene.alpha(locations[0]);
+        assert!(0.0 < alpha && alpha < 1.0, "the project's alpha is {alpha}");
         Ok(())
     })
     .await
@@ -400,7 +385,7 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
 
         system.transact(
             set_focus(
-                Some(FocusableTarget::Project(project_a)),
+                Some(DesktopTarget::Project(project_a)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -416,7 +401,7 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
         // An idle launcher, grouped into a project of its own.
         system.transact(
             set_focus(
-                Some(FocusableTarget::Launcher(launcher_a)),
+                Some(DesktopTarget::Launcher(launcher_a)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -427,7 +412,7 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
             &mut instance_manager,
             DesktopCommand::ConfigureSelection(SelectionOperation::AddLauncher),
         )?;
-        let Some(FocusableTarget::Launcher(idle)) = system.keyboard_focus.focused() else {
+        let Some(DesktopTarget::Launcher(idle)) = system.keyboard_focus.focused() else {
             panic!("the added launcher takes the focus");
         };
         run(
@@ -435,7 +420,7 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
             &mut instance_manager,
             DesktopCommand::ConfigureSelection(SelectionOperation::Group),
         )?;
-        let Some(FocusableTarget::Project(idle_project)) = system.keyboard_focus.focused() else {
+        let Some(DesktopTarget::Project(idle_project)) = system.keyboard_focus.focused() else {
             panic!("grouping focuses the new project");
         };
 
@@ -452,7 +437,7 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
                 .slot_of_content(idle_project)
                 .is_none()
         );
-        // The removed project and its launcher leave the configuration, and their presenters go too.
+        // The removed project and its launcher leave the configuration, and their controls go too.
         assert!(
             system
                 .aggregates
@@ -461,10 +446,8 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
                 .is_none()
         );
         assert!(system.aggregates.configuration.launcher(idle).is_none());
-        assert!(system.aggregates.projects.get(&idle_project).is_none());
-        assert!(system.aggregates.launchers.get(&idle).is_none());
-        assert!(!system.has_target(FocusableTarget::Project(idle_project)));
-        assert!(!system.has_target(FocusableTarget::Launcher(idle)));
+        assert!(!system.has_target(DesktopTarget::Project(idle_project)));
+        assert!(!system.has_target(DesktopTarget::Launcher(idle)));
         assert_eq!(system.launcher_of(instance_a), launcher_a);
 
         Ok(())
@@ -499,7 +482,7 @@ async fn a_removal_request_stops_the_instances_below() -> Result<()> {
         )?;
 
         assert!(system.aggregates.configuration.project(project_a).is_none());
-        assert!(!system.has_target(FocusableTarget::Instance(instance_a)));
+        assert!(!system.has_target(DesktopTarget::Instance(instance_a)));
 
         Ok(())
     })

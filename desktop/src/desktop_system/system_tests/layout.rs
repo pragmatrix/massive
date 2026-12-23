@@ -20,9 +20,7 @@ async fn a_project_name_does_not_change_the_project_size() -> Result<()> {
     with_desktop_context(async {
         let (mut system, receiver) = system_from(LONG_AND_SHORT_NAMES_CONFIG);
         let mut instance_manager = instance_manager(&receiver);
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            run(&mut system, &mut instance_manager, command.into())?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
 
         let sizes: Vec<_> = system
             .aggregates
@@ -31,7 +29,7 @@ async fn a_project_name_does_not_change_the_project_size() -> Result<()> {
             .map(|(_, content)| match content {
                 SlotContent::Project(project) => {
                     system
-                        .target_box(FocusableTarget::Project(project))
+                        .target_box(DesktopTarget::Project(project))
                         .bounds
                         .size
                 }
@@ -72,9 +70,7 @@ async fn sibling_projects_lay_out_the_columns_of_the_widest_one() -> Result<()> 
     with_desktop_context(async {
         let (mut system, receiver) = system_from(SIBLINGS_OF_DIFFERENT_SHAPES_CONFIG);
         let mut instance_manager = instance_manager(&receiver);
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            run(&mut system, &mut instance_manager, command.into())?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
         let projects: Vec<ProjectId> = system
             .aggregates
             .configuration
@@ -87,7 +83,7 @@ async fn sibling_projects_lay_out_the_columns_of_the_widest_one() -> Result<()> 
         let widths = |system: &DesktopSystem| -> Vec<f64> {
             projects
                 .iter()
-                .map(|&project| width_of(system.target_box(FocusableTarget::Project(project))))
+                .map(|&project| width_of(system.target_box(DesktopTarget::Project(project))))
                 .collect()
         };
 

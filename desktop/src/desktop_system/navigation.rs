@@ -5,7 +5,7 @@ use log::error;
 
 use super::change::{Changes, DesktopChange, set_focus};
 use super::topology::DesktopTopology;
-use super::{DesktopSystem, Direction, FocusableTarget, KeyboardFocusReason};
+use super::{DesktopSystem, DesktopTarget, Direction, KeyboardFocusReason};
 use crate::projects::{
     LaunchProfileId, ProjectId, ProjectSlot, RuntimeConfiguration, SlotContent, SlotPosition,
 };
@@ -87,7 +87,7 @@ impl NavigationState {
 
 #[derive(Debug, Clone)]
 pub struct NavigationPlan {
-    candidate: FocusableTarget,
+    candidate: DesktopTarget,
     column_affinity: Option<u32>,
 }
 
@@ -140,9 +140,8 @@ impl DesktopSystem {
 
     pub(super) fn zoom_geometry(&self) -> ZoomGeometry<'_> {
         ZoomGeometry::new(
-            &self.aggregates.hierarchy,
+            &self.control,
             self.aggregates.topology(),
-            &self.layout_state,
             self.window_state.inner_size,
         )
     }
@@ -159,7 +158,7 @@ impl DesktopSystem {
 fn plan_navigation_candidate(
     topology: DesktopTopology<'_>,
     navigation_state: &NavigationState,
-    from: FocusableTarget,
+    from: DesktopTarget,
     direction: Direction,
 ) -> Option<NavigationPlan> {
     let configuration = topology.configuration;
@@ -175,7 +174,7 @@ fn plan_navigation_candidate(
         _ => column_affinity,
     };
     let target = match step.target {
-        FocusableTarget::Project(project) => {
+        DesktopTarget::Project(project) => {
             remembered_project_target(navigation_state, configuration, project)
         }
         target => target,
@@ -194,7 +193,7 @@ fn remembered_project_target(
     navigation_state: &NavigationState,
     configuration: &RuntimeConfiguration,
     project: ProjectId,
-) -> FocusableTarget {
+) -> DesktopTarget {
     let remembered = navigation_state
         .focus_slot(project)
         .and_then(|slot| configuration.content_at((project, slot)));
@@ -203,25 +202,25 @@ fn remembered_project_target(
         Some(SlotContent::Project(nested)) => {
             remembered_project_target(navigation_state, configuration, nested)
         }
-        Some(content) => content.focusable_target(),
-        None => FocusableTarget::Project(project),
+        Some(content) => content.target(),
+        None => DesktopTarget::Project(project),
     }
 }
 
 fn resolve_navigation_origin(
     topology: DesktopTopology<'_>,
-    from: FocusableTarget,
+    from: DesktopTarget,
 ) -> Option<NavigationOrigin> {
     match from {
-        FocusableTarget::Launcher(launcher_id) => topology
+        DesktopTarget::Launcher(launcher_id) => topology
             .configuration
             .slot_of_content(launcher_id)
             .map(NavigationOrigin::MatrixSlot),
-        FocusableTarget::Project(project) => topology
+        DesktopTarget::Project(project) => topology
             .configuration
             .slot_of_content(project)
             .map(NavigationOrigin::MatrixSlot),
-        FocusableTarget::Instance(instance_id) => {
+        DesktopTarget::Instance(instance_id) => {
             let launcher = topology.instances[instance_id].launcher();
             let index = topology
                 .instances
@@ -230,10 +229,10 @@ fn resolve_navigation_origin(
                 .position(|instance| *instance == instance_id)?;
             Some(NavigationOrigin::Child { launcher, index })
         }
-        FocusableTarget::View(instance, _) => {
-            resolve_navigation_origin(topology, FocusableTarget::Instance(instance))
+        DesktopTarget::View(instance, _) => {
+            resolve_navigation_origin(topology, DesktopTarget::Instance(instance))
         }
-        FocusableTarget::Desktop => None,
+        DesktopTarget::Desktop => None,
     }
 }
 
@@ -274,14 +273,14 @@ fn navigate_from_origin(
 /// edge instance by direction.
 fn resolve_navigation_focus_target(
     topology: DesktopTopology<'_>,
-    target: FocusableTarget,
+    target: DesktopTarget,
     direction: Direction,
-) -> FocusableTarget {
+) -> DesktopTarget {
     match target {
-        FocusableTarget::Launcher(launcher_id) => {
+        DesktopTarget::Launcher(launcher_id) => {
             concrete_navigation_target(topology, launcher_id, direction)
         }
-        FocusableTarget::Instance(instance) => topology.instance_focus_target(instance),
+        DesktopTarget::Instance(instance) => topology.instance_focus_target(instance),
         target => target,
     }
 }
@@ -296,7 +295,7 @@ fn concrete_navigation_target(
     topology: DesktopTopology<'_>,
     launcher_id: LaunchProfileId,
     direction: Direction,
-) -> FocusableTarget {
+) -> DesktopTarget {
     let instances = topology.instances.of_launcher(launcher_id);
     let preferred_index = topology
         .instances
@@ -308,7 +307,7 @@ fn concrete_navigation_target(
     {
         topology.instance_focus_target(instances[target_index])
     } else {
-        FocusableTarget::Launcher(launcher_id)
+        DesktopTarget::Launcher(launcher_id)
     }
 }
 

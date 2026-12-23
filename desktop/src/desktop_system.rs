@@ -1,7 +1,5 @@
 //! The Desktop as an event sourced user interface system.
 //!
-//! The presenter hierarchy is treated as an aggregate built up from the events.
-//!
 //! The decision to use event sourcing stems from the fact that we want to run everything as
 //! incrementally as possible, because we want to add projects, etc.
 //!
@@ -24,21 +22,15 @@ mod key_delivery;
 mod key_input;
 mod keyboard_focus;
 mod keyboard_shortcuts;
-mod layout_algorithm;
-mod layout_effects;
-mod layout_state;
 mod mcp_indicator;
 mod navigation;
 mod presentation;
-mod reparenting;
 mod selection;
 #[cfg(test)]
 mod system_tests;
 mod target;
-mod target_layout;
 mod topology;
 mod window_presentation;
-mod zoom_level_indicator;
 
 use std::collections::VecDeque;
 
@@ -48,8 +40,7 @@ use log::warn;
 
 use massive_applications::InstanceId;
 use massive_applications::task_context::{self, SnapScope};
-use massive_geometry::{PixelCamera, SizePx, Transform};
-use massive_layout::{LayoutTopology, Placement};
+use massive_geometry::{PixelCamera, SizePx};
 use massive_renderer::RenderPacing;
 use massive_util::CollectingVec;
 
@@ -57,12 +48,10 @@ use camera_presentation::{CameraPresentation, CameraPresentationMode};
 use change::{Changes, DesktopChange, DesktopSystemEffect};
 use effects::DesktopEffect;
 use keyboard_focus::KeyboardFocus;
-use layout_algorithm::DesktopLayoutAlgorithm;
-pub use layout_state::DesktopLayoutState;
+use mcp_indicator::project_header_text;
 use navigation::NavigationState;
 use selection::Selection;
-use topology::DesktopTopology;
-use zoom_level_indicator::ZoomLevelIndicatorPresenter;
+pub use topology::DesktopTopology;
 
 pub use commands::{
     ConfigurationCommand, DesktopCommand, FocusIntent, RunningInstances, SelectionOperation,
@@ -74,27 +63,21 @@ pub use key_delivery::{KeyContext, KeyFocus, KeyHandler, KeyOutcome};
 pub use key_input::KeyInput;
 pub use keyboard_focus::InputFocus;
 pub use keyboard_shortcuts::Shortcut;
-pub use layout_algorithm::{
-    expand_cross_axis_child_sizes, expand_main_axis_child_size, measure_container,
-    place_container_children,
-};
 pub use massive_applications::{Direction, SlotShift};
 pub use mcp_indicator::McpActivation;
-pub use target::{DesktopTarget, FocusableTarget, InstancePart, ProjectPart};
-pub use target_layout::{AppliedPlacement, LayoutContext, LayoutInputs, TargetLayout};
+pub use target::DesktopTarget;
 
-use crate::desktop_presenter::DesktopPresenter;
-use crate::instance_manager::{InstanceManager, ViewPath};
-use crate::instance_presenter::{InstancePresenter, InstanceTitleBarMetrics, instance_extent};
-use crate::instance_store::{InstanceKind, InstanceStore};
-use crate::projects::{
-    LaunchProfileId, LauncherPresenter, ProjectId, ProjectPresenter, RuntimeConfiguration,
-    SharedColumnCounts, SlotContent,
+use crate::controls::{Resizes, current_layout};
+use crate::desktop_controls::{
+    DesktopControl, InstanceControl, InstanceTitleBarMetrics, LauncherControl, ProjectControl,
+    instance_extent,
 };
-use crate::structural_location::StructuralLocation;
+use crate::instance_manager::{InstanceManager, ViewPath};
+use crate::instance_store::{InstanceKind, InstanceStore};
+use crate::projects::{LaunchProfileId, ProjectId, RuntimeConfiguration, SharedColumnCounts};
 use crate::view_state::ViewWindowState;
 use crate::window_state::WindowState;
-use crate::{DesktopEnvironment, EventRouter, Map, OrderedHierarchy};
+use crate::{DesktopEnvironment, EventRouter};
 
 pub type Commands = CollectingVec<DesktopCommand>;
 
@@ -281,30 +264,16 @@ pub struct DesktopSystem {
     /// under the pointer.
     layout_focus: Option<InstanceId>,
 
-    #[debug(skip)]
-    layout_state: DesktopLayoutState,
-
-    zoom_level_indicator: ZoomLevelIndicatorPresenter,
-    desktop_presenter: DesktopPresenter,
+    /// Shows what `aggregates` holds. Each structural change updates both.
+    control: DesktopControl,
+    /// Empty between two layouts, and kept so that a layout does not allocate.
+    resizes: Resizes,
     aggregates: Aggregates,
 }
-
-pub type LauncherMap = Map<LaunchProfileId, LauncherPresenter>;
-pub type ProjectMap = Map<ProjectId, ProjectPresenter>;
-pub type InstanceMap = Map<InstanceId, InstancePresenter>;
 
 /// Aggregates are separated, so that we can control borrowing them in a more granular way.
 #[derive(Debug)]
 struct Aggregates {
-    /// What layout, hit testing, and the event router walk. Each structural change updates it
-    /// together with `configuration` or `instances`.
-    hierarchy: OrderedHierarchy<DesktopTarget>,
-
-    // presenters
-    projects: ProjectMap,
-    launchers: LauncherMap,
-    instance_presenters: InstanceMap,
-
     configuration: RuntimeConfiguration,
     /// Derived from `configuration` and refreshed in the effects of every transaction that
     /// changed it (ADR 0035).
@@ -317,15 +286,10 @@ struct Aggregates {
 
 impl Aggregates {
     pub fn new(
-        hierarchy: OrderedHierarchy<DesktopTarget>,
         configuration: RuntimeConfiguration,
         instance_title_bar_metrics: InstanceTitleBarMetrics,
     ) -> Self {
         Self {
-            hierarchy,
-            projects: Map::default(),
-            launchers: Map::default(),
-            instance_presenters: Map::default(),
             shared_column_counts: SharedColumnCounts::new(&configuration),
             configuration,
             instances: InstanceStore::default(),
@@ -339,48 +303,30 @@ impl DesktopSystem {
         env: DesktopEnvironment,
         default_view_size: SizePx,
         instance_title_bar_metrics: InstanceTitleBarMetrics,
-        aggregate: RuntimeConfiguration,
-    ) -> Result<Self> {
-        // Architecture: This is a direct requirement from the desktop presenter. But where does our
-        // root location actually come from, shouldn't it be provided by the caller.
-        let location = StructuralLocation::new_root();
-        let desktop_presenter = DesktopPresenter::new(location);
-        let zoom_level_indicator = ZoomLevelIndicatorPresenter::new();
+        configuration: RuntimeConfiguration,
+    ) -> Self {
+        let aggregates = Aggregates::new(configuration, instance_title_bar_metrics);
+        // The window starts at the extent of an instance: its title bar and its view (ADR 0019).
+        let slot_extent = instance_extent(default_view_size, instance_title_bar_metrics.height);
+        let root = aggregates.new_project_control(ProjectId::ROOT, slot_extent);
 
-        let event_router = EventRouter::new();
-
-        let layout_state = DesktopLayoutState::new();
-
-        let mut system = Self {
+        Self {
             env,
 
             default_view_size,
-            // The window starts at the extent of an instance: its title bar and its view (ADR 0019).
-            window_state: WindowState::new(
-                instance_extent(default_view_size, instance_title_bar_metrics.height),
-                false,
-            ),
+            window_state: WindowState::new(slot_extent, false),
 
-            event_router,
+            event_router: EventRouter::new(),
             keyboard_focus: KeyboardFocus::default(),
             selection: Selection::default(),
             camera: CameraPresentation::new(PixelCamera::default()),
             zoom_level: ZoomLevel::Focus,
             navigation_state: NavigationState::default(),
             layout_focus: None,
-            layout_state,
-
-            zoom_level_indicator,
-            desktop_presenter,
-            aggregates: Aggregates::new(
-                OrderedHierarchy::default(),
-                aggregate,
-                instance_title_bar_metrics,
-            ),
-        };
-        system.add_root_project()?;
-
-        Ok(system)
+            control: DesktopControl::new(root, slot_extent),
+            resizes: Resizes::default(),
+            aggregates,
+        }
     }
 
     // Architecture: Is it really necessary to think in terms of transaction, if we update the
@@ -453,18 +399,18 @@ impl DesktopSystem {
             DesktopEffect::SynchronizeCamera.mark();
         }
 
-        // A later change in the same transaction may remove a target that an earlier change
-        // marked.
-        effects::retain(|effect| {
-            effect
-                .target()
-                .is_none_or(|target| self.aggregates.hierarchy.exists(target))
-        });
+        // Nothing changes the structure from here on.
+        self.debug_assert_controls_match();
+        if current_layout::needs_layout() {
+            DesktopEffect::Layout.mark();
+        }
 
         let mut system_effects = Vec::new();
-        effects::run(|effect| {
-            self.handle_effect(effect, &context, instance_manager, &mut system_effects)
-        })?;
+        effects::run(|effect| self.handle_effect(effect, &context, &mut system_effects))?;
+        assert!(
+            !current_layout::needs_layout(),
+            "a transaction ends with everything laid out"
+        );
 
         Ok(TransactionOutput {
             effects: system_effects,
@@ -529,7 +475,7 @@ impl DesktopSystem {
 
     /// The view presented at the latest [`Self::present_camera`].
     #[cfg(test)]
-    pub fn camera_view(&self) -> Transform {
+    pub fn camera_view(&self) -> massive_geometry::Transform {
         self.camera.presented_view()
     }
 
@@ -595,117 +541,88 @@ impl DesktopSystem {
         Some(((instance, view.id()).into(), view.window_state.clone()))
     }
 
-    /// Removes the target and everything below it from the hierarchy. Specific target aggregates
-    /// are left untouched (they may be needed for fading out, etc.).
-    fn remove_target(&mut self, target: &DesktopTarget) -> Result<()> {
-        // Check if all components that hold reference actually removed them.
-        self.event_router.notify_removed(target)?;
+    /// Checks that neither the pointer nor the keyboard focus refers to `target`, which is about to
+    /// be removed.
+    fn check_not_focused(&self, target: DesktopTarget) -> Result<()> {
+        self.event_router.notify_removed(&target)?;
         self.keyboard_focus.assert_not_referenced(target);
-
-        let parent = self
-            .aggregates
-            .hierarchy
-            .parent(target)
-            .cloned()
-            .expect("Internal error: remove_target called for root target");
-
-        // Evict the removed subtree's cache entries. Not needed for recompute correctness (the
-        // parent remeasure below reads only the surviving children); this just prevents stale
-        // entries from leaking, since this is their only eviction path.
-        self.layout_state
-            .remove_subtree(target, &self.aggregates.hierarchy);
-
-        // Finally remove them.
-        self.aggregates.hierarchy.remove(target)?;
-        // Mark the surviving parent, not the removed node:
-        // - removed nodes are ignored by incremental recompute root collection,
-        // - parent refresh updates cached children and recomputes sibling placement.
-        DesktopEffect::Measure(parent).mark();
         Ok(())
     }
 
-    fn placement(&self, target: &DesktopTarget) -> Placement<Transform, 2> {
-        self.layout_state
-            .absolute_placement(target, &self.aggregates.hierarchy)
+    /// Returns the size of a slot: the extent of a regular instance (ADR 0044).
+    pub fn slot_extent(&self) -> SizePx {
+        instance_extent(
+            self.default_view_size,
+            self.aggregates.instance_title_bar_metrics.height,
+        )
     }
 
-    /// The keyboard focus as a hierarchy target.
-    pub(super) fn focused_target(&self) -> Option<DesktopTarget> {
-        self.keyboard_focus.focused().map(DesktopTarget::from)
+    /// Returns the size `instance` presents its view at (ADR 0014).
+    fn view_size_of(&self, instance: InstanceId) -> SizePx {
+        let aggregates = &self.aggregates;
+        view_size(
+            aggregates.instances[instance].presented_full_screen_mode(&aggregates.configuration),
+            self.default_view_size,
+            self.window_state.inner_size,
+            aggregates.instance_title_bar_metrics.height,
+        )
+    }
+
+    /// Gives the view of `instance` the size it presents at.
+    fn update_view_size(&mut self, instance: InstanceId) {
+        let view_size = self.view_size_of(instance);
+        self.instance_control_mut(instance).set_view_size(view_size);
+    }
+
+    fn project_control_mut(&mut self, project: ProjectId) -> &mut ProjectControl {
+        self.control
+            .project_mut(project, &self.aggregates.configuration)
+            .unwrap_or_else(|| panic!("{project:?} has no control"))
+    }
+
+    fn launcher_control_mut(&mut self, launcher: LaunchProfileId) -> &mut LauncherControl {
+        self.control
+            .launcher_mut(launcher, &self.aggregates.configuration)
+            .unwrap_or_else(|| panic!("{launcher:?} has no control"))
+    }
+
+    fn instance_control_mut(&mut self, instance: InstanceId) -> &mut InstanceControl {
+        let Aggregates {
+            configuration,
+            instances,
+            ..
+        } = &self.aggregates;
+        self.control
+            .instance_mut(instance, configuration, instances)
+            .unwrap_or_else(|| panic!("{instance:?} has no control"))
+    }
+
+    /// Panics in debug builds when something on the desktop has no control, or when a control shows
+    /// something in another place than it is.
+    fn debug_assert_controls_match(&self) {
+        if cfg!(debug_assertions) {
+            self.aggregates
+                .topology()
+                .assert_matches_controls(&self.control);
+        }
     }
 }
 
 impl Aggregates {
+    /// Creates the control of `project`, with no slots yet.
+    fn new_project_control(&self, project: ProjectId, slot_extent: SizePx) -> ProjectControl {
+        let configured = &self.configuration[project];
+        ProjectControl::new(
+            project,
+            &project_header_text(configured),
+            McpActivation::of(project, &self.configuration),
+            self.shared_column_counts.initial_column_count(configured),
+            slot_extent,
+        )
+    }
+
     pub fn topology(&self) -> DesktopTopology<'_> {
         DesktopTopology::new(&self.configuration, &self.instances)
-    }
-
-    /// Panics in debug builds when the hierarchy holds a target in another place than the
-    /// configuration and the instances, or when a presenter has no place in the hierarchy.
-    ///
-    /// Every structural change ends with this check.
-    pub fn debug_assert_structure_matches(&self) {
-        if !cfg!(debug_assertions) {
-            return;
-        }
-        self.topology().assert_matches_hierarchy(&self.hierarchy);
-        let projects = self.projects.keys().map(|&id| id.into());
-        let launchers = self.launchers.keys().map(|&id| id.into());
-        let instances = self.instance_presenters.keys().map(|&id| id.into());
-        for target in projects.chain(launchers).chain(instances) {
-            assert!(
-                self.hierarchy.exists(&target),
-                "{target:?} has a presenter, but no place in the hierarchy"
-            );
-        }
-    }
-
-    // The parent project always has a presenter before it can host a slot, so
-    // a missing one is an invariant violation.
-    pub fn project_matrix_location(&self, project: ProjectId) -> &StructuralLocation {
-        self.projects
-            .get(&project)
-            .unwrap_or_else(|| panic!("project {project:?} has no presenter"))
-            .matrix
-            .location()
-    }
-
-    /// The structural location of the presenter that shows `content`.
-    pub fn slot_content_location(&self, content: SlotContent) -> &StructuralLocation {
-        match content {
-            SlotContent::Launcher(launcher) => self.launchers[&launcher].location(),
-            SlotContent::Project(project) => self.projects[&project].location(),
-        }
-    }
-
-    pub fn slot_content_location_mut(&mut self, content: SlotContent) -> &mut StructuralLocation {
-        match content {
-            SlotContent::Launcher(launcher) => self
-                .launchers
-                .get_mut(&launcher)
-                .expect("slot content has a presenter")
-                .location_mut(),
-            SlotContent::Project(project) => self
-                .projects
-                .get_mut(&project)
-                .expect("slot content has a presenter")
-                .location_mut(),
-        }
-    }
-}
-
-impl LayoutTopology<DesktopTarget> for OrderedHierarchy<DesktopTarget> {
-    fn exists(&self, id: &DesktopTarget) -> bool {
-        OrderedHierarchy::exists(self, id)
-    }
-
-    /// Returns the direct children of `id`, or `[]` when the target is not present.
-    fn children_of(&self, id: &DesktopTarget) -> &[DesktopTarget] {
-        self.get_nested(id)
-    }
-
-    fn parent_of(&self, id: &DesktopTarget) -> Option<&DesktopTarget> {
-        self.parent(id)
     }
 }
 

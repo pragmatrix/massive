@@ -1,11 +1,10 @@
-use std::fmt;
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 
 use massive_layout::{ArrangementRule, ChildIndex, MeasuredLayout};
 
+use super::LayoutItem;
 use super::arrangement_tree::with_tree;
-use super::{LayoutItem, LayoutItemRef};
 
 /// A layout item that arranges other items by a rule `L`, such as a stack or a matrix.
 #[derive(Debug)]
@@ -46,19 +45,9 @@ impl<L: ArrangementRule> Arrangement<L> {
     ///
     /// Panics if the arrangement is inside `child`.
     pub fn insert_at(&mut self, index: ChildIndex, child: &mut LayoutItem, input: L::ChildInput) {
-        self.to_arrangement_ref().insert_at(index, child, input);
-    }
-
-    /// Inserts `child` as an outpost of `owner`. See [`LayoutItem::owned_by`].
-    pub fn insert_outpost(
-        &mut self,
-        index: ChildIndex,
-        child: &mut LayoutItem,
-        input: L::ChildInput,
-        owner: &LayoutItem,
-    ) {
-        self.to_arrangement_ref()
-            .insert_outpost(index, child, input, owner);
+        with_tree(|tree| {
+            tree.insert_at::<L>(self.item.to_ref(), index, child.to_ref(), input);
+        });
     }
 
     /// Changes what the rule knows about `child`, such as its slot after a swap.
@@ -68,13 +57,6 @@ impl<L: ArrangementRule> Arrangement<L> {
 
     pub fn len(&self) -> usize {
         with_tree(|tree| tree.child_count(self.item.to_ref()))
-    }
-
-    pub fn to_arrangement_ref(&self) -> ArrangementRef<L> {
-        ArrangementRef {
-            item: self.item.to_ref(),
-            rule: PhantomData,
-        }
     }
 }
 
@@ -89,46 +71,5 @@ impl<L> Deref for Arrangement<L> {
 impl<L> DerefMut for Arrangement<L> {
     fn deref_mut(&mut self) -> &mut LayoutItem {
         &mut self.item
-    }
-}
-
-/// A reference to an arrangement that another control may hold, to insert items into it.
-pub struct ArrangementRef<L> {
-    item: LayoutItemRef,
-    rule: PhantomData<fn(L)>,
-}
-
-impl<L: ArrangementRule> ArrangementRef<L> {
-    pub fn insert_at(self, index: ChildIndex, child: &mut LayoutItem, input: L::ChildInput) {
-        with_tree(|tree| tree.insert_at::<L>(self.item, index, child.to_ref(), input, None));
-    }
-
-    /// Inserts `child` as an outpost of `owner`. See [`LayoutItem::owned_by`].
-    pub fn insert_outpost(
-        self,
-        index: ChildIndex,
-        child: &mut LayoutItem,
-        input: L::ChildInput,
-        owner: &LayoutItem,
-    ) {
-        let (child, owner) = (child.to_ref(), Some(owner.to_ref()));
-        with_tree(|tree| tree.insert_at::<L>(self.item, index, child, input, owner));
-    }
-}
-
-// Implemented by hand, because a derive would demand the traits of `L` too.
-impl<L> Clone for ArrangementRef<L> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<L> Copy for ArrangementRef<L> {}
-
-impl<L> fmt::Debug for ArrangementRef<L> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ArrangementRef")
-            .field("item", &self.item)
-            .finish()
     }
 }

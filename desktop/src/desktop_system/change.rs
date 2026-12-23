@@ -1,13 +1,12 @@
 use massive_applications::{InstanceId, InstanceParameters, InstanceSubmission, McpConfiguration};
-use massive_geometry::{SizePx, Vector3};
+use massive_geometry::SizePx;
 use massive_scene::{Handle, Location};
 use massive_util::{CollectingSet, CollectingVec};
 
 use super::selection::Selection;
-use super::{FocusableTarget, InputFocus, KeyboardFocusReason};
-use crate::DesktopTarget;
+use super::{DesktopTarget, InputFocus, KeyboardFocusReason};
+use crate::desktop_controls::InstanceRoot;
 use crate::desktop_system::ZoomLevel;
-use crate::instance_presenter::InstanceRoot;
 use crate::instance_store::InstanceKind;
 use crate::projects::{
     LaunchProfileId, NamedProject, ProjectId, ProjectSlot, ProjectSlots, SlotAssignment, SlotMove,
@@ -49,7 +48,7 @@ pub enum DesktopChange {
     HideInstance(InstanceId),
     SetFocus {
         // None: Completely removes the focus from the application.
-        target: Option<FocusableTarget>,
+        target: Option<DesktopTarget>,
     },
     /// Sets the navigation column affinity. `None` clears it (used by non-navigation focus
     /// changes via `set_focus`).
@@ -83,7 +82,8 @@ pub struct InstancePresentation {
     pub launcher: LaunchProfileId,
     /// Where the instance goes among those of its launcher, counted from the left.
     pub position: usize,
-    pub initial_center_translation: Option<Vector3>,
+    /// The instance this one was started from. The new instance animates in from there.
+    pub originator: Option<InstanceId>,
     pub instance: InstanceId,
     pub root: InstanceRoot,
     pub parameters: InstanceParameters,
@@ -238,7 +238,7 @@ impl ConfigurationChange {
 /// Emits `SetFocus`, and — when the focus reason resets navigation affinity — a sibling
 /// `SetNavigationAffinity(None)` so the reset flows through change application rather than being
 /// applied inline in `focus()`.
-pub fn set_focus(target: Option<FocusableTarget>, reason: KeyboardFocusReason) -> Changes {
+pub fn set_focus(target: Option<DesktopTarget>, reason: KeyboardFocusReason) -> Changes {
     let mut changes: Changes = DesktopChange::SetFocus { target }.into();
     if reason.resets_navigation_affinity() {
         changes <<= DesktopChange::SetNavigationAffinity(None);

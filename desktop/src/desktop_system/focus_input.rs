@@ -8,11 +8,7 @@ use super::change::{Changes, DesktopChange, set_focus};
 use super::effects::DesktopEffect;
 use super::keyboard_focus::WindowFocusRequest;
 use super::selection::Selection;
-use super::{
-    DesktopSystem, DesktopTarget, FocusableTarget, KeyInput, KeyboardFocusReason, LayoutInputs,
-    ZoomLevel,
-};
-use crate::desktop_system::TargetLayout;
+use super::{DesktopSystem, DesktopTarget, KeyInput, KeyboardFocusReason, ZoomLevel};
 use crate::event_router::RouterStep;
 use crate::hit_tester::HitTester;
 use crate::instance_manager::InstanceManager;
@@ -25,12 +21,7 @@ impl DesktopSystem {
         event: &Event<ViewEvent>,
         render_geometry: &RenderGeometry,
     ) -> Result<Changes> {
-        let hit_tester = HitTester::new(
-            &self.aggregates.hierarchy,
-            &self.layout_state,
-            &self.aggregates.configuration,
-            render_geometry,
-        );
+        let hit_tester = HitTester::new(&self.control, self.aggregates.topology(), render_geometry);
 
         let output = self.event_router.process(event, &hit_tester)?;
         let mut changes = Changes::Empty;
@@ -76,28 +67,28 @@ impl DesktopSystem {
         delivered: ViewEvent,
         event: &Event<ViewEvent>,
     ) -> Result<Changes> {
-        let Some(focused) = self.focused_target() else {
+        let Some(focused) = self.keyboard_focus.focused() else {
             return Ok(Changes::Empty);
         };
         if let Some(input) = KeyInput::from_view_event(&delivered, event.keyboard_modifiers()) {
             return self.deliver_key_along_focus_path(&input);
         }
 
-        let mut transitions = vec![EventTransition::Send(focused.clone(), delivered.clone())];
+        let mut transitions = vec![EventTransition::Send(focused, delivered.clone())];
         // Modifiers alter pointer interaction (Cmd activates hyperlinks), so a pointed-at target
         // other than the keyboard focus needs them too.
         if matches!(delivered, ViewEvent::ModifiersChanged(_))
             && let Some(pointer_focus) = self.event_router.pointer_focus()
             && *pointer_focus != focused
         {
-            transitions.push(EventTransition::Send(pointer_focus.clone(), delivered));
+            transitions.push(EventTransition::Send(*pointer_focus, delivered));
         }
         Ok(DesktopChange::ForwardEvents(transitions.into()).into())
     }
 
     pub(super) fn focus(
         &mut self,
-        target: Option<FocusableTarget>,
+        target: Option<DesktopTarget>,
         instance_manager: &InstanceManager,
     ) -> Result<()> {
         let focus_change = self.keyboard_focus.focus(target);
@@ -124,9 +115,8 @@ impl DesktopSystem {
 
     /// Moves the layout focus to the live keyboard focus (ADR 0002).
     ///
-    /// The focused instance becomes the center of its launcher's visor. Marks `Measure` for the
-    /// launchers whose layout depends on the focus and that held the previous or hold the new
-    /// layout focus.
+    /// The focused instance becomes the center of its launcher's visor, which expands. The visor of
+    /// the previous one collapses.
     pub(super) fn sync_layout_focus(&mut self) {
         let live = self
             .keyboard_focus
@@ -139,24 +129,22 @@ impl DesktopSystem {
         self.layout_focus = live;
 
         let instances = &mut self.aggregates.instances;
-        // The previous instance may have stopped while the layout focus lagged behind.
-        let previous_launcher = previous
-            .and_then(|instance| instances.get(instance))
-            .map(|state| state.launcher());
-        let live_launcher = live.map(|instance| instances[instance].launcher());
         if let Some(instance) = live {
             instances.set_center_visor_instance(instance);
         }
+        let previous_launcher = previous.map(|instance| instances[instance].launcher());
+        let live_launcher = live.map(|instance| instances[instance].launcher());
 
-        // The launchers decide from the live focus, which the layout focus is catching up with.
-        let context = self.aggregates.layout_context(LayoutInputs {
-            focused_instance: live,
-            ..self.layout_inputs()
-        });
-        for launcher in [previous_launcher, live_launcher].into_iter().flatten() {
-            if self.aggregates.launchers[&launcher].relayouts_on_focus((), &context) {
-                DesktopEffect::Measure(DesktopTarget::Launcher(launcher)).mark();
+        if previous_launcher != live_launcher {
+            if let Some(launcher) = previous_launcher {
+                self.launcher_control_mut(launcher).set_expanded(false);
             }
+            if let Some(launcher) = live_launcher {
+                self.launcher_control_mut(launcher).set_expanded(true);
+            }
+        }
+        if let (Some(launcher), Some(instance)) = (live_launcher, live) {
+            self.launcher_control_mut(launcher).set_center(instance);
         }
     }
 
@@ -166,17 +154,15 @@ impl DesktopSystem {
     /// The same goes for the focus that the window restores when it regains its own.
     pub fn move_focus_out_of(
         &mut self,
-        target: FocusableTarget,
-        parent: FocusableTarget,
+        target: DesktopTarget,
+        parent: DesktopTarget,
         instance_manager: &InstanceManager,
     ) -> Result<()> {
-        let removed = DesktopTarget::from(target);
-        let hierarchy = &self.aggregates.hierarchy;
-        let is_pointed_at = self.event_router.pointer_focus().is_some_and(|pointed| {
-            hierarchy
-                .parent_chain(pointed)
-                .any(|above| *above == removed)
-        });
+        let topology = self.aggregates.topology();
+        let is_pointed_at = self
+            .event_router
+            .pointer_focus()
+            .is_some_and(|&pointed| topology.is_at_or_below(pointed, target));
         if is_pointed_at && let Some(change) = self.event_router.unfocus_pointer() {
             assert!(
                 self.forward_event_transitions(
@@ -188,7 +174,7 @@ impl DesktopSystem {
         }
 
         let topology = self.aggregates.topology();
-        let is_removed = |focus: Option<FocusableTarget>| {
+        let is_removed = |focus: Option<DesktopTarget>| {
             focus.is_some_and(|focus| topology.is_at_or_below(focus, target))
         };
         let moves_focus = is_removed(self.keyboard_focus.focused());
@@ -203,9 +189,8 @@ impl DesktopSystem {
     }
 }
 
-/// A press focuses what the pressed target selects, and a press on nothing clears the focus.
+/// A press focuses the pressed target, and a press on nothing clears the focus.
 pub(super) fn pointer_press_focus(target: Option<DesktopTarget>) -> Changes {
-    let target = target.map(|target| target.selected_target());
     let mut changes = Changes::Empty;
     // Clicking a target frames it fully in (ADR 0018).
     if target.is_some() {

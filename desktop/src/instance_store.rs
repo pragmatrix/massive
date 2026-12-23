@@ -1,5 +1,5 @@
 //! The running instances: which launcher each belongs to, how it was started, and the view it
-//! shows. How an instance looks on the desktop is up to its presenter.
+//! shows. How an instance looks on the desktop is up to its control.
 
 use std::collections::HashMap;
 use std::ops::Index;

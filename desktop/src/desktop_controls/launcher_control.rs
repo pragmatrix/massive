@@ -1,3 +1,6 @@
+mod launcher_face;
+mod visor;
+
 use indexmap::IndexMap;
 use uuid::Uuid;
 
@@ -5,12 +8,14 @@ use massive_applications::{InstanceId, InstanceParameters, ViewEvent};
 use massive_geometry::{SizePx, Transform, TransformedBox, Vector3};
 use massive_layout::{LayerRole, LayerSizing, Layered};
 
-use super::launcher_face::LauncherFace;
-use super::{InstanceControl, Visor};
-use crate::controls::{Arrangement, Control, Entry, LayoutItem, Resizes};
+use launcher_face::LauncherFace;
+use visor::Visor;
+
+use super::InstanceControl;
+use crate::controls::{Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Resizes};
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
-    Commands, DesktopCommand, FocusIntent, FocusableTarget, KeyContext, KeyHandler, KeyInput,
+    Commands, DesktopCommand, DesktopTarget, FocusIntent, KeyContext, KeyHandler, KeyInput,
     KeyOutcome, McpActivation, SelectionOperation, Shortcut, StartInstance,
 };
 use crate::instance_store::InstanceKind;
@@ -40,7 +45,7 @@ impl LauncherControl {
     ) -> Self {
         let mut face = LauncherFace::new(name, mcp_activation.launcher_background(), slot_extent);
         face.layout_item_mut()
-            .set_hit_target(FocusableTarget::Launcher(id));
+            .set_hit_target(DesktopTarget::Launcher(id));
         let mut visor = Arrangement::new(Visor::default());
 
         let mut item = Arrangement::new(Layered::new(LayerSizing::PrimaryChild));
@@ -84,13 +89,13 @@ impl LauncherControl {
 
     /// Adds an instance at `position` on the visor. The first one hides the launcher's face.
     ///
-    /// It animates in from the instance `originator`, if that one is on this visor.
+    /// It animates in from `originator`, the layout item of the instance it was started from.
     pub fn insert_instance(
         &mut self,
         position: usize,
         instance: InstanceId,
         mut control: InstanceControl,
-        originator: Option<InstanceId>,
+        originator: Option<LayoutItemRef>,
     ) {
         if let Some(entry) = originator.and_then(|originator| self.entry_from(originator, &control))
         {
@@ -116,7 +121,7 @@ impl LauncherControl {
     }
 
     /// Sets the instance that the visor turns to the front.
-    pub fn set_center(&mut self, center: Option<InstanceId>) {
+    pub fn set_center(&mut self, center: InstanceId) {
         self.visor.update(|visor| visor.set_center(center));
     }
 
@@ -150,9 +155,12 @@ impl LauncherControl {
 
     /// Returns the entry that lets `new_instance` animate in from the box of `originator`.
     ///
-    /// Returns `None` when `originator` is not placed on this visor.
-    fn entry_from(&self, originator: InstanceId, new_instance: &InstanceControl) -> Option<Entry> {
-        let originator = self.instances.get(&originator)?.layout_item().to_ref();
+    /// Returns `None` when no layout run has placed `originator` or this visor yet.
+    fn entry_from(
+        &self,
+        originator: LayoutItemRef,
+        new_instance: &InstanceControl,
+    ) -> Option<Entry> {
         let visor = self.visor.to_ref().target_box()?.bounds;
         let originator = originator.target_box()?.bounds;
 

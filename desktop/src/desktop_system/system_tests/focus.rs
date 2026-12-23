@@ -1,6 +1,11 @@
 use std::time::Instant;
 
+use massive_renderer::RenderGeometry;
+
 use super::*;
+use crate::HitTest;
+use crate::controls::TargetBox;
+use crate::hit_tester::HitTester;
 
 #[tokio::test]
 async fn cmd_enter_on_a_launcher_zooms_first_and_starts_once_fully_in() -> Result<()> {
@@ -8,14 +13,7 @@ async fn cmd_enter_on_a_launcher_zooms_first_and_starts_once_fully_in() -> Resul
         let frame = massive_applications::begin_frame();
         let (mut system, receiver) = system_from(CONFIG);
         let mut instance_manager = instance_manager(&receiver);
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            let changes = system.plan(command.into())?;
-            system.transact(
-                changes,
-                &mut instance_manager,
-                TransactionEffectsMode::Setup,
-            )?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
         let launcher = system
             .aggregates
             .configuration
@@ -23,7 +21,7 @@ async fn cmd_enter_on_a_launcher_zooms_first_and_starts_once_fully_in() -> Resul
             .expect("the test configuration has a startup launcher");
         system.transact(
             set_focus(
-                Some(FocusableTarget::Launcher(launcher)),
+                Some(DesktopTarget::Launcher(launcher)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -44,7 +42,7 @@ async fn cmd_enter_on_a_launcher_zooms_first_and_starts_once_fully_in() -> Resul
                 focus: KeyFocus::Desktop,
                 topology: system.aggregates.topology(),
             };
-            let handler = system.aggregates.launchers.get(&launcher).unwrap();
+            let handler = system.launcher_control(launcher);
             match handler.handle_key(&cmd_enter, &context) {
                 KeyOutcome::Consumed(commands) => commands.into_iter().next(),
                 KeyOutcome::Pass | KeyOutcome::Forward(_) => None,
@@ -66,6 +64,41 @@ async fn cmd_enter_on_a_launcher_zooms_first_and_starts_once_fully_in() -> Resul
     .await
 }
 
+/// A pointer over the title bar finds the instance, while a pointer over the view finds the view,
+/// which receives the pointer events (ADR 0019).
+#[tokio::test]
+async fn the_pointer_finds_a_view_but_the_instance_behind_its_title_bar() -> Result<()> {
+    with_desktop_context(async {
+        let frame = massive_applications::begin_frame();
+        let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
+        let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
+        deliver_view(&mut system, &mut instance_manager, instance)?;
+        let view = system.view_of(instance).expect("the view was delivered");
+
+        let geometry = RenderGeometry::new(system.window_state.inner_size, *system.camera.target());
+        let hit_at_center_of = |shown: TargetBox| {
+            let transform = shown.bounds.pivoted_at_origin().to_matrix4();
+            let center = geometry
+                .project_to_surface(shown.bounds.size.center(), &transform, shown.space)
+                .expect("the camera shows the focused instance");
+            let hit_tester =
+                HitTester::new(&system.control, system.aggregates.topology(), &geometry);
+            let (target, _) = hit_tester.hit_test(center, None)?;
+            Some(target)
+        };
+        let view = DesktopTarget::View(instance, view);
+        assert_eq!(hit_at_center_of(system.target_box(view)), Some(view));
+        assert_eq!(
+            hit_at_center_of(system.title_bar_box(instance)),
+            Some(DesktopTarget::Instance(instance))
+        );
+
+        drop(frame.submission::<SceneChange>());
+        Ok(())
+    })
+    .await
+}
+
 #[tokio::test]
 async fn a_click_on_an_empty_matrix_focuses_its_project_and_navigation_continues() -> Result<()> {
     with_desktop_context(async {
@@ -81,13 +114,13 @@ async fn a_click_on_an_empty_matrix_focuses_its_project_and_navigation_continues
             .expect("the focused instance is inside a project");
 
         system.transact(
-            pointer_press_focus(Some(DesktopTarget::matrix(project))),
+            pointer_press_focus(Some(project.into())),
             &mut instance_manager,
             TransactionEffectsMode::Setup,
         )?;
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Project(project))
+            Some(DesktopTarget::Project(project))
         );
 
         run(
@@ -97,7 +130,7 @@ async fn a_click_on_an_empty_matrix_focuses_its_project_and_navigation_continues
         )?;
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Instance(instance_b))
+            Some(DesktopTarget::Instance(instance_b))
         );
 
         drop(frame);
@@ -145,7 +178,7 @@ async fn a_view_destroyed_while_the_window_is_unfocused_is_not_restored() -> Res
         let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
         let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
         deliver_view(&mut system, &mut instance_manager, instance)?;
-        let Some(FocusableTarget::View(_, view)) = system.keyboard_focus.focused() else {
+        let Some(DesktopTarget::View(_, view)) = system.keyboard_focus.focused() else {
             panic!("the delivered primary view is focused");
         };
 
@@ -164,7 +197,7 @@ async fn a_view_destroyed_while_the_window_is_unfocused_is_not_restored() -> Res
 
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Instance(instance))
+            Some(DesktopTarget::Instance(instance))
         );
 
         drop(frame);
@@ -220,7 +253,7 @@ async fn adding_content_with_a_kept_focus_leaves_the_focus_alone() -> Result<()>
 
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Instance(instance_a))
+            Some(DesktopTarget::Instance(instance_a))
         );
         Ok(())
     })
@@ -252,7 +285,7 @@ async fn ungrouping_with_a_kept_focus_moves_it_only_off_the_removed_project() ->
         run(&mut system, &mut instance_manager, ungroup(labs_b))?;
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Instance(instance_a))
+            Some(DesktopTarget::Instance(instance_a))
         );
 
         let Some(SlotContent::Launcher(shell_a)) = system
@@ -264,7 +297,7 @@ async fn ungrouping_with_a_kept_focus_moves_it_only_off_the_removed_project() ->
         };
         system.transact(
             set_focus(
-                Some(FocusableTarget::Project(labs_a)),
+                Some(DesktopTarget::Project(labs_a)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -273,7 +306,7 @@ async fn ungrouping_with_a_kept_focus_moves_it_only_off_the_removed_project() ->
         run(&mut system, &mut instance_manager, ungroup(labs_a))?;
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Launcher(shell_a))
+            Some(DesktopTarget::Launcher(shell_a))
         );
         Ok(())
     })
@@ -289,9 +322,7 @@ async fn a_visor_follows_a_focus_change_during_a_press_only_on_release() -> Resu
         let frame = massive_applications::begin_frame();
         let (mut system, receiver) = system_from(CONFIG);
         let mut instance_manager = instance_manager(&receiver);
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            run(&mut system, &mut instance_manager, command.into())?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
         let launcher = system
             .aggregates
             .configuration
@@ -302,14 +333,14 @@ async fn a_visor_follows_a_focus_change_during_a_press_only_on_release() -> Resu
         // Focusing the launcher itself collapses the visor around the second instance.
         system.transact(
             set_focus(
-                Some(FocusableTarget::Launcher(launcher)),
+                Some(DesktopTarget::Launcher(launcher)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
             TransactionEffectsMode::Setup,
         )?;
         let first_visible =
-            |system: &DesktopSystem| system.target_box(FocusableTarget::Instance(first)).visible;
+            |system: &DesktopSystem| system.target_box(DesktopTarget::Instance(first)).visible;
         let center =
             |system: &DesktopSystem| system.aggregates.instances.center_visor_instance(launcher);
         assert!(!first_visible(&system));
@@ -317,7 +348,7 @@ async fn a_visor_follows_a_focus_change_during_a_press_only_on_release() -> Resu
         // The press focuses the first instance, and a resize re-lays out the visor meanwhile.
         system.transact(
             set_focus(
-                Some(FocusableTarget::Instance(first)),
+                Some(DesktopTarget::Instance(first)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,

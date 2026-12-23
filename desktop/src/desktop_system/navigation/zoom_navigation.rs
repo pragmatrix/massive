@@ -4,7 +4,7 @@
 use super::focus_targets::FocusTargets;
 use super::zoom_geometry::ZoomGeometry;
 use crate::desktop_system::change::{Changes, DesktopChange, Zoom, set_focus};
-use crate::desktop_system::{FocusableTarget, KeyboardFocusReason, ZoomLevel};
+use crate::desktop_system::{DesktopTarget, KeyboardFocusReason, ZoomLevel};
 use crate::projects::ProjectId;
 
 /// Plans zoom commands and resolves the zoom camera for the keyboard-focused target (ADR 0018).
@@ -12,7 +12,7 @@ use crate::projects::ProjectId;
 pub struct ZoomNavigation<'a> {
     geometry: ZoomGeometry<'a>,
     focus_targets: FocusTargets<'a>,
-    focused: Option<FocusableTarget>,
+    focused: Option<DesktopTarget>,
     zoom_level: ZoomLevel,
 }
 
@@ -20,7 +20,7 @@ impl<'a> ZoomNavigation<'a> {
     pub fn new(
         geometry: ZoomGeometry<'a>,
         focus_targets: FocusTargets<'a>,
-        focused: Option<FocusableTarget>,
+        focused: Option<DesktopTarget>,
         zoom_level: ZoomLevel,
     ) -> Self {
         Self {
@@ -87,7 +87,7 @@ impl<'a> ZoomNavigation<'a> {
             return Changes::Empty;
         };
         if focused.is_instance_target() {
-            return set_focus(Some(content.focusable_target()), KeyboardFocusReason::Zoom);
+            return set_focus(Some(content.target()), KeyboardFocusReason::Zoom);
         }
         match self.geometry.parent_project_of(project) {
             Some(_) => self.focus_at_zoom_level(project, ZoomLevel::Focus),
@@ -131,7 +131,7 @@ impl<'a> ZoomNavigation<'a> {
         )
     }
 
-    fn focus_at_zoom_level(&self, target: impl Into<FocusableTarget>, level: ZoomLevel) -> Changes {
+    fn focus_at_zoom_level(&self, target: impl Into<DesktopTarget>, level: ZoomLevel) -> Changes {
         let target = target.into();
         let mut changes = Changes::Empty;
         if self.focused != Some(target) {

@@ -15,10 +15,10 @@ use super::grouping;
 use super::navigation::{FocusTargets, MatrixNavigation};
 use super::topology::DesktopTopology;
 use super::{
-    ConfigurationCommand, DesktopSystem, DesktopTarget, FocusIntent, FocusableTarget,
-    KeyboardFocusReason, RunningInstances,
+    ConfigurationCommand, DesktopSystem, DesktopTarget, FocusIntent, KeyboardFocusReason,
+    RunningInstances,
 };
-use crate::OrderedHierarchy;
+use crate::desktop_controls::DesktopControl;
 use crate::policy::constants;
 use crate::policy::when::{
     self, NestingProjects, RemovingSlotContent, SlotSuccessor, UngroupingProject,
@@ -35,7 +35,7 @@ impl DesktopSystem {
         ConfigurationPlanning {
             topology: self.aggregates.topology(),
             shared_column_counts: &self.aggregates.shared_column_counts,
-            hierarchy: &self.aggregates.hierarchy,
+            control: &self.control,
             focus_targets: self.focus_targets(),
             focused: self.keyboard_focus.focused(),
         }
@@ -85,18 +85,17 @@ pub enum Refusal {
 }
 
 /// Borrows the only state configuration planning reads: the topology, the shared column counts, the
-/// keyboard focus, and the focus slots. The window, the layout, and the camera stay out of its
-/// reach.
+/// keyboard focus, and the focus slots. The window and the camera stay out of its reach.
 #[derive(Debug)]
 pub struct ConfigurationPlanning<'a> {
     topology: DesktopTopology<'a>,
     shared_column_counts: &'a SharedColumnCounts,
     /// Tells which content the boot replay has built already. The configuration, and with it the
     /// topology, is complete before the replay starts.
-    hierarchy: &'a OrderedHierarchy<DesktopTarget>,
+    control: &'a DesktopControl,
     /// Picks the target that takes over the focus from removed content.
     focus_targets: FocusTargets<'a>,
-    focused: Option<FocusableTarget>,
+    focused: Option<DesktopTarget>,
 }
 
 impl ConfigurationPlanning<'_> {
@@ -281,7 +280,7 @@ impl ConfigurationPlanning<'_> {
             .slot_of_content(anchor)
             .expect("the anchor of an addition sits in a slot");
 
-        let added = content.content().focusable_target();
+        let added = content.content().target();
         let next_to = SlotPosition::new(anchor_slot.position.column + 1, anchor_slot.position.row);
         let mut changes = match self.plan_assign_slot(
             anchor_slot.project,
@@ -331,7 +330,7 @@ impl ConfigurationPlanning<'_> {
         let configuration = self.topology.configuration;
         match when::ungrouping_project(&configuration[project]) {
             UngroupingProject::MoveSlotsOut => {
-                let focus_on_project = self.focused == Some(FocusableTarget::Project(project));
+                let focus_on_project = self.focused == Some(DesktopTarget::Project(project));
                 let focus = when::ungrouping_focus(focus, focus_on_project);
                 Ok(grouping::plan_ungroup(project, focus, configuration).into())
             }
@@ -379,13 +378,12 @@ impl ConfigurationPlanning<'_> {
         shift: SlotShift,
     ) -> Result<Planned> {
         let mut changes = Changes::Empty;
-        // Only assigned content that is live in the scene is displaced. At boot, the parsed
-        // configuration already holds slots whose scene the replay is still building.
-        let displaced = self
-            .topology
-            .configuration
+        // Only content that has a control is displaced. At boot, the parsed configuration already
+        // holds the slots whose controls the replay still adds.
+        let configuration = self.topology.configuration;
+        let displaced = configuration
             .content_at((parent, slot))
-            .filter(|content| self.hierarchy.exists(&content.target()));
+            .filter(|&content| self.control.slot(content, configuration).is_some());
         if displaced.is_some() {
             match shift {
                 SlotShift::Shift => {
@@ -451,10 +449,9 @@ impl ConfigurationPlanning<'_> {
     /// Retargets keyboard focus when the cleared slot holds it: the removed content gets a
     /// neighbouring replacement instead of its hosting project.
     fn clear_slot_focus(&self, content: SlotContent) -> Changes {
-        let holds_focus = self.focused.is_some_and(|focused| {
-            self.topology
-                .is_at_or_below(focused, content.focusable_target())
-        });
+        let holds_focus = self
+            .focused
+            .is_some_and(|focused| self.topology.is_at_or_below(focused, content.target()));
         if !holds_focus {
             return Changes::Empty;
         }
@@ -464,7 +461,7 @@ impl ConfigurationPlanning<'_> {
 
     /// The focus replacement when slot `content` is removed, as the desktop policy
     /// chooses it from the nearest assigned slot in its matrix and its hosting project.
-    fn slot_removal_focus(&self, content: SlotContent) -> FocusableTarget {
+    fn slot_removal_focus(&self, content: SlotContent) -> DesktopTarget {
         let removed_slot = self
             .topology
             .configuration
@@ -477,9 +474,7 @@ impl ConfigurationPlanning<'_> {
                 SlotSuccessor::Neighbor(direction) => matrix_navigation
                     .navigate_within_matrix(removed_slot, direction, None)
                     .map(|replacement| self.focus_targets.slot_focus_target(replacement)),
-                SlotSuccessor::HostingProject => {
-                    Some(FocusableTarget::Project(removed_slot.project))
-                }
+                SlotSuccessor::HostingProject => Some(DesktopTarget::Project(removed_slot.project)),
             })
             .expect("the hosting project always takes the focus")
     }

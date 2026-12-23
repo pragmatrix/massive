@@ -54,6 +54,17 @@ impl SharedColumnCounts {
             .expect("a counted project is in the configuration")
     }
 
+    /// Returns the number of columns a new control of `project` lays out.
+    ///
+    /// A project that is new in the configuration too has no shared column count yet, so it starts
+    /// with its own columns. The refresh at the end of the transaction shares them.
+    pub fn initial_column_count(&self, project: &Project) -> u32 {
+        self.shared
+            .get(&project.id)
+            .copied()
+            .unwrap_or_else(|| own_column_count(project))
+    }
+
     /// The rectangle of `project`'s matrix that a selection extends in and a selected block moves
     /// in: as wide as its shared column count and as tall as its own rows (ADR 0035).
     pub fn shared_matrix_bounds(&self, project: &Project) -> MatrixRect {

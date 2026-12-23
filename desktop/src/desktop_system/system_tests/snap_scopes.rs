@@ -58,10 +58,7 @@ async fn a_window_resize_leaves_a_fade_it_does_not_set_running() -> Result<()> {
         // An MCP root that starts covering the instance fades the bar's color.
         let frame = massive_applications::begin_frame();
         system
-            .aggregates
-            .instance_presenters
-            .get_mut(&instance)
-            .expect("the instance runs")
+            .instance_control_mut(instance)
             .set_mcp_activation(McpActivation::Active, InstanceKind::Primary);
         let start = task_context::animation_time();
         drop(frame.submission::<SceneChange>());
@@ -118,7 +115,7 @@ async fn a_window_resize_leaves_a_structural_animation_it_does_not_set_running()
         let project = system
             .project_hosting(launcher_b)
             .expect("a project hosts the launcher");
-        let location = system.location_of(FocusableTarget::Launcher(launcher_b));
+        let location = system.location_of(DesktopTarget::Launcher(launcher_b));
 
         let frame = massive_applications::begin_frame();
         let changes = system.plan(
@@ -135,7 +132,7 @@ async fn a_window_resize_leaves_a_structural_animation_it_does_not_set_running()
         )?;
         let start_time = task_context::animation_time();
         scene.submit(&mut system, frame);
-        let content_box = system.target_box(FocusableTarget::Launcher(launcher_b));
+        let content_box = system.target_box(DesktopTarget::Launcher(launcher_b));
         let placed = content_box.bounds.pivoted_at_origin().to_matrix4();
 
         let mut frame = massive_applications::begin_frame();
@@ -146,7 +143,7 @@ async fn a_window_resize_leaves_a_structural_animation_it_does_not_set_running()
             Option::<TransactionEffectsMode>::None,
         )?;
         assert_eq!(
-            system.target_box(FocusableTarget::Launcher(launcher_b)),
+            system.target_box(DesktopTarget::Launcher(launcher_b)),
             content_box,
             "the test needs a resize that leaves the content's placement"
         );
@@ -187,7 +184,7 @@ async fn a_transaction_that_resizes_after_a_reparent_reparents_without_animation
         let project = system
             .project_hosting(launcher_b)
             .expect("a project hosts the launcher");
-        let location = system.location_of(FocusableTarget::Launcher(launcher_b));
+        let location = system.location_of(DesktopTarget::Launcher(launcher_b));
 
         let frame = massive_applications::begin_frame();
         let mut changes = system.plan(

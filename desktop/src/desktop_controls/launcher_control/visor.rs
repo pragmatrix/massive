@@ -21,14 +21,14 @@ const MIN_RADIUS: f64 = 1.0;
 pub struct Visor {
     /// One entry per child.
     instances: Vec<InstanceId>,
-    /// `None` while no instance has been the center yet. The first instance is the center then.
+    /// The instance at the front. While it is `None`, the first instance is.
     center: Option<InstanceId>,
     expanded: bool,
 }
 
 impl Visor {
-    pub fn set_center(&mut self, center: Option<InstanceId>) {
-        self.center = center;
+    pub fn set_center(&mut self, center: InstanceId) {
+        self.center = Some(center);
     }
 
     pub fn set_expanded(&mut self, expanded: bool) {
@@ -36,9 +36,13 @@ impl Visor {
     }
 
     fn center_index(&self) -> usize {
-        self.center
-            .and_then(|center| self.instances.iter().position(|child| *child == center))
-            .unwrap_or_default()
+        let Some(center) = self.center else {
+            return 0;
+        };
+        self.instances
+            .iter()
+            .position(|&instance| instance == center)
+            .expect("the center instance is on the visor")
     }
 }
 
@@ -58,7 +62,7 @@ impl Layouter for Visor {
         else {
             return;
         };
-        // The distance the first and the last center would have if the instances stood side by side.
+        // The distance from the first center to the last if the instances stood side by side.
         let flat_span = children.measurements.iter().map(width_of).sum::<f64>()
             - (width_of(first) + width_of(last)) * 0.5;
         let center_index = self.center_index();
@@ -100,7 +104,10 @@ impl ArrangementRule for Visor {
     }
 
     fn child_removed(&mut self, index: ChildIndex) {
-        self.instances.remove(*index);
+        let removed = self.instances.remove(*index);
+        if self.center == Some(removed) {
+            self.center = None;
+        }
     }
 }
 
@@ -157,7 +164,7 @@ mod tests {
     #[test]
     fn a_collapsed_visor_keeps_all_instances_at_the_front_and_shows_only_the_center() {
         let mut visor = visor_with_instances(3);
-        visor.set_center(Some(visor.instances[2]));
+        visor.set_center(visor.instances[2]);
         let placements = place(&visor, [SLOT_SIZE; 3]);
 
         let front = Transform::from_translation(Vector3::new(150.0, 100.0, 0.0));
@@ -171,7 +178,7 @@ mod tests {
     fn an_expanded_visor_turns_its_center_instance_to_the_front() {
         let mut visor = visor_with_instances(3);
         visor.set_expanded(true);
-        visor.set_center(Some(visor.instances[2]));
+        visor.set_center(visor.instances[2]);
         let placements = place(&visor, [SLOT_SIZE; 3]);
 
         let front = Vector3::new(150.0, 100.0, 0.0);

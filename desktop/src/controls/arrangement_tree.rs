@@ -386,7 +386,7 @@ impl ArrangementTree {
 
     /// Moves `child` into `arrangement`.
     ///
-    /// `index` counts the children without `child`, and `owner` is given only for an outpost.
+    /// `index` counts the children without `child`.
     ///
     /// Panics if that would close a cycle.
     pub fn insert_at<L: ArrangementRule>(
@@ -395,12 +395,10 @@ impl ArrangementTree {
         index: ChildIndex,
         child: LayoutItemRef,
         input: L::ChildInput,
-        owner: Option<LayoutItemRef>,
     ) {
         let parent = self.live_key(arrangement);
         let child = self.live_key(child);
-        let owner = owner.map(|owner| self.live_key(owner));
-        self.records.assert_no_cycle(child, Some(parent), owner);
+        self.records.assert_no_cycle(child, Some(parent), None);
         self.unlink(child);
         let (children, rule) = children_and_rule(&mut self.records[parent]);
         assert!(
@@ -413,7 +411,7 @@ impl ArrangementTree {
         rule_as::<L>(rule).child_inserted(index, input);
         let link = Link::Contained {
             parent,
-            owner: outpost_owner(owner, Some(parent)),
+            owner: None,
         };
         self.records.replace_link(child, link);
         self.next_run.relinked.push(child);
@@ -458,7 +456,7 @@ impl ArrangementTree {
         assert!(
             !matches!(link, Link::Detached),
             "A detached layout item has no owner: insert or anchor it first, or name the owner \
-             with `insert_outpost` or `anchor_outpost` (ADR 0052)"
+             with `anchor_outpost` (ADR 0052)"
         );
         self.records
             .assert_no_cycle(key, link.item_above(), Some(owner));

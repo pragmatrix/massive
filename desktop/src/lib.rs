@@ -1,27 +1,21 @@
 mod aggregates;
 mod application_registry;
-mod coordinate_mapper;
-// Nothing uses the controls until the desktop migrates to them (ADR 0052, Phase 4).
-#[expect(dead_code)]
-#[cfg_attr(not(test), expect(unused_imports))]
+// Outposts, hit layers, and hit clipping have no user yet besides the tests (ADR 0052).
+#[cfg_attr(not(test), expect(dead_code))]
 mod controls;
 pub(crate) mod desktop;
-#[expect(dead_code, unused_imports)]
 mod desktop_controls;
 mod desktop_environment;
-mod desktop_presenter;
 mod desktop_system;
 mod effect_scheduler;
 mod event_router;
 mod focus_path;
 mod hit_tester;
 mod instance_manager;
-mod instance_presenter;
 mod instance_store;
 mod policy;
 mod projects;
 mod security;
-mod structural_location;
 mod targeted_event;
 mod tools;
 mod view_state;

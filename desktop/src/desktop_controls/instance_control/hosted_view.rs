@@ -13,7 +13,7 @@ use massive_scene::prelude::*;
 use massive_shapes::{self as shapes, Shape};
 
 use crate::controls::{Control, LayoutItem, Leaf, Resizes};
-use crate::desktop_system::{FocusableTarget, KeyContext, KeyHandler, KeyInput, KeyOutcome};
+use crate::desktop_system::{DesktopTarget, KeyContext, KeyHandler, KeyInput, KeyOutcome};
 use crate::policy::colors;
 use crate::policy::constants::structural_animation;
 
@@ -35,7 +35,7 @@ pub struct HostedView {
 impl HostedView {
     pub fn new(instance: InstanceId, view_size: SizePx, mut root: InstanceRoot) -> Self {
         let mut item = Leaf::new(LayoutSize::from(view_size));
-        item.set_hit_target(FocusableTarget::Instance(instance));
+        item.set_hit_target(DesktopTarget::Instance(instance));
         let (_, mut fade_location) = identity_location().relative_to(item.location()).submit();
         fade_location.set_alpha(0.0);
         root.attach_to(&fade_location);
@@ -76,7 +76,7 @@ impl HostedView {
         // get a new size in the next layout.
         application_view.resize(self.view_size());
         self.item
-            .set_hit_target(FocusableTarget::View(self.instance, application_view.id));
+            .set_hit_target(DesktopTarget::View(self.instance, application_view.id));
         self.application_view = Some(application_view);
         self.view_alpha.modify(|view_alpha, context| {
             view_alpha.snap(0.0);
@@ -93,7 +93,7 @@ impl HostedView {
     pub fn hide(&mut self) {
         self.application_view = None;
         self.item
-            .set_hit_target(FocusableTarget::Instance(self.instance));
+            .set_hit_target(DesktopTarget::Instance(self.instance));
         self.view_alpha.modify(|view_alpha, _| view_alpha.snap(0.0));
     }
 

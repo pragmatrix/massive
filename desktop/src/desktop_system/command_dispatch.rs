@@ -12,20 +12,20 @@ use super::effects::DesktopEffect;
 use super::selection::Selection;
 use super::{
     ConfigurationCommand, DesktopCommand, DesktopSystem, DesktopTarget, FocusIntent,
-    FocusableTarget, KeyboardFocusReason, Planned, RunningInstances, SelectionOperation,
-    StartInstance, ZoomLevel, reparenting, view_size,
+    KeyboardFocusReason, McpActivation, Planned, RunningInstances, SelectionOperation,
+    StartInstance, ZoomLevel, view_size,
 };
+use crate::controls::exit;
+use crate::desktop_controls::{InstanceRoot, LauncherControl, SlotControl};
 use crate::instance_manager::{InstanceManager, ViewPath};
-use crate::instance_presenter::InstanceRoot;
 use crate::instance_store::InstanceKind;
 use crate::policy::when::{self, ResizingWindow, TogglingFullScreen, Ungrouping};
 use crate::projects::{
-    DEFAULT_NEW_LAUNCHER_NAME, DEFAULT_NEW_PROJECT_NAME, FullScreenMode, LaunchProfile,
-    LaunchProfileId, LauncherPresenter, NamedProject, ProjectId, ProjectPresenter, ProjectSlot,
-    SlotAssignment, SlotContent, SlotPosition,
+    DEFAULT_NEW_LAUNCHER_NAME, DEFAULT_NEW_PROJECT_NAME, LaunchProfile, LaunchProfileId,
+    NamedProject, ProjectId, ProjectSlot, RuntimeConfiguration, SlotAssignment, SlotContent,
+    SlotPosition,
 };
 use crate::security::{self, ConfiguringMcp, ResizingPanels};
-use crate::structural_location::StructuralLocation;
 
 use massive_applications::prelude::*;
 use massive_applications::{
@@ -86,19 +86,22 @@ impl DesktopSystem {
                 } = *start;
                 // An instance an agent starts does not appear next to, or animate out of, the
                 // instance the user works in, which may lie outside the agent's MCP root.
-                let originator_instance = match focus {
+                let originator = match focus {
                     FocusIntent::Follow => self
                         .keyboard_focus
                         .focused()
                         .and_then(|focused| focused.instance()),
                     FocusIntent::Keep => None,
                 };
-                let originating_details = originator_instance
-                    .map(|originator| self.get_origination_details(launcher, originator));
-                let insertion_pos = originating_details
-                    .as_ref()
-                    .map(|d| d.insertion_pos)
-                    .unwrap_or(0);
+                // It stands right of the originator, or at the end when that one is on another
+                // launcher.
+                let siblings = self.aggregates.instances.of_launcher(launcher);
+                let position = originator.map_or(0, |originator| {
+                    siblings
+                        .iter()
+                        .position(|&sibling| sibling == originator)
+                        .map_or(siblings.len(), |index| index + 1)
+                });
                 let (root, view_parent) = match root {
                     Some(root) => (root, None),
                     // Rare case: only a spawned instance needs new scene objects, so the task
@@ -141,9 +144,8 @@ impl DesktopSystem {
                 changes <<= DesktopChange::PresentInstance(
                     InstancePresentation {
                         launcher,
-                        position: insertion_pos,
-                        initial_center_translation: originating_details
-                            .and_then(|od| od.initial_center_translation),
+                        position,
+                        originator,
                         instance,
                         root,
                         parameters,
@@ -154,7 +156,7 @@ impl DesktopSystem {
                 if focus == FocusIntent::Follow {
                     changes <<= DesktopChange::SetZoomLevel(ZoomLevel::Focus);
                     changes += set_focus(
-                        Some(FocusableTarget::Instance(instance)),
+                        Some(DesktopTarget::Instance(instance)),
                         KeyboardFocusReason::PresentInstance,
                     );
                 }
@@ -285,7 +287,7 @@ impl DesktopSystem {
     fn ungroup_command_for_selection(&self) -> Option<ConfigurationCommand> {
         let focused = self.keyboard_focus.focused();
         let focused_project = match focused {
-            Some(FocusableTarget::Project(project)) => Some(project),
+            Some(DesktopTarget::Project(project)) => Some(project),
             _ => None,
         };
         // Selecting all slots of the root does not count.
@@ -323,14 +325,14 @@ impl DesktopSystem {
         let mut changes: Changes = Changes::Empty;
 
         match self.keyboard_focus.focused() {
-            Some(FocusableTarget::Launcher(launcher))
+            Some(DesktopTarget::Launcher(launcher))
                 if !self.aggregates.instances.of_launcher(launcher).is_empty() =>
             {
                 changes <<= DesktopChange::ToggleFullScreenMode(
                     ToggleFullScreenModeTarget::Launcher(launcher),
                 );
             }
-            Some(FocusableTarget::Instance(instance) | FocusableTarget::View(instance, _)) => {
+            Some(DesktopTarget::Instance(instance) | DesktopTarget::View(instance, _)) => {
                 // An assistant toggles its own temporary mode; a base
                 // instance toggles its launcher's mode (ADR 0014).
                 let state = &self.aggregates.instances[instance];
@@ -381,7 +383,7 @@ impl DesktopSystem {
                 };
             }
             DesktopChange::PresentInstance(presentation) => {
-                self.present_instance(*presentation)?;
+                self.present_instance(*presentation);
             }
             DesktopChange::HideInstance(instance) => {
                 self.hide_instance(instance, instance_manager)?;
@@ -408,40 +410,16 @@ impl DesktopSystem {
                 }
             }
             DesktopChange::ToggleFullScreenMode(target) => {
-                let changed_targets: Vec<DesktopTarget> = match target {
+                match target {
                     ToggleFullScreenModeTarget::Launcher(launcher) => {
-                        let mode = self.aggregates.configuration[launcher].full_screen_mode;
-                        self.aggregates
-                            .configuration
-                            .launcher_mut(launcher)
-                            .expect("the launcher of a focused target is in the configuration")
-                            .full_screen_mode = mode.toggled();
-
-                        self.aggregates
-                            .instances
-                            .of_launcher(launcher)
-                            .iter()
-                            .flat_map(|&instance| self.instance_view_targets(instance))
-                            .collect()
+                        self.toggle_launcher_full_screen_mode(launcher);
                     }
                     ToggleFullScreenModeTarget::AssistantInstance(instance) => {
                         self.toggle_assistant_full_screen_mode(instance);
-
-                        self.instance_view_targets(instance)
                     }
-                };
-
-                // The fullscreen scale lives on the views' placements AND their
-                // measurements (panel size vs window size), so the toggle must
-                // measure the views: the Instance measure treats already-measured
-                // children as valid, and Place(Instance) computed from a stale
-                // window-size view measurement dead-ends the visor layout until
-                // the next focus or rotation re-measures.
+                }
                 // The live mode toggle is a configuration change the caller
                 // persists (ADR 0013; 0014).
-                for target in changed_targets {
-                    DesktopEffect::Measure(target).mark();
-                }
                 DesktopEffect::PersistConfiguration.mark();
             }
             DesktopChange::WindowResized(window_state) => {
@@ -453,25 +431,13 @@ impl DesktopSystem {
                     ResizingWindow::KeepLastSize => return Ok(ChangeOutput::default()),
                 }
                 self.window_state = window_state;
-                // Only instances in Full Screen Mode are measured at the window size (ADR 0014,
-                // ADR 0019). Measuring an instance does not measure its title bar and view again,
-                // so each of them is marked.
+                self.control.set_window_size(window_state.inner_size);
+                // Only instances in Full Screen Mode follow the window size (ADR 0014, ADR 0019).
                 //
                 // Looking at every instance to find them is an accepted exception to the incremental
                 // work AGENTS.md asks for. Avoiding it needs a stored set of these instances.
-                let configuration = &self.aggregates.configuration;
-                for (instance, state) in self.aggregates.instances.iter() {
-                    match state.presented_full_screen_mode(configuration) {
-                        FullScreenMode::Regular => {}
-                        FullScreenMode::FullScreen => {
-                            for target in self.instance_view_targets(instance) {
-                                DesktopEffect::Measure(target).mark();
-                            }
-                        }
-                    }
-                }
+                self.update_all_view_sizes();
                 DesktopEffect::UpdateDesiredCamera.mark();
-                DesktopEffect::LayoutZoomLevelIndicator.mark();
             }
             DesktopChange::ToggleWindowFullScreen => {
                 // The handling decides the requested state from the recorded live state. The window
@@ -481,10 +447,8 @@ impl DesktopSystem {
             }
             DesktopChange::ResizeAll(size_px) => {
                 self.default_view_size = size_px;
-                // Root measurement otherwise reuses descendant measurements made for the previous
-                // panel extent, leaving project and matrix slots at their old sizes.
-                self.layout_state.clear();
-                DesktopEffect::Measure(DesktopTarget::Desktop).mark();
+                self.control.set_slot_extent(self.slot_extent());
+                self.update_all_view_sizes();
             }
             DesktopChange::ForwardEvents(transitions) => {
                 // The forwarded transitions may move the pointer focus, which the hover outline
@@ -544,11 +508,10 @@ impl DesktopSystem {
             DesktopEffect::RefreshMcpIndicators(project).mark();
         }
         self.apply_configuration_change(change, instance_manager)?;
-        self.aggregates.debug_assert_structure_matches();
         Ok(ChangeOutput::default())
     }
 
-    /// Applies `change` to the configuration, and with it to the hierarchy and the presenters.
+    /// Applies `change` to the configuration, and with it to the controls.
     fn apply_configuration_change(
         &mut self,
         change: ConfigurationChange,
@@ -564,27 +527,24 @@ impl DesktopSystem {
                 self.aggregates
                     .configuration
                     .assign_slot(parent, slot, assignment);
-                self.add_slot_content(parent, target)?;
+                self.add_slot_content(target);
             }
             ConfigurationChange::ClearSlot { slot } => {
                 if let Some(content) = self.aggregates.configuration.content_at(slot) {
                     self.move_focus_out_of(
-                        content.focusable_target(),
+                        content.target(),
                         slot.project.into(),
                         instance_manager,
                     )?;
-                    self.remove_target(&content.target())?;
+                    self.check_not_focused(content.target())?;
+                    // Everything below the content goes with its control.
+                    drop(self.project_control_mut(slot.project).take_slot(content));
                 }
-                // A cleared project takes its whole subtree along, so every presenter below it
-                // goes too. Its counts are dropped by the refresh, which finds it gone.
                 let removed = self.aggregates.configuration.clear_slot(slot);
                 for content in removed.content {
                     match content {
-                        SlotContent::Launcher(launcher) => {
-                            self.aggregates.launchers.remove(&launcher)?;
-                        }
+                        SlotContent::Launcher(_) => {}
                         SlotContent::Project(project) => {
-                            self.aggregates.projects.remove(&project)?;
                             self.navigation_state.forget_focus_slot(project);
                             DesktopEffect::RefreshColumnCount(project).mark();
                         }
@@ -596,15 +556,18 @@ impl DesktopSystem {
             }
             ConfigurationChange::MoveSlot { source, dest } => {
                 if self.aggregates.configuration.move_slot(source, dest) {
-                    if source.project != dest.project {
-                        let content = self
-                            .aggregates
-                            .configuration
-                            .content_at(dest)
-                            .expect("the moved content sits in the destination slot");
-                        reparenting::apply(content, dest.project, &mut self.aggregates)?;
+                    let content = self
+                        .aggregates
+                        .configuration
+                        .content_at(dest)
+                        .expect("the moved content sits in the destination slot");
+                    if source.project == dest.project {
+                        self.sync_slot_position(content);
+                    } else {
+                        let moved = self.project_control_mut(source.project).take_slot(content);
+                        self.project_control_mut(dest.project)
+                            .insert_slot(dest.position, moved);
                     }
-                    DesktopEffect::Measure(DesktopTarget::matrix(source.project)).mark();
                 }
             }
             ConfigurationChange::Group {
@@ -615,18 +578,22 @@ impl DesktopSystem {
                 self.aggregates
                     .configuration
                     .group_slots(&slots, &into_project);
-                let contents = self.slot_contents_of(project);
-                let followed_content = *contents.first().expect("a grouping takes slots");
-                let content_location = self.aggregates.slot_content_location(followed_content).id();
-                self.add_slot_content(slots.project, project.into())?;
-                self.aggregates
-                    .projects
-                    .get_mut(&project)
-                    .expect("the grouped project has a presenter")
-                    .animate_in_with(content_location);
-                for content in contents {
-                    reparenting::apply(content, project, &mut self.aggregates)?;
+                let mut group = self
+                    .aggregates
+                    .new_project_control(project, self.slot_extent());
+                let configuration = &self.aggregates.configuration;
+                let parent = self
+                    .control
+                    .project_mut(slots.project, configuration)
+                    .expect("the project of grouped slots has a control");
+                for (position, content) in configuration.ordered_slots_of(project) {
+                    group.insert_slot(position, parent.take_slot(content));
                 }
+                let (_, followed) = configuration
+                    .first_slot(project)
+                    .expect("a grouping takes slots");
+                group.animate_in_with(followed);
+                parent.insert_slot(position_of(project, configuration), group.into());
             }
             ConfigurationChange::Ungroup { slot } => {
                 let project = self
@@ -634,29 +601,32 @@ impl DesktopSystem {
                     .configuration
                     .child_project_at(slot.project, slot.position)
                     .expect("an ungrouped slot holds a project");
-                let contents = self.slot_contents_of(project);
-                let moved_content = *contents.first().expect("an ungrouped project holds slots");
                 self.aggregates.configuration.ungroup_slot(slot);
-                // The contents leave the project's matrix before the project fades out attached to
-                // one of them, or each would be the other's parent in the scene.
-                for content in contents {
-                    reparenting::apply(content, slot.project, &mut self.aggregates)?;
+                let configuration = &self.aggregates.configuration;
+                let parent = self
+                    .control
+                    .project_mut(slot.project, configuration)
+                    .expect("the project of an ungrouped slot has a control");
+                let SlotControl::Project(mut ungrouped) = parent.take_slot(project.into()) else {
+                    unreachable!("an ungrouped slot holds a project");
+                };
+                for slot in ungrouped.take_slots() {
+                    parent.insert_slot(position_of(slot.content(), configuration), slot);
                 }
                 self.move_focus_out_of(project.into(), slot.project.into(), instance_manager)?;
-                self.remove_target(&project.into())?;
-                let presenter = self.aggregates.projects.remove(&project)?;
-                presenter
-                    .fade_out_attached_to(self.aggregates.slot_content_location(moved_content));
+                self.check_not_focused(project.into())?;
+                // Only its header is left to fade out.
+                exit(ungrouped);
                 self.navigation_state.forget_focus_slot(project);
                 DesktopEffect::RefreshColumnCount(project).mark();
             }
             ConfigurationChange::SwapSlots { parent, a, b } => {
                 self.aggregates.configuration.swap_slots(parent, a, b);
-                DesktopEffect::Measure(DesktopTarget::matrix(parent)).mark();
+                self.sync_slot_positions(parent, [a, b]);
             }
             ConfigurationChange::RelocateSlots { parent, moves } => {
                 self.aggregates.configuration.relocate_slots(parent, &moves);
-                DesktopEffect::Measure(DesktopTarget::matrix(parent)).mark();
+                self.sync_slot_positions(parent, moves.iter().map(|slot_move| slot_move.to));
             }
             // The startup launcher is consumed at boot (`Setup`); the runtime model
             // does not retain the resolved launcher. The path is what persists, so
@@ -673,90 +643,57 @@ impl DesktopSystem {
         Ok(())
     }
 
-    fn slot_contents_of(&self, project: ProjectId) -> Vec<SlotContent> {
-        self.aggregates
+    /// Shows `content` where the configuration places it now. It stays in its project.
+    fn sync_slot_position(&mut self, content: SlotContent) {
+        let slot = self
+            .aggregates
             .configuration
-            .ordered_slots_of(project)
-            .map(|(_, content)| content)
-            .collect()
+            .slot_of_content(content)
+            .expect("moved content sits in a slot");
+        self.project_control_mut(slot.project)
+            .set_slot_position(content, slot.position);
     }
 
-    /// Adds the presenter of the root project and its place in the hierarchy.
-    pub fn add_root_project(&mut self) -> Result<()> {
-        let root = ProjectId::ROOT;
-        self.aggregates
-            .hierarchy
-            .add(DesktopTarget::Desktop, root.into())?;
-        self.insert_project_presenter(self.desktop_presenter.location.insert_child(), root)
-    }
-
-    /// Adds the presenter of new `content` and its place in the hierarchy, below the matrix of
-    /// `parent`.
-    fn add_slot_content(&mut self, parent: ProjectId, content: SlotContent) -> Result<()> {
-        let under = DesktopTarget::matrix(parent);
-        self.aggregates
-            .hierarchy
-            .add(under.clone(), content.target())?;
-        DesktopEffect::Measure(under).mark();
-
-        match content {
-            SlotContent::Launcher(id) => {
-                let name = self.aggregates.configuration[id].name.clone();
-                self.insert_launcher_presenter(parent, id, name)
-            }
-            SlotContent::Project(id) => {
-                // A nested project's scene node hangs under the matrix that hosts its slot,
-                // because its placement is relative to that matrix.
-                let location = self
-                    .aggregates
-                    .project_matrix_location(parent)
-                    .insert_child();
-                self.insert_project_presenter(location, id)
+    /// Shows the contents that the configuration now has at `positions` of `project` there.
+    fn sync_slot_positions(
+        &mut self,
+        project: ProjectId,
+        positions: impl IntoIterator<Item = SlotPosition>,
+    ) {
+        let configuration = &self.aggregates.configuration;
+        let control = self
+            .control
+            .project_mut(project, configuration)
+            .expect("a project whose slots move has a control");
+        for position in positions {
+            if let Some(content) = configuration.content_at((project, position)) {
+                control.set_slot_position(content, position);
             }
         }
     }
 
-    /// Inserts the presenter of a new project, whose header and matrix take their places in the
-    /// hierarchy.
-    ///
-    /// Fails if the project has a presenter already.
-    fn insert_project_presenter(
-        &mut self,
-        location: StructuralLocation,
-        id: ProjectId,
-    ) -> Result<()> {
-        let parts = [DesktopTarget::header(id), DesktopTarget::matrix(id)];
-        self.aggregates.hierarchy.add_nested(id.into(), parts)?;
-        let presenter = ProjectPresenter::new(
-            id,
-            &self.project_header_text(id),
-            self.mcp_activation(id),
-            location,
-        );
-        self.aggregates.projects.insert(id, presenter)
-    }
-
-    /// Inserts the launcher presenter for a newly assigned launcher. `AssignSlot`
-    /// never re-assigns an existing launcher id, so an existing presenter is an
-    /// invariant violation and fails loudly here.
-    fn insert_launcher_presenter(
-        &mut self,
-        parent: ProjectId,
-        id: LaunchProfileId,
-        name: String,
-    ) -> Result<()> {
-        let location = self
-            .aggregates
-            .project_matrix_location(parent)
-            .insert_child();
-        let presenter = LauncherPresenter::new(
-            location,
-            id,
-            name,
-            self.mcp_activation(parent),
-            massive_geometry::Size::default(),
-        );
-        self.aggregates.launchers.insert(id, presenter)
+    /// Adds the control of `content`, which was assigned to a slot, to the project of that slot.
+    fn add_slot_content(&mut self, content: SlotContent) {
+        let slot_extent = self.slot_extent();
+        let configuration = &self.aggregates.configuration;
+        let slot = configuration
+            .slot_of_content(content)
+            .expect("added content sits in a slot");
+        let control = match content {
+            SlotContent::Launcher(launcher) => LauncherControl::new(
+                launcher,
+                &configuration[launcher].name,
+                McpActivation::of(slot.project, configuration),
+                slot_extent,
+            )
+            .into(),
+            SlotContent::Project(project) => self
+                .aggregates
+                .new_project_control(project, slot_extent)
+                .into(),
+        };
+        self.project_control_mut(slot.project)
+            .insert_slot(slot.position, control);
     }
 
     fn apply_instance_submission(
@@ -788,19 +725,19 @@ impl DesktopSystem {
                 Ok(ChangeOutput::default())
             }
             InstanceChange::CreateView(creation_info) => {
-                self.present_view(instance, &creation_info)?;
+                self.present_view(instance, &creation_info, instance_manager)?;
                 let mut output = ChangeOutput::default();
 
                 // If this instance is currently focused and the new view is primary, make it
                 // foreground so that the view is focused. Emitted as a follow-up change so the
                 // focus transition (and its navigation-affinity reset) flows through change
                 // application like every other focus change.
-                if let (Some(FocusableTarget::Instance(focused_instance)), ViewRole::Primary) =
+                if let (Some(DesktopTarget::Instance(focused_instance)), ViewRole::Primary) =
                     (self.keyboard_focus.focused(), &creation_info.role)
                     && focused_instance == instance
                 {
                     output.changes += set_focus(
-                        Some(FocusableTarget::View(instance, creation_info.id)),
+                        Some(DesktopTarget::View(instance, creation_info.id)),
                         KeyboardFocusReason::PromotePrimaryView,
                     );
                 }
@@ -838,12 +775,9 @@ impl DesktopSystem {
             }
             ViewChange::SetTitle(title) => {
                 debug!("Setting title: {title}");
-                self.aggregates
-                    .instance_presenters
-                    .get_mut(&view_path.instance)
-                    .expect("a running instance has a presenter")
+                window_state.title.clone_from(&title);
+                self.instance_control_mut(view_path.instance)
                     .set_view_title(&title);
-                window_state.title = title;
             }
             ViewChange::SetCursor(cursor) => {
                 debug!("Setting cursor: {cursor}");
@@ -1077,23 +1011,16 @@ impl DesktopSystem {
             .launcher(launcher)
             .map(|_| launcher)
     }
+}
 
-    /// The layout targets a change to `instance`'s presentation must measure:
-    /// the instance itself plus its primary view, when it has one. The view's
-    /// *measurement* (panel vs window size) and its placement both depend on
-    /// Full Screen Mode, so a toggle must invalidate both.
-    fn instance_view_targets(&self, instance: InstanceId) -> Vec<DesktopTarget> {
-        let mut targets = vec![instance.into(), DesktopTarget::title_bar(instance)];
-        if let Some(view) = self
-            .aggregates
-            .instances
-            .get(instance)
-            .and_then(|state| state.view.as_ref())
-        {
-            targets.push(DesktopTarget::view(instance, view.id()));
-        }
-        targets
-    }
+fn position_of(
+    content: impl Into<SlotContent>,
+    configuration: &RuntimeConfiguration,
+) -> SlotPosition {
+    configuration
+        .slot_of_content(content)
+        .expect("content that is shown sits in a slot")
+        .position
 }
 
 /// New, empty slot content of the requested kind, named `name` or by the kind's default.
