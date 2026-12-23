@@ -2,17 +2,11 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc::UnboundedSender;
 
-use massive_animation::Movement;
-use massive_applications::prelude::*;
 use massive_applications::{InstanceId, InstanceMessage, ViewEvent, ViewId};
-use massive_geometry::{Rect, Size, SizePx, Transform};
-use massive_layout::Size as LayoutSize;
-use massive_motion::Animated;
+use massive_geometry::Rect;
 use massive_scene::LocationSpace;
-use massive_scene::prelude::*;
-use massive_shapes::{self as shapes, Shape};
 
-use crate::controls::{Control, LayoutItem, Leaf, Resizes};
+use crate::controls::prelude::*;
 use crate::desktop_system::{DesktopTarget, KeyContext, KeyHandler, KeyInput, KeyOutcome};
 use crate::policy::colors;
 use crate::policy::constants::structural_animation;

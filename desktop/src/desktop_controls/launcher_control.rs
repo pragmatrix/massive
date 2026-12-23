@@ -5,14 +5,14 @@ use indexmap::IndexMap;
 use uuid::Uuid;
 
 use massive_applications::{InstanceId, InstanceParameters, ViewEvent};
-use massive_geometry::{SizePx, Transform, TransformedBox, Vector3};
+use massive_geometry::TransformedBox;
 use massive_layout::{LayerRole, LayerSizing, Layered};
 
 use launcher_face::LauncherFace;
 use visor::Visor;
 
 use super::InstanceControl;
-use crate::controls::{Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Resizes};
+use crate::controls::prelude::*;
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
     Commands, DesktopCommand, DesktopTarget, FocusIntent, KeyContext, KeyHandler, KeyInput,

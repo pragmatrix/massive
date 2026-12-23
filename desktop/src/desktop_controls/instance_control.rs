@@ -3,11 +3,11 @@ mod hosted_view;
 use uuid::Uuid;
 
 use massive_applications::{InstanceId, InstanceParameters};
-use massive_geometry::{Size3, SizePx};
-use massive_layout::{Size as LayoutSize, VStack};
+use massive_geometry::Size3;
+use massive_layout::VStack;
 
 use super::title_bar::{TitleBar, TitleBarHeight, TitleBarStyle};
-use crate::controls::{Arrangement, Control, LayoutItem, Resizes};
+use crate::controls::prelude::*;
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
     DesktopCommand, DesktopTarget, FocusIntent, KeyContext, KeyHandler, KeyInput, KeyOutcome,

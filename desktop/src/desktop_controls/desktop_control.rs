@@ -2,15 +2,15 @@ mod badge;
 mod hover_outline;
 
 use massive_applications::InstanceId;
-use massive_geometry::{SizePx, Transform, TransformedBox, Vector3};
-use massive_layout::{Size as LayoutSize, VStack};
+use massive_geometry::TransformedBox;
+use massive_layout::VStack;
 use massive_scene::LocationSpace;
 
 use badge::Badge;
 use hover_outline::HoverOutline;
 
 use super::{InstanceControl, LauncherControl, ProjectControl, SlotControl};
-use crate::controls::{Anchoring, Arrangement, Control, LayoutItem, LayoutItemRef, Leaf, Resizes};
+use crate::controls::prelude::*;
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
     DesktopCommand, DesktopTarget, DesktopTopology, KeyContext, KeyHandler, KeyInput, KeyOutcome,

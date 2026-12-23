@@ -3,17 +3,11 @@ use std::time::Instant;
 use winit::event::MouseButton;
 use winit::keyboard::ModifiersState;
 
-use massive_animation::Movement;
 use massive_applications::ViewEvent;
-use massive_applications::prelude::*;
-use massive_geometry::{Color, Size, SizePx};
+use massive_geometry::Color;
 use massive_input::EventManager;
-use massive_layout::Size as LayoutSize;
-use massive_motion::{Animated, AnimationProgress};
-use massive_scene::prelude::*;
-use massive_shapes::{self as shapes, IntoShape, Shape, Size as SizeExt};
 
-use crate::controls::{Control, LayoutItem, Leaf, Resizes};
+use crate::controls::prelude::*;
 use crate::policy::colors;
 use crate::policy::constants::{launcher, mcp_indicator};
 
