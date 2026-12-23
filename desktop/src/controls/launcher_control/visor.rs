@@ -5,6 +5,7 @@ use massive_layout::{
     Placement, Rect, Size,
 };
 
+use crate::controls::scale_to_fit;
 use crate::policy::constants::visor;
 
 /// Keeps the radius positive when the instances have no width.
@@ -109,15 +110,6 @@ impl ArrangementRule for Visor {
             self.center = None;
         }
     }
-}
-
-/// Returns the scale at which `size` fits `slot_size`, at most 1.
-fn scale_to_fit(size: Size<3>, slot_size: Size<3>) -> f64 {
-    [0, 1]
-        .into_iter()
-        .filter(|&axis| size[axis] > slot_size[axis])
-        .map(|axis| f64::from(slot_size[axis]) / f64::from(size[axis]))
-        .fold(1.0, f64::min)
 }
 
 /// Returns where the instance at `index` stands on the arc, relative to the center instance.

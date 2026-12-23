@@ -58,7 +58,7 @@ pub use commands::{
     StartInstance,
 };
 pub use configuration_planning::{Planned, Refusal};
-pub use fullscreen::{fullscreen_scale, view_size};
+pub use fullscreen::view_size;
 pub use key_delivery::{KeyContext, KeyFocus, KeyHandler, KeyOutcome};
 pub use key_input::KeyInput;
 pub use keyboard_focus::InputFocus;

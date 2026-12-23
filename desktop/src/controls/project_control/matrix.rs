@@ -8,7 +8,7 @@ use massive_layout::{
     Placement, Rect, Size,
 };
 
-use crate::desktop_system::fullscreen_scale;
+use crate::controls::scale_to_fit;
 use crate::policy::constants::matrix::INTERVAL_SPACING;
 use crate::projects::{MatrixRect, SlotContent, SlotPosition};
 
@@ -87,16 +87,16 @@ impl Matrix {
     /// stay comparable (ADR 0023).
     // Architecture: the shared scale is under discussion, see ADR 0023, "Under discussion".
     fn project_scale(&self, children: &[MeasuredLayout<3>]) -> f64 {
-        let mut largest = SizePx::zero();
+        let mut largest = Size::EMPTY;
         for ((_, content), child) in self.slots.iter().zip(children) {
             match content {
                 SlotContent::Project(_) => {
-                    largest = largest.max(SizePx::new(child.size[0], child.size[1]));
+                    largest = Size([0, 1, 2].map(|axis| max(largest[axis], child.size[axis])));
                 }
                 SlotContent::Launcher(_) => {}
             }
         }
-        fullscreen_scale(self.slot_extent, largest).min(1.0)
+        scale_to_fit(largest, self.slot_extent.into())
     }
 
     /// Computes the height of every row into `rows.extents`, and where it starts into

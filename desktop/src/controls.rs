@@ -7,6 +7,8 @@
 //! Which slots, launchers, and instances exist is decided elsewhere, in the desktop configuration
 //! and the instance store. Every change of those is followed by the same change here.
 
+use massive_layout::Size as LayoutSize;
+
 mod desktop_control;
 mod instance_control;
 mod launcher_control;
@@ -23,3 +25,12 @@ pub use instance_control::{
 pub use launcher_control::LauncherControl;
 pub use project_control::ProjectControl;
 pub use slot_control::SlotControl;
+
+/// Returns the scale at which `size` fits `slot_size`, at most 1.
+fn scale_to_fit(size: LayoutSize<3>, slot_size: LayoutSize<3>) -> f64 {
+    [0, 1]
+        .into_iter()
+        .filter(|&axis| size[axis] > slot_size[axis])
+        .map(|axis| f64::from(slot_size[axis]) / f64::from(size[axis]))
+        .fold(1.0, f64::min)
+}

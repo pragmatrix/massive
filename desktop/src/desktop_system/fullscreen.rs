@@ -51,15 +51,6 @@ impl DesktopSystem {
     }
 }
 
-pub fn fullscreen_scale(panel_size: SizePx, view_size: SizePx) -> f64 {
-    if !view_size.is_empty() {
-        (panel_size.width as f64 / view_size.width as f64)
-            .min(panel_size.height as f64 / view_size.height as f64)
-    } else {
-        1.0
-    }
-}
-
 /// The size a view presents at in `mode` (ADR 0014, ADR 0019): the default size, or the window
 /// below the instance title bar. The title bar spans the same width.
 pub fn view_size(
