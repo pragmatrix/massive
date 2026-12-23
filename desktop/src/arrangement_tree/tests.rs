@@ -115,13 +115,13 @@ async fn an_entry_from_shows_the_location_at_its_origin_and_animates_it_in() {
 }
 
 #[tokio::test]
-async fn an_entry_following_follows_a_leader_added_in_the_same_transaction() {
+async fn an_item_follows_a_leader_added_in_the_same_transaction() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
         lay_out_animating();
         let mut follower = Arrangement::new(Probe::extent());
         let mut leader = leaf(10);
-        follower.set_entry(Entry::Following(leader.to_ref()));
+        follower.follow(leader.to_ref());
         follower.insert_at(0.into(), &mut leader, 0);
         root.insert_at(0.into(), &mut follower, 0);
 
@@ -140,12 +140,12 @@ async fn an_entry_following_follows_a_leader_added_in_the_same_transaction() {
 }
 
 #[tokio::test]
-async fn an_entry_following_a_dropped_leader_enters_at_once() {
+async fn an_item_that_would_follow_a_dropped_leader_enters_at_once() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
         lay_out_animating();
         let mut follower = leaf(10);
-        follower.set_entry(Entry::Following(leaf(10).to_ref()));
+        follower.follow(leaf(10).to_ref());
         root.insert_at(0.into(), &mut follower, 0);
 
         let changes = lay_out_animating();
@@ -157,12 +157,12 @@ async fn an_entry_following_a_dropped_leader_enters_at_once() {
 }
 
 #[tokio::test]
-async fn an_entry_following_a_leader_not_below_its_follower_enters_at_once() {
+async fn an_item_that_would_follow_a_leader_not_below_it_enters_at_once() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
         let mut follower = leaf(10);
         let mut sibling = leaf(10);
-        follower.set_entry(Entry::Following(sibling.to_ref()));
+        follower.follow(sibling.to_ref());
         root.insert_at(0.into(), &mut follower, 0);
         root.insert_at(1.into(), &mut sibling, 20);
 
@@ -174,26 +174,33 @@ async fn an_entry_following_a_leader_not_below_its_follower_enters_at_once() {
     .await;
 }
 
+/// The renderer ends the following when the item gets an animation of its own, so the run must send
+/// that one first.
 #[tokio::test]
-async fn an_item_shown_again_whose_leader_moved_out_from_below_it_enters_at_once() {
+async fn an_item_that_moves_in_the_run_that_lets_it_follow_ends_up_following() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
         let mut follower = Arrangement::new(Probe::extent());
         let mut leader = leaf(10);
-        follower.set_entry(Entry::Following(leader.to_ref()));
         follower.insert_at(0.into(), &mut leader, 0);
         root.insert_at(0.into(), &mut follower, 0);
         lay_out_animating();
-        follower.detach();
-        lay_out_animating();
 
-        root.insert_at(0.into(), &mut leader, 20);
-        root.insert_at(0.into(), &mut follower, 0);
+        root.set_child_input(&follower, 40);
+        follower.follow(leader.to_ref());
         let changes = lay_out_animating();
 
-        let shown = shown_at_once(&changes, follower.location()).expect("is shown again");
-        assert_eq!(shown.parent, LocationParent::Location(root.location()));
-        assert!(transitions_of(&changes, follower.location()).is_empty());
+        let last_kind = changes
+            .iter()
+            .rev()
+            .find_map(|change| transition(change, follower.location()))
+            .map(|(_, kind)| kind);
+        assert_eq!(
+            last_kind,
+            Some(TransitionKind::Follow {
+                leader: leader.location()
+            })
+        );
     })
     .await;
 }

@@ -85,8 +85,11 @@ impl TitleBar {
         &mut self.item
     }
 
+    pub fn style(&self) -> TitleBarStyle {
+        self.style
+    }
+
     /// Returns the whole text, also where the bar shows it elided.
-    #[cfg(test)]
     pub fn text(&self) -> &str {
         &self.text
     }

@@ -75,6 +75,12 @@ impl ProjectControl {
         &mut self.item
     }
 
+    /// Returns the layout item of the header.
+    #[cfg(test)]
+    pub fn header_item(&self) -> &LayoutItem {
+        self.header.layout_item()
+    }
+
     pub fn slot(&self, content: SlotContent) -> Option<&SlotControl> {
         self.slots.get(&content)
     }
@@ -157,8 +163,23 @@ impl ProjectControl {
     /// (ADR 0026).
     pub fn animate_in_with(&mut self, content: SlotContent) {
         let leader = self.slots[&content].layout_item().to_ref();
-        self.item.set_entry(Entry::Following(leader));
+        self.item.follow(leader);
         self.header.fade_in();
+    }
+
+    /// Shows the header where the header of an ungrouped project was, above the slot with `content`
+    /// that came out of it (ADR 0052).
+    ///
+    /// The project must hold only the slots of the ungrouped one.
+    pub fn take_over_header(&mut self, content: SlotContent) {
+        // The header would widen slowly from its old width, so a new one starts at its full width.
+        self.header = TitleBar::new(self.header.style(), self.header.text());
+        self.item
+            .insert_at(0.into(), self.header.layout_item_mut(), ());
+        // The header's old place is far outside the window, because the camera shows the slots. On
+        // its way from there it would sweep through the window, enlarged.
+        let leader = self.slots[&content].layout_item().to_ref();
+        self.item.follow(leader);
     }
 
     /// Returns the box that the columns and rows of `rect` cover, or `None` when `rect` reaches

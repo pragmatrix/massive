@@ -62,6 +62,15 @@ impl LayoutItem {
         with_tree(|tree| tree.set_entry(self.to_ref(), entry));
     }
 
+    /// Lets the item move together with `leader` while `leader` animates, from the next layout run
+    /// on.
+    ///
+    /// The item jumps to its place around `leader`, which must be below the item. If it is not, the
+    /// item does not follow it, and the run logs a warning.
+    pub fn follow(&mut self, leader: LayoutItemRef) {
+        with_tree(|tree| tree.follow(self.to_ref(), leader));
+    }
+
     /// Makes the item hittable.
     ///
     /// A hit test returns `target`, which says what the item stands for, such as a desktop target.
@@ -177,9 +186,6 @@ pub enum Entry {
     /// Animates from this transform, which is relative to the parent and pivoted at the origin. The
     /// item does not fade in. Boxed, because every item stores an entry and few use this one.
     From(Box<Transform>),
-    /// Moves together with this layout item, its leader, while the leader animates. The leader must
-    /// be below the item, or else the item appears at once. Each fallback is logged as a warning.
-    Following(LayoutItemRef),
 }
 
 /// Where a layout item is once its animations have ended, as of the last layout run.

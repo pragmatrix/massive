@@ -289,7 +289,7 @@ One scene change that writes a location and its transform and says how the rende
 _Avoid_: mark, transition flag, transitioned location
 
 **Follower**:
-A location that a location transition lets follow the structural animation of its leader. While the leader animates, the renderer derives the follower's presence from the leader's animation and the local transforms between the two, and the follower counts as animating for the locations below it. It fades with the locations above it. Following ends with the leader's animation, when the leader is no longer below the follower, or when a location transition changes the follower's own alpha. A new group follows the content of one of its slots, so the two cannot drift apart (ADR 0050).
+A location that a location transition lets follow the structural animation of its leader. While the leader animates, the renderer derives the follower's presence from the leader's animation and the local transforms between the two, and the follower counts as animating for the locations below it. It fades with the locations above it. Following ends with the leader's animation, when the leader is no longer below the follower, or when a location transition changes the follower's own alpha. A new group follows the content of one of its slots, so the two cannot drift apart (ADR 0050). A project whose only nested project is ungrouped follows one of the slots that came out of it (ADR 0052).
 _Avoid_: rider, tracker, attached location
 
 **Leader**:
@@ -616,7 +616,7 @@ _Avoid_: widget, node, presenter
 The dense ids of one kind of thing, such as one scene object kind. A released id is reused first, so the ids stay small enough to index plain vectors (ADR 0040).
 
 **Entry**:
-How a layout item's scene location enters each time a layout run shows it again, the first time included: at once, from a given transform, or following another layout item (ADR 0050, ADR 0052).
+How a layout item's scene location enters each time a layout run shows it again, the first time included: at once, or from a given transform (ADR 0050, ADR 0052).
 _Avoid_: arrival mode, spawn transform
 
 **Target box**:

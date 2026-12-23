@@ -309,61 +309,100 @@ async fn ungroup_reverses_group() -> Result<()> {
     .await
 }
 
-/// An ungrouped project fades out where it was, while its content moves away (ADR 0052).
+/// The header of the next outer project appears right above the ungrouped slots at its normal size,
+/// also while the ungrouping before it still animates.
+///
+/// Left to itself, it would come from far outside the window at several times that size, because the
+/// camera follows the slots.
 #[tokio::test]
-async fn an_ungrouped_project_fades_out_where_it_was() -> Result<()> {
-    use crate::policy::constants::structural_animation;
+async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() -> Result<()> {
+    const NESTED: &str = r#"
+        startup "/outer/middle/inner/left"
+        project outer at="0,0" {
+            project middle at="0,0" {
+                project inner at="0,0" {
+                    launcher left at="0,0"
+                    launcher right at="1,0"
+                }
+            }
+        }
+    "#;
+    // Fewer than an animation takes, so every ungrouping interrupts the one before it.
+    const FRAMES_PER_UNGROUPING: u32 = 2;
+    const FRAMES_PER_ANIMATION: u32 = 8;
 
     with_desktop_context(async {
         let mut scene = RenderedScene::default();
         let frame = massive_applications::begin_frame();
-        let NestedSiblings {
-            mut system,
-            mut instance_manager,
-            instance_b,
-            ..
-        } = nested_siblings()?;
-        let launcher_b = system.launcher_of(instance_b);
-        let project = system
-            .project_hosting(launcher_b)
-            .expect("a project hosts the launcher");
-        let locations = [
-            system.location_of(DesktopTarget::Project(project)),
-            system.location_of(DesktopTarget::Launcher(launcher_b)),
-        ];
-        scene.submit(&mut system, frame);
-        let [project_before, content_before] = scene.world_matrices(locations);
-
-        let frame = massive_applications::begin_frame();
-        let changes = system.plan(
-            ConfigurationCommand::Ungroup {
-                project,
-                focus: FocusIntent::Keep,
-            }
-            .into(),
-        )?;
+        let (mut system, receiver) = system_from(NESTED);
+        let mut instance_manager = instance_manager(&receiver);
+        replay_boot(&mut system, &mut instance_manager)?;
+        let launcher = system
+            .aggregates
+            .configuration
+            .boot_launcher()
+            .expect("the test configuration has a startup launcher");
         system.transact(
-            changes,
+            set_focus(
+                Some(DesktopTarget::Launcher(launcher)),
+                KeyboardFocusReason::InputTransition,
+            ),
             &mut instance_manager,
-            TransactionEffectsMode::Normal,
+            TransactionEffectsMode::Setup,
         )?;
-        let start_time = task_context::animation_time();
+        // The header right above the slots, which is replaced with each ungrouping.
+        let header_location = |system: &DesktopSystem| {
+            let configuration = &system.aggregates.configuration;
+            let project = system
+                .project_hosting(launcher)
+                .expect("a project hosts the launcher");
+            system
+                .control
+                .project(project, configuration)
+                .expect("the project is on the desktop")
+                .header_item()
+                .location()
+        };
+        // Later than now, because a frame in which nothing animates yet starts no earlier than now.
+        let start_time = task_context::animation_time() + structural_animation::DURATION;
         scene.submit(&mut system, frame);
+        // The camera keeps the slots where they are in the window, and so the header above them.
+        let [at_rest] = scene.screens([header_location(&system)]);
 
-        let mut frame = massive_applications::begin_frame();
-        frame.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION / 4);
-        scene.submit(&mut system, frame);
-        let [project_fading, content_moving] = scene.world_matrices(locations);
-        assert!(
-            project_fading.abs_diff_eq(project_before, 1e-6),
-            "the project moved from {project_before:?} to {project_fading:?}"
-        );
-        assert!(
-            !content_moving.abs_diff_eq(content_before, 1e-6),
-            "the test needs content that the ungrouping moves"
-        );
-        let alpha = scene.alpha(locations[0]);
-        assert!(0.0 < alpha && alpha < 1.0, "the project's alpha is {alpha}");
+        for frame_index in 0..3 * FRAMES_PER_UNGROUPING {
+            let time =
+                start_time + structural_animation::DURATION * frame_index / FRAMES_PER_ANIMATION;
+            task_context::with_animation_and_movement(|animation, movements| {
+                animation.upgrade_to_refresh_cycle(time);
+                movements.apply_animations(animation.animation_time());
+            });
+            let frame = massive_applications::begin_frame();
+            if frame_index % FRAMES_PER_UNGROUPING == 0 {
+                let project = system
+                    .project_hosting(launcher)
+                    .expect("a project hosts the launcher");
+                let ungroup = ConfigurationCommand::Ungroup {
+                    project,
+                    focus: FocusIntent::Keep,
+                };
+                let changes = system.plan(ungroup.into())?;
+                system.transact(
+                    changes,
+                    &mut instance_manager,
+                    TransactionEffectsMode::Normal,
+                )?;
+            }
+            scene.submit(&mut system, frame);
+            let [shown] = scene.screens([header_location(&system)]);
+            assert!(
+                shown.abs_diff_eq(at_rest, 1e-6),
+                "frame {frame_index}: the header is {:.2} times as large as at rest and {:.0} \
+                 pixels away",
+                shown.y_axis.length() / at_rest.y_axis.length(),
+                (shown.w_axis - at_rest.w_axis).length()
+            );
+        }
+        assert_eq!(system.project_hosting(launcher), Some(ProjectId::ROOT));
         Ok(())
     })
     .await

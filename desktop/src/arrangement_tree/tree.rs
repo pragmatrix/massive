@@ -56,6 +56,8 @@ struct NextRun {
     changed: Vec<LayoutItemKey>,
     /// Items that got a new parent or anchor, or lost theirs.
     relinked: Vec<LayoutItemKey>,
+    /// Items that start to follow another item, each with its leader.
+    followers: Vec<(LayoutItemKey, LayoutItemRef)>,
 }
 
 impl NextRun {
@@ -66,6 +68,7 @@ impl NextRun {
         self.changed
             .iter()
             .chain(&self.relinked)
+            .chain(self.followers.iter().map(|(follower, _)| follower))
             .all(|&key| !records.contains(key))
     }
 }
@@ -541,6 +544,12 @@ impl ArrangementTree {
     pub fn set_entry(&mut self, item: LayoutItemRef, entry: Entry) {
         let key = self.live_key(item);
         self.records[key].entry = entry;
+    }
+
+    /// Lets `item` follow `leader` from the next run on.
+    pub fn follow(&mut self, item: LayoutItemRef, leader: LayoutItemRef) {
+        let key = self.live_key(item);
+        self.next_run.followers.push((key, leader));
     }
 
     pub fn location_of(&self, item: LayoutItemRef) -> Id<Location> {

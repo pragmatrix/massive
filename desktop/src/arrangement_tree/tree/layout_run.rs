@@ -70,6 +70,8 @@ impl ArrangementTree {
         };
         run.place_from_roots();
         self.hide_unplaced();
+        // Last, because an item that is placed later in the run would animate on its own again.
+        self.start_following();
     }
 
     /// Measures the changed items, and the arrangements above them as long as sizes change.
@@ -141,6 +143,25 @@ impl ArrangementTree {
             };
             unplace(&mut records[listed]);
             records.change_below(listed, unplace);
+        }
+    }
+
+    /// Lets the placed items that were passed to [`Self::follow`] follow their leaders.
+    fn start_following(&mut self) {
+        let Self {
+            records, next_run, ..
+        } = self;
+        for (follower, leader) in next_run.followers.drain(..) {
+            let is_placed = records
+                .get(follower)
+                .is_some_and(|record| record.placed.is_some());
+            if !is_placed {
+                continue;
+            }
+            if let Some(follow) = follow_transition(records, follower, leader) {
+                let location = &mut records[follower].location;
+                location.transition(location.parent(), location.presence(), follow);
+            }
         }
     }
 
@@ -372,10 +393,6 @@ impl LayoutRun<'_> {
                 }
                 None => (presence, None),
             },
-            Entry::Following(leader) => {
-                let follow = follow_transition(self.records, key, *leader);
-                (presence, follow)
-            }
         };
         let record = &mut self.records[key];
         record.placed = Some(size);
@@ -456,11 +473,9 @@ fn follow_transition(
     leader: LayoutItemRef,
 ) -> Option<TransitionKind> {
     if !leader_is_below(records, follower, leader) {
-        // The control named a wrong leader, or the leader moved away before the follower was shown
-        // again.
         log::warn!(
-            "The leader of an `Entry::Following` was dropped or is not placed below its \
-             follower, so the follower enters at once"
+            "The leader passed to `LayoutItem::follow` was dropped or is not below the item, so \
+             the item does not follow it"
         );
         return None;
     }

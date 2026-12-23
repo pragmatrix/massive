@@ -15,7 +15,6 @@ use super::{
     KeyboardFocusReason, McpActivation, Planned, RunningInstances, SelectionOperation,
     StartInstance, ZoomLevel, view_size,
 };
-use crate::arrangement_tree::exit;
 use crate::controls::{InstanceRoot, LauncherControl, SlotControl};
 use crate::instance_manager::{InstanceManager, ViewPath};
 use crate::instance_store::InstanceKind;
@@ -605,6 +604,11 @@ impl DesktopSystem {
                     .configuration
                     .child_project_at(slot.project, slot.position)
                     .expect("an ungrouped slot holds a project");
+                let (_, first_content) = self
+                    .aggregates
+                    .configuration
+                    .first_slot(project)
+                    .expect("an ungrouped project holds slots");
                 self.aggregates.configuration.ungroup_slot(slot);
                 let configuration = &self.aggregates.configuration;
                 let parent = self
@@ -614,13 +618,15 @@ impl DesktopSystem {
                 let SlotControl::Project(mut ungrouped) = parent.take_slot(project.into()) else {
                     unreachable!("an ungrouped slot holds a project");
                 };
+                let fills_parent = parent.slots().next().is_none();
                 for slot in ungrouped.take_slots() {
                     parent.insert_slot(position_of(slot.content(), configuration), slot);
                 }
+                if fills_parent {
+                    parent.take_over_header(first_content);
+                }
                 self.move_focus_out_of(project.into(), slot.project.into(), instance_manager)?;
                 self.check_not_focused(project.into())?;
-                // Only its header is left to fade out.
-                exit(ungrouped);
                 self.navigation_state.forget_focus_slot(project);
                 DesktopEffect::RefreshColumnCount(project).mark();
             }

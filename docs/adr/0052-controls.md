@@ -132,8 +132,8 @@ The [glossary](../../GLOSSARY.md) defines **control**, **control tree**, **arran
 layer**, **link count**, **coordinate space**, **target box**, **target tree**,
 **structural change**, **structural location**, **entry**, and **snap scope**.
 `Entry` already exists on `StructuralLocation`
-(`structural_location.rs`) and moves to the layout item here, where `Entry::Following` names a
-`LayoutItemRef` instead of an `Id<Location>`. An item is **shown** while the last layout run placed
+(`structural_location.rs`) and moves to the layout item here, without `Following`, which becomes
+`LayoutItem::follow` and works for an item that is shown already, too. An item is **shown** while the last layout run placed
 it and every item above it visible. Being shown is a current state, not a one-way step: an item that
 is hidden or detached is no longer shown, and showing it again counts as a first appearance. An item
 that moved to another parent or anchor is still shown where it was until the next run, if it was
@@ -411,12 +411,9 @@ visible itself. A setter called in the same transaction therefore animates.
      a scene change for a placed item only when its location's parent, transform, or alpha differ. An
      item that enters is always shown at its start at once, because an animation from before it was
      hidden may still move its location. When an item's size changed, the run lists it and its owner
-     chain in `Resizes` for the size walk. An unchanged child ends the descent. For an
-     `Entry::Following`, the run sends `TransitionKind::Follow` when the follower enters. The leader
-     is placed later in the run, which works because the renderer looks it up only after the whole
-     transaction. A leader that was dropped or is not below the follower falls back to `AtOnce`,
-     and the run logs a warning. Each anchor lists the items anchored to it, as an arrangement lists
-     its children, so a run touches no anchored item that nothing reached.
+     chain in `Resizes` for the size walk. An unchanged child ends the descent. Each anchor lists
+     the items anchored to it, as an arrangement lists its children, so a run touches no anchored
+     item that nothing reached.
   5. It hides the relinked items that no run places, with everything below them. A location stays
      only where the location above hides it, under the item its own item hangs from. Any other moves
      under the world root at alpha 0, together with the locations of everything below its item, so
@@ -426,6 +423,8 @@ visible itself. A setter called in the same transaction therefore animates.
      move there at once too. Items below an exiting item stay, because they fade out with it, unless
      one above them is hidden during that fade. A run that does not animate sends an `AtOnce` for
      each item below one that turns invisible or moves below an invisible one.
+  6. It sends `TransitionKind::Follow` for each placed item that `follow` was called for since the
+     last run. This comes last, because an `Animate` sent later could end the following.
 
   Between runs, the tree keeps only flags on its item records and the lists of changed items, which
   each run empties. Its working memory is reused, so a run allocates nothing in steady state.
@@ -454,22 +453,23 @@ visible itself. A setter called in the same transaction therefore animates.
     during the structural change, which takes it out of the source. If no run has shown the item
     yet, the run shows its `Location` at once under the new parent. If it is shown, the run
     emits one `LocationTransition::Animate` carrying both the new parent and the new presence.
-  - `Entry::Following(leader)` names a `LayoutItemRef`, whose location has its id from the item's
-    creation on, so `Following` works even when the leader was added in the same
-    transaction. A leader that dropped or is not below the follower makes it enter at once, as
-    view transitions, shared element transitions, and CSS anchor positioning fall back when a
-    counterpart is missing. The run logs a warning each time, also when the follower is shown again
-    after its leader moved away. Telling the two cases apart would need state on every item.
+  - `LayoutItem::follow(leader)` names a `LayoutItemRef`, whose location has its id from the item's
+    creation on, so following works even when the leader was added in the same transaction. It holds
+    for the next run only, so an item that is shown again later does not follow. An item whose
+    leader was dropped or is not below it does not follow, and the run logs a warning, as view
+    transitions, shared element transitions, and CSS anchor positioning fall back when a counterpart
+    is missing.
   - **`Ungroup`:** The moved slot leaves the removed project's matrix for the project's former
-    place in the parent arrangement, and the removed project exits like any other control (see
-    below). Its header fades out where it was while the slot moves, so `exit` never depends on how
-    an item is placed.
+    place in the parent arrangement, and the removed project is dropped at once with its header.
+    When the parent holds nothing else, its own header takes over that place
+    (`ProjectControl::take_over_header`): the parent follows the first moved slot, as a new group
+    does. The camera follows the moved slots, so a header left to itself would sweep through the
+    window from far outside, enlarged.
 - **Any removed control can fade out, with no exit code of its own:**
   - Whoever removes a control from the control tree, such as `DesktopSystem` closing an instance,
-    removing a launcher or a project, or running `Ungroup`, may hand it to `exit(control)` instead
-    of dropping it. `exit` takes the control's layout item and its outposts out of their
-    arrangements and out of hit testing at once, so the control's target is gone for input and
-    focus.
+    or removing a launcher or a project, may hand it to `exit(control)` instead of dropping it.
+    `exit` takes the control's layout item and its outposts out of their arrangements and out of
+    hit testing at once, so the control's target is gone for input and focus.
   - When the item is shown and the transaction animates, `exit` moves its location under its
     space's root at its target transform and fades it to alpha 0 there, as a placement visibility
     fade. It starts the fade itself instead of leaving it to the next run, so no record has to
@@ -834,6 +834,9 @@ impl LayoutItem {
     /// outpost needs. Panics if the item is detached or that would close a cycle of owners.
     pub fn owned_by(&mut self, owner: &LayoutItem);
     pub fn set_entry(&mut self, entry: Entry);
+    /// Lets the item move together with `leader` while `leader` animates, from the next layout run
+    /// on. The item jumps to its place around `leader`, which must be below the item.
+    pub fn follow(&mut self, leader: LayoutItemRef);
     /// Sets the item's hit target, the value a hit on it returns. It names what the item stands
     /// for, such as a desktop target. Only an item with one can be hit.
     pub fn set_hit_target(&mut self, target: impl Any + Send + Sync);
@@ -951,10 +954,6 @@ pub enum Entry {
     /// Animates from `origin` (pivoted at origin, relative to parent) at the alpha it is shown at.
     /// The origin is boxed, because every layout item stores its entry and most enter at once.
     From(Box<Transform>),
-    /// Follows the structural animation of `leader`, a layout item placed below this one. A
-    /// leader that was dropped or is not below falls back to `AtOnce`, because following only
-    /// shapes an animation. Each fallback is logged as a warning.
-    Following(LayoutItemRef),
 }
 
 /// A layout item's box in its coordinate space, as the last layout run placed it.
@@ -1198,9 +1197,9 @@ with itself.
     or its anchoring changes;
   - a change below an arrangement that moves into a new popup in the same transaction reaching its
     item, and a run placing each arrangement below an anchored item once;
-  - `Entry::From`, also on a location an earlier run created at alpha 0, and `Entry::Following`
-    with a leader added in the same transaction, with a dropped leader, and with a leader that is
-    not below the follower, also when the item is shown again;
+  - `Entry::From`, also on a location an earlier run created at alpha 0;
+  - `follow` with a leader added in the same transaction, with a dropped leader, with a leader that
+    is not below the follower, and for an item that moves in the same run;
   - an exited control leaving its arrangement and hit testing at once, fading where it was placed,
     and dropping when its fade has ended, also when an ancestor moves during the fade;
   - an exit before any run showed the control, an exit in a snapping transaction, and an exit of a
@@ -1290,11 +1289,11 @@ today's layout and hit testing keep working:
   `massive-motion`.
 - *Verification:* full `just qa` and all behavioral desktop system tests (including
   `an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands` and `snap_scopes`).
-  `an_ungrouped_project_stays_on_its_content_while_it_fades_out`
-  ([configuration.rs](../../desktop/src/desktop_system/system_tests/configuration.rs#L394)) changes
-  to a header that fades out where it was. About 70 test sites that reach into deleted internals
-  (`system.placement`, `DesktopTarget::title_bar`, `DesktopTarget::matrix`, `OrderedHierarchy`)
-  migrate to the target-based test query facade, and
+  `the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one`
+  ([configuration.rs](../../desktop/src/desktop_system/system_tests/configuration.rs)) replaces
+  `an_ungrouped_project_stays_on_its_content_while_it_fades_out`. About 70 test sites that reach
+  into deleted internals (`system.placement`, `DesktopTarget::title_bar`, `DesktopTarget::matrix`,
+  `OrderedHierarchy`) migrate to the target-based test query facade, and
   `a_view_selects_itself_while_a_title_bar_selects_its_instance`
   ([target.rs](../../desktop/src/desktop_system/target.rs)) becomes a test of the hit
   targets `InstanceControl` sets (`the_pointer_finds_a_view_but_the_instance_behind_its_title_bar`).
@@ -1409,9 +1408,13 @@ per instance, connectors, and nested instances (its Steps 3 to 5).
   report from the renderer at a fade's end would avoid that, at the cost of a location every
   control needs, or a protocol from the renderer back to the task. Rejected in favor of fading
   under the space's root.
-- **Keeping an exiting control anchored, so `Ungroup`'s header fades on the moved slot.** It keeps
-  the earlier behavior, but `exit` would then depend on how an item is placed. Rejected in favor of
-  fading where the control was.
+- **Keeping an exiting control anchored, so `Ungroup`'s header fades on the moved slot.** `exit`
+  would then depend on how an item is placed. Rejected in favor of dropping the header.
+- **Fading `Ungroup`'s header out, where it was or on the moved slot.** Both were built. Where it
+  was, the header swept through the window at up to twice its size when nested projects were
+  ungrouped in quick succession, because the camera follows the slots. On the moved slot it stayed
+  in place, but the header of the next outer project still swept in the same way. Rejected in favor
+  of that header taking over the place, which leaves nothing to fade.
 - **Hiding an outpost at once when its owner fades out.** It is simpler, but a HUD badge would pop
   away while its instance fades. Making each control fade its own outposts would leave every control
   a step to forget. Rejected in favor of `exit` taking the owner's outposts along.
