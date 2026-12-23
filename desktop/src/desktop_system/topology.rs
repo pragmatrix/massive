@@ -285,17 +285,6 @@ impl OrderedHierarchy<DesktopTarget> {
                 ),
             })
     }
-
-    /// The launchers of `project` in matrix child order. Slot contents that are
-    /// nested projects are skipped, so the layout's zip with child measurements
-    /// uses [`Self::matrix_slots`].
-    pub fn matrix_launchers(&self, project: ProjectId) -> impl Iterator<Item = LaunchProfileId> {
-        let targets = self.get_nested(&DesktopTarget::matrix(project)).to_vec();
-        targets.into_iter().filter_map(|target| match target {
-            DesktopTarget::Launcher(launcher_id) => Some(launcher_id),
-            _ => None,
-        })
-    }
 }
 
 #[cfg(test)]
@@ -421,24 +410,6 @@ mod tests {
                 SlotContent::Launcher(launcher),
                 SlotContent::Project(nested),
             ]
-        );
-    }
-
-    #[test]
-    fn matrix_launchers_skips_nested_project_slots() {
-        let project = ProjectId::new();
-        let launcher = LaunchProfileId::new();
-        let hierarchy = hierarchy_with_matrix(
-            project,
-            &[
-                DesktopTarget::Project(ProjectId::new(), ProjectPart::Project),
-                DesktopTarget::Launcher(launcher),
-            ],
-        );
-
-        assert_eq!(
-            hierarchy.matrix_launchers(project).collect::<Vec<_>>(),
-            vec![launcher]
         );
     }
 
