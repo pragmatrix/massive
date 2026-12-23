@@ -21,9 +21,11 @@ use crate::scene::Scene;
 #[derive(Debug, Default)]
 pub struct StructuralAnimations {
     locations: HashMap<Id<Location>, MovedBy>,
-    /// Reusable buffer of locations whose entries end, collected while the entries are read,
-    /// keeping the per-frame hot path allocation-free.
-    ended: Vec<Id<Location>>,
+    /// The locations whose entries the current pass replaces or removes.
+    ///
+    /// A pass collects them first, because it cannot change `locations` while it iterates over it.
+    /// Empty between passes, and a field only so that no frame allocates.
+    need_change: Vec<Id<Location>>,
 }
 
 impl StructuralAnimations {
@@ -174,7 +176,7 @@ impl StructuralUpdate<'_> {
     fn update_followers(&mut self) {
         let StructuralAnimations {
             locations,
-            ended: followers,
+            need_change: followers,
         } = &mut *self.animations;
         followers.extend(
             locations
@@ -192,8 +194,8 @@ impl StructuralUpdate<'_> {
             else {
                 unreachable!("Only followers were collected");
             };
-            // `step_followers` ends the following when the leader has no animation, also when the
-            // leader was deleted.
+            // `step_followers` ends the following when the leader has no animation of its own, also
+            // when the leader was deleted or follows another location (ADR 0050, Followers).
             let Some(MovedBy::OwnAnimation(leader_animation)) = locations.get(&leader) else {
                 continue;
             };
@@ -218,7 +220,10 @@ impl StructuralUpdate<'_> {
     /// Retarget animations whose target inputs changed, then advance every animation to
     /// `animation_time`. End those whose location moved to another space.
     fn step_animations(&mut self, animation_time: Instant, version: &mut impl FnMut() -> Version) {
-        let StructuralAnimations { locations, ended } = &mut *self.animations;
+        let StructuralAnimations {
+            locations,
+            need_change,
+        } = &mut *self.animations;
         for (&id, moved_by) in locations {
             let MovedBy::OwnAnimation(animation) = moved_by else {
                 continue;
@@ -231,7 +236,7 @@ impl StructuralUpdate<'_> {
                     }
                     // It moved to another space.
                     _ => {
-                        ended.push(id);
+                        need_change.push(id);
                         continue;
                     }
                 }
@@ -240,7 +245,7 @@ impl StructuralUpdate<'_> {
             self.scene
                 .update_animated_presence(id, Some(presence), &mut *version);
         }
-        self.end_collected(version);
+        self.end_entries(version);
     }
 
     /// End every settled animation that has no animating ancestor.
@@ -249,7 +254,10 @@ impl StructuralUpdate<'_> {
     /// to the moving ancestor. Checking whether any ancestor still animates is independent of
     /// removal order, so no depth sort is needed.
     fn end_settled(&mut self, version: &mut impl FnMut() -> Version) {
-        let StructuralAnimations { locations, ended } = &mut *self.animations;
+        let StructuralAnimations {
+            locations,
+            need_change,
+        } = &mut *self.animations;
         let scene = &*self.scene;
         let is_animating = |id: Id<Location>| {
             locations.get(&id).is_some_and(|moved_by| {
@@ -257,7 +265,7 @@ impl StructuralUpdate<'_> {
                     if animation.presence.is_animating())
             })
         };
-        ended.extend(locations.iter().filter_map(|(&id, moved_by)| {
+        need_change.extend(locations.iter().filter_map(|(&id, moved_by)| {
             let MovedBy::OwnAnimation(animation) = moved_by else {
                 return None;
             };
@@ -275,7 +283,7 @@ impl StructuralUpdate<'_> {
             });
             (!has_animating_ancestor).then_some(id)
         }));
-        self.end_collected(version);
+        self.end_entries(version);
     }
 
     /// Moves every follower along with its leader's animation, and ends following for those whose
@@ -284,7 +292,10 @@ impl StructuralUpdate<'_> {
     /// Runs after the animations advanced and ended, so a follower shows the same instant as its
     /// leader and ends in the same frame.
     fn step_followers(&mut self, version: &mut impl FnMut() -> Version) {
-        let StructuralAnimations { locations, ended } = &mut *self.animations;
+        let StructuralAnimations {
+            locations,
+            need_change,
+        } = &mut *self.animations;
         for (&id, moved_by) in locations.iter() {
             let MovedBy::Leader {
                 leader,
@@ -318,17 +329,19 @@ impl StructuralUpdate<'_> {
                     self.scene
                         .update_animated_presence(id, Some(presence), &mut *version);
                 }
-                None => ended.push(id),
+                None => need_change.push(id),
             }
         }
-        self.end_collected(version);
+        self.end_entries(version);
     }
 
-    /// Remove the entries collected in `ended` and show their locations under their parents
-    /// again.
-    fn end_collected(&mut self, version: &mut impl FnMut() -> Version) {
-        let StructuralAnimations { locations, ended } = &mut *self.animations;
-        for id in ended.drain(..) {
+    /// Removes the entries of `need_change`, and shows their locations under their parents again.
+    fn end_entries(&mut self, version: &mut impl FnMut() -> Version) {
+        let StructuralAnimations {
+            locations,
+            need_change,
+        } = &mut *self.animations;
+        for id in need_change.drain(..) {
             locations.remove(&id);
             self.scene.update_animated_presence(id, None, &mut *version);
         }
