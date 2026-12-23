@@ -1186,7 +1186,8 @@ coexist half-migrated:
   `text_location`, `LauncherFace`, `HostedView` with `fade_location` and today's instance
   background, `Badge`, `HoverOutline`), shrink `InstanceRoot` (with `HostedView::drop` resetting
   `view_parent_location`), collapse `DesktopTarget` and `FocusableTarget` into one 5-variant enum,
-  move the key handlers from the presenters to the controls of their levels, and remove
+  move the key handlers from the presenters to the controls of their levels, rename
+  `default_panel_size` to `default_view_size` because a panel includes its title bar, and remove
   `OrderedHierarchy<DesktopTarget>`, `reparenting.rs`, `ProjectPart`, and `InstancePart`.
 - Switch [hit_tester.rs](../../desktop/src/hit_tester.rs) (keeping `EventRouter<DesktopTarget>` over
   `current_layout::hit_test::<DesktopTarget>` and
