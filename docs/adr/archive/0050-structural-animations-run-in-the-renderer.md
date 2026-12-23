@@ -157,6 +157,13 @@ cannot drift apart.
   whose leading slot moves into a new group would then jump to twice its size.
 - **Ending.** Following also ends when the leader's animation ends, even when an `AtOnce` ends it
   early.
+- **Known problem: a leader that follows another location.** It has no animation of its own, so the
+  following ends, and the follower jumps to its final place at once. This happens when Cmd+G is
+  pressed twice within the animation's duration while a project is focused and the project around it
+  holds nothing else. The header of the project around it then jumps by about 200 pixels. It was
+  found on 2026-12-23 and left as it is, because it is rare and only grouping and ungrouping use
+  followers. The fix is to derive the follower's presence from the whole chain of leaders, up to the
+  one that animates.
 
 ### Location transitions in the scene protocol
 

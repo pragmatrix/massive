@@ -70,6 +70,9 @@ impl LayoutItem {
     ///
     /// When `leader` gets another place in the item, the item stops following and animates to its
     /// own place.
+    ///
+    /// `leader` must have an animation of its own. When it follows another item, this item jumps to
+    /// its final place at once (ADR 0050, Followers).
     pub fn follow(&mut self, leader: LayoutItemRef) {
         with_tree(|tree| tree.follow(self.to_ref(), leader));
     }
