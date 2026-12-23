@@ -1,3 +1,5 @@
+use std::mem;
+
 use massive_applications::{AccessScope, McpConfiguration};
 
 use super::rendered_scene::RenderedScene;
@@ -457,6 +459,100 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
             fading_alpha = inner_alpha;
         }
         assert_eq!(system.project_hosting(launcher), Some(ProjectId::ROOT));
+        Ok(())
+    })
+    .await
+}
+
+/// The header of the project whose slots get grouped never starts right of these slots, also while
+/// the grouping before still animates.
+///
+/// Grouping two launchers changes a header's proportions. A header whose size and scale animate
+/// apart gets narrower than the slots on its way.
+#[tokio::test]
+async fn quick_grouping_keeps_the_header_as_wide_as_the_slots() -> Result<()> {
+    const CONFIGURATION: &str = r#"
+        startup "/project/left"
+        project project at="0,0" {
+            launcher left at="0,0"
+            launcher right at="1,0"
+        }
+    "#;
+    // Fewer than an animation takes, so every grouping interrupts the one before it.
+    const FRAMES_PER_GROUPING: u32 = 5;
+    const FRAMES_PER_ANIMATION: u32 = 16;
+
+    with_desktop_context(async {
+        let mut scene = RenderedScene::default();
+        let frame = massive_applications::begin_frame();
+        let (mut system, receiver) = system_from(CONFIGURATION);
+        let mut instance_manager = instance_manager(&receiver);
+        replay_boot(&mut system, &mut instance_manager)?;
+        let launcher = system
+            .aggregates
+            .configuration
+            .boot_launcher()
+            .expect("the test configuration has a startup launcher");
+        // The text of the header right above the slots.
+        let header_text = |system: &DesktopSystem| {
+            let project = system
+                .project_hosting(launcher)
+                .expect("a project hosts the launcher");
+            project_control(system, project).header_text_shapes()
+        };
+        system.transact(
+            set_focus(
+                Some(DesktopTarget::Launcher(launcher)),
+                KeyboardFocusReason::InputTransition,
+            ),
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
+        let select_both = system.plan(DesktopCommand::ExtendSelection(Direction::Right))?;
+        system.transact(
+            select_both,
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
+        // Later than now, because a frame in which nothing animates yet starts no earlier than now.
+        let start_time = task_context::animation_time() + structural_animation::DURATION;
+        scene.submit(&mut system, frame);
+        let [text] = scene.visuals_showing(&[header_text(&system)]);
+        // The headers right above the slots, before and after the latest grouping.
+        let mut parent_header = text.location;
+        let mut group_header = text.location;
+
+        for frame_index in 0..3 * FRAMES_PER_GROUPING {
+            let time =
+                start_time + structural_animation::DURATION * frame_index / FRAMES_PER_ANIMATION;
+            task_context::with_animation_and_movement(|animation, movements| {
+                animation.upgrade_to_refresh_cycle(time);
+                movements.apply_animations(animation.animation_time());
+            });
+            let frame = massive_applications::begin_frame();
+            if frame_index % FRAMES_PER_GROUPING == 0 {
+                let changes = system.plan(DesktopCommand::ConfigureSelection(
+                    SelectionOperation::Group,
+                ))?;
+                system.transact(
+                    changes,
+                    &mut instance_manager,
+                    TransactionEffectsMode::Normal,
+                )?;
+            }
+            scene.submit(&mut system, frame);
+            if frame_index % FRAMES_PER_GROUPING == 0 {
+                let [text] = scene.visuals_showing(&[header_text(&system)]);
+                parent_header = mem::replace(&mut group_header, text.location);
+            }
+            let slot = system.location_of(DesktopTarget::Launcher(launcher));
+            let [slot, header] = scene.screens([slot, parent_header]);
+            assert!(
+                header.w_axis.x <= slot.w_axis.x + 0.01,
+                "frame {frame_index}: the header starts {:.1} pixels right of the slots",
+                header.w_axis.x - slot.w_axis.x
+            );
+        }
         Ok(())
     })
     .await

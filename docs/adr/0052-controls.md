@@ -459,18 +459,23 @@ visible itself. A setter called in the same transaction therefore animates.
     transitions, shared element transitions, and CSS anchor positioning fall back when a counterpart
     is missing.
   - **`Ungroup`:** The moved slot leaves the removed project's matrix for the project's former place
-    in the parent arrangement, and the removed project is dropped. A copy of its header below the
-    first moved slot's location fades out there (`TitleBar::fade_out_on`). When the parent holds
+    in the parent arrangement, and the removed project is dropped. Its header moves below the first
+    moved slot's location and fades out there (`TitleBar::fade_out_on`). When the parent holds
     nothing else, its own header takes over that place (`ProjectControl::take_over_header`): the
     parent follows the first moved slot, as a new group does. The removed project's header is drawn
     over it, so one title turns into the other. When projects are ungrouped in quick succession, the
     header of the deepest one is drawn on top, so each fade goes on when the next one starts. The
-    parent's header was shown above the removed project before, enlarged. A copy of it shrinks into
-    the new place while it fades out (`TitleBar::fade_out_toward`), as the view zooms out. The copy
-    hangs below the first moved slot's location, and one movement of the desktop animates its place
-    there together with its size, so its width on screen stays even through every interruption. The
-    real header cannot make that move, because it does not fade: when projects are ungrouped in
-    quick succession, it would sweep through the window from far outside.
+    parent's header was shown above the removed project before, enlarged. It shrinks into the new
+    place while it fades out (`TitleBar::fade_out_toward`), as the view zooms out, and the parent
+    gets a new header there.
+  - **Headers around a grouping or ungrouping:** They stay with the first grouped or ungrouped slot
+    (`DesktopControl::move_headers_on`), as far out as each project holds nothing else. Each project
+    follows that slot, and its header moves from its old place relative to the slot to the new one.
+    One movement of the desktop animates that place together with the header's size, because a
+    header that covers another number of columns changes its proportions. Animated apart, the size
+    here and the scale in the renderer ease differently after an interruption, and the header gets
+    narrower than the slots on its way. A project with other content cannot follow the slot, because
+    it would drag that content along, so its header can still do that in quick succession.
 - **`massive-scene::Location` stays unchanged (16 B) and `TransitionKind::AnimateFrom` is deleted:**
   - A layout item creates its `Location` together with itself, at alpha 0 under the world root. The
     first run that places it shows it with `TransitionKind::AtOnce` at its real parent and real
@@ -1383,7 +1388,7 @@ per instance, connectors, and nested instances (its Steps 3 to 5).
   place in the same frame, so the title switched abruptly. Rejected in favor of the same fade.
 - **Fading the parent's header at a constant size on `Ungroup`.** This was built, too. The enlarged
   header stayed where the next outer header moves in, so up to three titles overlapped. Rejected in
-  favor of a copy that shrinks into the new place.
+  favor of a header that shrinks into the new place.
 - **Moving the fading header with a location transition.** The renderer animates each location in
   world space, and a new animation eases differently from an interrupted one. The header swelled
   from 654 to 909 pixels while the slots beside it kept their size (2026-12-23). Rejected in favor

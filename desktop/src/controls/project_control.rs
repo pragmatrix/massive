@@ -186,6 +186,16 @@ impl ProjectControl {
         self.header.fade_in();
     }
 
+    /// Keeps the project and its header with `slot`, a slot anywhere below it, while a grouping or
+    /// ungrouping moves the header to another place above `slot` (ADR 0052).
+    ///
+    /// Call it before `slot` is taken out of its project. Nothing else may be in the project,
+    /// because it would be dragged along.
+    pub fn move_header_on(&mut self, slot: LayoutItemRef) {
+        self.header.move_on(slot);
+        self.item.follow(slot);
+    }
+
     /// Shows the header in place of the header of `ungrouped`, a nested project that gets
     /// ungrouped, while the header at the old place moves there and fades out (ADR 0052).
     ///

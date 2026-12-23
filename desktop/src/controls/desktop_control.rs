@@ -102,6 +102,27 @@ impl DesktopControl {
         }
     }
 
+    /// Keeps the headers of `project` and of the projects around it with `slot`, as far out as each
+    /// project holds nothing else. See [`ProjectControl::move_header_on`].
+    pub fn move_headers_on(
+        &mut self,
+        project: ProjectId,
+        slot: LayoutItemRef,
+        configuration: &RuntimeConfiguration,
+    ) {
+        let mut next = Some(project);
+        while let Some(project) = next
+            && configuration.ordered_slots_of(project).nth(1).is_none()
+        {
+            self.project_mut(project, configuration)
+                .expect("a project around a shown slot has a control")
+                .move_header_on(slot);
+            next = configuration
+                .slot_of_content(project)
+                .map(|slot| slot.project);
+        }
+    }
+
     pub fn launcher(
         &self,
         launcher: LaunchProfileId,

@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use massive_geometry::Color;
 use massive_layout::MeasuredLayout;
-use massive_motion::RatioSize;
+use massive_motion::{AnimationAllocator, RatioSize};
 
 use crate::controls::prelude::*;
 use crate::policy::colors;
@@ -51,29 +51,27 @@ pub struct TitleBar {
 impl TitleBar {
     pub fn new(style: TitleBarStyle, text: &str) -> Self {
         let item = Leaf::new(measured(&style, &fitted_text(text, None, style.font_size)));
-        // The layout run writes the alpha of the item's own location, so the bar fades one below.
-        let (_, mut fade_location) = identity_location().relative_to(item.location()).submit();
-        let (text_transform, text_location) =
-            identity_location().relative_to(&fade_location).submit();
+        // The layout run writes the alpha of the item's own location, so the bar moves and fades one
+        // below.
+        let (transform, location) = identity_location().relative_to(item.location()).submit();
+        let (text_transform, text_location) = identity_location().relative_to(&location).submit();
 
         // Both visuals start without shapes, because the size is known only after the layout.
-        let mut background = Visual::new(&fade_location, []).submit();
+        let background = Visual::new(&location, []).submit();
         let text_visual = Visual::new(&text_location, [])
             .with_decal_order(TEXT_DECAL_ORDER)
             .submit();
 
         let initial = TitleBarMovement {
+            place: Transform::IDENTITY.into(),
             size: RatioSize::default().into(),
             background_color: style.background_color.into(),
             alpha: 1.0.into(),
+            transform,
+            location,
+            background,
         };
-        let movement = movement(initial, move |movement, progress| {
-            let background_color = *movement.background_color.proceed_with(progress);
-            let RatioSize(size) = *movement.size.proceed_with(progress);
-            fade_location.set_alpha(*movement.alpha.proceed_with(progress));
-            background.set_shapes([background_shape(size, background_color)].into());
-        })
-        .mount();
+        let movement = movement(initial, TitleBarMovement::show).mount();
 
         Self {
             item,
@@ -144,10 +142,30 @@ impl TitleBar {
         });
     }
 
+    /// Moves the bar from its place on `carrier` to the one that the next layout run gives it there,
+    /// and lets it take its new size on the way.
+    ///
+    /// The control of the bar must follow `carrier` from that run on, so that the bar stays with it.
+    pub fn move_on(&self, carrier: LayoutItemRef) {
+        let bar = self.item.to_ref();
+        let Some(old_place) = place_on(bar, carrier) else {
+            return;
+        };
+        // The closure runs at the end of the frame, when the layout run has placed the bar.
+        self.movement.modify(move |movement, context| {
+            let (Some(new_place), Some(new_box)) = (place_on(bar, carrier), bar.target_box())
+            else {
+                return;
+            };
+            let shown = new_place.inverse() * old_place * *movement.place.latest();
+            movement.place = shown.into();
+            movement.move_to(context, Transform::IDENTITY, new_box.bounds.size.xy());
+        });
+    }
+
     /// Fades the bar out at its place on `carrier`, and drops it when the fade ends.
     ///
-    /// The bar moves and scales along with `carrier`. When it is still animating, it jumps to its
-    /// final place, size, and colors first.
+    /// The bar moves and scales along with `carrier`.
     ///
     /// It covers a bar that is shown at the same place. Of several bars that fade out there, the
     /// one with the highest `nesting_depth` covers the others.
@@ -155,7 +173,7 @@ impl TitleBar {
     /// It is dropped at once when it or `carrier` is not visible, when one of them got a new parent
     /// or anchor since the last layout run, or when the transaction snaps.
     pub fn fade_out_on(self, carrier: &LayoutItem, nesting_depth: usize) {
-        let Some(place) = self.place_on(carrier) else {
+        let Some(place) = place_on(self.item.to_ref(), carrier.to_ref()) else {
             return;
         };
         let size = self.placed_size();
@@ -172,25 +190,13 @@ impl TitleBar {
         carrier: &LayoutItem,
         nesting_depth: usize,
     ) {
-        let (Some(place), Some(destination_place)) =
-            (self.place_on(carrier), destination.place_on(carrier))
+        let place_of = |bar: &TitleBar| place_on(bar.item.to_ref(), carrier.to_ref());
+        let (Some(place), Some(destination_place)) = (place_of(&self), place_of(destination))
         else {
             return;
         };
         let final_size = destination.placed_size();
         self.fade_out(carrier, place, destination_place, final_size, nesting_depth);
-    }
-
-    /// Returns where the bar is on `carrier` once both have stopped animating.
-    ///
-    /// Returns `None` when one of them is not visible, or got a new parent or anchor since the last
-    /// layout run.
-    fn place_on(&self, carrier: &LayoutItem) -> Option<Transform> {
-        let visible_box =
-            |item: &LayoutItem| item.to_ref().target_box().filter(|item| item.visible);
-        let bar_box = visible_box(&self.item)?.bounds;
-        let carrier_box = visible_box(carrier)?.bounds;
-        Some(carrier_box.pivoted_at_origin().inverse() * bar_box.pivoted_at_origin())
     }
 
     /// Returns the size of a bar that a layout run placed.
@@ -199,66 +205,33 @@ impl TitleBar {
             .expect("a placed bar took its size in the transaction that placed it")
     }
 
-    /// Fades out a copy of the bar, while it moves from `place` on `carrier` to `final_place` and
-    /// takes `final_size`.
+    /// Fades the bar out, while it moves from `place` on `carrier` to `final_place` and takes
+    /// `final_size`.
     ///
-    /// The bar itself ends at once, and its layout item with it.
+    /// Its layout item ends at once.
     fn fade_out(
-        self,
+        mut self,
         carrier: &LayoutItem,
         place: Transform,
         final_place: Transform,
         final_size: Size,
         nesting_depth: usize,
     ) {
-        // On screen, the copy is as large as its size times its scale. Both therefore animate in
-        // one movement, on `carrier`. A renderer animation of the scale would ease differently as
-        // soon as one of them gets interrupted, and the copy would swell or shrink in between.
-        let mut transform = place.submit();
-        let mut location = transform
+        let on_carrier = place
+            .submit()
             .to_location()
             .relative_to(carrier.location())
             .submit();
-        let text_location = self
-            .text_transform
-            .to_location()
-            .relative_to(&location)
-            .submit();
         // Each bar takes two decal orders, so its background also covers the texts of lower bars.
         let background_order = FIRST_FADING_DECAL_ORDER + 2 * nesting_depth;
-        let background_color = self.style.background_color;
-        let mut background = Visual::new(&location, [])
-            .with_decal_order(background_order)
-            .submit();
-        let text = Visual::new(&text_location, self.text_visual.value().shapes.clone())
-            .with_decal_order(background_order + 1)
-            .submit();
-
-        let initial = FadeOutMovement {
-            place: place.into(),
-            size: RatioSize(self.placed_size()).into(),
-            alpha: 1.0.into(),
-        };
-        let fade = movement(initial, move |movement, progress| {
-            transform.update_if_changed(*movement.place.proceed_with(progress));
-            let RatioSize(size) = *movement.size.proceed_with(progress);
-            background.set_shapes([background_shape(size, background_color)].into());
-            location.set_alpha(*movement.alpha.proceed_with(progress));
-        })
-        .mount();
-        fade.modify(move |movement, context| {
-            movement.place.animate_with(
-                context,
-                final_place,
-                structural_animation::DURATION,
-                structural_animation::INTERPOLATION,
-            );
-            movement.size.animate_with(
-                context,
-                RatioSize(final_size),
-                structural_animation::DURATION,
-                structural_animation::INTERPOLATION,
-            );
+        self.text_visual
+            .update_with(|text| text.decal_order = Some(background_order + 1));
+        self.movement.modify(move |movement, context| {
+            movement.location.set_parent(&on_carrier);
+            movement
+                .background
+                .update_with(|background| background.decal_order = Some(background_order));
+            movement.move_to(context, place.inverse() * final_place, final_size);
             movement.alpha.animate_with(
                 context,
                 0.0,
@@ -266,7 +239,8 @@ impl TitleBar {
                 structural_animation::INTERPOLATION,
             );
         });
-        fade.release_when_settled(text);
+        self.movement
+            .release_when_settled((self.text_transform, self.text_visual));
     }
 
     fn set_size(&mut self, size: Size) {
@@ -320,21 +294,62 @@ impl Control for TitleBar {
 
 #[derive(Debug)]
 struct TitleBarMovement {
+    /// Where the bar is shown, relative to the place its layout item has, or to where it started to
+    /// fade out.
+    place: Animated<Transform>,
     /// The size interpolates by ratio, because a project's header is as wide as its project, whose
     /// scale interpolates by ratio too (ADR 0048).
     size: Animated<RatioSize>,
     /// Lives in the movement, because the movement redraws the background on every step.
     background_color: Animated<Color>,
     alpha: Animated<f32>,
+    transform: Handle<Transform>,
+    location: Handle<Location>,
+    background: Handle<Visual>,
 }
 
-/// Moves the copy of a bar that fades out.
-#[derive(Debug)]
-struct FadeOutMovement {
-    place: Animated<Transform>,
-    /// Interpolates by ratio, as the scale of `place` does.
-    size: Animated<RatioSize>,
-    alpha: Animated<f32>,
+impl TitleBarMovement {
+    /// Moves the bar from where it is shown now to `place`, while it takes `size`.
+    fn move_to(&mut self, context: &mut dyn AnimationAllocator, place: Transform, size: Size) {
+        // On screen, the bar is as large as its size times its scale. Both start anew together,
+        // because an interrupted animation eases differently from a new one, and the bar would
+        // swell or shrink on its way.
+        self.place = (*self.place.latest()).into();
+        self.size = (*self.size.latest()).into();
+        self.place.animate_with(
+            context,
+            place,
+            structural_animation::DURATION,
+            structural_animation::INTERPOLATION,
+        );
+        self.size.animate_with(
+            context,
+            RatioSize(size),
+            structural_animation::DURATION,
+            structural_animation::INTERPOLATION,
+        );
+    }
+
+    fn show(&mut self, progress: AnimationProgress) {
+        let background_color = *self.background_color.proceed_with(progress);
+        let RatioSize(size) = *self.size.proceed_with(progress);
+        self.transform
+            .update_if_changed(*self.place.proceed_with(progress));
+        self.location.set_alpha(*self.alpha.proceed_with(progress));
+        self.background
+            .set_shapes([background_shape(size, background_color)].into());
+    }
+}
+
+/// Returns where `bar` is on `carrier` once both have stopped animating.
+///
+/// Returns `None` when one of them is not visible or was dropped, or got a new parent or anchor
+/// since the last layout run.
+fn place_on(bar: LayoutItemRef, carrier: LayoutItemRef) -> Option<Transform> {
+    let visible_box = |item: LayoutItemRef| item.target_box().filter(|item| item.visible);
+    let bar_box = visible_box(bar)?.bounds;
+    let carrier_box = visible_box(carrier)?.bounds;
+    Some(carrier_box.pivoted_at_origin().inverse() * bar_box.pivoted_at_origin())
 }
 
 /// Returns the size a bar of `style` asks for to show `text`.
