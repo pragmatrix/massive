@@ -7,10 +7,10 @@ use std::iter;
 use log::error;
 
 use massive_applications::InstanceId;
+use massive_controls::PathResolver;
 
 use crate::controls::{DesktopControl, LauncherControl, ProjectControl, SlotControl};
 use crate::desktop_system::DesktopTarget;
-use crate::focus_path::PathResolver;
 use crate::instance_store::InstanceStore;
 use crate::policy::when::{self, InstanceSuccessor};
 use crate::projects::{LaunchProfileId, ProjectId, ProjectSlot, RuntimeConfiguration, SlotContent};

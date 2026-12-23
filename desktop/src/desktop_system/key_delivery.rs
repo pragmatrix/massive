@@ -6,12 +6,12 @@ use std::fmt;
 use anyhow::Result;
 
 use massive_applications::{InstanceId, ViewEvent, ViewId};
+use massive_controls::EventTransition;
 
 use super::change::{Changes, DesktopChange};
 use super::topology::DesktopTopology;
 use super::{Commands, DesktopSystem, DesktopTarget, InputFocus, KeyInput};
 use crate::projects::ProjectId;
-use crate::targeted_event::EventTransition;
 
 /// A level of the keyboard focus path that may consume a key.
 pub trait KeyHandler: fmt::Debug {

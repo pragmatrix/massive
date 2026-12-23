@@ -113,7 +113,7 @@ async fn esc_escapes_from_an_instance_to_the_root_frame() -> Result<()> {
         let press = |system: &mut DesktopSystem,
                      instance_manager: &mut InstanceManager,
                      modifiers: ModifiersState| {
-            let esc = KeyInput::new(
+            let esc = key_input(
                 Key::Named(NamedKey::Escape),
                 ElementState::Pressed,
                 false,

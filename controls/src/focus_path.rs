@@ -6,37 +6,7 @@ use derive_more::{Deref, From, Into};
 #[derive(Debug, Clone, PartialEq, Eq, Deref, From, Into)]
 pub struct FocusPath<T>(Vec<T>);
 
-impl<T: PartialEq> Default for FocusPath<T> {
-    fn default() -> Self {
-        Self::EMPTY
-    }
-}
-
 impl<T: PartialEq> FocusPath<T> {
-    pub const EMPTY: Self = Self(Vec::new());
-
-    pub fn new(component: impl Into<T>) -> Self {
-        Self([component.into()].into())
-    }
-
-    // Idea: Add a trait that confirms that a joining path is structurally allowed.
-    pub fn join(mut self, component: impl Into<T>) -> Self {
-        self.0.push(component.into());
-        self
-    }
-
-    pub fn parent(&self) -> Option<Self>
-    where
-        T: Clone,
-    {
-        self.0.split_last().map(|(_, rest)| rest.to_vec().into())
-    }
-
-    /// The innermost target of the path, the one keyboard focus sits on.
-    pub fn focused(&self) -> Option<&T> {
-        self.0.last()
-    }
-
     /// Compute the nested exit / enter sequence required to move from this path to `other`.
     pub fn transitions(&self, other: Self) -> Vec<FocusTransition<T>>
     where

@@ -4,8 +4,9 @@
 
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
+use massive_controls::KeyInput;
+
 use super::Direction;
-use super::key_input::KeyInput;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shortcut {
@@ -138,12 +139,9 @@ mod tests {
     use winit::event::ElementState;
 
     use super::*;
+    use crate::desktop_system::system_tests::key_input;
 
     const COMMAND: ModifiersState = ModifiersState::SUPER;
-
-    fn input(key: Key, state: ElementState, repeat: bool, modifiers: ModifiersState) -> KeyInput {
-        KeyInput::new(key, state, repeat, modifiers)
-    }
 
     #[test]
     fn only_presses_are_shortcuts_and_only_arrows_repeat() {
@@ -151,9 +149,9 @@ mod tests {
         let left = Key::Named(NamedKey::ArrowLeft);
 
         let release =
-            |key| Shortcut::from_input(&input(key, ElementState::Released, false, COMMAND));
+            |key| Shortcut::from_input(&key_input(key, ElementState::Released, false, COMMAND));
         let repeated =
-            |key| Shortcut::from_input(&input(key, ElementState::Pressed, true, COMMAND));
+            |key| Shortcut::from_input(&key_input(key, ElementState::Pressed, true, COMMAND));
 
         assert_eq!(release(enter.clone()), None);
         assert_eq!(repeated(enter), None);
@@ -165,7 +163,7 @@ mod tests {
     #[test]
     fn shift_cmd_arrows_extend_the_selection() {
         let right = |modifiers| {
-            Shortcut::from_input(&input(
+            Shortcut::from_input(&key_input(
                 Key::Named(NamedKey::ArrowRight),
                 ElementState::Pressed,
                 true,
@@ -188,7 +186,7 @@ mod tests {
     #[test]
     fn shift_turns_a_zoom_into_a_move() {
         let up = |modifiers| {
-            Shortcut::from_input(&input(
+            Shortcut::from_input(&key_input(
                 Key::Named(NamedKey::ArrowUp),
                 ElementState::Pressed,
                 true,

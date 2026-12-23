@@ -1,11 +1,12 @@
 use anyhow::Result;
 use log::warn;
+
 use massive_applications::{InstanceId, ViewEvent, ViewId};
+use massive_controls::{EventTransitions, TargetedEvent, convert_to_targeted_events};
 
 use super::{Commands, DesktopSystem, DesktopTarget};
 use crate::instance_manager::InstanceManager;
 use crate::projects::SlotContent;
-use crate::targeted_event::{EventTransitions, TargetedEvent, convert_to_targeted_events};
 
 impl DesktopSystem {
     pub(super) fn forward_event_transitions(

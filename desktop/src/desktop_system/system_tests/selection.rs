@@ -468,7 +468,7 @@ async fn cmd_a_selects_all_slots_around_a_launcher_but_not_from_an_instance() ->
             ..
         } = two_launchers()?;
         let instance = start_instance(&mut system, &mut instance_manager, b, 0)?;
-        let cmd_a = KeyInput::new(
+        let cmd_a = key_input(
             Key::Character("a".into()),
             ElementState::Pressed,
             false,

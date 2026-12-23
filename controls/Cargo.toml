@@ -11,14 +11,19 @@ massive-animation.workspace = true
 # The animation time and the snap scopes of the task that a layout run belongs to.
 massive-context.workspace = true
 massive-geometry.workspace = true
+massive-input.workspace = true
 massive-layout.workspace = true
 massive-motion.workspace = true
 massive-scene.workspace = true
+massive-util.workspace = true
 
+anyhow.workspace = true
+derive_more.workspace = true
 log.workspace = true
 slotmap.workspace = true
 # `task_local!` needs the runtime feature.
 tokio = { workspace = true, features = ["rt"] }
+winit.workspace = true
 
 [dev-dependencies]
 # Computes the camera rays that the hit tests take.

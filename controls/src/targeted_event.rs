@@ -1,4 +1,4 @@
-use massive_applications::ViewEvent;
+use massive_input::ViewEvent;
 use massive_util::CollectingVec;
 use winit::event::{DeviceId, Modifiers};
 

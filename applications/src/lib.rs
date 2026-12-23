@@ -7,28 +7,25 @@ mod frame;
 mod instance_context;
 mod instance_environment;
 mod instance_event;
-mod key_event;
 mod mcp;
 pub mod prelude;
 mod project;
 mod tool;
 mod view;
 mod view_builder;
-mod view_event;
 
 pub use application::*;
 pub use frame::*;
 pub use instance_context::*;
 pub use instance_environment::*;
 pub use instance_event::*;
-pub use key_event::*;
 pub use massive_context as task_context;
+pub use massive_input::{KeyEvent, ViewEvent, ime_kind};
 pub use mcp::*;
 pub use project::*;
 pub use task_context::{TaskAnimated, TaskShaper, TaskTimeScale};
 pub use tool::*;
 pub use view::*;
-pub use view_event::*;
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, From, Display)]
 pub struct InstanceId(Uuid);

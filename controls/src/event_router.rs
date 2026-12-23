@@ -4,6 +4,7 @@
 //! This type is generic over `T`, which is the element's type. A target is a reference to a concrete
 //! / typed node in the focus and conceptual hierarchy of display elements.
 
+use std::time::Duration;
 use std::{fmt, mem};
 
 use anyhow::{Result, bail};
@@ -11,12 +12,10 @@ use log::{error, warn};
 
 use winit::event::{DeviceId, ElementState, Modifiers};
 
-use massive_applications::ViewEvent;
 use massive_geometry::{Point, Vector3};
-use massive_input::{DeviceStates, Event};
+use massive_input::{DeviceStates, Event, ViewEvent};
 
-use crate::desktop_system::KeyInput;
-use crate::policy::constants::pointer_feedback;
+use crate::key_input::KeyInput;
 
 // Detail: The EventRouter works without any knowledge about the relationships between the targets
 // (e.g. their hierarchical structure).
@@ -29,6 +28,18 @@ pub struct EventRouter<T> {
 
     /// Most recent [`DeviceStates`]. This way we can re-hit the pointer anytime.
     device_states: DeviceStates,
+
+    feedback_threshold: PointerFeedbackThreshold,
+}
+
+/// How fast the cursor must move to bring back the pointer focus that a key press cleared.
+///
+/// It must cover `min_distance_px` within `max_duration`, so that an accidental nudge while typing
+/// does not count.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointerFeedbackThreshold {
+    pub min_distance_px: f64,
+    pub max_duration: Duration,
 }
 
 /// Ordered routing decisions for one input event.
@@ -69,21 +80,16 @@ pub struct PointerFocusTarget<T> {
     pub device_id: DeviceId,
 }
 
-impl<T: PartialEq + Clone + fmt::Debug> Default for EventRouter<T> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 impl<T> EventRouter<T>
 where
     T: Clone + fmt::Debug + PartialEq,
 {
-    pub fn new() -> Self {
+    pub fn new(feedback_threshold: PointerFeedbackThreshold) -> Self {
         Self {
             // Shouldn't we wait until the pointer actually move here (should this be optional).
             pointer_focus: None,
             device_states: Default::default(),
+            feedback_threshold,
         }
     }
 
@@ -97,12 +103,6 @@ where
 
     pub fn pointer_focus(&self) -> Option<&T> {
         self.pointer_focus.as_ref().map(|focus| &focus.target)
-    }
-
-    /// The event pointer's last position, absent while keyboard input suppresses pointer feedback.
-    pub fn pointer_position(&self) -> Option<Point> {
-        let focus = self.pointer_focus.as_ref()?;
-        self.device_states.pos(focus.device_id)
     }
 
     pub fn keyboard_modifiers(&self) -> Modifiers {
@@ -148,8 +148,8 @@ where
                         // Pointer feedback is currently suppressed (i.e. the focus was cleared for
                         // keyboard navigation). Plain cursor motion is ignored.
                         if input_event.cursor_has_velocity(
-                            pointer_feedback::REENABLE_MIN_DISTANCE_PX,
-                            pointer_feedback::REENABLE_MAX_DURATION,
+                            self.feedback_threshold.min_distance_px,
+                            self.feedback_threshold.max_duration,
                         ) &&
                             // Cursor movement velocity goes over a certain threshold, re-hit and
                             // re-enable cursor focus.
@@ -174,8 +174,8 @@ where
                         }
                         Some(hit_pos)
                     } else {
-                        // Hit test should always hit Desktop at least, so this branch may never
-                        // enter (may be hit_test() should cover this).
+                        // Hit test should always hit the outermost target at least, so this branch
+                        // may never enter (may be hit_test() should cover this).
                         error!("Internal Error: Unexpected hit test result");
                         if let Some(change) = self.set_pointer_focus(None) {
                             steps.push(RouterStep::PointerFocusChanged(change));
@@ -333,7 +333,7 @@ where
 
             ViewEvent::HoveredFileCancelled => {}
 
-            // Desktop handles close before input routing; it is not focus-targeted.
+            // The window's owner handles close before input routing; it is not focus-targeted.
             ViewEvent::CloseRequested => {}
 
             ViewEvent::Occluded(_) => {}
@@ -352,7 +352,7 @@ where
     ///
     /// Robustness: There is perhaps a need to send a `CursorMove` event to the newly hit target,
     /// otherwise the current position may be off?
-    pub fn hit_test_and_set_pointer_focus(
+    fn hit_test_and_set_pointer_focus(
         &mut self,
         hit_tester: &dyn HitTest<T>,
         device_id: DeviceId,

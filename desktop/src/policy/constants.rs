@@ -62,8 +62,12 @@ pub mod hover_outline {
 pub mod pointer_feedback {
     use std::time::Duration;
 
-    pub const REENABLE_MIN_DISTANCE_PX: f64 = 24.0;
-    pub const REENABLE_MAX_DURATION: Duration = Duration::from_millis(200);
+    use massive_controls::PointerFeedbackThreshold;
+
+    pub const THRESHOLD: PointerFeedbackThreshold = PointerFeedbackThreshold {
+        min_distance_px: 24.0,
+        max_duration: Duration::from_millis(200),
+    };
 }
 
 /// The desktop's lifecycle.

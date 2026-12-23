@@ -1,10 +1,9 @@
 use std::time::Instant;
 
-use massive_controls::TargetBox;
+use massive_controls::{HitTest, TargetBox};
 use massive_renderer::RenderGeometry;
 
 use super::*;
-use crate::HitTest;
 use crate::hit_tester::HitTester;
 
 #[tokio::test]
@@ -28,7 +27,7 @@ async fn cmd_enter_on_a_launcher_zooms_first_and_starts_once_fully_in() -> Resul
             TransactionEffectsMode::Setup,
         )?;
 
-        let cmd_enter = KeyInput::new(
+        let cmd_enter = key_input(
             Key::Named(NamedKey::Enter),
             ElementState::Pressed,
             false,

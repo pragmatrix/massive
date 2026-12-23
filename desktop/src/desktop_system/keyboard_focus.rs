@@ -7,9 +7,9 @@ use std::mem;
 use log::warn;
 
 use massive_applications::ViewId;
+use massive_controls::EventTransition;
 
 use super::DesktopTarget;
-use crate::targeted_event::EventTransition;
 
 #[derive(Debug, Default)]
 pub struct KeyboardFocus {

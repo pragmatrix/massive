@@ -1,4 +1,5 @@
 use massive_applications::{InstanceId, InstanceParameters, InstanceSubmission, McpConfiguration};
+use massive_controls::EventTransitions;
 use massive_geometry::SizePx;
 use massive_scene::{Handle, Location};
 use massive_util::{CollectingSet, CollectingVec};
@@ -12,7 +13,6 @@ use crate::projects::{
     LaunchProfileId, NamedProject, ProjectId, ProjectSlot, ProjectSlots, SlotAssignment, SlotMove,
     SlotPosition,
 };
-use crate::targeted_event::EventTransitions;
 use crate::window_state::WindowState;
 
 /// An effect that the host application executes after the desktop system commits its changes.

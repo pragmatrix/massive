@@ -6,14 +6,15 @@ use std::path::Path;
 use massive_animation::{AnimationCoordinator, MovementRuntime};
 use massive_applications::task_context::{self, TaskContext};
 use massive_applications::{
-    Application, InstanceChange, InstanceEnvironment, InstanceOutput, InstanceSubmission, ViewRole,
+    Application, InstanceChange, InstanceEnvironment, InstanceOutput, InstanceSubmission, KeyEvent,
+    ViewEvent, ViewRole,
 };
 use massive_geometry::SizePx;
 use massive_renderer::{FontManager, ShapingEngineKind};
 use massive_scene::{AnyCollector, SceneChange};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
-use winit::event::ElementState;
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::event::{DeviceId, ElementState};
+use winit::keyboard::{Key, KeyLocation, ModifiersState, NamedKey, NativeKeyCode, PhysicalKey};
 
 use super::change::{
     DesktopSystemEffect, InstancePresentation, ToggleFullScreenModeTarget, Zoom, set_focus,
@@ -342,4 +343,27 @@ fn camera_distance(system: &DesktopSystem) -> f64 {
         .desired_camera()
         .expect("a focused instance resolves a camera")
         .distance
+}
+
+/// Returns the key input that key handlers get for a key event with these properties.
+pub fn key_input(
+    logical_key: Key,
+    state: ElementState,
+    repeat: bool,
+    modifiers: ModifiersState,
+) -> KeyInput {
+    let event = ViewEvent::KeyboardInput {
+        device_id: DeviceId::dummy(),
+        event: KeyEvent {
+            physical_key: PhysicalKey::Unidentified(NativeKeyCode::Unidentified),
+            logical_key,
+            text: None,
+            location: KeyLocation::Standard,
+            state,
+            repeat,
+            key_without_modifiers: None,
+        },
+        is_synthetic: false,
+    };
+    KeyInput::from_view_event(&event, modifiers).expect("a keyboard event is a key input")
 }

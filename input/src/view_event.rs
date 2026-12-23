@@ -4,9 +4,8 @@ use winit::event::{self, DeviceId, ElementState, WindowEvent};
 use winit::keyboard::Key;
 
 use massive_geometry::{Point, SizePx, Vector};
-use massive_input::{AggregationEvent, InputEvent};
 
-use crate::KeyEvent;
+use crate::{AggregationEvent, InputEvent, KeyEvent};
 
 /// The events a view can receive.
 ///

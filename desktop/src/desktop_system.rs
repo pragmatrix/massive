@@ -19,7 +19,6 @@ mod focus_input;
 mod fullscreen;
 mod grouping;
 mod key_delivery;
-mod key_input;
 mod keyboard_focus;
 mod keyboard_shortcuts;
 mod mcp_indicator;
@@ -40,7 +39,7 @@ use log::warn;
 
 use massive_applications::InstanceId;
 use massive_applications::task_context::{self, SnapScope};
-use massive_controls::{Resizes, current_layout};
+use massive_controls::{EventRouter, Resizes, current_layout};
 use massive_geometry::{PixelCamera, SizePx};
 use massive_renderer::RenderPacing;
 use massive_util::CollectingVec;
@@ -61,23 +60,24 @@ pub use commands::{
 pub use configuration_planning::{Planned, Refusal};
 pub use fullscreen::view_size;
 pub use key_delivery::{KeyContext, KeyFocus, KeyHandler, KeyOutcome};
-pub use key_input::KeyInput;
 pub use keyboard_focus::InputFocus;
 pub use keyboard_shortcuts::Shortcut;
 pub use massive_applications::{Direction, SlotShift};
+pub use massive_controls::KeyInput;
 pub use mcp_indicator::McpActivation;
 pub use target::DesktopTarget;
 
+use crate::DesktopEnvironment;
 use crate::controls::{
     DesktopControl, InstanceControl, InstanceTitleBarMetrics, LauncherControl, ProjectControl,
     instance_extent,
 };
 use crate::instance_manager::{InstanceManager, ViewPath};
 use crate::instance_store::{InstanceKind, InstanceStore};
+use crate::policy::constants::pointer_feedback;
 use crate::projects::{LaunchProfileId, ProjectId, RuntimeConfiguration, SharedColumnCounts};
 use crate::view_state::ViewWindowState;
 use crate::window_state::WindowState;
-use crate::{DesktopEnvironment, EventRouter};
 
 pub type Commands = CollectingVec<DesktopCommand>;
 
@@ -316,7 +316,7 @@ impl DesktopSystem {
             default_view_size,
             window_state: WindowState::new(slot_extent, false),
 
-            event_router: EventRouter::new(),
+            event_router: EventRouter::new(pointer_feedback::THRESHOLD),
             keyboard_focus: KeyboardFocus::default(),
             selection: Selection::default(),
             camera: CameraPresentation::new(PixelCamera::default()),

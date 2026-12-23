@@ -1,7 +1,7 @@
 use winit::event::ElementState;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
 
-use massive_applications::ViewEvent;
+use massive_input::ViewEvent;
 
 /// A key event reduced to what key handlers decide on, plus the event to hand to an application.
 #[derive(Debug)]

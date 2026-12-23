@@ -26,6 +26,6 @@ schemars.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 uuid.workspace = true
-# Architecture: We should get rid of the winit dependency here. Current ViewEvent depends on it, 
-# and the converter does not seem to belong in this crate.
+# Architecture: We should get rid of the winit dependency here. `View` takes a `CursorIcon`, and
+# `InstanceEvent` names a `DeviceId`.
 winit.workspace = true
