@@ -469,6 +469,43 @@ async fn a_new_base_instance_in_a_fullscreen_launcher_frames_fullscreen_from_its
     .await
 }
 
+/// A size without height cannot animate, so toggling would panic.
+#[tokio::test]
+async fn full_screen_mode_toggles_in_a_window_no_higher_than_the_title_bar() -> Result<()> {
+    with_desktop_context(async {
+        let mut scene = RenderedScene::default();
+        let frame = massive_applications::begin_frame();
+        let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
+        start_instance(&mut system, &mut instance_manager, launcher, 0)?;
+        let title_bar_height = system.aggregates.instance_title_bar_metrics.height;
+        system.transact(
+            DesktopChange::WindowResized(WindowState::new(
+                SizePx::new(1000, title_bar_height),
+                true,
+            )),
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
+        scene.submit(&mut system, frame);
+
+        let frame = massive_applications::begin_frame();
+        system.transact(
+            DesktopChange::ToggleFullScreenMode(ToggleFullScreenModeTarget::Launcher(launcher)),
+            &mut instance_manager,
+            TransactionEffectsMode::Normal,
+        )?;
+        let start_time = task_context::animation_time();
+        scene.submit(&mut system, frame);
+
+        task_context::with_animation_and_movement(|animation, movements| {
+            animation.upgrade_to_refresh_cycle(start_time + structural_animation::DURATION / 4);
+            movements.apply_animations(animation.animation_time());
+        });
+        Ok(())
+    })
+    .await
+}
+
 /// A toggle changes the size of a view and the scale it is shown at, and the application draws at
 /// the new size only later. If one of them came alone, the view would jump to another size.
 #[tokio::test]

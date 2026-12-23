@@ -53,6 +53,8 @@ impl DesktopSystem {
 
 /// The size a view presents at in `mode` (ADR 0014, ADR 0019): the default size, or the window
 /// below the instance title bar. The title bar spans the same width.
+///
+/// The view is at least one pixel high, also in a window no higher than the title bar.
 pub fn view_size(
     mode: FullScreenMode,
     default_view_size: SizePx,
@@ -63,7 +65,8 @@ pub fn view_size(
         FullScreenMode::Regular => default_view_size,
         FullScreenMode::FullScreen => SizePx::new(
             window_size.width,
-            window_size.height.saturating_sub(title_bar_height),
+            // A size without height cannot animate.
+            window_size.height.saturating_sub(title_bar_height).max(1),
         ),
     }
 }
