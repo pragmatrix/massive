@@ -44,9 +44,12 @@ impl InstanceStore {
         assert!(replaced.is_none(), "{instance:?} is already running");
     }
 
-    /// Removes a stopped `instance` and returns its state, or `None` when it was not running.
-    pub fn remove(&mut self, instance: InstanceId) -> Option<InstanceState> {
-        let state = self.states.remove(&instance)?;
+    /// Removes a stopped `instance`. Panics when it was not running.
+    pub fn remove(&mut self, instance: InstanceId) {
+        let state = self
+            .states
+            .remove(&instance)
+            .unwrap_or_else(|| panic!("{instance:?} is not running"));
         let siblings = self
             .launchers
             .get_mut(&state.launcher)
@@ -58,7 +61,6 @@ impl InstanceStore {
         if siblings.ordered.is_empty() {
             self.launchers.remove(&state.launcher);
         }
-        Some(state)
     }
 
     pub fn get(&self, instance: InstanceId) -> Option<&InstanceState> {
@@ -114,7 +116,8 @@ impl Index<InstanceId> for InstanceStore {
 /// What the desktop knows about a running instance beyond how it looks.
 #[derive(Debug)]
 pub struct InstanceState {
-    pub launcher: LaunchProfileId,
+    /// Never changes, because the store orders the instances by launcher.
+    launcher: LaunchProfileId,
     /// What the instance was started with. An instance started from it inherits them.
     pub parameters: InstanceParameters,
     pub full_screen: InstanceFullScreen,
@@ -124,6 +127,25 @@ pub struct InstanceState {
 }
 
 impl InstanceState {
+    /// Creates the state of an instance that starts now and shows no view yet.
+    pub fn new(
+        launcher: LaunchProfileId,
+        parameters: InstanceParameters,
+        kind: InstanceKind,
+    ) -> Self {
+        Self {
+            launcher,
+            parameters,
+            full_screen: kind.into(),
+            pacing: RenderPacing::default(),
+            view: None,
+        }
+    }
+
+    pub fn launcher(&self) -> LaunchProfileId {
+        self.launcher
+    }
+
     /// The instance's kind (ADR 0014): an assistant carries its own temporary mode, a primary
     /// instance presents in its launcher's mode.
     pub fn kind(&self) -> InstanceKind {
@@ -242,12 +264,10 @@ mod tests {
     }
 
     fn started_from(launcher: LaunchProfileId) -> InstanceState {
-        InstanceState {
+        InstanceState::new(
             launcher,
-            parameters: InstanceParameters::default(),
-            full_screen: InstanceKind::Primary.into(),
-            pacing: RenderPacing::default(),
-            view: None,
-        }
+            InstanceParameters::default(),
+            InstanceKind::Primary,
+        )
     }
 }

@@ -59,7 +59,7 @@ impl DesktopSystem {
 
     /// Returns the launcher that `instance` belongs to.
     pub fn launcher_of(&self, instance: InstanceId) -> LaunchProfileId {
-        self.aggregates.instances[instance].launcher
+        self.aggregates.instances[instance].launcher()
     }
 
     /// Returns the project that has `content` in one of its slots, or `None` for the root project

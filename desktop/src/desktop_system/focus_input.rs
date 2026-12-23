@@ -142,8 +142,8 @@ impl DesktopSystem {
         // The previous instance may have stopped while the layout focus lagged behind.
         let previous_launcher = previous
             .and_then(|instance| instances.get(instance))
-            .map(|state| state.launcher);
-        let live_launcher = live.map(|instance| instances[instance].launcher);
+            .map(|state| state.launcher());
+        let live_launcher = live.map(|instance| instances[instance].launcher());
         if let Some(instance) = live {
             instances.set_center_visor_instance(instance);
         }

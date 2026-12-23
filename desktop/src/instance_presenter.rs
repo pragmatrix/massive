@@ -417,7 +417,7 @@ impl InstancePresenter {
         };
 
         StartInstance {
-            launcher: instance.launcher,
+            launcher: instance.launcher(),
             instance: Uuid::new_v4().into(),
             root: None,
             parameters,

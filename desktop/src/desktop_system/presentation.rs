@@ -5,7 +5,6 @@ use log::warn;
 use massive_applications::{InstanceId, ViewCreationInfo, ViewRole};
 use massive_geometry::{Transform, Vector3};
 use massive_layout::Placement;
-use massive_renderer::RenderPacing;
 
 use super::change::InstancePresentation;
 use super::effects::DesktopEffect;
@@ -72,13 +71,7 @@ impl DesktopSystem {
         self.aggregates.instances.insert(
             instance,
             position,
-            InstanceState {
-                launcher: launcher_id,
-                parameters,
-                full_screen: kind.into(),
-                pacing: RenderPacing::default(),
-                view: None,
-            },
+            InstanceState::new(launcher_id, parameters, kind),
         );
         let hierarchy = &mut self.aggregates.hierarchy;
         hierarchy.insert_at(launcher_id.into(), position, instance.into())?;
@@ -128,7 +121,7 @@ impl DesktopSystem {
         instance: InstanceId,
         instance_manager: &InstanceManager,
     ) -> Result<()> {
-        let launcher = self.aggregates.instances[instance].launcher;
+        let launcher = self.aggregates.instances[instance].launcher();
         self.move_focus_out_of(
             instance.into(),
             FocusableTarget::Launcher(launcher),

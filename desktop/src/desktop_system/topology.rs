@@ -62,7 +62,7 @@ impl<'a> DesktopTopology<'a> {
             FocusableTarget::Launcher(launcher) => hosting_project(launcher.into()),
             FocusableTarget::Instance(instance) => {
                 let state = self.instances.get(instance)?;
-                Some(FocusableTarget::Launcher(state.launcher))
+                Some(FocusableTarget::Launcher(state.launcher()))
             }
             FocusableTarget::View(instance, _) => self
                 .exists(target)
@@ -106,7 +106,7 @@ impl<'a> DesktopTopology<'a> {
             FocusableTarget::Desktop | FocusableTarget::Project(_) => None,
             FocusableTarget::Launcher(launcher) => Some(launcher),
             FocusableTarget::Instance(instance) | FocusableTarget::View(instance, _) => {
-                Some(self.instances.get(instance)?.launcher)
+                Some(self.instances.get(instance)?.launcher())
             }
         }
     }
@@ -172,9 +172,9 @@ impl<'a> DesktopTopology<'a> {
                 InstanceSuccessor::Neighbor(bias) => self
                     .neighbor_of_instance(instance, bias)
                     .map(|neighbor| self.instance_focus_target(neighbor)),
-                InstanceSuccessor::Launcher => {
-                    Some(FocusableTarget::Launcher(self.instances[instance].launcher))
-                }
+                InstanceSuccessor::Launcher => Some(FocusableTarget::Launcher(
+                    self.instances[instance].launcher(),
+                )),
             })
     }
 
@@ -183,7 +183,7 @@ impl<'a> DesktopTopology<'a> {
     fn neighbor_of_instance(self, instance: InstanceId, bias: DirectionBias) -> Option<InstanceId> {
         let siblings = self
             .instances
-            .of_launcher(self.instances[instance].launcher);
+            .of_launcher(self.instances[instance].launcher());
         let index = siblings
             .iter()
             .position(|sibling| *sibling == instance)
@@ -294,7 +294,6 @@ mod tests {
     use uuid::Uuid;
 
     use massive_applications::{InstanceParameters, ViewId};
-    use massive_renderer::RenderPacing;
 
     use super::*;
     use crate::instance_store::{InstanceKind, InstanceState};
@@ -378,13 +377,11 @@ mod tests {
 
         fn start_instance(&mut self, position: usize) -> InstanceId {
             let instance = Uuid::new_v4().into();
-            let state = InstanceState {
-                launcher: self.launcher,
-                parameters: InstanceParameters::default(),
-                full_screen: InstanceKind::Primary.into(),
-                pacing: RenderPacing::default(),
-                view: None,
-            };
+            let state = InstanceState::new(
+                self.launcher,
+                InstanceParameters::default(),
+                InstanceKind::Primary,
+            );
             self.instances.insert(instance, position, state);
             instance
         }

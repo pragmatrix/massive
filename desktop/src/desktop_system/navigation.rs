@@ -222,7 +222,7 @@ fn resolve_navigation_origin(
             .slot_of_content(project)
             .map(NavigationOrigin::MatrixSlot),
         FocusableTarget::Instance(instance_id) => {
-            let launcher = topology.instances[instance_id].launcher;
+            let launcher = topology.instances[instance_id].launcher();
             let index = topology
                 .instances
                 .of_launcher(launcher)

@@ -337,7 +337,7 @@ impl DesktopSystem {
                     InstanceKind::Assistant => {
                         ToggleFullScreenModeTarget::AssistantInstance(instance)
                     }
-                    InstanceKind::Primary => ToggleFullScreenModeTarget::Launcher(state.launcher),
+                    InstanceKind::Primary => ToggleFullScreenModeTarget::Launcher(state.launcher()),
                 };
                 changes <<= DesktopChange::ToggleFullScreenMode(toggle);
             }
@@ -941,7 +941,7 @@ impl DesktopSystem {
                                 };
                                 launcher
                             }
-                            None => self.aggregates.instances[instance].launcher,
+                            None => self.aggregates.instances[instance].launcher(),
                         };
                         SlotContent::Launcher(launcher)
                     }
@@ -956,7 +956,7 @@ impl DesktopSystem {
                 }
             }
             ConfigurationRequest::MoveLauncher { direction } => {
-                let launcher = self.aggregates.instances[instance].launcher;
+                let launcher = self.aggregates.instances[instance].launcher();
                 let Some(launcher_slot) = self.aggregates.configuration.slot_of_content(launcher)
                 else {
                     warn!("The focused launcher has no slot");
@@ -979,7 +979,7 @@ impl DesktopSystem {
                 }
             }
             ConfigurationRequest::PushLauncher { direction } => {
-                let launcher = self.aggregates.instances[instance].launcher;
+                let launcher = self.aggregates.instances[instance].launcher();
                 let Some(slot) = self.aggregates.configuration.slot_of_content(launcher) else {
                     warn!("The focused launcher has no slot");
                     return Ok(ChangeOutput::default());
