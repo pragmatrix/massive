@@ -65,7 +65,7 @@ A rectangle of slots in one project's matrix that contains the keyboard-focused 
 _Avoid_: anchor, far corner, multi-selection
 
 **Extended selection**:
-A selection whose offsets are not both zero, so it reaches beyond the focused slot, even when only unassigned slots lie beyond. Shift+Cmd+arrow extends a selection, and Cmd+A extends it over all assigned slots of its project.
+A selection whose offsets are not both zero, so it reaches beyond the focused slot, even when only unassigned slots lie beyond. Shift+Cmd+arrow extends a selection, and Cmd+A extends it over all assigned slots of its project. Grouping and ungrouping with the keyboard can leave an extended selection over the slots they moved (ADR 0026).
 _Avoid_: widened selection, multi-selection
 
 **Selection operation**:
