@@ -17,8 +17,6 @@ const FADE_OUT_START: f32 = 1.0
     - zoom_level_indicator::FADE_OUT.as_secs_f32() / zoom_level_indicator::DURATION.as_secs_f32();
 // The renderer draws decal layers in ascending order, so the maximum stays above other visuals.
 const DECAL_ORDER: usize = usize::MAX;
-/// Digits reserved for the project nesting depth so the badge does not resize between depths.
-const RESERVED_DEPTH: &str = "00";
 /// The badge label per zoom level, ordered from outermost to innermost.
 const ZOOM_LEVEL_LABELS: [(ZoomLevel, &str); 4] = [
     (ZoomLevel::Project, "Project"),
@@ -31,30 +29,29 @@ const ZOOM_LEVEL_LABELS: [(ZoomLevel, &str); 4] = [
 /// The badge in the window's top-right corner that briefly shows the zoom level (ADR 0018).
 #[derive(Debug)]
 pub struct Badge {
-    item: Leaf,
+    /// The top-right corner of the badge, a point. The badge is drawn to the left of it and below
+    /// it, so a text of another width moves only the left edge, and needs no layout run.
+    corner: Leaf,
     movement: Movement<BadgeMovement>,
-    size: SizePx,
 }
 
 impl Badge {
     /// Creates a badge in the top-right corner of `viewport`. It shows nothing yet.
     pub fn new(viewport: LayoutItemRef) -> Self {
-        let size = badge_size();
-        let mut item = Leaf::new(LayoutSize::from(size));
-        let top_right = Vector3::new(1.0, 0.0, 0.0);
+        let mut corner = Leaf::new(LayoutSize::default());
         let margin = zoom_level_indicator::MARGIN;
-        item.anchor_to(
+        corner.anchor_to(
             viewport,
             Anchoring {
-                anchor_point: top_right,
-                item_point: top_right,
+                anchor_point: Vector3::new(1.0, 0.0, 0.0),
+                item_point: Vector3::ZERO,
                 transform: Transform::from_xy(-margin, margin),
                 visible: true,
             },
         );
         let mut visual = Arc::<[Shape]>::default()
             .into_visual()
-            .at(item.location())
+            .at(corner.location())
             .with_decal_order(DECAL_ORDER)
             .submit();
         let movement = movement(BadgeMovement::new(), move |movement, progress| {
@@ -62,19 +59,13 @@ impl Badge {
         })
         .mount();
 
-        Self {
-            item,
-            movement,
-            size,
-        }
+        Self { corner, movement }
     }
 
     /// Shows the framed level and the nesting depth of the zoom project (ADR 0018).
     pub fn show(&mut self, zoom_level: ZoomLevel, project_depth: usize) {
-        let content = BadgeContent::new(
-            &format!("{} {project_depth}", zoom_level_label(zoom_level)),
-            self.size,
-        );
+        let content =
+            BadgeContent::new(&format!("{} {project_depth}", zoom_level_label(zoom_level)));
         self.movement.modify(move |movement, context| {
             movement.show(context, content);
         });
@@ -83,12 +74,12 @@ impl Badge {
 
 impl Control for Badge {
     fn layout_item(&self) -> &LayoutItem {
-        &self.item
+        &self.corner
     }
 
     fn apply_layout(&mut self, resizes: &mut Resizes) {
-        // The badge always has the size its content was made for.
-        if let Some(resize) = resizes.take(&self.item) {
+        // The corner has no size.
+        if let Some(resize) = resizes.take(&self.corner) {
             resize.apply(|_| {});
         }
     }
@@ -140,21 +131,29 @@ impl BadgeMovement {
 #[derive(Debug)]
 struct BadgeContent {
     glyph_run: GlyphRun,
-    size: SizePx,
+    /// The area around the text, relative to the top-right corner of the badge.
+    background: Rect,
 }
 
 impl BadgeContent {
-    /// Shapes `label` right-aligned in a badge of `size`.
-    fn new(label: &str, size: SizePx) -> Self {
+    fn new(label: &str) -> Self {
+        let mut glyph_run = label
+            .size(zoom_level_indicator::FONT_SIZE)
+            .shape()
+            .expect("Zoom-level labels must produce glyphs");
         let (horizontal_padding, vertical_padding) = zoom_level_indicator::PADDING;
-        let mut glyph_run = shape_label(label);
+        let text_size = glyph_run.metrics.size();
+        let width = (text_size.width + 2 * horizontal_padding) as f64;
+        let height = (text_size.height + 2 * vertical_padding) as f64;
         glyph_run.translation = Vector3::new(
-            size.width
-                .saturating_sub(horizontal_padding + glyph_run.metrics.width) as f64,
+            horizontal_padding as f64 - width,
             vertical_padding as f64,
             0.0,
         );
-        Self { glyph_run, size }
+        Self {
+            glyph_run,
+            background: Rect::new((-width, 0.0), (width, height)),
+        }
     }
 
     fn shapes(&self, alpha: f32) -> Arc<[Shape]> {
@@ -163,7 +162,7 @@ impl BadgeContent {
         }
 
         let background = massive_shapes::RoundRect::new(
-            Rect::from_size((self.size.width as f64, self.size.height as f64)),
+            self.background,
             zoom_level_indicator::CORNER_RADIUS,
             colors::zoom_level_indicator::BACKGROUND
                 .with_alpha(colors::zoom_level_indicator::BACKGROUND_OPACITY * alpha),
@@ -183,31 +182,4 @@ fn zoom_level_label(zoom_level: ZoomLevel) -> &'static str {
         .iter()
         .find_map(|(level, label)| (*level == zoom_level).then_some(*label))
         .expect("Every zoom level must have a label")
-}
-
-/// The badge fits the widest level label followed by the reserved depth digits.
-fn badge_size() -> SizePx {
-    let glyph_runs =
-        ZOOM_LEVEL_LABELS.map(|(_, label)| shape_label(&format!("{label} {RESERVED_DEPTH}")));
-    let (horizontal_padding, vertical_padding) = zoom_level_indicator::PADDING;
-    let width = glyph_runs
-        .iter()
-        .map(|glyph_run| glyph_run.metrics.width)
-        .max()
-        .expect("Zoom-level labels must not be empty")
-        + horizontal_padding * 2;
-    let height = glyph_runs
-        .iter()
-        .map(|glyph_run| glyph_run.metrics.size().height)
-        .max()
-        .expect("Zoom-level labels must not be empty")
-        + vertical_padding * 2;
-    SizePx::new(width, height)
-}
-
-fn shape_label(label: &str) -> GlyphRun {
-    label
-        .size(zoom_level_indicator::FONT_SIZE)
-        .shape()
-        .expect("Zoom-level labels must produce glyphs")
 }

@@ -102,6 +102,9 @@ The indicator shows what is framed: `Focus` on an instance reads `Instance`,
 `Focus` on any other target reads `Slot`. The nesting depth is that of the zoom
 project, root = 0.
 
+The badge is as wide as its text. Its right edge stays where it is when the
+text changes.
+
 ## Consequences
 
 - `ZoomDepth`, the zoom chain and the zoom index are removed;
