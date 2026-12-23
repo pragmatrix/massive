@@ -64,10 +64,8 @@ pub mod pointer_feedback {
 
     use massive_controls::PointerFeedbackThreshold;
 
-    pub const THRESHOLD: PointerFeedbackThreshold = PointerFeedbackThreshold {
-        min_distance_px: 24.0,
-        max_duration: Duration::from_millis(200),
-    };
+    pub const THRESHOLD: PointerFeedbackThreshold =
+        PointerFeedbackThreshold::new(24.0, Duration::from_millis(200));
 }
 
 /// The desktop's lifecycle.

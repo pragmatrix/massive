@@ -8,6 +8,7 @@ use std::time::Duration;
 use std::{fmt, mem};
 
 use anyhow::{Result, bail};
+use derive_more::Constructor;
 use log::{error, warn};
 
 use winit::event::{DeviceId, ElementState, Modifiers};
@@ -37,7 +38,7 @@ pub struct EventRouter<T> {
 ///
 /// It must cover `min_distance_px` within `max_duration`, so that an accidental nudge while typing
 /// does not count.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Constructor)]
 pub struct PointerFeedbackThreshold {
     pub min_distance_px: f64,
     pub max_duration: Duration,
