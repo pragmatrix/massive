@@ -37,6 +37,13 @@ mod geometry_interop {
         }
     }
 
+    /// A size without depth.
+    impl From<SizePx> for Size<3> {
+        fn from(value: SizePx) -> Self {
+            [value.width, value.height, 0].into()
+        }
+    }
+
     impl From<PointPx> for Offset<2> {
         fn from(value: PointPx) -> Self {
             [value.x, value.y].into()

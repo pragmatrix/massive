@@ -1,0 +1,233 @@
+use massive_geometry::{SizePx, Transform, TransformedBox, Vector3};
+use massive_layout::{Size as LayoutSize, VStack};
+use massive_scene::LocationSpace;
+
+use super::badge::Badge;
+use super::hover_outline::HoverOutline;
+use super::{InstanceControl, LauncherControl, ProjectControl, SlotControl};
+use crate::controls::{Anchoring, Arrangement, Control, LayoutItem, Leaf, Resizes};
+use crate::desktop_system::change::Zoom;
+use crate::desktop_system::{
+    DesktopCommand, KeyContext, KeyHandler, KeyInput, KeyOutcome, SelectionOperation, Shortcut,
+    ZoomLevel,
+};
+use crate::instance_store::InstanceStore;
+use crate::policy::when::{self, PressingEscape};
+use crate::projects::{LaunchProfileId, ProjectId, RuntimeConfiguration, SlotContent};
+use massive_applications::InstanceId;
+
+/// Shows the desktop: the root project, and what lies over the whole window.
+#[derive(Debug)]
+pub struct DesktopControl {
+    /// Holds the root project.
+    item: Arrangement<VStack>,
+    /// The window in front of the camera. What keeps its place in the window is anchored to it.
+    viewport: Leaf,
+    root: ProjectControl,
+    badge: Badge,
+    hover_outline: HoverOutline,
+}
+
+impl DesktopControl {
+    pub fn new(mut root: ProjectControl, window_size: SizePx) -> Self {
+        assert_eq!(root.id(), ProjectId::ROOT);
+        let mut item = Arrangement::new(VStack::default());
+        item.anchor_to(
+            LocationSpace::World,
+            Anchoring {
+                anchor_point: Vector3::ZERO,
+                item_point: Vector3::ZERO,
+                transform: Transform::IDENTITY,
+                visible: true,
+            },
+        );
+        item.insert_at(0.into(), root.layout_item_mut(), ());
+
+        let mut viewport = Leaf::new(LayoutSize::from(window_size));
+        viewport.anchor_outpost(
+            LocationSpace::Camera,
+            Anchoring {
+                anchor_point: Vector3::ZERO,
+                item_point: Vector3::new(0.5, 0.5, 0.0),
+                transform: Transform::IDENTITY,
+                visible: true,
+            },
+            &item,
+        );
+        let badge = Badge::new(viewport.to_ref());
+
+        Self {
+            item,
+            viewport,
+            root,
+            badge,
+            hover_outline: HoverOutline::new(),
+        }
+    }
+
+    pub fn project(
+        &self,
+        project: ProjectId,
+        configuration: &RuntimeConfiguration,
+    ) -> Option<&ProjectControl> {
+        if project == ProjectId::ROOT {
+            return Some(&self.root);
+        }
+        match self.slot(project.into(), configuration)? {
+            SlotControl::Project(project) => Some(project),
+            SlotControl::Launcher(_) => unreachable!("a project's slot holds a project"),
+        }
+    }
+
+    pub fn project_mut(
+        &mut self,
+        project: ProjectId,
+        configuration: &RuntimeConfiguration,
+    ) -> Option<&mut ProjectControl> {
+        if project == ProjectId::ROOT {
+            return Some(&mut self.root);
+        }
+        match self.slot_mut(project.into(), configuration)? {
+            SlotControl::Project(project) => Some(project),
+            SlotControl::Launcher(_) => unreachable!("a project's slot holds a project"),
+        }
+    }
+
+    pub fn launcher(
+        &self,
+        launcher: LaunchProfileId,
+        configuration: &RuntimeConfiguration,
+    ) -> Option<&LauncherControl> {
+        match self.slot(launcher.into(), configuration)? {
+            SlotControl::Launcher(launcher) => Some(launcher),
+            SlotControl::Project(_) => unreachable!("a launcher's slot holds a launcher"),
+        }
+    }
+
+    pub fn launcher_mut(
+        &mut self,
+        launcher: LaunchProfileId,
+        configuration: &RuntimeConfiguration,
+    ) -> Option<&mut LauncherControl> {
+        match self.slot_mut(launcher.into(), configuration)? {
+            SlotControl::Launcher(launcher) => Some(launcher),
+            SlotControl::Project(_) => unreachable!("a launcher's slot holds a launcher"),
+        }
+    }
+
+    pub fn instance(
+        &self,
+        instance: InstanceId,
+        configuration: &RuntimeConfiguration,
+        instances: &InstanceStore,
+    ) -> Option<&InstanceControl> {
+        let launcher = instances.get(instance)?.launcher();
+        self.launcher(launcher, configuration)?.instance(instance)
+    }
+
+    pub fn instance_mut(
+        &mut self,
+        instance: InstanceId,
+        configuration: &RuntimeConfiguration,
+        instances: &InstanceStore,
+    ) -> Option<&mut InstanceControl> {
+        let launcher = instances.get(instance)?.launcher();
+        self.launcher_mut(launcher, configuration)?
+            .instance_mut(instance)
+    }
+
+    /// Finds the control of `content` by following the configuration from the root project.
+    ///
+    /// Returns `None` while there is none, such as at startup, when the configuration is complete
+    /// but the controls are still added one by one.
+    pub fn slot(
+        &self,
+        content: SlotContent,
+        configuration: &RuntimeConfiguration,
+    ) -> Option<&SlotControl> {
+        let hosting_project = configuration.slot_of_content(content)?.project;
+        self.project(hosting_project, configuration)?.slot(content)
+    }
+
+    fn slot_mut(
+        &mut self,
+        content: SlotContent,
+        configuration: &RuntimeConfiguration,
+    ) -> Option<&mut SlotControl> {
+        let hosting_project = configuration.slot_of_content(content)?.project;
+        self.project_mut(hosting_project, configuration)?
+            .slot_mut(content)
+    }
+
+    /// Sets the size of a slot in all projects.
+    pub fn set_slot_extent(&mut self, slot_extent: SizePx) {
+        self.root.set_slot_extent(slot_extent);
+    }
+
+    pub fn set_window_size(&mut self, window_size: SizePx) {
+        self.viewport.set_measured(LayoutSize::from(window_size));
+    }
+
+    /// Shows the framed level and the nesting depth of the zoom project (ADR 0018).
+    pub fn show_zoom_level(&mut self, zoom_level: ZoomLevel, project_depth: usize) {
+        self.badge.show(zoom_level, project_depth);
+    }
+
+    /// Moves the hover outline to `outlined`, or fades it out for `None`.
+    pub fn set_hover_outline(&self, outlined: Option<TransformedBox>) {
+        self.hover_outline.set_outlined(outlined);
+    }
+}
+
+impl Control for DesktopControl {
+    fn layout_item(&self) -> &LayoutItem {
+        &self.item
+    }
+
+    fn apply_layout(&mut self, resizes: &mut Resizes) {
+        // The viewport shows nothing itself.
+        if let Some(resize) = resizes.take(&self.viewport) {
+            resize.apply(|_| {});
+        }
+        self.badge.apply_layout(resizes);
+        self.root.apply_layout(resizes);
+    }
+}
+
+/// The desktop is the outermost level of key delivery: it owns the shortcuts that act on the
+/// desktop as a whole.
+impl KeyHandler for DesktopControl {
+    fn handle_key(&self, input: &KeyInput, context: &KeyContext<'_>) -> KeyOutcome {
+        let command = match Shortcut::from_input(input) {
+            // Projects, launchers, and instances enter themselves; the desktop stands for the
+            // root project.
+            Some(Shortcut::CommandEnter) if context.is_focused => DesktopCommand::Zoom(Zoom::Enter),
+            Some(Shortcut::Navigate(direction)) => DesktopCommand::Navigate(direction),
+            Some(Shortcut::ExtendSelection(direction)) => {
+                DesktopCommand::ExtendSelection(direction)
+            }
+            Some(Shortcut::MoveSelection(direction)) => {
+                DesktopCommand::ConfigureSelection(SelectionOperation::Move(direction))
+            }
+            Some(shortcut @ (Shortcut::Escape | Shortcut::CommandEscape)) => {
+                match when::pressing_escape(shortcut == Shortcut::CommandEscape, context.focus) {
+                    PressingEscape::CollapseSelection => DesktopCommand::CollapseSelection,
+                    PressingEscape::Escape => DesktopCommand::Escape,
+                    PressingEscape::PassToApplication => return KeyOutcome::Pass,
+                }
+            }
+            Some(Shortcut::ZoomIn) => DesktopCommand::Zoom(Zoom::In),
+            Some(Shortcut::ZoomOut) => DesktopCommand::Zoom(Zoom::Out),
+            Some(Shortcut::NewLauncher) => {
+                DesktopCommand::ConfigureSelection(SelectionOperation::AddLauncher)
+            }
+            Some(Shortcut::Group) => DesktopCommand::ConfigureSelection(SelectionOperation::Group),
+            Some(Shortcut::Ungroup) => {
+                DesktopCommand::ConfigureSelection(SelectionOperation::Ungroup)
+            }
+            _ => return KeyOutcome::Pass,
+        };
+
+        KeyOutcome::Consumed(command.into())
+    }
+}

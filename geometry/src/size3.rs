@@ -15,6 +15,11 @@ impl Size3 {
         Self::new(Vector3::new(size.width, size.height, 0.0))
     }
 
+    /// Returns the width and the height.
+    pub fn xy(&self) -> Size {
+        Size::new(self.0.x, self.0.y)
+    }
+
     /// Returns the center of a box of this size at the local origin.
     pub fn center(&self) -> Vector3 {
         self.0 * 0.5

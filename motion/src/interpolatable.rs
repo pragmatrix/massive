@@ -66,6 +66,23 @@ impl Interpolatable for TransformedRect {
     }
 }
 
+/// A size that interpolates by ratio ([`interpolate_ratio`]).
+///
+/// A rectangle drawn under a parent whose scale interpolates by ratio shows on screen at its size
+/// times that scale. Its size has to interpolate by ratio, too, so that the product moves evenly
+/// (`a_ratio_size_shows_evenly_under_a_scaling_parent`). Both ends have to be above zero.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RatioSize(pub Size);
+
+impl Interpolatable for RatioSize {
+    fn interpolate(Self(from): &Self, Self(to): &Self, t: f64) -> Self {
+        Self(Size::new(
+            interpolate_ratio(from.width, to.width, t),
+            interpolate_ratio(from.height, to.height, t),
+        ))
+    }
+}
+
 /// A [`TransformedRect`] whose size interpolates by ratio ([`interpolate_ratio`]).
 ///
 /// A rectangle drawn under a parent whose scale interpolates by ratio shows on screen at its size

@@ -1,0 +1,196 @@
+use indexmap::IndexMap;
+
+use massive_geometry::{SizePx, TransformedBox};
+use massive_layout::VStack;
+
+use super::title_bar::{TitleBar, TitleBarHeight, TitleBarStyle};
+use super::{Matrix, SlotControl};
+use crate::controls::{Arrangement, Control, Entry, LayoutItem, Resizes};
+use crate::desktop_system::change::Zoom;
+use crate::desktop_system::{
+    DesktopCommand, FocusableTarget, KeyContext, KeyFocus, KeyHandler, KeyInput, KeyOutcome,
+    McpActivation, SelectionOperation, Shortcut,
+};
+use crate::policy::constants::project;
+use crate::projects::{MatrixRect, ProjectId, SlotContent, SlotPosition};
+
+/// Shows a project: its header above the matrix with its slots (ADR 0011).
+#[derive(Debug)]
+pub struct ProjectControl {
+    id: ProjectId,
+    /// The header above the matrix.
+    item: Arrangement<VStack>,
+    header: TitleBar,
+    matrix: Arrangement<Matrix>,
+    /// In no particular order, because the matrix knows the position of each slot.
+    slots: IndexMap<SlotContent, SlotControl>,
+}
+
+impl ProjectControl {
+    pub fn new(
+        id: ProjectId,
+        header_text: &str,
+        mcp_activation: McpActivation,
+        column_count: u32,
+        slot_extent: SizePx,
+    ) -> Self {
+        let style = TitleBarStyle {
+            background_color: mcp_activation.project_header_background(),
+            font_size: project::HEADER_FONT_SIZE,
+            indent: 0.0,
+            height: TitleBarHeight::AtLeast(project::HEADER_MIN_HEIGHT),
+        };
+        let mut header = TitleBar::new(style, header_text);
+        let mut matrix = Arrangement::new(Matrix::new(column_count, slot_extent));
+
+        let padding = [project::PADDING, project::PADDING, 0];
+        let mut item = Arrangement::new(VStack {
+            spacing: project::HEADER_SPACING,
+            padding: (padding, padding).into(),
+        });
+        item.set_hit_target(FocusableTarget::Project(id));
+        item.insert_at(0.into(), header.layout_item_mut(), ());
+        item.insert_at(1.into(), &mut matrix, ());
+
+        Self {
+            id,
+            item,
+            header,
+            matrix,
+            slots: IndexMap::new(),
+        }
+    }
+
+    pub fn id(&self) -> ProjectId {
+        self.id
+    }
+
+    pub fn layout_item_mut(&mut self) -> &mut LayoutItem {
+        &mut self.item
+    }
+
+    pub fn slot(&self, content: SlotContent) -> Option<&SlotControl> {
+        self.slots.get(&content)
+    }
+
+    pub fn slot_mut(&mut self, content: SlotContent) -> Option<&mut SlotControl> {
+        self.slots.get_mut(&content)
+    }
+
+    pub fn slots(&self) -> impl Iterator<Item = (SlotContent, &SlotControl)> {
+        self.slots.iter().map(|(&content, slot)| (content, slot))
+    }
+
+    pub fn slots_mut(&mut self) -> impl Iterator<Item = &mut SlotControl> {
+        self.slots.values_mut()
+    }
+
+    /// Shows `slot` at `position`.
+    ///
+    /// A control that was shown in another project animates to its new place.
+    pub fn insert_slot(&mut self, position: SlotPosition, mut slot: SlotControl) {
+        let content = slot.content();
+        let end = self.matrix.len().into();
+        self.matrix
+            .insert_at(end, slot.layout_item_mut(), (position, content));
+        let replaced = self.slots.insert(content, slot);
+        assert!(replaced.is_none(), "slot content is added once");
+    }
+
+    /// Takes the control of `content` out of the project, to drop it or to insert it elsewhere.
+    pub fn take_slot(&mut self, content: SlotContent) -> SlotControl {
+        self.slots
+            .swap_remove(&content)
+            .expect("the content sits in a slot of this project")
+    }
+
+    /// Moves the slot with `content` to `position`.
+    pub fn set_slot_position(&mut self, content: SlotContent, position: SlotPosition) {
+        let slot = &self.slots[&content];
+        self.matrix
+            .set_child_input(slot.layout_item(), (position, content));
+    }
+
+    /// Sets the number of columns the matrix lays out (ADR 0035).
+    pub fn set_column_count(&mut self, column_count: u32) {
+        self.matrix
+            .update(|matrix| matrix.set_column_count(column_count));
+    }
+
+    /// Sets the size of a slot, here and in all projects below.
+    pub fn set_slot_extent(&mut self, slot_extent: SizePx) {
+        self.matrix
+            .update(|matrix| matrix.set_slot_extent(slot_extent));
+        for slot in self.slots.values_mut() {
+            slot.set_slot_extent(slot_extent);
+        }
+    }
+
+    /// Shows a changed header text or MCP activation (ADR 0036).
+    pub fn set_header(&mut self, text: &str, mcp_activation: McpActivation) {
+        self.header.set_text(text);
+        self.header
+            .set_background_color(mcp_activation.project_header_background());
+    }
+
+    /// Lets a new group appear around its slots, while the slot with `content` moves into it
+    /// (ADR 0026).
+    pub fn animate_in_with(&mut self, content: SlotContent) {
+        let leader = self.slots[&content].layout_item().to_ref();
+        self.item.set_entry(Entry::Following(leader));
+        self.header.fade_in();
+    }
+
+    /// Returns the box that the columns and rows of `rect` cover, or `None` when `rect` reaches
+    /// beyond them. A selection's outline goes there (ADR 0025).
+    pub fn matrix_area_box(&self, rect: MatrixRect) -> Option<TransformedBox> {
+        let matrix_box = self.matrix.to_ref().target_box()?.bounds;
+        let measured_size = self.matrix.measured()?.size;
+        self.matrix
+            .read(|matrix, children| matrix.area_box(children, measured_size, matrix_box, rect))?
+    }
+
+    /// Returns the header's text.
+    #[cfg(test)]
+    pub fn header_text(&self) -> &str {
+        self.header.text()
+    }
+}
+
+impl Control for ProjectControl {
+    fn layout_item(&self) -> &LayoutItem {
+        &self.item
+    }
+
+    fn apply_layout(&mut self, resizes: &mut Resizes) {
+        if !resizes.affects(&self.item) {
+            return;
+        }
+        self.header.apply_layout(resizes);
+        if resizes.affects(&self.matrix) {
+            for slot in self.slots.values_mut() {
+                slot.apply_layout(resizes);
+            }
+        }
+    }
+}
+
+/// A project receives no text input, so Enter, with or without Cmd, enters it while it is the
+/// keyboard focus (ADR 0018). Cmd+A selects all slots of the project whose matrix holds the focused
+/// slot, unless an instance has the focus, whose application keeps Cmd+A (ADR 0030).
+impl KeyHandler for ProjectControl {
+    fn handle_key(&self, input: &KeyInput, context: &KeyContext<'_>) -> KeyOutcome {
+        let selects_all =
+            context.focused_slot_project == Some(self.id) && context.focus != KeyFocus::Instance;
+        let command = match Shortcut::from_input(input) {
+            Some(Shortcut::SelectAll) if selects_all => DesktopCommand::SelectAll(self.id),
+            _ if !context.is_focused => return KeyOutcome::Pass,
+            Some(Shortcut::Enter | Shortcut::CommandEnter) => DesktopCommand::Zoom(Zoom::Enter),
+            Some(Shortcut::RemoveSlot) => {
+                DesktopCommand::ConfigureSelection(SelectionOperation::Remove)
+            }
+            _ => return KeyOutcome::Pass,
+        };
+        KeyOutcome::Consumed(command.into())
+    }
+}

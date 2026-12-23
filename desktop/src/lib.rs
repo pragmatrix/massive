@@ -6,6 +6,8 @@ mod coordinate_mapper;
 #[cfg_attr(not(test), expect(unused_imports))]
 mod controls;
 pub(crate) mod desktop;
+#[expect(dead_code, unused_imports)]
+mod desktop_controls;
 mod desktop_environment;
 mod desktop_presenter;
 mod desktop_system;

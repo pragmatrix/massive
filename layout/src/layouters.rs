@@ -55,12 +55,16 @@ pub trait ArrangementRule: Layouter + Any {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, From, Into, Deref)]
 pub struct ChildIndex(usize);
 
-/// Buffers that layouters can use for intermediate results, so they do not allocate (ADR 0052). It
-/// is empty, because no layouter needs one yet.
+/// Buffers that layouters can use for intermediate results, so they do not allocate (ADR 0052).
 ///
-/// What a layouter leaves in it is gone at the next call, also between `measure` and `place`.
+/// They still hold what the last call of any layouter left in them, so clear them before use.
 #[derive(Debug, Default)]
-pub struct LayoutScratch {}
+pub struct LayoutScratch {
+    /// The extents of rows or columns along their axis.
+    pub extents: Vec<u32>,
+    /// Where each row or column starts.
+    pub starts: Vec<i32>,
+}
 
 /// Returns the placement that puts a child at `rect`. Its transform moves the child's center.
 fn placement_at(rect: Rect<3>) -> Placement<Transform, 3> {
