@@ -55,8 +55,6 @@
 //! A control that is removed has no new place. It goes below the other item's location with
 //! [`AnimatedBox::set_parent`] instead, and moves there with [`AnimatedBox::move_to`] while it
 //! fades out.
-//!
-//! `TitleBar::move_on` and `TitleBar::fade_out_toward` do both.
 
 use massive_motion::{AnimationAllocator, MotionProfile, RatioSize};
 use massive_scene::LocationParent;
@@ -151,7 +149,7 @@ impl AnimatedBox {
         self.fade_to(context, 0.0);
     }
 
-    /// Hides the box at once.
+    /// Hides the box from the next [`Self::advance`] on, without a fade.
     pub fn hide(&mut self) {
         self.alpha.snap(0.0);
     }

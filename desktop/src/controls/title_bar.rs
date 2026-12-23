@@ -130,19 +130,18 @@ impl TitleBar {
             .modify(|movement, context| movement.animated_box.fade_in(context));
     }
 
-    /// Moves the bar from its place on `carrier` to the one that the next layout run gives it there,
+    /// Moves the bar from its place on `leader` to the one that the next layout run gives it there,
     /// and lets it take its new size on the way.
     ///
-    /// The control of the bar must follow `carrier` from that run on, so that the bar stays with it.
-    pub fn move_on(&self, carrier: LayoutItemRef) {
+    /// The control of the bar must follow `leader` from that run on, so that the bar stays with it.
+    pub fn move_on(&self, leader: LayoutItemRef) {
         let bar = self.item.to_ref();
-        let Some(old_place) = place_on(bar, carrier) else {
+        let Some(old_place) = place_on(bar, leader) else {
             return;
         };
         // The closure runs at the end of the frame, when the layout run has placed the bar.
         self.movement.modify(move |movement, context| {
-            let (Some(new_place), Some(new_box)) = (place_on(bar, carrier), bar.target_box())
-            else {
+            let (Some(new_place), Some(new_box)) = (place_on(bar, leader), bar.target_box()) else {
                 return;
             };
             movement.animated_box.move_from(
@@ -153,40 +152,41 @@ impl TitleBar {
         });
     }
 
-    /// Fades the bar out at its place on `carrier`, and drops it when the fade ends.
+    /// Fades the bar out at its place on `parent`, and drops it when the fade ends.
     ///
-    /// The bar moves and scales along with `carrier`.
+    /// The bar moves and scales along with `parent`.
     ///
     /// It covers a bar that is shown at the same place. Of several bars that fade out there, the
-    /// one with the highest `nesting_depth` covers the others.
+    /// one with the highest `nesting_depth` covers the others. That is the number of projects above
+    /// the one the bar belongs to.
     ///
-    /// It is dropped at once when it or `carrier` is not visible, when one of them got a new parent
+    /// It is dropped at once when it or `parent` is not visible, when one of them got a new parent
     /// or anchor since the last layout run, or when the transaction snaps.
-    pub fn fade_out_on(self, carrier: &LayoutItem, nesting_depth: usize) {
-        let Some(place) = place_on(self.item.to_ref(), carrier.to_ref()) else {
+    pub fn fade_out_on(self, parent: &LayoutItem, nesting_depth: usize) {
+        let Some(place) = place_on(self.item.to_ref(), parent.to_ref()) else {
             return;
         };
         let size = self.placed_size();
-        self.fade_out(carrier, place, place, size, nesting_depth);
+        self.fade_out(parent, place, place, size, nesting_depth);
     }
 
-    /// Fades the bar out while it moves from its place on `carrier` to that of `destination`, and
+    /// Fades the bar out while it moves from its place on `parent` to that of `destination`, and
     /// drops it when the fade ends.
     ///
     /// It also takes the size of `destination`. Everything else is as for [`Self::fade_out_on`].
     pub fn fade_out_toward(
         self,
         destination: &TitleBar,
-        carrier: &LayoutItem,
+        parent: &LayoutItem,
         nesting_depth: usize,
     ) {
-        let place_of = |bar: &TitleBar| place_on(bar.item.to_ref(), carrier.to_ref());
+        let place_of = |bar: &TitleBar| place_on(bar.item.to_ref(), parent.to_ref());
         let (Some(place), Some(destination_place)) = (place_of(&self), place_of(destination))
         else {
             return;
         };
         let final_size = destination.placed_size();
-        self.fade_out(carrier, place, destination_place, final_size, nesting_depth);
+        self.fade_out(parent, place, destination_place, final_size, nesting_depth);
     }
 
     /// Returns the size of a bar that a layout run placed.
@@ -195,29 +195,29 @@ impl TitleBar {
             .expect("a placed bar took its size in the transaction that placed it")
     }
 
-    /// Fades the bar out, while it moves from `place` on `carrier` to `final_place` and takes
+    /// Fades the bar out, while it moves from `place` on `parent` to `final_place` and takes
     /// `final_size`.
     ///
     /// Its layout item ends at once.
     fn fade_out(
         mut self,
-        carrier: &LayoutItem,
+        parent: &LayoutItem,
         place: Transform,
         final_place: Transform,
         final_size: Size,
         nesting_depth: usize,
     ) {
-        let on_carrier = place
+        let place_location = place
             .submit()
             .to_location()
-            .relative_to(carrier.location())
+            .relative_to(parent.location())
             .submit();
         // Each bar takes two decal orders, so its background also covers the texts of lower bars.
         let background_order = FIRST_FADING_DECAL_ORDER + 2 * nesting_depth;
         self.text_visual
             .update_with(|text| text.decal_order = Some(background_order + 1));
         self.movement.modify(move |movement, context| {
-            movement.animated_box.set_parent(&on_carrier);
+            movement.animated_box.set_parent(&place_location);
             movement
                 .background
                 .update_with(|background| background.decal_order = Some(background_order));
@@ -290,15 +290,15 @@ impl TitleBarMovement {
     }
 }
 
-/// Returns where `bar` is on `carrier` once both have stopped animating.
+/// Returns where `bar` is on `other` once both have stopped animating.
 ///
 /// Returns `None` when one of them is not visible or was dropped, or got a new parent or anchor
 /// since the last layout run.
-fn place_on(bar: LayoutItemRef, carrier: LayoutItemRef) -> Option<Transform> {
+fn place_on(bar: LayoutItemRef, other: LayoutItemRef) -> Option<Transform> {
     let visible_box = |item: LayoutItemRef| item.target_box().filter(|item| item.visible);
     let bar_box = visible_box(bar)?.bounds;
-    let carrier_box = visible_box(carrier)?.bounds;
-    Some(carrier_box.pivoted_at_origin().inverse() * bar_box.pivoted_at_origin())
+    let other_box = visible_box(other)?.bounds;
+    Some(other_box.pivoted_at_origin().inverse() * bar_box.pivoted_at_origin())
 }
 
 /// Returns the size a bar of `style` asks for to show `text`.
