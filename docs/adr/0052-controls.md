@@ -468,10 +468,10 @@ visible itself. A setter called in the same transaction therefore animates.
     parent's header was shown above the removed project before, enlarged. It shrinks into the new
     place while it fades out (`TitleBar::fade_out_toward`), as the view zooms out, and the parent
     gets a new header there.
-  - **Headers around a grouping or ungrouping:** They stay with the first grouped or ungrouped slot
-    (`DesktopControl::move_headers_on`), as far out as each project holds nothing else. Each project
-    follows that slot, and its header moves from its old place relative to the slot to the new one.
-    One movement of the desktop animates that place together with the header's size, because a
+  - **Headers around a grouping or ungrouping:** They make an attached move with the first grouped or
+    ungrouped slot (`DesktopControl::move_headers_on`), as far out as each project holds nothing
+    else. Each project follows that slot, and its header moves from its old place relative to the
+    slot to the new one. `AnimatedBox` animates that place together with the header's size, because a
     header that covers another number of columns changes its proportions. Animated apart, the size
     here and the scale in the renderer ease differently after an interruption, and the header gets
     narrower than the slots on its way. A project with other content cannot follow the slot, because

@@ -296,6 +296,10 @@ _Avoid_: rider, tracker, attached location
 The location below a follower whose structural animation the follower moves with (ADR 0050).
 _Avoid_: anchor, target, followed location
 
+**Attached move**:
+The move of something that has to stay with another item while that item animates, such as a project's header with the first of its slots. It runs relative to that item, from the old place there to the new one, and the size changes in the same movement. The two therefore cannot drift apart, also when the move is interrupted. While the header moves, its project is a follower of the slot (ADR 0052).
+_Avoid_: relative move, carried move, FLIP
+
 **Visibility alpha**:
 The alpha that placement visibility gives a structural location, 1 when visible and 0 when hidden, as part of its presence. It multiplies with the alphas of its ancestors and, for an instance, with its view alpha.
 _Avoid_: opacity hack, visual-only alpha

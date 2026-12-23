@@ -4,9 +4,9 @@ use tokio::sync::mpsc::UnboundedSender;
 
 use massive_applications::{InstanceId, InstanceMessage, ViewEvent, ViewId};
 use massive_geometry::Quaternion;
-use massive_motion::RatioSize;
 use massive_scene::LocationSpace;
 
+use crate::controls::animated_box::AnimatedBox;
 use crate::controls::prelude::*;
 use crate::desktop_system::{DesktopTarget, KeyContext, KeyHandler, KeyInput, KeyOutcome};
 use crate::policy::colors;
@@ -29,25 +29,22 @@ impl HostedView {
     pub fn new(instance: InstanceId, view_size: SizePx, root: InstanceRoot) -> Self {
         let mut item = Leaf::new(LayoutSize::from(view_size));
         item.set_hit_target(DesktopTarget::Instance(instance));
-        let (_, mut fade_location) = identity_location().relative_to(item.location()).submit();
-        fade_location.set_alpha(0.0);
+        let mut animated_box = AnimatedBox::new(&item, structural_animation::PROFILE);
+        animated_box.hide();
         let InstanceRoot {
             mut view_parent_location,
-            mut view_transform,
+            view_transform,
             background_location,
         } = root;
-        view_parent_location.set_parent(&fade_location);
+        view_parent_location.set_parent(animated_box.location());
         view_parent_location.set_alpha(1.0);
-        let mut background = Visual::new(&background_location, []).submit();
-        let movement = movement(HostedViewMovement::default(), move |movement, progress| {
-            movement.apply(
-                progress,
-                &mut fade_location,
-                &mut view_transform,
-                &mut background,
-            );
-        })
-        .mount();
+        let initial = HostedViewMovement {
+            animated_box,
+            extent: Size::default(),
+            view_transform,
+            background: Visual::new(&background_location, []).submit(),
+        };
+        let movement = movement(initial, HostedViewMovement::apply).mount();
 
         Self {
             instance,
@@ -95,12 +92,8 @@ impl HostedView {
         self.item
             .set_hit_target(DesktopTarget::View(self.instance, application_view.id));
         self.application_view = Some(application_view);
-        self.movement.modify(|movement, context| {
-            movement.alpha.snap(0.0);
-            movement
-                .alpha
-                .animate_with(context, 1.0, structural_animation::PROFILE);
-        });
+        self.movement
+            .modify(|movement, context| movement.animated_box.fade_in(context));
     }
 
     /// Hides the view the application destroyed.
@@ -108,15 +101,13 @@ impl HostedView {
         self.application_view = None;
         self.item
             .set_hit_target(DesktopTarget::Instance(self.instance));
-        self.movement.modify(|movement, _| movement.alpha.snap(0.0));
+        self.movement
+            .modify(|movement, _| movement.animated_box.hide());
     }
 
     fn set_size(&mut self, size: Size) {
-        self.movement.modify(move |movement, context| {
-            movement
-                .size
-                .animate_with(context, RatioSize(size), structural_animation::PROFILE);
-        });
+        self.movement
+            .modify(move |movement, context| movement.animated_box.resize(context, size));
         if let Some(application_view) = &mut self.application_view {
             application_view.resize(SizePx::new(size.width as u32, size.height as u32));
         }
@@ -216,30 +207,20 @@ impl InstanceRoot {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct HostedViewMovement {
-    /// Fades the view and its background.
-    alpha: Animated<f32>,
-    /// The size the view is shown at.
-    ///
-    /// It interpolates by ratio, because Full Screen Mode changes it together with the scale of the
-    /// instance, which interpolates by ratio too (ADR 0048).
-    size: Animated<RatioSize>,
+    /// Holds the view and its background.
+    animated_box: AnimatedBox,
     /// The extent the application draws the view at, which is scaled to the shown size. It is empty
     /// until a view is shown.
     extent: Size,
+    view_transform: Handle<Transform>,
+    background: Handle<Visual>,
 }
 
 impl HostedViewMovement {
-    fn apply(
-        &mut self,
-        progress: AnimationProgress,
-        fade_location: &mut Handle<Location>,
-        view_transform: &mut Handle<Transform>,
-        background: &mut Handle<Visual>,
-    ) {
-        fade_location.set_alpha(*self.alpha.proceed_with(progress));
-        let RatioSize(size) = *self.size.proceed_with(progress);
+    fn apply(&mut self, progress: AnimationProgress) {
+        let size = self.animated_box.advance(progress);
         if size.is_empty() || self.extent.is_empty() {
             return;
         }
@@ -247,12 +228,12 @@ impl HostedViewMovement {
         let transform = Transform::new(size.center().with_z(0.0), Quaternion::IDENTITY, scale);
         // The background depends on the same size and scale. While only the alpha fades, building it
         // again would allocate in every frame.
-        if *view_transform.value() == transform {
+        if *self.view_transform.value() == transform {
             return;
         }
-        view_transform.update(transform);
+        self.view_transform.update(transform);
         // The background is drawn at the view's scale, but it covers the whole size.
-        background.set_shapes(background_shapes(size / scale));
+        self.background.set_shapes(background_shapes(size / scale));
     }
 }
 

@@ -9,6 +9,7 @@
 
 use massive_layout::Size as LayoutSize;
 
+mod animated_box;
 mod desktop_control;
 mod instance_control;
 mod launcher_control;

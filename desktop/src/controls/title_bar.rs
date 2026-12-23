@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use massive_geometry::Color;
 use massive_layout::MeasuredLayout;
-use massive_motion::{AnimationAllocator, RatioSize};
 
+use super::animated_box::AnimatedBox;
 use crate::controls::prelude::*;
 use crate::policy::colors;
 use crate::policy::constants::{mcp_indicator, structural_animation};
@@ -51,24 +51,20 @@ pub struct TitleBar {
 impl TitleBar {
     pub fn new(style: TitleBarStyle, text: &str) -> Self {
         let item = Leaf::new(measured(&style, &fitted_text(text, None, style.font_size)));
-        // The layout run writes the alpha of the item's own location, so the bar moves and fades one
-        // below.
-        let (transform, location) = identity_location().relative_to(item.location()).submit();
-        let (text_transform, text_location) = identity_location().relative_to(&location).submit();
+        let animated_box = AnimatedBox::new(&item, structural_animation::PROFILE);
+        let (text_transform, text_location) = identity_location()
+            .relative_to(animated_box.location())
+            .submit();
 
         // Both visuals start without shapes, because the size is known only after the layout.
-        let background = Visual::new(&location, []).submit();
+        let background = Visual::new(animated_box.location(), []).submit();
         let text_visual = Visual::new(&text_location, [])
             .with_decal_order(TEXT_DECAL_ORDER)
             .submit();
 
         let initial = TitleBarMovement {
-            place: Transform::IDENTITY.into(),
-            size: RatioSize::default().into(),
+            animated_box,
             background_color: style.background_color.into(),
-            alpha: 1.0.into(),
-            transform,
-            location,
             background,
         };
         let movement = movement(initial, TitleBarMovement::show).mount();
@@ -130,12 +126,8 @@ impl TitleBar {
 
     /// Fades in a bar that was never shown.
     pub fn fade_in(&self) {
-        self.movement.modify(|movement, context| {
-            movement.alpha = 0.0.into();
-            movement
-                .alpha
-                .animate_with(context, 1.0, structural_animation::PROFILE);
-        });
+        self.movement
+            .modify(|movement, context| movement.animated_box.fade_in(context));
     }
 
     /// Moves the bar from its place on `carrier` to the one that the next layout run gives it there,
@@ -153,9 +145,11 @@ impl TitleBar {
             else {
                 return;
             };
-            let shown = new_place.inverse() * old_place * *movement.place.latest();
-            movement.place = shown.into();
-            movement.move_to(context, Transform::IDENTITY, new_box.bounds.size.xy());
+            movement.animated_box.move_from(
+                context,
+                new_place.inverse() * old_place,
+                new_box.bounds.size.xy(),
+            );
         });
     }
 
@@ -223,25 +217,22 @@ impl TitleBar {
         self.text_visual
             .update_with(|text| text.decal_order = Some(background_order + 1));
         self.movement.modify(move |movement, context| {
-            movement.location.set_parent(&on_carrier);
+            movement.animated_box.set_parent(&on_carrier);
             movement
                 .background
                 .update_with(|background| background.decal_order = Some(background_order));
-            movement.move_to(context, place.inverse() * final_place, final_size);
             movement
-                .alpha
-                .animate_with(context, 0.0, structural_animation::PROFILE);
+                .animated_box
+                .move_to(context, place.inverse() * final_place, final_size);
+            movement.animated_box.fade_out(context);
         });
         self.movement
             .release_when_settled((self.text_transform, self.text_visual));
     }
 
     fn set_size(&mut self, size: Size) {
-        self.movement.modify(move |movement, context| {
-            movement
-                .size
-                .animate_with(context, RatioSize(size), structural_animation::PROFILE);
-        });
+        self.movement
+            .modify(move |movement, context| movement.animated_box.resize(context, size));
         // The text is fitted to the final size once, not to every step of the animation.
         self.size = Some(size);
         self.show_text();
@@ -284,40 +275,16 @@ impl Control for TitleBar {
 
 #[derive(Debug)]
 struct TitleBarMovement {
-    /// Where the bar is shown, relative to the place its layout item has, or to where it started to
-    /// fade out.
-    place: Animated<Transform>,
-    /// The size interpolates by ratio, because a project's header is as wide as its project, whose
-    /// scale interpolates by ratio too (ADR 0048).
-    size: Animated<RatioSize>,
+    animated_box: AnimatedBox,
     /// Lives in the movement, because the movement redraws the background on every step.
     background_color: Animated<Color>,
-    alpha: Animated<f32>,
-    transform: Handle<Transform>,
-    location: Handle<Location>,
     background: Handle<Visual>,
 }
 
 impl TitleBarMovement {
-    /// Moves the bar from where it is shown now to `place`, while it takes `size`.
-    fn move_to(&mut self, context: &mut dyn AnimationAllocator, place: Transform, size: Size) {
-        // On screen, the bar is as large as its size times its scale. Both start anew together,
-        // because an interrupted animation eases differently from a new one, and the bar would
-        // swell or shrink on its way.
-        self.place = (*self.place.latest()).into();
-        self.size = (*self.size.latest()).into();
-        self.place
-            .animate_with(context, place, structural_animation::PROFILE);
-        self.size
-            .animate_with(context, RatioSize(size), structural_animation::PROFILE);
-    }
-
     fn show(&mut self, progress: AnimationProgress) {
+        let size = self.animated_box.advance(progress);
         let background_color = *self.background_color.proceed_with(progress);
-        let RatioSize(size) = *self.size.proceed_with(progress);
-        self.transform
-            .update_if_changed(*self.place.proceed_with(progress));
-        self.location.set_alpha(*self.alpha.proceed_with(progress));
         self.background
             .set_shapes([background_shape(size, background_color)].into());
     }
