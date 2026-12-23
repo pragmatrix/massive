@@ -12,7 +12,7 @@ use crate::prelude::*;
 
 const ELLIPSIS: char = '…';
 
-/// How a title bar looks and moves.
+/// How a title bar looks, and how its color changes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TitleBarStyle {
     pub background_color: Color,
@@ -21,10 +21,6 @@ pub struct TitleBarStyle {
     /// Horizontal text indent in pixels.
     pub indent: f64,
     pub height: TitleBarHeight,
-    /// How the bar moves, resizes, and fades. It must be the profile that
-    /// [`current_layout::install`](crate::current_layout::install) got, because the bar moves along
-    /// with the layout.
-    pub motion_profile: MotionProfile,
     /// How the background fades to another color.
     pub color_motion_profile: MotionProfile,
 }
@@ -56,7 +52,7 @@ impl TitleBar {
     pub fn new(style: TitleBarStyle, text: &str) -> Self {
         let fitted = fitted_text(text, None, style.font_size, style.text_color);
         let item = Leaf::new(measured(&style, &fitted));
-        let animated_box = AnimatedBox::new(&item, style.motion_profile);
+        let animated_box = AnimatedBox::new(&item);
         let (text_transform, text_location) = identity_location()
             .relative_to(animated_box.location())
             .submit();

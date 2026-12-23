@@ -5,6 +5,7 @@ use massive_animation::AnimationMode;
 use massive_context as task_context;
 use massive_geometry::{Transform, TransformedBox, Vector3};
 use massive_layout::MeasuredLayout;
+use massive_motion::MotionProfile;
 use massive_scene::{Id, Location, LocationSpace};
 
 use super::tree::{LayoutItem, LayoutItemRef, with_tree};
@@ -101,6 +102,11 @@ impl LayoutItem {
     /// For an arrangement it is the one from the last run, and `None` before its first run.
     pub fn measured(&self) -> Option<MeasuredLayout<3>> {
         with_tree(|tree| tree.measured_of(self.to_ref()))
+    }
+
+    /// Returns how the item moves when a layout run animates it.
+    pub fn motion_profile(&self) -> MotionProfile {
+        with_tree(|tree| tree.motion_profile())
     }
 
     /// Returns the animation mode for changes of the item's visuals: the one of the current

@@ -15,7 +15,7 @@ use crate::desktop_system::{
 };
 use crate::instance_store::InstanceKind;
 use crate::policy::colors;
-use crate::policy::constants::{instance_title_bar, mcp_indicator, structural_animation};
+use crate::policy::constants::{instance_title_bar, mcp_indicator};
 use crate::policy::when::{self, PressingCommandEnter};
 
 pub use hosted_view::{ApplicationView, HostedView, InstanceRoot};
@@ -53,7 +53,6 @@ impl InstanceControl {
             font_size: title_bar_metrics.font_size,
             indent: title_bar_metrics.indent,
             height: TitleBarHeight::Fixed(title_bar_metrics.height),
-            motion_profile: structural_animation::PROFILE,
             color_motion_profile: mcp_indicator::COLOR_PROFILE,
         };
         let mut title_bar = TitleBar::new(style, &title_bar_text("", &launcher_title));

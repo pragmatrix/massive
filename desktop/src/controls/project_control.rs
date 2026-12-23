@@ -21,7 +21,7 @@ use crate::desktop_system::{
     McpActivation, SelectionOperation, Shortcut,
 };
 use crate::policy::colors;
-use crate::policy::constants::{mcp_indicator, project, structural_animation};
+use crate::policy::constants::{mcp_indicator, project};
 use crate::projects::{MatrixRect, ProjectId, SlotContent, SlotPosition};
 
 /// Shows a project: its header above the matrix with its slots (ADR 0011).
@@ -50,7 +50,6 @@ impl ProjectControl {
             font_size: project::HEADER_FONT_SIZE,
             indent: 0.0,
             height: TitleBarHeight::AtLeast(project::HEADER_MIN_HEIGHT),
-            motion_profile: structural_animation::PROFILE,
             color_motion_profile: mcp_indicator::COLOR_PROFILE,
         };
         let mut header = TitleBar::new(style, header_text);

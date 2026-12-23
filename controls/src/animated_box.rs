@@ -15,7 +15,7 @@
 //! }
 //!
 //! let item = Leaf::new(size);
-//! let animated_box = AnimatedBox::new(&item, motion_profile);
+//! let animated_box = AnimatedBox::new(&item);
 //! let background = Visual::new(animated_box.location(), []).submit();
 //! let movement = movement(
 //!     PanelMovement { animated_box, background },
@@ -27,9 +27,8 @@
 //! .mount();
 //! ```
 //!
-//! The [`MotionProfile`] says how the box moves, resizes, and fades. A box whose size follows the
-//! layout, or that makes an attached move, needs the one that [`current_layout::install`] got,
-//! because the layout animates with it.
+//! The box moves, resizes, and fades with the [`MotionProfile`] that [`current_layout::install`]
+//! got, so it stays in step with the layout.
 //!
 //! Then change the box in a modification of that movement:
 //!
@@ -80,12 +79,11 @@ pub struct AnimatedBox {
 }
 
 impl AnimatedBox {
-    /// Creates the box of the control that owns `item`. All its animations run with
-    /// `motion_profile`.
-    pub fn new(item: &LayoutItem, motion_profile: MotionProfile) -> Self {
+    /// Creates the box of the control that owns `item`.
+    pub fn new(item: &LayoutItem) -> Self {
         let (transform, location) = identity_location().relative_to(item.location()).submit();
         Self {
-            motion_profile,
+            motion_profile: item.motion_profile(),
             place: Transform::IDENTITY.into(),
             size: RatioSize::default().into(),
             alpha: 1.0.into(),

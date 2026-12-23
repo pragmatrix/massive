@@ -353,6 +353,11 @@ impl ArrangementTree {
         }
     }
 
+    /// Returns how the items move when a run animates.
+    pub fn motion_profile(&self) -> MotionProfile {
+        self.motion_profile
+    }
+
     /// Returns whether a layout run has anything to do.
     pub fn needs_layout(&self) -> bool {
         !self.next_run.is_empty(&self.records)

@@ -10,7 +10,6 @@ use massive_scene::LocationSpace;
 
 use crate::desktop_system::{DesktopTarget, KeyContext, KeyHandler, KeyInput, KeyOutcome};
 use crate::policy::colors;
-use crate::policy::constants::structural_animation;
 
 /// Shows the view of an application and tells the application its size.
 ///
@@ -29,7 +28,7 @@ impl HostedView {
     pub fn new(instance: InstanceId, view_size: SizePx, root: InstanceRoot) -> Self {
         let mut item = Leaf::new(LayoutSize::from(view_size));
         item.set_hit_target(DesktopTarget::Instance(instance));
-        let mut animated_box = AnimatedBox::new(&item, structural_animation::PROFILE);
+        let mut animated_box = AnimatedBox::new(&item);
         animated_box.hide();
         let InstanceRoot {
             mut view_parent_location,
