@@ -20,14 +20,13 @@ deferred follow-up; callback context must leave room for it without coupling
 completion callbacks with explicit progress or allocator arguments
 (`massive/animation/src/movement_runtime.rs`). `TaskMovementBuilder` adapts that
 runtime for applications, while `AmbientAnimation` reaches the task's
-`ANIMATION` state (`massive/applications/src/task_context/animation.rs`,
+`ANIMATION` state (`massive/context/src/animation.rs`,
 `massive/applications/src/ambient.rs`).
 
 Re-entry is structural, not incidental. Every ambient accessor goes through
 `with_animation_state`, which takes one `RefCell::borrow_mut` on the `ANIMATION`
 task-local for the whole call. Movement callbacks run inside that borrow
-(`AnimationState::flush_and_end_cycle` calls
-`movement.run_actions(&mut self.coordinator)` from within it), so an ambient call
+(`MovementRuntime::flush_and_end_cycle` calls `run_actions` from within it), so an ambient call
 from a callback panics on re-entry, before any `FrameWitness` gate is consulted.
 A callback context therefore cannot live in `ANIMATION`, and cannot be read
 through `with_animation_state` either: it must own the data the runtime hands it.
@@ -40,7 +39,7 @@ relation and must not be where a callback context is installed. The task-facing
 bypass a movement-specific handle.
 
 A queued modifier can allocate with no open cycle. `InstanceContext::drop` calls
-`end_frame_cycle_detached`, which reaches `flush_and_end_cycle` and hence
+`end_cycle_at_teardown`, which reaches `flush_and_end_cycle` and hence
 `run_actions`, against a coordinator whose `cycle` is `None`; the allocator then
 hits `AnimationCoordinator::cycle()`'s `expect("animation cycle must be started
 before it is used")`. That panic happens inside a `Drop` impl, and `panic =
@@ -159,9 +158,10 @@ impl<T> TaskMovement<T> {
 `modify` receives only the movement value: no progress, no allocator. Sealing is
 the point — no accessor to `Movement<T>`, no `Deref`, and no constructor other
 than `mount()`. Shell and lifecycle integration keeps
-`task_context::apply_movement_animations` and
-`task_context::end_frame_cycle_detached`; the broad
-`with_animation_and_movement` is removed. Mounting and queueing stay ungated,
+`task_context::apply_movement_animations`. The broad
+`with_animation_and_movement` is removed. Instance teardown ends its cycle
+through it today (`end_cycle_at_teardown`), so it needs a narrower function
+first. Mounting and queueing stay ungated,
 since they only touch the inbox. Six files carry the presenter-side edits:
 `desktop/src/desktop_presenter.rs`,
 `desktop/src/desktop_system/focus_depth_indicator.rs`,
@@ -171,7 +171,7 @@ since they only touch the inbox. Six files carry the presenter-side edits:
 `examples/logs/examples/logs.rs`. Low-level integration that builds a
 `TaskContext` directly keeps working unchanged:
 `desktop/src/instance_manager.rs`, `shell/src/shell.rs`, and the tests in
-`applications/src/task_context.rs`, `applications/src/task_context/shaper.rs`,
+`context/src/task_context.rs`, `context/src/shaper.rs`,
 and `examples/markdown/src/lib.rs`.
 
 ### Per-instance settled drain (deferred)

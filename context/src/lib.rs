@@ -1,8 +1,12 @@
 //! Task-local access to the contexts owned by one UI task.
 //!
-//! A [`TaskContext`] holds a task's change queue, animation state, and shaping context, and
-//! [`with_context`] installs it. A [`FrameCycle`] opens the task's animation cycle, which most
-//! animation accessors require.
+//! A [`TaskContext`] holds what one task needs to draw: the queue of its scene changes, its
+//! animation state, and its shaping context for text. [`with_context`] installs it, and the
+//! functions here reach it from anywhere in the task.
+//!
+//! A task handles each event in one **animation cycle**, in which every animated value reads the
+//! same animation time. A [`FrameCycle`] opens and ends it. Whatever reads the animation time, such
+//! as [`animation_time`] or [`TaskAnimated::animate`], panics without one.
 //!
 //! Each trait named `Task` plus the type or capability it extends, such as [`TaskAnimated`], gives
 //! that type methods that read the task's contexts, so the call site names no shaper or clock

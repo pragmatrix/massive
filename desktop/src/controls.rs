@@ -4,6 +4,9 @@
 //! [`ProjectControl`] holds a [`SlotControl`] for each of its slots, a [`LauncherControl`] holds
 //! its running instances, and an [`InstanceControl`] shows the view of the application.
 //!
+//! What they are built from and knows nothing of the desktop, such as the title bar, is in
+//! `massive-controls`.
+//!
 //! Which slots, launchers, and instances exist is decided elsewhere, in the desktop configuration
 //! and the instance store. Every change of those is followed by the same change here.
 

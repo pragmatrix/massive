@@ -5,6 +5,7 @@ use winit::event::{DeviceId, Modifiers};
 use crate::event_router::PointerFocusChange;
 use crate::focus_path::{FocusTransition, PathResolver};
 
+/// An event for one target, or a focus change that concerns every target it leaves or enters.
 #[derive(Debug)]
 pub enum EventTransition<T> {
     Send(T, ViewEvent),
@@ -36,6 +37,11 @@ impl<T> From<PointerFocusChange<T>> for EventTransition<T> {
 #[derive(Debug)]
 pub struct TargetedEvent<T>(pub T, pub ViewEvent);
 
+/// Returns the events that `transitions` send to each target, in order.
+///
+/// A focus change sends one to every target that the focus leaves, from the inside out, and to
+/// every target that it enters, from the outside in. The target with the new focus also gets the
+/// `keyboard_modifiers`, because it missed their changes before.
 pub fn convert_to_targeted_events<T>(
     transitions: impl IntoIterator<Item = EventTransition<T>>,
     keyboard_modifiers: Modifiers,

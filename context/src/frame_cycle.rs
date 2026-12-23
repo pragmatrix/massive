@@ -12,8 +12,8 @@ use crate::animation::{
 
 /// Keeps the animation cycle of the current task open for one frame.
 ///
-/// A task has at most one, and only its owner can end the cycle it opened. Dropping it without
-/// [`FrameCycle::end`] ends the cycle too and logs an error.
+/// A task has at most one. Dropping it without [`FrameCycle::end`] ends the cycle, too, and logs an
+/// error.
 #[must_use]
 #[derive(Debug)]
 pub struct FrameCycle {

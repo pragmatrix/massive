@@ -168,6 +168,10 @@ _Avoid_: focus rectangle, keyboard-focus indicator
 The target receiving pointer events. It changes on physical pointer movement or a click, not merely because camera or layout changes move content beneath a stationary pointer.
 _Avoid_: hover target
 
+**Pointer feedback**:
+What shows that the pointer drives the interaction: the visible cursor, and the hover outline around the target under it. Pressing a key other than a modifier turns it off. Moving the cursor turns it on again once the cursor covers the distance of the pointer feedback threshold within its time, and so does pressing or releasing a mouse button.
+_Avoid_: hover state
+
 **Input focus**:
 The deepest target on the keyboard focus path that consumed the most recent key press, so it never lies beyond the keyboard-focused target. It is absent while the pointer drives. While it is a desktop-level target, the user is still working with the desktop and the hover outline marks the keyboard-focused target; once it is the application, the user is working inside the application and the hover outline is gone.
 _Avoid_: key scope, last receiver, focus range
@@ -631,7 +635,7 @@ _Avoid_: settled transform, cached placement
 Connecting a movement to its task's movement runtime, which only enqueues its actions and neither animates nor reads the animation clock.
 
 **Exclusive animation-cycle lease**:
-The live `Frame` value that owns one animation cycle and prevents another cycle from using the same mutable animation contexts concurrently.
+The live `FrameCycle` value that owns one animation cycle and prevents another cycle from using the same mutable animation contexts concurrently. A `Frame` holds it until its submission.
 
 **Shaping scratch**:
 Per-task font and layout state owned by a shaping context, distinct from the shared font registry. It outlives a batch, so its fallback-resolution caches survive across frames.

@@ -17,6 +17,7 @@ use massive_input::{DeviceStates, Event, ViewEvent};
 
 use crate::key_input::KeyInput;
 
+/// Decides which target an input event goes to, and keeps the target that has the pointer focus.
 // Detail: The EventRouter works without any knowledge about the relationships between the targets
 // (e.g. their hierarchical structure).
 #[derive(Debug)]
@@ -401,6 +402,7 @@ where
     }
 }
 
+/// Finds the target at a point of the window.
 // Architecture: The two functions can probably be combined into one. But is this a good thing?
 pub trait HitTest<Target> {
     /// Return the topmost hit at screen_pos in the target's coordinate system.

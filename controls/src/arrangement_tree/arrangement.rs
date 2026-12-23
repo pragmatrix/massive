@@ -41,7 +41,7 @@ impl<L: ArrangementRule> Arrangement<L> {
     /// Inserts `child`, or moves it here from where it was.
     ///
     /// `index` counts the children without `child`, and `input` is what the rule needs to know
-    /// about it, such as its slot.
+    /// about it, such as its position.
     ///
     /// Panics if the arrangement is inside `child`.
     pub fn insert_at(&mut self, index: ChildIndex, child: &mut LayoutItem, input: L::ChildInput) {
@@ -50,7 +50,7 @@ impl<L: ArrangementRule> Arrangement<L> {
         });
     }
 
-    /// Changes what the rule knows about `child`, such as its slot after a swap.
+    /// Changes what the rule knows about `child`, such as its position after a swap.
     pub fn set_child_input(&mut self, child: &LayoutItem, input: L::ChildInput) {
         with_tree(|tree| tree.set_child_input::<L>(self.item.to_ref(), child.to_ref(), input));
     }

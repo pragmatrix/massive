@@ -1,5 +1,31 @@
-//! What controls are built from: their layout items, and the arrangement tree that places these on
-//! screen (ADR 0052).
+//! What an application builds its user interface from: controls, their layout on screen, and the
+//! way of input events to them.
+//!
+//! # Terms
+//!
+//! A **control** ([`Control`]) is a reusable part of the user interface that owns its state, its
+//! visuals, and its layout items (ADR 0052).
+//!
+//! A **layout item** ([`LayoutItem`]) is a box with a place in the scene. It states its own size
+//! ([`Leaf`]) or arranges other layout items ([`Arrangement`]). All layout items of a task form its
+//! **arrangement tree**. [`current_layout`] installs it, lays it out, and finds the layout item
+//! under the pointer.
+//!
+//! A **target** is what the application calls the thing that has the focus or receives an event.
+//! The crate does not know what targets are, so it takes their type as a parameter. A layout item
+//! names its target as its **hit target** ([`LayoutItem::set_hit_target`]).
+//!
+//! The **event router** ([`EventRouter`]) decides which target an input event goes to, and when the
+//! pointer moves on to another target. [`convert_to_targeted_events`] turns such a focus change
+//! into the events of every target that it leaves or enters.
+//!
+//! # Ready-made controls
+//!
+//! [`TitleBar`], [`Badge`], and [`HoverOutline`] take their colors, sizes, and motions as a style
+//! when they are created. [`AnimatedBox`] moves, resizes, and fades what a control draws.
+//!
+//! To write a control, import the [`prelude`]. The task has to run with a context from
+//! `massive-context`.
 
 mod animated_box;
 mod arrangement_tree;

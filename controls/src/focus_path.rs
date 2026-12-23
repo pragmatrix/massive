@@ -37,15 +37,19 @@ impl<T: PartialEq> FocusPath<T> {
     }
 }
 
+/// One step from a focus path to another.
 #[derive(Debug)]
 pub enum FocusTransition<T> {
     Exit(T),
     Enter(T),
 }
 
+/// Knows how targets are nested.
 pub trait PathResolver<Id: Clone> {
+    /// Returns the target that contains `id`, or `None` for the outermost one.
     fn parent(&self, id: &Id) -> Option<Id>;
 
+    /// Returns the path from the outermost target to `id`, which is empty for `None`.
     fn resolve_path(&self, id: Option<&Id>) -> FocusPath<Id> {
         let mut v: Vec<_> = iter::successors(id.cloned(), |id| self.parent(id)).collect();
         v.reverse();
