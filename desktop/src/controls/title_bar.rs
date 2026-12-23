@@ -1,4 +1,5 @@
 use std::iter;
+use std::slice;
 #[cfg(test)]
 use std::sync::Arc;
 
@@ -285,8 +286,12 @@ impl TitleBarMovement {
     fn show(&mut self, progress: AnimationProgress) {
         let size = self.animated_box.advance(progress);
         let background_color = *self.background_color.proceed_with(progress);
-        self.background
-            .set_shapes([background_shape(size, background_color)].into());
+        let shape = background_shape(size, background_color);
+        // While only the alpha fades, setting the same shape again would allocate in every frame.
+        if *self.background.value().shapes == *slice::from_ref(&shape) {
+            return;
+        }
+        self.background.set_shapes([shape].into());
     }
 }
 
