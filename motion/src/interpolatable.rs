@@ -62,7 +62,11 @@ impl Interpolatable for Transform {
 
 impl Interpolatable for TransformedRect {
     fn interpolate(from: &Self, to: &Self, t: f64) -> Self {
-        interpolate_rect_to_size(from, to, t, interpolate(&from.size, &to.size, t))
+        // The pivot at the center moves when the size changes, and the screw interpolation needs
+        // both ends pivoted at the same point.
+        let size = interpolate(&from.size, &to.size, t);
+        let origin = interpolate(&from.pivoted_at_origin(), &to.pivoted_at_origin(), t);
+        TransformedRect::new(origin.pivoted_at(size.center()), size)
     }
 }
 
@@ -81,37 +85,6 @@ impl Interpolatable for RatioSize {
             interpolate_ratio(from.height, to.height, t),
         ))
     }
-}
-
-/// A [`TransformedRect`] whose size interpolates by ratio ([`interpolate_ratio`]).
-///
-/// A rectangle drawn under a parent whose scale interpolates by ratio shows on screen at its size
-/// times that scale. Its size has to interpolate by ratio, too, so that the product moves evenly
-/// (`a_ratio_sized_rect_shows_evenly_under_a_scaling_parent`). Its sizes have to be above zero.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
-pub struct RatioSizedRect(pub TransformedRect);
-
-impl Interpolatable for RatioSizedRect {
-    fn interpolate(Self(from): &Self, Self(to): &Self, t: f64) -> Self {
-        let size = Size::new(
-            interpolate_ratio(from.size.width, to.size.width, t),
-            interpolate_ratio(from.size.height, to.size.height, t),
-        );
-        Self(interpolate_rect_to_size(from, to, t, size))
-    }
-}
-
-/// Interpolates the transforms of `from` and `to` pivoted at their origins, and pivots the result
-/// at the center of `size`. The pivot at the center moves when the size changes, and the screw
-/// interpolation needs both ends pivoted at the same point.
-fn interpolate_rect_to_size(
-    from: &TransformedRect,
-    to: &TransformedRect,
-    t: f64,
-    size: Size,
-) -> TransformedRect {
-    let origin = interpolate(&from.pivoted_at_origin(), &to.pivoted_at_origin(), t);
-    TransformedRect::new(origin.pivoted_at(size.center()), size)
 }
 
 impl Interpolatable for PixelCamera {
@@ -272,18 +245,18 @@ mod tests {
     /// A header whose project halves its scale while the header doubles its width shows the same
     /// width on screen throughout the animation.
     #[test]
-    fn a_ratio_sized_rect_shows_evenly_under_a_scaling_parent() {
+    fn a_ratio_size_shows_evenly_under_a_scaling_parent() {
         let parent_from = Transform::from_scale(0.5);
         let parent_to = Transform::from_scale(0.25);
-        let rect =
-            |width: f64| RatioSizedRect(TransformedRect::new(Transform::IDENTITY, (width, 40.0)));
-        let (rect_from, rect_to) = (rect(4000.0), rect(8000.0));
+        let (from, to) = [4000.0, 8000.0]
+            .map(|width| RatioSize(Size::new(width, 40.0)))
+            .into();
 
         for step in 0..=10 {
             let t = f64::from(step) / 10.0;
             let parent = interpolate(&parent_from, &parent_to, t);
-            let RatioSizedRect(shown) = interpolate(&rect_from, &rect_to, t);
-            let shown_width = parent.scale * shown.size.width;
+            let RatioSize(shown) = interpolate(&from, &to, t);
+            let shown_width = parent.scale * shown.width;
             assert!((shown_width - 2000.0).abs() < 1e-6, "{shown_width} at {t}");
         }
     }

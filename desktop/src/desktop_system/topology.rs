@@ -8,7 +8,6 @@ use log::error;
 
 use massive_applications::InstanceId;
 
-use crate::DirectionBias;
 use crate::desktop_controls::{DesktopControl, ProjectControl, SlotControl};
 use crate::desktop_system::DesktopTarget;
 use crate::focus_path::PathResolver;
@@ -170,8 +169,8 @@ impl<'a> DesktopTopology<'a> {
         when::stopping_focused_instance()
             .into_iter()
             .find_map(|successor| match successor {
-                InstanceSuccessor::Neighbor(bias) => self
-                    .neighbor_of_instance(instance, bias)
+                InstanceSuccessor::Neighbor => self
+                    .neighbor_of_instance(instance)
                     .map(|neighbor| self.instance_focus_target(neighbor)),
                 InstanceSuccessor::Launcher => {
                     Some(DesktopTarget::Launcher(self.instances[instance].launcher()))
@@ -179,9 +178,9 @@ impl<'a> DesktopTopology<'a> {
             })
     }
 
-    /// Returns the instance next to `instance` on the visor: the one on the side of `bias`, or else
-    /// the one on the other side. `None` when the instance is alone.
-    fn neighbor_of_instance(self, instance: InstanceId, bias: DirectionBias) -> Option<InstanceId> {
+    /// Returns the instance next to `instance` on the visor: the one before it, or else the
+    /// one after it. `None` when the instance is alone.
+    fn neighbor_of_instance(self, instance: InstanceId) -> Option<InstanceId> {
         let siblings = self
             .instances
             .of_launcher(self.instances[instance].launcher());
@@ -191,10 +190,7 @@ impl<'a> DesktopTopology<'a> {
             .expect("a running instance is on its launcher's visor");
         let before = index.checked_sub(1).map(|before| siblings[before]);
         let after = siblings.get(index + 1).copied();
-        match bias {
-            DirectionBias::Begin => before.or(after),
-            DirectionBias::End => after.or(before),
-        }
+        before.or(after)
     }
 
     /// Panics when `control` does not show exactly what is on the desktop, each in its place.

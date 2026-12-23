@@ -1,4 +1,3 @@
-mod aggregates;
 mod application_registry;
 // Outposts, hit layers, and hit clipping have no user yet besides the tests (ADR 0052).
 #[cfg_attr(not(test), expect(dead_code))]
@@ -21,7 +20,6 @@ mod tools;
 mod view_state;
 mod window_state;
 
-pub use aggregates::*;
 pub use desktop::Desktop;
 pub use desktop_environment::*;
 pub use desktop_system::DesktopTarget;

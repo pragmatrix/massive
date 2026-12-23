@@ -2434,7 +2434,6 @@ fn transitions_of(changes: &[SceneChange], location: Id<Location>) -> Vec<(Trans
                 TransitionKind::AtOnce => return None,
                 TransitionKind::Animate(_) => Kind::Animate,
                 TransitionKind::Follow { .. } => Kind::Follow,
-                TransitionKind::AnimateFrom { .. } => panic!("The run never animates from"),
             };
             Some((transform, kind))
         })

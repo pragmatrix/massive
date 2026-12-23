@@ -15,13 +15,6 @@ pub enum TransitionKind {
     /// The location animates from where it is shown to its new presence. A location that moves to
     /// another space shows it at once instead.
     Animate(TransitionTiming),
-    /// The location animates to its new presence from `from_local`, which is relative to where its
-    /// parent is shown once the whole scene change batch is applied. The animation starts at the
-    /// alpha of the new presence.
-    AnimateFrom {
-        from_local: Transform,
-        timing: TransitionTiming,
-    },
     /// The location follows the animation of `leader`, a location below it.
     ///
     /// While the leader is animating, the location has no animation of its own. It is shown where

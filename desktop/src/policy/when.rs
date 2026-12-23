@@ -2,7 +2,6 @@
 //!
 //! Each rule is named after its situation and is a pure function of the facts its caller passes in.
 
-use crate::DirectionBias;
 use crate::desktop_system::{Direction, FocusIntent, KeyFocus};
 use crate::policy::constants;
 use crate::projects::Project;
@@ -234,17 +233,15 @@ pub fn booting(startup_resolves: bool) -> Booting {
 /// A candidate for the keyboard focus after the focused instance stops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceSuccessor {
-    Neighbor(DirectionBias),
+    /// The instance before it on the visor, or else the one after it.
+    Neighbor,
     Launcher,
 }
 
 /// The candidates in order of preference. The first that exists takes the focus.
 #[must_use]
 pub fn stopping_focused_instance() -> [InstanceSuccessor; 2] {
-    [
-        InstanceSuccessor::Neighbor(DirectionBias::Begin),
-        InstanceSuccessor::Launcher,
-    ]
+    [InstanceSuccessor::Neighbor, InstanceSuccessor::Launcher]
 }
 
 /// A candidate for the keyboard focus after the focused slot is cleared.
