@@ -43,6 +43,12 @@ impl Matrix {
         self.slot_extent = slot_extent;
     }
 
+    pub fn slot_positions(&self) -> impl Iterator<Item = (SlotContent, SlotPosition)> {
+        self.slots
+            .iter()
+            .map(|&(position, content)| (content, position))
+    }
+
     /// Returns the box that the columns and rows of `rect` cover, the spacing between them
     /// included. A selection's outline goes there (ADR 0025).
     ///

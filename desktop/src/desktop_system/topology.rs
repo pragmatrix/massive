@@ -1,14 +1,14 @@
 //! What lies where on the desktop: which project a launcher is in, which launcher an instance
 //! belongs to, and what the desktop consists of below any of them.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::iter;
 
 use log::error;
 
 use massive_applications::InstanceId;
 
-use crate::controls::{DesktopControl, ProjectControl, SlotControl};
+use crate::controls::{DesktopControl, LauncherControl, ProjectControl, SlotControl};
 use crate::desktop_system::DesktopTarget;
 use crate::focus_path::PathResolver;
 use crate::instance_store::InstanceStore;
@@ -187,31 +187,71 @@ impl<'a> DesktopTopology<'a> {
     }
 
     /// Panics when `control` does not show exactly what is on the desktop, each in its place.
-    pub fn assert_matches_controls(self, control: &DesktopControl) {
-        self.assert_project_matches_control(ProjectId::ROOT, control.root());
+    ///
+    /// Only the visor of the launcher that runs the `focused` instance is expanded. Call it after
+    /// the layout run, which has measured every slot.
+    pub fn assert_matches_controls(self, control: &DesktopControl, focused: Option<InstanceId>) {
+        let expanded = focused.map(|instance| self.instances[instance].launcher());
+        self.assert_project_matches_control(ProjectId::ROOT, control.root(), expanded);
     }
 
-    fn assert_project_matches_control(self, project: ProjectId, control: &ProjectControl) {
+    fn assert_project_matches_control(
+        self,
+        project: ProjectId,
+        control: &ProjectControl,
+        expanded: Option<LaunchProfileId>,
+    ) {
         assert_eq!(control.id(), project);
-        let shown: HashSet<_> = control.slots().map(|slot| slot.content()).collect();
-        let configured: HashSet<_> = self
+        let configured: HashMap<_, _> = self
             .configuration
             .ordered_slots_of(project)
-            .map(|(_, content)| content)
+            .map(|(position, content)| (content, position))
             .collect();
+        let shown = control.slot_positions();
         assert_eq!(shown, configured, "{project:?} shows the wrong slots");
+        let held: HashSet<_> = control.slots().map(|slot| slot.content()).collect();
+        assert_eq!(
+            held,
+            configured.keys().copied().collect(),
+            "{project:?} holds the wrong slots"
+        );
         for slot in control.slots() {
             match slot {
                 SlotControl::Project(nested) => {
-                    self.assert_project_matches_control(nested.id(), nested);
+                    self.assert_project_matches_control(nested.id(), nested, expanded);
                 }
                 SlotControl::Launcher(launcher) => {
-                    let id = launcher.id();
-                    let shown: Vec<_> = launcher.instances().collect();
-                    let running = self.instances.of_launcher(id);
-                    assert_eq!(shown, running, "{id:?} shows the wrong instances");
+                    self.assert_launcher_matches_control(launcher, expanded);
                 }
             }
+        }
+    }
+
+    fn assert_launcher_matches_control(
+        self,
+        control: &LauncherControl,
+        expanded: Option<LaunchProfileId>,
+    ) {
+        let id = control.id();
+        let shown: Vec<_> = control.instances().collect();
+        let running = self.instances.of_launcher(id);
+        assert_eq!(shown, running, "{id:?} shows the wrong instances");
+        assert_eq!(
+            control.center_instance(),
+            self.instances.center_visor_instance(id),
+            "{id:?} centers the wrong instance"
+        );
+        assert_eq!(
+            control.is_expanded(),
+            expanded == Some(id),
+            "{id:?} does not follow the focus"
+        );
+        for &instance in running {
+            let shown = control
+                .instance(instance)
+                .and_then(|control| control.view().application_view_id());
+            let created = self.instances[instance].view.as_ref().map(|view| view.id());
+            assert_eq!(shown, created, "{instance:?} shows the wrong view");
         }
     }
 }

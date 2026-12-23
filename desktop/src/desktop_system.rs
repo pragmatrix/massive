@@ -399,8 +399,6 @@ impl DesktopSystem {
             DesktopEffect::SynchronizeCamera.mark();
         }
 
-        // Nothing changes the structure from here on.
-        self.debug_assert_controls_match();
         if current_layout::needs_layout() {
             DesktopEffect::Layout.mark();
         }
@@ -411,6 +409,7 @@ impl DesktopSystem {
             !current_layout::needs_layout(),
             "a transaction ends with everything laid out"
         );
+        self.assert_controls_match();
 
         Ok(TransactionOutput {
             effects: system_effects,
@@ -597,13 +596,14 @@ impl DesktopSystem {
             .unwrap_or_else(|| panic!("{instance:?} has no control"))
     }
 
-    /// Panics in debug builds when something on the desktop has no control, or when a control shows
-    /// something in another place than it is.
-    fn debug_assert_controls_match(&self) {
-        if cfg!(debug_assertions) {
+    /// Panics in tests and debug builds when something on the desktop has no control, or when a
+    /// control shows something in another place than it is.
+    fn assert_controls_match(&self) {
+        // CI runs the tests in release mode, which has no debug assertions.
+        if cfg!(any(test, debug_assertions)) {
             self.aggregates
                 .topology()
-                .assert_matches_controls(&self.control);
+                .assert_matches_controls(&self.control, self.layout_focus);
         }
     }
 }

@@ -1,5 +1,7 @@
 mod matrix;
 
+use std::collections::HashMap;
+
 use indexmap::IndexMap;
 
 use massive_geometry::TransformedBox;
@@ -87,6 +89,15 @@ impl ProjectControl {
 
     pub fn slots_mut(&mut self) -> impl Iterator<Item = &mut SlotControl> {
         self.slots.values_mut()
+    }
+
+    /// Returns where each slot is shown.
+    ///
+    /// Panics before the layout run that measures a new slot.
+    pub fn slot_positions(&self) -> HashMap<SlotContent, SlotPosition> {
+        self.matrix
+            .read(|matrix, _| matrix.slot_positions().collect())
+            .expect("a layout run has measured every slot")
     }
 
     /// Shows `slot` at `position`.

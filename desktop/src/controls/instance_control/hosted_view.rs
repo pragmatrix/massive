@@ -62,6 +62,11 @@ impl HostedView {
         &mut self.item
     }
 
+    /// Returns the id of the application's view, or `None` while none is shown.
+    pub fn application_view_id(&self) -> Option<ViewId> {
+        self.application_view.as_ref().map(|view| view.id)
+    }
+
     /// Returns the size the view gets.
     pub fn view_size(&self) -> SizePx {
         let measured = self.item.measured().expect("a leaf states its size").size;

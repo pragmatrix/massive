@@ -28,8 +28,16 @@ pub struct Visor {
 }
 
 impl Visor {
-    pub fn set_center(&mut self, center: InstanceId) {
-        self.center = Some(center);
+    pub fn center_instance(&self) -> Option<InstanceId> {
+        self.center
+    }
+
+    pub fn set_center_instance(&mut self, instance: InstanceId) {
+        self.center = Some(instance);
+    }
+
+    pub fn is_expanded(&self) -> bool {
+        self.expanded
     }
 
     pub fn set_expanded(&mut self, expanded: bool) {
@@ -156,7 +164,7 @@ mod tests {
     #[test]
     fn a_collapsed_visor_keeps_all_instances_at_the_front_and_shows_only_the_center() {
         let mut visor = visor_with_instances(3);
-        visor.set_center(visor.instances[2]);
+        visor.set_center_instance(visor.instances[2]);
         let placements = place(&visor, [SLOT_SIZE; 3]);
 
         let front = Transform::from_translation(Vector3::new(150.0, 100.0, 0.0));
@@ -170,7 +178,7 @@ mod tests {
     fn an_expanded_visor_turns_its_center_instance_to_the_front() {
         let mut visor = visor_with_instances(3);
         visor.set_expanded(true);
-        visor.set_center(visor.instances[2]);
+        visor.set_center_instance(visor.instances[2]);
         let placements = place(&visor, [SLOT_SIZE; 3]);
 
         let front = Vector3::new(150.0, 100.0, 0.0);

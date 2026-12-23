@@ -120,9 +120,25 @@ impl LauncherControl {
         }
     }
 
+    /// Returns the instance set with [`Self::set_center_instance`], or `None` after it was removed.
+    pub fn center_instance(&self) -> Option<InstanceId> {
+        self.read_visor(Visor::center_instance)
+    }
+
+    pub fn is_expanded(&self) -> bool {
+        self.read_visor(Visor::is_expanded)
+    }
+
+    fn read_visor<R>(&self, read: impl FnOnce(&Visor) -> R) -> R {
+        self.visor
+            .read(|visor, _| read(visor))
+            .expect("a layout run has measured every instance")
+    }
+
     /// Sets the instance that the visor turns to the front.
-    pub fn set_center(&mut self, center: InstanceId) {
-        self.visor.update(|visor| visor.set_center(center));
+    pub fn set_center_instance(&mut self, instance: InstanceId) {
+        self.visor
+            .update(|visor| visor.set_center_instance(instance));
     }
 
     /// Shows all instances on the visor's arc, or only its center instance.

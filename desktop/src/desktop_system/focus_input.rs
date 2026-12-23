@@ -144,7 +144,8 @@ impl DesktopSystem {
             }
         }
         if let (Some(launcher), Some(instance)) = (live_launcher, live) {
-            self.launcher_control_mut(launcher).set_center(instance);
+            self.launcher_control_mut(launcher)
+                .set_center_instance(instance);
         }
     }
 
