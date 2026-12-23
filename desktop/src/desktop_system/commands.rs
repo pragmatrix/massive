@@ -122,12 +122,9 @@ pub enum FocusIntent {
 pub enum ConfigurationCommand {
     /// Assigns slot content, displacing the assigned content according to `shift`.
     ///
-    /// A `None` parent creates the assigned project instead — there is no separate
-    /// "add project" operation. The root is assigned to the `Desktop` target, which
-    /// hosts no slots, so `slot` and `shift` are ignored; only
-    /// [`ProjectId::ROOT`] may be assigned there, exactly once.
+    /// Assigning a project creates it, because there is no separate "add project" operation.
     AssignSlot {
-        parent: Option<ProjectId>,
+        parent: ProjectId,
         slot: SlotPosition,
         content: SlotAssignment,
         shift: SlotShift,

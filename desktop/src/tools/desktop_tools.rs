@@ -193,7 +193,7 @@ impl<'a> DesktopTools<'a> {
             SlotContent::Project(project) => uuid::Uuid::from(project),
         };
         let command = ConfigurationCommand::AssignSlot {
-            parent: Some(slot.project),
+            parent: slot.project,
             slot: slot.position,
             content,
             shift: params.shift.into(),

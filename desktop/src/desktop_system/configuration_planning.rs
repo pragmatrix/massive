@@ -5,7 +5,7 @@
 //! it. A command the desktop policy refuses plans [`Planned::Refused`] with the reason, so every
 //! issuer learns why nothing changes.
 
-use anyhow::{Result, bail};
+use anyhow::Result;
 use derive_more::{Display, From};
 
 use massive_applications::{Direction, McpConfiguration, SlotShift};
@@ -116,9 +116,7 @@ impl ConfigurationPlanning<'_> {
         };
         match command {
             ConfigurationCommand::AssignSlot {
-                parent: Some(parent),
-                content,
-                ..
+                parent, content, ..
             } => placed_under(*parent, assigned_height(content)),
             ConfigurationCommand::AddNextTo {
                 anchor, content, ..
@@ -163,10 +161,7 @@ impl ConfigurationPlanning<'_> {
                 slot,
                 content,
                 shift,
-            } => match parent {
-                Some(parent) => self.plan_assign_slot(parent, slot, content, shift)?,
-                None => self.plan_root_creation(slot, content)?.into(),
-            },
+            } => self.plan_assign_slot(parent, slot, content, shift)?,
             ConfigurationCommand::ClearSlot {
                 slot,
                 shift,
@@ -204,32 +199,6 @@ impl ConfigurationPlanning<'_> {
             }
         };
         Ok(planned)
-    }
-
-    /// Creating the root is a parentless assignment of [`ProjectId::ROOT`] under
-    /// the `Desktop` target: the root is hosted by no project and lives in no
-    /// slot, so `slot` is carried through but never slotted.
-    fn plan_root_creation(&self, slot: SlotPosition, content: SlotAssignment) -> Result<Changes> {
-        let root = match content {
-            SlotAssignment::Project(root) => root,
-            // Only boot plans a parentless assignment, and it only creates the root.
-            SlotAssignment::Launcher { .. } => {
-                panic!("a launcher is always assigned into a project's slot")
-            }
-        };
-        if root.id != ProjectId::ROOT || self.hierarchy.exists(&ProjectId::ROOT.into()) {
-            bail!(
-                "Internal error (plan AssignSlot): the root project is created exactly once, as `AssignSlot {{ parent: None }}` with id {:?}",
-                ProjectId::ROOT
-            );
-        }
-        let mut changes: Changes = Changes::Empty;
-        changes <<= ConfigurationChange::AssignSlot {
-            parent: None,
-            slot,
-            assignment: SlotAssignment::Project(root),
-        };
-        Ok(changes)
     }
 
     /// A move onto an assigned slot of the same project exchanges the two contents, so an issuer
@@ -434,7 +403,7 @@ impl ConfigurationPlanning<'_> {
         }
 
         changes <<= ConfigurationChange::AssignSlot {
-            parent: Some(parent),
+            parent,
             slot,
             assignment: content,
         };

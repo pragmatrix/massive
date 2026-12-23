@@ -25,6 +25,7 @@ use crate::projects::{
     SlotAssignment, SlotContent, SlotPosition,
 };
 use crate::security::{self, ConfiguringMcp, ResizingPanels};
+use crate::structural_location::StructuralLocation;
 
 use massive_applications::prelude::*;
 use massive_applications::{
@@ -560,12 +561,7 @@ impl DesktopSystem {
                 assignment,
             } => {
                 let target = assignment.content();
-                // The presenter is built from what the aggregate stored, not what
-                // the payload claimed: the parent comes back from the mutation, the
-                // stored name is read from the aggregate (it may have been
-                // re-indexed to stay unique).
-                let parent = self
-                    .aggregates
+                self.aggregates
                     .configuration
                     .assign_slot(parent, slot, assignment);
                 self.add_slot_content(parent, target)?;
@@ -622,7 +618,7 @@ impl DesktopSystem {
                 let contents = self.slot_contents_of(project);
                 let followed_content = *contents.first().expect("a grouping takes slots");
                 let content_location = self.aggregates.slot_content_location(followed_content).id();
-                self.add_slot_content(Some(slots.project), project.into())?;
+                self.add_slot_content(slots.project, project.into())?;
                 self.aggregates
                     .projects
                     .get_mut(&project)
@@ -685,10 +681,19 @@ impl DesktopSystem {
             .collect()
     }
 
+    /// Adds the presenter of the root project and its place in the hierarchy.
+    pub fn add_root_project(&mut self) -> Result<()> {
+        let root = ProjectId::ROOT;
+        self.aggregates
+            .hierarchy
+            .add(DesktopTarget::Desktop, root.into())?;
+        self.insert_project_presenter(self.desktop_presenter.location.insert_child(), root)
+    }
+
     /// Adds the presenter of new `content` and its place in the hierarchy, below the matrix of
-    /// `parent`, or below the desktop for the root project, which has no parent.
-    fn add_slot_content(&mut self, parent: Option<ProjectId>, content: SlotContent) -> Result<()> {
-        let under = parent.map_or(DesktopTarget::Desktop, DesktopTarget::matrix);
+    /// `parent`.
+    fn add_slot_content(&mut self, parent: ProjectId, content: SlotContent) -> Result<()> {
+        let under = DesktopTarget::matrix(parent);
         self.aggregates
             .hierarchy
             .add(under.clone(), content.target())?;
@@ -696,32 +701,32 @@ impl DesktopSystem {
 
         match content {
             SlotContent::Launcher(id) => {
-                let parent = parent.expect("a launcher sits in the slot of a project");
                 let name = self.aggregates.configuration[id].name.clone();
                 self.insert_launcher_presenter(parent, id, name)
             }
             SlotContent::Project(id) => {
-                let parts = [DesktopTarget::header(id), DesktopTarget::matrix(id)];
-                self.aggregates.hierarchy.add_nested(id.into(), parts)?;
-                self.insert_project_presenter(parent, id)
+                // A nested project's scene node hangs under the matrix that hosts its slot,
+                // because its placement is relative to that matrix.
+                let location = self
+                    .aggregates
+                    .project_matrix_location(parent)
+                    .insert_child();
+                self.insert_project_presenter(location, id)
             }
         }
     }
 
-    /// Inserts the projector presenter for a newly created project. The plan
-    /// guarantees the id does not exist yet — the root is created by a parentless
-    /// `AssignSlot`, and every nested project arrives via `AssignSlot` with a
-    /// fresh id — so an existing presenter is an invariant violation and fails
-    /// loudly here.
-    fn insert_project_presenter(&mut self, parent: Option<ProjectId>, id: ProjectId) -> Result<()> {
-        // A nested project's scene node hangs under the matrix that hosts its slot:
-        // its placement is relative to that matrix. The root project — with
-        // no parent — is placed in the desktop's own space.
-        let parent_location = match parent {
-            Some(parent) => self.aggregates.project_matrix_location(parent),
-            None => &self.desktop_presenter.location,
-        };
-        let location = parent_location.insert_child();
+    /// Inserts the presenter of a new project, whose header and matrix take their places in the
+    /// hierarchy.
+    ///
+    /// Fails if the project has a presenter already.
+    fn insert_project_presenter(
+        &mut self,
+        location: StructuralLocation,
+        id: ProjectId,
+    ) -> Result<()> {
+        let parts = [DesktopTarget::header(id), DesktopTarget::matrix(id)];
+        self.aggregates.hierarchy.add_nested(id.into(), parts)?;
         let presenter = ProjectPresenter::new(
             id,
             &self.project_header_text(id),
@@ -897,7 +902,7 @@ impl DesktopSystem {
                     return Ok(ChangeOutput::default());
                 };
                 ConfigurationCommand::AssignSlot {
-                    parent: Some(parent),
+                    parent,
                     slot: SlotPosition::new(*column, *row),
                     content: new_slot_assignment(*target, Some(name.clone())),
                     shift: *shift,

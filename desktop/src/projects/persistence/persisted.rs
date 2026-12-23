@@ -178,7 +178,7 @@ fn ensure_launcher(configuration: &mut RuntimeConfiguration) {
                 id: LaunchProfileId::new(),
                 profile,
             };
-            configuration.assign_slot(Some(ProjectId::ROOT), position, assignment);
+            configuration.assign_slot(ProjectId::ROOT, position, assignment);
         }
     }
 }

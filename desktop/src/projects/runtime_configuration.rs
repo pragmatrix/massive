@@ -80,8 +80,7 @@ pub struct RuntimeConfiguration {
 
 impl RuntimeConfiguration {
     /// Builds the aggregate from the parsed projects. The root project (`Projects`,
-    /// id [`ProjectId::ROOT`]) comes with the parsed slots; the boot command
-    /// re-applies it (see [`RuntimeConfiguration::add_project`]).
+    /// id [`ProjectId::ROOT`]) comes with the parsed slots.
     ///
     /// A configuration whose launchers all sit in nested projects is legal, and so
     /// is one with no launcher anywhere: a separate step adds a launcher to the
@@ -151,23 +150,20 @@ impl RuntimeConfiguration {
         }
     }
 
-    /// Assigns `content` to `parent`'s slot at `position`, and returns the parent project the
-    /// content was assigned into. It returns `None` when the assignment created the root project.
+    /// Assigns `content` to `parent`'s slot at `position`.
     ///
     /// Assigning a project that does not exist creates it, because there is no separate
-    /// "add project" operation. A `None` parent creates the root the same way. The root hangs under
-    /// the `Desktop` target and not under a matrix, so it takes no slot.
+    /// "add project" operation.
     ///
     /// Replacing content is a clear plus an assign, so the caller clears the slot first.
     pub fn assign_slot(
         &mut self,
-        parent: Option<ProjectId>,
+        parent: ProjectId,
         position: SlotPosition,
         content: SlotAssignment,
-    ) -> Option<ProjectId> {
+    ) {
         match content {
             SlotAssignment::Launcher { id, profile } => {
-                let parent = parent.expect("a launcher is always assigned into a project's slot");
                 let launcher = Launcher {
                     id,
                     name: profile.name.clone(),
@@ -175,7 +171,6 @@ impl RuntimeConfiguration {
                     full_screen_mode: profile.full_screen_mode,
                 };
                 self.put_slot(parent, Slot::launcher(position, launcher));
-                Some(parent)
             }
             SlotAssignment::Project(NamedProject { id, name }) => {
                 // A duplicate id is re-application — the boot Setup transaction
@@ -185,10 +180,7 @@ impl RuntimeConfiguration {
                     let name = self.new_project_name(id, DEFAULT_NEW_PROJECT_NAME, &name);
                     self.add_project(id, name);
                 }
-                if let Some(parent) = parent {
-                    self.put_slot(parent, Slot::project(position, id));
-                }
-                parent
+                self.put_slot(parent, Slot::project(position, id));
             }
         }
     }
@@ -944,26 +936,13 @@ impl RuntimeConfiguration {
 /// from the root, so a slot's parent project and matrix exist before the slot's
 /// content is assigned under them.
 ///
-/// The walk starts with the root project's own `AssignSlot { parent: None }`,
-/// which parents the root project under the `Desktop` target; every other
-/// project's creation is its slot assignment.
+/// The root project itself is not among them, because the desktop starts with it.
 pub fn to_commands(configuration: &RuntimeConfiguration) -> Vec<ConfigurationCommand> {
     let mut commands = Vec::new();
 
     commands.push(ConfigurationCommand::SetStartupPath(
         configuration.startup_path.clone(),
     ));
-    let root_name = configuration
-        .project(ProjectId::ROOT)
-        .map(|project| project.name.clone())
-        .unwrap_or_else(|| ROOT_PROJECT_NAME.to_string());
-    commands.push(ConfigurationCommand::AssignSlot {
-        parent: None,
-        slot: SlotPosition::new(0, 0),
-        content: SlotAssignment::Project(NamedProject::new(ProjectId::ROOT, root_name)),
-        // Ignored for the parentless root creation.
-        shift: SlotShift::default(),
-    });
     subtree_commands(configuration, ProjectId::ROOT, &mut commands);
 
     commands
@@ -992,7 +971,7 @@ fn subtree_commands(
         };
 
         commands.push(ConfigurationCommand::AssignSlot {
-            parent: Some(project),
+            parent: project,
             slot: slot.position,
             content,
             // Boot re-applies positions the aggregate already holds, so nothing
@@ -1578,9 +1557,7 @@ impl ProjectId {
         Self(Uuid::new_v4())
     }
 
-    /// The root project's fixed id. It is a constant so the boot command can
-    /// name the root before the system exists and the live model can never
-    /// disagree with the aggregate about which project is the root.
+    /// The fixed id of the root project, which exists as long as the desktop runs.
     pub const ROOT: Self = Self(Uuid::nil());
 }
 
@@ -1724,14 +1701,14 @@ mod tests {
         assert_slot_lookup_matches(&configuration);
 
         let nested = ProjectId::new();
-        configuration.assign_slot(Some(root), at(0), named_project(nested, "nested"));
+        configuration.assign_slot(root, at(0), named_project(nested, "nested"));
         let inner = LaunchProfileId::new();
-        configuration.assign_slot(Some(nested), at(0), launcher_assignment_for(inner));
+        configuration.assign_slot(nested, at(0), launcher_assignment_for(inner));
         assert_slot_lookup_matches(&configuration);
 
         // The new launcher replaces the one at its position.
         let replacing = LaunchProfileId::new();
-        configuration.assign_slot(Some(nested), at(0), launcher_assignment_for(replacing));
+        configuration.assign_slot(nested, at(0), launcher_assignment_for(replacing));
         assert_slot_lookup_matches(&configuration);
 
         configuration.clear_slot((root, at(0)).into());
@@ -1858,7 +1835,7 @@ mod tests {
             Some(SlotContent::Launcher(existing))
         );
 
-        configuration.assign_slot(Some(root), position, nested_assignment(nested));
+        configuration.assign_slot(root, position, nested_assignment(nested));
         assert_eq!(
             configuration.content_at((root, position)),
             Some(SlotContent::Project(nested))
@@ -1871,7 +1848,7 @@ mod tests {
         let nested = ProjectId::new();
         let mut configuration = configuration([("only", position)]);
         let root = root_id_of(&configuration);
-        configuration.assign_slot(Some(root), position, named_project(nested, "nested"));
+        configuration.assign_slot(root, position, named_project(nested, "nested"));
 
         let inner = SlotPosition::new(0, 0);
         let source = ProjectSlot::new(root, position);
@@ -1887,7 +1864,7 @@ mod tests {
         let mut configuration = configuration([("only", SlotPosition::new(0, 0))]);
         let root = root_id_of(&configuration);
 
-        configuration.assign_slot(Some(root), position, named_project(nested, "labs"));
+        configuration.assign_slot(root, position, named_project(nested, "labs"));
 
         assert_eq!(configuration.child_project_at(root, position), Some(nested));
         assert_eq!(
@@ -1910,11 +1887,11 @@ mod tests {
         let mut configuration = configuration([("top", SlotPosition::new(1, 0))]);
         let root = root_id_of(&configuration);
         let labs = ProjectId::new();
-        configuration.assign_slot(Some(root), slot, named_project(labs, "labs"));
+        configuration.assign_slot(root, slot, named_project(labs, "labs"));
         let inner = ProjectId::new();
-        configuration.assign_slot(Some(labs), slot, named_project(inner, "inner"));
+        configuration.assign_slot(labs, slot, named_project(inner, "inner"));
         let launcher = LaunchProfileId::new();
-        configuration.assign_slot(Some(inner), slot, launcher_assignment_for(launcher));
+        configuration.assign_slot(inner, slot, launcher_assignment_for(launcher));
 
         let removed = configuration
             .clear_slot(ProjectSlot::new(root, slot))
@@ -1941,13 +1918,9 @@ mod tests {
         let mut configuration = configuration([("only", SlotPosition::new(1, 0))]);
         let root = root_id_of(&configuration);
         let labs = ProjectId::new();
-        configuration.assign_slot(Some(root), root_position, named_project(labs, "labs"));
+        configuration.assign_slot(root, root_position, named_project(labs, "labs"));
         let inner = ProjectId::new();
-        configuration.assign_slot(
-            Some(labs),
-            SlotPosition::new(0, 0),
-            named_project(inner, "inner"),
-        );
+        configuration.assign_slot(labs, SlotPosition::new(0, 0), named_project(inner, "inner"));
 
         configuration.remove_project(labs);
 
@@ -1962,9 +1935,9 @@ mod tests {
         let mut configuration = configuration([("top", SlotPosition::new(0, 1))]);
         let root = root_id_of(&configuration);
         let nested = ProjectId::new();
-        configuration.assign_slot(Some(root), position, named_project(nested, "labs"));
+        configuration.assign_slot(root, position, named_project(nested, "labs"));
         configuration.assign_slot(
-            Some(nested),
+            nested,
             position,
             launcher_assignment_for(LaunchProfileId::new()),
         );
@@ -1983,9 +1956,9 @@ mod tests {
         let root = root_id_of(&configuration);
         configuration.clear_slot(ProjectSlot::new(root, SlotPosition::new(0, 1)));
         let nested = ProjectId::new();
-        configuration.assign_slot(Some(root), position, named_project(nested, "labs"));
+        configuration.assign_slot(root, position, named_project(nested, "labs"));
         let inner = LaunchProfileId::new();
-        configuration.assign_slot(Some(nested), position, launcher_assignment_for(inner));
+        configuration.assign_slot(nested, position, launcher_assignment_for(inner));
 
         assert_eq!(configuration.first_launcher_depth_first(), Some(inner));
     }
@@ -1995,14 +1968,10 @@ mod tests {
         let mut configuration = configuration([("root-launcher", SlotPosition::new(0, 0))]);
         let root = root_id_of(&configuration);
         let labs = ProjectId::new();
-        configuration.assign_slot(
-            Some(root),
-            SlotPosition::new(0, 1),
-            named_project(labs, "labs"),
-        );
+        configuration.assign_slot(root, SlotPosition::new(0, 1), named_project(labs, "labs"));
         let shell = LaunchProfileId::new();
         configuration.assign_slot(
-            Some(labs),
+            labs,
             SlotPosition::new(0, 0),
             launcher_assignment_for(shell),
         );
@@ -2034,39 +2003,6 @@ mod tests {
             configuration.resolve_launcher_path(root, "labs/missing"),
             None
         );
-    }
-
-    /// The boot command list opens with the root project's parentless assignment
-    /// so its slots' parents exist before the slots are assigned under them.
-    #[test]
-    fn to_commands_starts_with_the_root_parentless_assign_slot() {
-        let configuration = configuration([("shell", SlotPosition::new(0, 0))]);
-
-        let commands = to_commands(&configuration);
-
-        let mut commands = commands.into_iter();
-        assert!(matches!(
-            commands.next(),
-            Some(ConfigurationCommand::SetStartupPath(None))
-        ));
-        assert!(matches!(
-            commands.next(),
-            Some(ConfigurationCommand::AssignSlot {
-                parent: None,
-                content: SlotAssignment::Project(NamedProject {
-                    id: ProjectId::ROOT,
-                    ..
-                }),
-                ..
-            })
-        ));
-        assert!(matches!(
-            commands.next(),
-            Some(ConfigurationCommand::AssignSlot {
-                parent: Some(ProjectId::ROOT),
-                ..
-            })
-        ));
     }
 
     /// A root project holding the given launchers, with the parent links derived

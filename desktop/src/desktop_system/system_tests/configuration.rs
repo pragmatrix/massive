@@ -3,52 +3,6 @@ use massive_applications::{AccessScope, McpConfiguration};
 use super::rendered_scene::RenderedScene;
 use super::*;
 
-#[tokio::test]
-async fn a_second_parentless_assign_slot_is_rejected() -> Result<()> {
-    with_desktop_context(async {
-        let (mut system, receiver) = system();
-        let mut instance_manager = instance_manager(&receiver);
-
-        let changes = system.plan(
-            ConfigurationCommand::AssignSlot {
-                parent: None,
-                slot: SlotPosition::new(0, 0),
-                content: SlotAssignment::Project(NamedProject::new(
-                    ProjectId::ROOT,
-                    projects::ROOT_PROJECT_NAME,
-                )),
-                shift: SlotShift::default(),
-            }
-            .into(),
-        )?;
-        system.transact(
-            changes,
-            &mut instance_manager,
-            TransactionEffectsMode::Setup,
-        )?;
-
-        for id in [ProjectId::ROOT, ProjectId::new()] {
-            assert!(
-                system
-                    .plan(
-                        ConfigurationCommand::AssignSlot {
-                            parent: None,
-                            slot: SlotPosition::new(0, 0),
-                            content: SlotAssignment::Project(NamedProject::new(id, "again")),
-                            shift: SlotShift::default(),
-                        }
-                        .into()
-                    )
-                    .is_err(),
-                "a second parentless AssignSlot must be rejected"
-            );
-        }
-
-        Ok(())
-    })
-    .await
-}
-
 /// Cmd+N inserts between the focused launcher and its right neighbour, which shifts on, and the
 /// new launcher takes the focus.
 #[tokio::test]

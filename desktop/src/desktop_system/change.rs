@@ -10,8 +10,8 @@ use crate::desktop_system::ZoomLevel;
 use crate::instance_presenter::InstanceRoot;
 use crate::instance_store::InstanceKind;
 use crate::projects::{
-    LaunchProfileId, NamedProject, ProjectId, ProjectSlot, ProjectSlots, SlotAssignment,
-    SlotContent, SlotMove, SlotPosition,
+    LaunchProfileId, NamedProject, ProjectId, ProjectSlot, ProjectSlots, SlotAssignment, SlotMove,
+    SlotPosition,
 };
 use crate::targeted_event::EventTransitions;
 use crate::window_state::WindowState;
@@ -115,12 +115,8 @@ pub enum ConfigurationChange {
     /// Assigns `assignment` to `parent`'s `slot`. Replacing content is a
     /// clear plus an assign; displacement is expanded into `MoveSlot`s by the
     /// plan, never applied here.
-    ///
-    /// A `None` parent creates the assigned project instead of slotting it: the
-    /// root project is hosted by the `Desktop` target, not a matrix (see
-    /// `RuntimeConfiguration::assign_slot`).
     AssignSlot {
-        parent: Option<ProjectId>,
+        parent: ProjectId,
         slot: SlotPosition,
         assignment: SlotAssignment,
     },
@@ -200,21 +196,7 @@ impl ConfigurationChange {
     /// named where it is applied, because only the removal knows the subtree it takes along.
     pub fn touched_projects(&self) -> CollectingSet<ProjectId> {
         match self {
-            // Without a parent, the assignment creates the root, which no slot hosts.
-            Self::AssignSlot {
-                parent: None,
-                assignment,
-                ..
-            } => match assignment.content() {
-                SlotContent::Project(root) => root.into(),
-                SlotContent::Launcher(_) => {
-                    unreachable!("a launcher is always assigned into a project's slot")
-                }
-            },
-            Self::AssignSlot {
-                parent: Some(parent),
-                ..
-            }
+            Self::AssignSlot { parent, .. }
             | Self::SwapSlots { parent, .. }
             | Self::RelocateSlots { parent, .. } => (*parent).into(),
             Self::ClearSlot { slot } | Self::Ungroup { slot } => slot.project.into(),

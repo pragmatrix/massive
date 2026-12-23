@@ -226,7 +226,7 @@ mod tests {
         match random.below(8) {
             0 | 1 => free
                 .map(|slot| ConfigurationChange::AssignSlot {
-                    parent: Some(parent),
+                    parent,
                     slot,
                     assignment: SlotAssignment::Launcher {
                         id: LaunchProfileId::new(),
@@ -241,7 +241,7 @@ mod tests {
                 .collect(),
             2 => free
                 .map(|slot| ConfigurationChange::AssignSlot {
-                    parent: Some(parent),
+                    parent,
                     slot,
                     assignment: SlotAssignment::Project(NamedProject::new(
                         ProjectId::new(),

@@ -351,7 +351,7 @@ impl DesktopSystem {
 
         let layout_state = DesktopLayoutState::new();
 
-        let system = Self {
+        let mut system = Self {
             env,
 
             default_panel_size,
@@ -378,6 +378,7 @@ impl DesktopSystem {
                 instance_title_bar_metrics,
             ),
         };
+        system.add_root_project()?;
 
         Ok(system)
     }

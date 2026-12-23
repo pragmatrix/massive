@@ -732,7 +732,7 @@ async fn a_slot_tool_refuses_to_nest_projects_beyond_the_limit() -> Result<()> {
                 first
             };
             configuration.assign_slot(
-                Some(host),
+                host,
                 slot,
                 SlotAssignment::Project(NamedProject::new(nested, "nested")),
             );
@@ -742,12 +742,12 @@ async fn a_slot_tool_refuses_to_nest_projects_beyond_the_limit() -> Result<()> {
         let (outer, inner) = (ProjectId::new(), ProjectId::new());
         let free = SlotPosition::new(2, 0);
         configuration.assign_slot(
-            Some(labs_a),
+            labs_a,
             free,
             SlotAssignment::Project(NamedProject::new(outer, "outer")),
         );
         configuration.assign_slot(
-            Some(outer),
+            outer,
             first,
             SlotAssignment::Project(NamedProject::new(inner, "inner")),
         );

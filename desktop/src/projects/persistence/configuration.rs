@@ -152,7 +152,7 @@ mod tests {
         for _ in 0..MAX_PROJECT_DEPTH {
             let nested = ProjectId::new();
             configuration.assign_slot(
-                Some(deepest),
+                deepest,
                 first,
                 SlotAssignment::Project(NamedProject::new(nested, "nested")),
             );
@@ -160,7 +160,7 @@ mod tests {
         }
         let params = serde_json::Map::from_iter([("command".to_string(), "just".into())]);
         configuration.assign_slot(
-            Some(deepest),
+            deepest,
             first,
             SlotAssignment::Launcher {
                 id: LaunchProfileId::new(),
@@ -219,7 +219,7 @@ mod tests {
         fs::write(&path, "// The shell.\nlauncher shell at=\"0,0\"\n")?;
 
         configuration.assign_slot(
-            Some(ProjectId::ROOT),
+            ProjectId::ROOT,
             SlotPosition::new(1, 0),
             SlotAssignment::Project(NamedProject::new(ProjectId::new(), "extra")),
         );
