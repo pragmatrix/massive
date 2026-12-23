@@ -132,9 +132,8 @@ impl ArrangementTree {
                 continue;
             }
             // An item whose location matches its link disappears or fades out with the item above
-            // it. An item that is unplaced at a root is hidden or fades out already.
-            let is_left_behind = !records.location_matches_link(&records[listed])
-                && !records[listed].is_unplaced_at_root();
+            // it.
+            let is_left_behind = !records.location_matches_link(&records[listed]);
             let unplace = |record: &mut LayoutItemRecord| {
                 record.placed = None;
                 if is_left_behind {
@@ -506,7 +505,7 @@ fn leader_is_below(
 ///
 /// Call it only to start an animation, because it keeps the task's animation cycles running until
 /// that animation would end.
-pub fn transition_timing(style: TransitionStyle) -> Option<TransitionTiming> {
+fn transition_timing(style: TransitionStyle) -> Option<TransitionTiming> {
     match task_context::allocate_animation_time(style.duration) {
         AnimationAllocation::Snap => None,
         AnimationAllocation::Animate(start_time) => Some(TransitionTiming {

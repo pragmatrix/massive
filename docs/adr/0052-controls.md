@@ -334,7 +334,7 @@ visible itself. A setter called in the same transaction therefore animates.
   `Arrangement::set_child_input` changes it later. A child's `ChildIndex` is its place in the child
   order, which a rule whose inputs place the children, such as `Matrix` with its `SlotPosition`s,
   may ignore. The tree calls `child_removed` on every way a
-  child leaves: `detach`, `anchor_to`, `exit`, an insert elsewhere, or a drop. It keeps each
+  child leaves: `detach`, `anchor_to`, an insert elsewhere, or a drop. It keeps each
   rule as a `dyn ArrangementRule`, so it can call `child_removed` when a child drops without knowing
   the rule's type. The inputs and the children
   therefore never differ, and no control keeps them in step itself. `Arrangement::update(|rule|
@@ -362,10 +362,9 @@ visible itself. A setter called in the same transaction therefore animates.
   A resize is listed for the owners too, so the size walk never skips an outpost's control. Hits do
   not follow owners: whoever creates an outpost that can be hit gives it its own hit target, such as
   its button's target for a tooltip. An outpost
-  anchored at or below its owner hides with it through its location. `exit` also takes the
-  outposts whose owner chain leads to the control's item, so an instance's HUD badge in camera space
-  fades with its instance. Otherwise an outpost's visibility does not follow its owner. A
-  camera-space outpost of a world-space owner needs the deferred anchor (see Follow-ups).
+  anchored at or below its owner hides with it through its location. Otherwise an outpost's
+  visibility does not follow its owner. A camera-space outpost of a world-space owner needs the
+  deferred anchor (see Follow-ups).
 
   An outpost belongs to its owner's control or a control above it, because the size walk reaches
   the outpost's control through its owner. It drops no later than its owner: with the owner's
@@ -419,12 +418,10 @@ visible itself. A setter called in the same transaction therefore animates.
   5. It hides the relinked items that no run places, with everything below them. A location stays
      only where the location above hides it, under the item its own item hangs from. Any other moves
      under the world root at alpha 0, together with the locations of everything below its item, so
-     an item detached below a hidden panel does not show again with the panel. The location of an
-     exiting item is left alone, because `exit` has already started its fade. An animated location
+     an item detached below a hidden panel does not show again with the panel. An animated location
      stays visible whatever is above it (ADR 0050), so the items that disappear with a hidden one
-     move there at once too. Items below an exiting item stay, because they fade out with it, unless
-     one above them is hidden during that fade. A run that does not animate sends an `AtOnce` for
-     each item below one that turns invisible or moves below an invisible one.
+     move there at once too. A run that does not animate sends an `AtOnce` for each item below one
+     that turns invisible or moves below an invisible one.
   6. It sends `TransitionKind::Follow` for each placed item that `follow` was called for since the
      last run. This comes last, because an `Animate` sent later could end the following.
 
@@ -467,33 +464,6 @@ visible itself. A setter called in the same transaction therefore animates.
     (`ProjectControl::take_over_header`): the parent follows the first moved slot, as a new group
     does. The camera follows the moved slots, so a header left to itself would sweep through the
     window from far outside, enlarged.
-- **Any removed control can fade out, with no exit code of its own:**
-  - Whoever removes a control from the control tree, such as `DesktopSystem` closing an instance,
-    or removing a launcher or a project, may hand it to `exit(control)` instead of dropping it.
-    `exit` takes the control's layout item and its outposts out of their arrangements and out of
-    hit testing at once, so the control's target is gone for input and focus.
-  - When the item is shown and the transaction animates, `exit` moves its location under its
-    space's root at its target transform and fades it to alpha 0 there, as a placement visibility
-    fade. It starts the fade itself instead of leaving it to the next run, so no record has to
-    remember a fade that is still to start. No later move of an ancestor can then retarget the
-    fade and restart it, so it ends when it was started to end. Because location alphas multiply,
-    the whole subtree fades with it. An outpost placed below the item fades with it, and every
-    other outpost fades the same way as the item. `exit` hands the control to
-    `Movement::release_when_settled` on a movement that animates a value for the fade's duration,
-    so its child controls, visuals, movements, and locations stay alive until the fade has ended.
-    The tree never holds a control.
-  - When neither the item nor an outpost of it is shown, or the transaction snaps, `exit` drops the
-    control at once, because a fade would show nothing. An item fades only if it is shown and still
-    where the last run placed it. One that moved to another parent or anchor since, itself or with
-    an item above it, has no place there yet at which it could fade.
-  - The movement runtime drops the control while the task's animation state is borrowed. A control's
-    `Drop` therefore must not read the animation mode, modify a movement, or open a snap scope,
-    which would panic. The drop removes item records outside a transaction. Most of them no longer
-    take part in layout. The exception is an outpost of the exiting control that a control above
-    placed below the exiting item, and the next transaction does the layout work its drop leaves.
-    The movement runtime also requires a `Send + Sync` control.
-  - An item created under a control in the transaction the control exits stays hidden, because a
-    run places nothing below a detached item.
 - **`massive-scene::Location` stays unchanged (16 B) and `TransitionKind::AnimateFrom` is deleted:**
   - A layout item creates its `Location` together with itself, at alpha 0 under the world root. The
     first run that places it shows it with `TransitionKind::AtOnce` at its real parent and real
@@ -1016,11 +986,6 @@ pub trait Control {
     /// measuring, adding, or removing a layout item, because layout runs once per transaction.
     fn apply_layout(&mut self, _resizes: &mut Resizes) {}
 }
-
-/// Takes a control out of layout at once and fades it out where the last run placed it. It drops at
-/// once when the transaction snaps, nothing of it is shown, or it moved to another parent or anchor
-/// since the last run.
-pub fn exit(control: impl Control + Any + Send + Sync);
 ```
 
 A leaf control's `apply_layout`, for `TitleBar`:
@@ -1178,7 +1143,7 @@ with itself.
 - Build the arrangement tree and its handles (`LayoutItem`, `LayoutItemRef`, `Leaf`,
   `Arrangement<L>`, `Resizes`, `Resize`), `current_layout` (`install`, `needs_layout`, `lay_out`,
   `hit_test`, `hit_test_plane`), anchoring, owners with `owned_by` and the ownership and cycle
-  checks, `exit`, `Control`, target boxes composed on demand, and coplanar-safe 3D ray hit testing
+  checks, `Control`, target boxes composed on demand, and coplanar-safe 3D ray hit testing
   in camera space with the `COPLANAR_T_EPSILON` tolerance, in `massive-desktop`'s
   `arrangement_tree` module, which imports nothing from the rest of the desktop.
 - The arrangement tree replaces what this phase first built. That is the layout change queue in
@@ -1200,18 +1165,13 @@ with itself.
   - `Entry::From`, also on a location an earlier run created at alpha 0;
   - `follow` with a leader added in the same transaction, with a dropped leader, with a leader that
     is not below the follower, and for an item that moves in the same run;
-  - an exited control leaving its arrangement and hit testing at once, fading where it was placed,
-    and dropping when its fade has ended, also when an ancestor moves during the fade;
-  - an exit before any run showed the control, an exit in a snapping transaction, and an exit of a
-    control that moved since the last run, dropping the control at once;
   - a setter snapping before the first run, every item of a run taking the transaction's mode, and
     a first `Resize` snapping while a later one animates;
   - a rule's child inputs staying in line when a child drops itself, `set_child_input`, and a
     reorder within one arrangement;
   - a first size that snaps its own control while a child control's later resize in the same
     `apply_layout` still animates;
-  - an outpost's resize reaching its owner's size walk, an outpost fading out with its exiting
-    owner, a resize that follows a dropped owner
+  - an outpost's resize reaching its owner's size walk, a resize that follows a dropped owner
     panicking, and a resize of an outpost whose owner hangs from a detached item panicking;
   - `owned_by` panicking on a detached item;
   - `lay_out` panicking on a leaf's size that the walk left, and on a walk that changes a
@@ -1315,9 +1275,6 @@ per instance, connectors, and nested instances (its Steps 3 to 5).
   anywhere, such as a tooltip in a camera-space overlay, while the item's resizes still
   reach it through its owner. An outpost drops with its owner's control, so neither field order nor
   bookkeeping keeps the two in step.
-- Exits stay out of layout. An exit's fade is a placement visibility fade like any other, and the
-  movement runtime keeps an exited control until its fade has ended, so a control's `Drop` must not
-  touch the task's animation state.
 - `massive-scene::Location` stays 16 bytes with zero new branches in `Location::resolve`,
   `LocationTransforms`, or `Renderer::render_pipeline_batches`, while `StructuralLocation`,
   `TransitionKind::AnimateFrom`, and `StructuralUpdate::local_starts` are deleted.
@@ -1357,6 +1314,23 @@ per instance, connectors, and nested instances (its Steps 3 to 5).
   case. `Anchoring` has no constructor, so every anchor spells out four fields, the space origin
   included. A composite forwards `apply_layout` to each child control by hand. That `set_entry` must
   come before the run that shows the item is not visible in the API.
+- **Fading out any removed control:** `exit(control)` was built and removed again on 2026-12-23,
+  because nothing used it. It fits a control that disappears where it was, such as a closed instance
+  or a removed launcher, which vanish at once today. It does not fit a control that has to move with
+  another one while it fades, such as `Ungroup`'s header. Commit `71ea9f10` holds the code, its
+  tests, and the full text of this ADR about it. What it settled:
+  - It detaches the control's item and all outposts the control owns, so neither is hit or laid out
+    any longer. Finding the outposts needs a list of the outposts per owner.
+  - It fades under the root of the item's space, at the item's target transform. The renderer
+    restarts a fade when something above the fading location moves, and the control would drop
+    before such a fade ends.
+  - It starts the fade itself, so no item record has to remember it, and a run must leave the
+    location of an exiting item alone.
+  - It keeps the control alive with `Movement::release_when_settled`, so the tree never holds a
+    control. The movement runtime drops the control while the task's animation state is borrowed, so
+    a control's `Drop` must not touch that state.
+  - It drops the control at once when nothing of it is shown, when the transaction snaps, or when
+    the item got a new parent or anchor since the last run.
 
 ## Considered options
 
@@ -1394,36 +1368,16 @@ per instance, connectors, and nested instances (its Steps 3 to 5).
   other layout items, but a record would have a state without a rule, and re-entering the same
   arrangement would need its own panic. Rejected, because a closure only needs to set inputs, and
   values it would read belong to measured sizes or anchoring.
-- **An exit holder that drops exited controls on a completion event.** The desktop would keep
-  exited controls and drop them inside a transaction when a movement as long as the fade completes.
-  No control needs its drop inside a transaction, and the holder costs a type, an event, and a
-  desktop handler. Rejected in favor of `Movement::release_when_settled`, with the rule that a
-  control's `Drop` does not touch the task's animation state.
-- **The arrangement tree keeping exited controls until their fade has ended.** The tree would then
-  hold controls and know about exits, and a control dropped by a run would drop while the tree is
-  borrowed. Rejected in favor of exits outside layout.
-- **Fading an exited control under its old parent.** The control would follow its old parent's
-  later moves, but the renderer restarts a fade whenever an ancestor's move changes the fading
-  location's target, so the control would drop at partial alpha. A client-side fade movement or a
-  report from the renderer at a fade's end would avoid that, at the cost of a location every
-  control needs, or a protocol from the renderer back to the task. Rejected in favor of fading
-  under the space's root.
-- **Keeping an exiting control anchored, so `Ungroup`'s header fades on the moved slot.** `exit`
-  would then depend on how an item is placed. Rejected in favor of dropping the header.
 - **Fading `Ungroup`'s header out, where it was or on the moved slot.** Both were built. Where it
   was, the header swept through the window at up to twice its size when nested projects were
   ungrouped in quick succession, because the camera follows the slots. On the moved slot it stayed
   in place, but the header of the next outer project still swept in the same way. Rejected in favor
   of that header taking over the place, which leaves nothing to fade.
-- **Hiding an outpost at once when its owner fades out.** It is simpler, but a HUD badge would pop
-  away while its instance fades. Making each control fade its own outposts would leave every control
-  a step to forget. Rejected in favor of `exit` taking the owner's outposts along.
 - **Visibility that follows the owner chain.** An outpost would also hide with a hidden or detached
   owner wherever it is placed, but that needs a visibility flag apart from the location's alpha and
   an update in every run that shows or hides an item. An outpost
   anchored at or below its owner hides with it already, and the remaining case, a camera-space
-  outpost of a world-space owner, waits for the deferred anchor. Rejected in favor of `exit`
-  taking the outposts along.
+  outpost of a world-space owner, waits for the deferred anchor.
 - **A size for coordinate spaces.** `Anchor::Space(LocationSpace::Camera)` could carry the window's
   box, but that adds a special case to anchoring and a second way for the window size to enter
   layout. Rejected in favor of `DesktopControl`'s viewport leaf.

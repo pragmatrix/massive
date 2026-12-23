@@ -5,7 +5,7 @@ use std::mem;
 use std::ops::{Index, IndexMut};
 
 use massive_geometry::{Size3, TransformedBox};
-use massive_scene::{LocationParent, LocationSpace, Presence};
+use massive_scene::LocationParent;
 use slotmap::SlotMap;
 
 use super::layout_item_lists::LayoutItemLists;
@@ -14,14 +14,12 @@ use crate::arrangement_tree::TargetBox;
 
 /// The records of all layout items.
 ///
-/// It also finds the items that are anchored to an item, and the outposts it owns.
+/// It also finds the items that are anchored to an item.
 #[derive(Debug, Default)]
 pub struct LayoutItemRecords {
     records: SlotMap<LayoutItemKey, LayoutItemRecord>,
     /// The items anchored to each item. Those anchored to a space are not listed.
     anchored: LayoutItemLists,
-    /// The outposts each item owns.
-    outposts: LayoutItemLists,
 }
 
 /// The panic message for a link to a missing record.
@@ -56,7 +54,6 @@ impl LayoutItemRecords {
     pub fn remove(&mut self, key: LayoutItemKey) -> Vec<LayoutItemKey> {
         let record = self.records.remove(key).expect(LIVE_RECORD);
         // Its outposts keep the key of their dropped owner.
-        self.outposts.take(key);
         let mut detached = self.anchored.take(key);
         detached.extend(record.kind.children());
         for &below in &detached {
@@ -67,44 +64,20 @@ impl LayoutItemRecords {
 
     /// Changes the link of the item `key` and returns the old one.
     ///
-    /// Every change of a link goes through here, which keeps `anchored` and `outposts` up to date.
+    /// Every change of a link goes through here, which keeps `anchored` up to date.
     pub fn replace_link(&mut self, key: LayoutItemKey, link: Link) -> Link {
         if let Some(anchor) = link.anchor_item() {
             self.anchored.push(anchor, key);
         }
-        if let Some(owner) = link.outpost_owner() {
-            self.outposts.push(owner, key);
-        }
         let old = mem::replace(&mut self[key].link, link);
         if let Some(anchor) = old.anchor_item() {
             self.anchored.remove(anchor, key);
-        }
-        if let Some(owner) = old.outpost_owner() {
-            self.outposts.remove(owner, key);
         }
         old
     }
 
     pub fn anchored_to(&self, key: LayoutItemKey) -> &[LayoutItemKey] {
         self.anchored.of(key)
-    }
-
-    /// Returns all outposts that belong to `item`, directly or through other items it owns.
-    pub fn outposts_of(&self, item: LayoutItemKey) -> Vec<LayoutItemKey> {
-        let mut found = Vec::new();
-        let mut owners = vec![item];
-        while let Some(owner) = owners.pop() {
-            let below = self[owner].kind.children().iter();
-            // An outpost below `owner` belongs to the owner it names.
-            owners.extend(
-                below
-                    .chain(self.anchored.of(owner))
-                    .filter(|&&key| self[key].link.outpost_owner().is_none()),
-            );
-            found.extend(self.outposts.of(owner));
-            owners.extend(self.outposts.of(owner));
-        }
-        found
     }
 
     /// See [`ArrangementTree::is_shown`](super::ArrangementTree::is_shown).
@@ -130,34 +103,25 @@ impl LayoutItemRecords {
 
     /// See [`LayoutItemRef::target_box`](super::LayoutItemRef::target_box).
     pub fn target_box(&self, key: LayoutItemKey) -> Option<TargetBox> {
-        let size = self.get(key)?.placed?;
-        let (presence, space) = self.target_presence(key)?;
-        let size = Size3::from(size);
-        Some(TargetBox {
-            bounds: TransformedBox::new(presence.transform.pivoted_at(size.center()), size),
-            space,
-            visible: presence.alpha > 0.0,
-        })
-    }
-
-    /// Returns where the item `key` is in its space once its animations have ended, and how visible
-    /// it is there.
-    ///
-    /// Returns `None` whenever `target_box` does.
-    pub fn target_presence(&self, key: LayoutItemKey) -> Option<(Presence, LocationSpace)> {
         let mut record = self.get(key)?;
+        let size = Size3::from(record.placed?);
         let mut presence = record.location.presence();
-        loop {
+        let space = loop {
             record.placed?;
             if !self.location_matches_link(record) {
                 return None;
             }
             match record.location.parent() {
-                LocationParent::Root(space) => return Some((presence, space)),
+                LocationParent::Root(space) => break space,
                 LocationParent::Location(_) => record = &self[record.link.item_above()?],
             }
             presence = record.location.presence() * presence;
-        }
+        };
+        Some(TargetBox {
+            bounds: TransformedBox::new(presence.transform.pivoted_at(size.center()), size),
+            space,
+            visible: presence.alpha > 0.0,
+        })
     }
 
     /// Returns whether the item's location is below the parent or anchor that its link names.

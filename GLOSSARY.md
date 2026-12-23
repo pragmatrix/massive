@@ -182,7 +182,7 @@ _Avoid_: move, arrow
 
 **Escape**:
 Moving the keyboard focus one level out with Esc or Cmd+Esc, as **Navigate** escapes to the slot hosting a project. A launcher or a nested project hands the focus to the project whose matrix holds it; in the root project, the camera frames the whole root. Plain Esc leaves a focused instance to its application, while Cmd+Esc escapes the instance to its launcher. An extended selection collapses first.
-_Avoid_: leave, climb, exit (a control's removal)
+_Avoid_: leave, climb, exit
 
 **Navigate to target**:
 An explicit keyboard-focus change to a named target (or to nothing, which only removes focus and has no camera effect). It is the deferred outcome of a pointer click or a window focus change, applied as a command rather than mutated inline.
@@ -563,10 +563,6 @@ _Avoid_: stage, rule set
 **Layout item**:
 Something the arrangement tree places, inside an arrangement, anchored, or detached. It states its own size or is an arrangement itself, and it belongs to one control (ADR 0046, ADR 0052).
 _Avoid_: node, element
-
-**Exit**:
-Removing a control so that it fades out where it was placed before it drops, instead of dropping it at once (ADR 0052).
-_Avoid_: retire, dismiss, fade out (the animation of an exit)
 
 **Detached item**:
 A layout item that no arrangement contains and nothing anchors, such as a new one or one whose parent or anchor was dropped. It is not shown (ADR 0052).

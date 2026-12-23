@@ -150,7 +150,7 @@ cannot drift apart.
 - **`Animate` on a follower** that keeps its alpha starts nothing and drops its timing. A follower
   has no motion of its own, and its new values reach the leader's animation through the composition.
   When the alpha changes, the following ends, and the location animates on its own from where it is
-  shown. Otherwise a control that exits or turns invisible while it follows would vanish at once.
+  shown. Otherwise a control that turns invisible while it follows would vanish at once.
 - **Ending.** Following ends when the leader's animation ends, also when an `AtOnce` ends it early,
   and when the leader is no longer below the follower.
 

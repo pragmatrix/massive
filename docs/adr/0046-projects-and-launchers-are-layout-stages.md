@@ -218,8 +218,7 @@ says about where layout runs, its effect rank, and its reads still holds.
     `CreateView` arrives.
   - From Step 3 on, `InstanceControl` owns one `PanelControl` per panel, each with a title bar and
     its views. An instance then has several outermost layout items, so `InstanceControl` can no
-    longer implement `Control`, which names one. It forwards `apply_layout` to its panels and lets
-    each of them exit.
+    longer implement `Control`, which names one. It forwards `apply_layout` to its panels.
 - Neither projects nor launchers are instances. Everything runs in the desktop's task, and one
   layout processor pass measures and places every arrangement in one animation cycle.
 - `MoveSlot`, `Group`, and `Ungroup` move slot controls between `ProjectControl`s and update the

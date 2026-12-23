@@ -10,7 +10,6 @@ mod layout_run;
 
 use std::any::Any;
 use std::cell::{RefCell, RefMut};
-use std::collections::HashSet;
 use std::mem;
 use std::thread;
 use std::time::Duration;
@@ -26,7 +25,7 @@ use tokio::task_local;
 
 use super::{Anchor, Anchoring, Entry, Hit, TargetBox};
 use layout_item_records::LayoutItemRecords;
-use layout_run::{Scratch, TransitionStyle, transition_timing};
+use layout_run::{Scratch, TransitionStyle};
 
 task_local! {
     // Every call borrows the tree only while it runs. It is borrowed already when a closure passed
@@ -581,55 +580,6 @@ impl ArrangementTree {
         self.records.target_box(item.key())
     }
 
-    /// Detaches `item` and its outposts and fades out those that are visible.
-    ///
-    /// Returns how long the fade takes, or `None` when nothing fades.
-    pub fn fade_out(&mut self, item: LayoutItemRef) -> Option<Duration> {
-        let item = self.live_key(item);
-        // Collected first, because detaching an item clears its owner. `item` comes first, because
-        // it may be anchored to one of its outposts and fades only while that is attached.
-        let mut taken_out = vec![item];
-        taken_out.extend(self.records.outposts_of(item));
-        let is_taken_out: HashSet<LayoutItemKey> = taken_out.iter().copied().collect();
-        // An outpost below another item of the list fades with that item.
-        taken_out.retain(|&key| {
-            let mut above = self.records.upward(key).skip(1);
-            key == item || !above.any(|(key, _)| is_taken_out.contains(&key))
-        });
-        let mut fades = false;
-        for key in taken_out {
-            fades |= self.fade_item(key);
-        }
-        fades.then_some(self.transition.duration)
-    }
-
-    /// Detaches the item `key` and fades it out if it is visible. Returns whether it fades.
-    fn fade_item(&mut self, key: LayoutItemKey) -> bool {
-        let item = LayoutItemRef::new(key);
-        // Read before detaching, because a detached item has no presence.
-        let target_presence = self.records.target_presence(key);
-        self.detach(item);
-        let Some((presence, space)) = target_presence.filter(|(presence, _)| presence.alpha > 0.0)
-        else {
-            return false;
-        };
-        let Some(timing) = transition_timing(self.transition) else {
-            return false;
-        };
-        let record = &mut self.records[key];
-        record.placed = None;
-        let faded = Presence {
-            alpha: 0.0,
-            ..presence
-        };
-        // The fade runs at the root of the space. The renderer restarts a fade when something above
-        // it moves, and the control would then be dropped before the fade ends.
-        record
-            .location
-            .transition(space.into(), faded, TransitionKind::Animate(timing));
-        true
-    }
-
     fn create_record(&mut self, kind: LayoutItemKind) -> LayoutItem {
         let record = LayoutItemRecord {
             link: Link::Detached,
@@ -684,11 +634,6 @@ impl LayoutItemRecord {
             LayoutItemKind::Leaf { measured } => Some(*measured),
             LayoutItemKind::Arrangement { measured, .. } => *measured,
         }
-    }
-
-    /// Returns whether its location is hidden, or fades out because the item exits.
-    fn is_unplaced_at_root(&self) -> bool {
-        self.placed.is_none() && matches!(self.location.parent(), LocationParent::Root(_))
     }
 }
 
