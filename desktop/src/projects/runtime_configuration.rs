@@ -31,7 +31,7 @@ pub type Params = Map<String, Value>;
 pub const ROOT_PROJECT_NAME: &str = "Projects";
 
 /// The default name a project created by an assignment takes when the assignment
-/// names none; a taken name is indexed (see [`DesktopConfiguration::new_project_name`]).
+/// names none; a taken name is indexed (see [`RuntimeConfiguration::new_project_name`]).
 pub const DEFAULT_NEW_PROJECT_NAME: &str = "New Project";
 
 /// The default name a launcher created by an assignment takes. The parse also
@@ -81,7 +81,7 @@ pub struct RuntimeConfiguration {
 impl RuntimeConfiguration {
     /// Builds the aggregate from the parsed projects. The root project (`Projects`,
     /// id [`ProjectId::ROOT`]) comes with the parsed slots; the boot command
-    /// re-applies it (see [`DesktopConfiguration::add_project`]).
+    /// re-applies it (see [`RuntimeConfiguration::add_project`]).
     ///
     /// A configuration whose launchers all sit in nested projects is legal, and so
     /// is one with no launcher anywhere: a separate step adds a launcher to the

@@ -52,7 +52,7 @@ pub enum DesktopChange {
         target: Option<FocusableTarget>,
     },
     /// Sets the navigation column affinity. `None` clears it (used by non-navigation focus
-    /// changes via `set_focus_change`).
+    /// changes via `set_focus`).
     SetNavigationAffinity(Option<u32>),
     /// Sets the slot selection around the focused slot (ADR 0025, ADR 0030).
     SetSelection(Selection),
@@ -118,7 +118,7 @@ pub enum ConfigurationChange {
     ///
     /// A `None` parent creates the assigned project instead of slotting it: the
     /// root project is hosted by the `Desktop` target, not a matrix (see
-    /// [`DesktopConfiguration::assign_slot`]).
+    /// `RuntimeConfiguration::assign_slot`).
     AssignSlot {
         parent: Option<ProjectId>,
         slot: SlotPosition,

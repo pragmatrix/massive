@@ -71,14 +71,14 @@ impl InstanceStore {
         self.states.get_mut(&instance)
     }
 
-    /// All running instances, in no particular order.
+    /// Returns all running instances, in no particular order.
     pub fn iter(&self) -> impl Iterator<Item = (InstanceId, &InstanceState)> {
         self.states
             .iter()
             .map(|(instance, state)| (*instance, state))
     }
 
-    /// The running instances of `launcher`, from left to right on its visor.
+    /// Returns the running instances of `launcher`, from left to right on its visor.
     pub fn of_launcher(&self, launcher: LaunchProfileId) -> &[InstanceId] {
         self.launchers
             .get(&launcher)
@@ -86,7 +86,8 @@ impl InstanceStore {
             .unwrap_or_default()
     }
 
-    /// The instance the visor of `launcher` centers on and keeps visible while it is collapsed.
+    /// Returns the instance the visor of `launcher` centers on and keeps visible while it is
+    /// collapsed.
     ///
     /// `None` when none of its instances has had the focus yet, or when the one that had it last
     /// has stopped.
@@ -146,8 +147,8 @@ impl InstanceState {
         self.launcher
     }
 
-    /// The instance's kind (ADR 0014): an assistant carries its own temporary mode, a primary
-    /// instance presents in its launcher's mode.
+    /// Returns the instance's kind (ADR 0014): an assistant carries its own temporary mode, a
+    /// primary instance presents in its launcher's mode.
     pub fn kind(&self) -> InstanceKind {
         match self.full_screen {
             InstanceFullScreen::Primary => InstanceKind::Primary,
@@ -178,7 +179,7 @@ impl InstanceState {
         self.full_screen = InstanceFullScreen::Assistant(mode.toggled());
     }
 
-    /// The instance's view, or `None` when the instance shows none with this id.
+    /// Returns the instance's view, or `None` when the instance shows none with this id.
     pub fn view_mut(&mut self, view: ViewId) -> Option<&mut ViewState> {
         self.view.as_mut().filter(|shown| shown.id() == view)
     }

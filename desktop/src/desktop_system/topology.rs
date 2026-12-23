@@ -31,7 +31,7 @@ impl<'a> DesktopTopology<'a> {
         }
     }
 
-    /// Whether `target` is on the desktop.
+    /// Returns whether `target` is on the desktop.
     pub fn exists(self, target: FocusableTarget) -> bool {
         match target {
             FocusableTarget::Desktop => true,
@@ -48,8 +48,8 @@ impl<'a> DesktopTopology<'a> {
         }
     }
 
-    /// The target directly above `target`. `None` for the desktop, and for a target that is not on
-    /// it.
+    /// Returns the target directly above `target`. `None` for the desktop, and for a target that is
+    /// not on it.
     pub fn parent(self, target: FocusableTarget) -> Option<FocusableTarget> {
         let hosting_project = |content: SlotContent| {
             let slot = self.configuration.slot_of_content(content)?;
@@ -70,7 +70,7 @@ impl<'a> DesktopTopology<'a> {
         }
     }
 
-    /// `target` and everything above it, up to the desktop.
+    /// Returns `target` and everything above it, up to the desktop.
     pub fn parent_chain(
         self,
         target: FocusableTarget,
@@ -82,7 +82,8 @@ impl<'a> DesktopTopology<'a> {
         self.parent_chain(target).any(|above| above == ancestor)
     }
 
-    /// The nearest enclosing project, including a project target itself.
+    /// Returns the nearest enclosing project, including a project target itself.
+    ///
     /// `Desktop` resolves to the root; other targets must belong to a live project.
     pub fn project_of_target(self, target: FocusableTarget) -> ProjectId {
         if target == FocusableTarget::Desktop {
@@ -100,7 +101,7 @@ impl<'a> DesktopTopology<'a> {
             .unwrap_or_else(|| panic!("target {target:?} must belong to a project"))
     }
 
-    /// The launcher `target` is or belongs to. `None` for the desktop and for projects.
+    /// Returns the launcher `target` is or belongs to. `None` for the desktop and for projects.
     pub fn launcher_of_target(self, target: FocusableTarget) -> Option<LaunchProfileId> {
         match target {
             FocusableTarget::Desktop | FocusableTarget::Project(_) => None,
@@ -111,8 +112,8 @@ impl<'a> DesktopTopology<'a> {
         }
     }
 
-    /// The slot content a target belongs to: its nearest launcher or nested project. `None` for
-    /// the desktop and the root project, which no slot hosts.
+    /// Returns the slot content a target belongs to: its nearest launcher or nested project. `None`
+    /// for the desktop and the root project, which no slot hosts.
     pub fn slot_content_of_target(self, target: FocusableTarget) -> Option<SlotContent> {
         match target {
             FocusableTarget::Desktop | FocusableTarget::Project(ProjectId::ROOT) => None,
@@ -123,7 +124,7 @@ impl<'a> DesktopTopology<'a> {
         }
     }
 
-    /// The slot `target` belongs to, together with its content. An instance belongs to its
+    /// Returns the slot `target` belongs to, together with its content. An instance belongs to its
     /// launcher's slot. `None` for the desktop and the root project, which no slot hosts.
     pub fn slot_of_target(self, target: FocusableTarget) -> Option<(SlotContent, ProjectSlot)> {
         let content = self.slot_content_of_target(target)?;
@@ -134,8 +135,8 @@ impl<'a> DesktopTopology<'a> {
         Some((content, slot))
     }
 
-    /// Whether an instance runs anywhere below `content`, at any depth. Removing slot content would
-    /// quit those instances, so the planner refuses the removal while any run.
+    /// Returns whether an instance runs anywhere below `content`, at any depth. Removing slot
+    /// content would quit those instances, so the planner refuses the removal while any run.
     pub fn has_instances_below(self, content: SlotContent) -> bool {
         match content {
             SlotContent::Launcher(launcher) => !self.instances.of_launcher(launcher).is_empty(),
@@ -155,8 +156,8 @@ impl<'a> DesktopTopology<'a> {
         }
     }
 
-    /// The target that takes over the keyboard focus when `instance` stops, as the desktop policy
-    /// chooses it. `None` when `focused` is neither the instance nor its view.
+    /// Returns the target that takes over the keyboard focus when `instance` stops, as the desktop
+    /// policy chooses it. `None` when `focused` is neither the instance nor its view.
     pub fn replacement_focus_for_stopping_instance(
         self,
         focused: FocusableTarget,
@@ -178,8 +179,8 @@ impl<'a> DesktopTopology<'a> {
             })
     }
 
-    /// The instance next to `instance` on the visor: the one on the side of `bias`, or else the one
-    /// on the other side. `None` when the instance is alone.
+    /// Returns the instance next to `instance` on the visor: the one on the side of `bias`, or else
+    /// the one on the other side. `None` when the instance is alone.
     fn neighbor_of_instance(self, instance: InstanceId, bias: DirectionBias) -> Option<InstanceId> {
         let siblings = self
             .instances

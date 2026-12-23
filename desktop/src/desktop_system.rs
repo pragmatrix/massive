@@ -639,8 +639,10 @@ impl Aggregates {
         DesktopTopology::new(&self.configuration, &self.instances)
     }
 
-    /// Panics in debug builds when the hierarchy or the presenters do not hold the same targets as
-    /// the configuration and the instances. Every structural change ends with this check.
+    /// Panics in debug builds when the hierarchy holds a target in another place than the
+    /// configuration and the instances, or when a presenter has no place in the hierarchy.
+    ///
+    /// Every structural change ends with this check.
     pub fn debug_assert_structure_matches(&self) {
         if !cfg!(debug_assertions) {
             return;

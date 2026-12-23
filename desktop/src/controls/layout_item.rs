@@ -178,7 +178,7 @@ pub enum Entry {
     /// item does not fade in. Boxed, because every item stores an entry and few use this one.
     From(Box<Transform>),
     /// Moves together with this layout item, its leader, while the leader animates. The leader must
-    /// be below the item, or else the item appears at once.
+    /// be below the item, or else the item appears at once. Each fallback is logged as a warning.
     Following(LayoutItemRef),
 }
 

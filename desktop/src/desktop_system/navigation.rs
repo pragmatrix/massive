@@ -68,8 +68,8 @@ impl NavigationState {
         self.column_affinity = column_affinity;
     }
 
-    /// The slot where entering `project` continues, or `None` when none of its slots had the focus.
-    /// The slot may be unassigned since.
+    /// Returns the slot where entering `project` continues, or `None` when none of its slots had
+    /// the focus. The slot may be unassigned since.
     pub fn focus_slot(&self, project: ProjectId) -> Option<SlotPosition> {
         self.focus_slots.get(&project).copied()
     }

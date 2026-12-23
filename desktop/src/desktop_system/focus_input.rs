@@ -104,7 +104,7 @@ impl DesktopSystem {
 
         // Layout follows this change later, when `transact` syncs the layout focus (ADR 0002). The
         // camera move follows from the effects marked here (ADR 0043). Navigation affinity resets
-        // are emitted as `SetNavigationAffinity(None)` sibling changes by `set_focus_change`, not
+        // are emitted as `SetNavigationAffinity(None)` sibling changes by `set_focus`, not
         // applied here.
         if let Some(change) = focus_change {
             self.set_selection(Selection::default());

@@ -95,12 +95,12 @@ impl DesktopTarget {
 }
 
 impl FocusableTarget {
-    /// Whether the target is an instance or its view.
+    /// Returns whether the target is an instance or its view.
     pub fn is_instance_target(&self) -> bool {
         matches!(self, Self::Instance(_) | Self::View(..))
     }
 
-    /// The instance the target is or belongs to: `Some` for an instance and its view.
+    /// Returns the instance the target is or belongs to: `Some` for an instance and its view.
     pub fn instance(&self) -> Option<InstanceId> {
         match *self {
             Self::Instance(instance) | Self::View(instance, _) => Some(instance),
