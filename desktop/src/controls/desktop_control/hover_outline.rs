@@ -8,7 +8,9 @@ use crate::controls::prelude::*;
 use crate::policy::colors;
 use crate::policy::constants::hover_outline;
 
-const OUTLINE_DECAL_ORDER: usize = 5;
+/// Right below the zoom level badge, which has the highest order. The outline thereby covers the
+/// title bars that fade out, whose orders grow with the nesting depth of their projects.
+const OUTLINE_DECAL_ORDER: usize = usize::MAX - 1;
 
 /// The outline around the hovered or focused target, or around the selection (ADR 0025).
 ///
