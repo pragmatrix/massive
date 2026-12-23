@@ -137,7 +137,7 @@ The one tree of arrangements and layout items, which holds all spatial structure
 _Avoid_: node tree, layout tree, stage tree
 
 **Part**:
-A target that belongs to a project or an instance and is laid out on its own in the current presenter layout: a project's header and matrix, an instance's title bar and views. Under ADR 0052, internal layout parts move inside their owning controls and leave the target tree, leaving views as targets.
+A piece of a project or an instance that is laid out on its own: a project's header and matrix, an instance's title bar and views. It lives inside the control it belongs to. Of the parts, only views are targets (ADR 0052).
 _Avoid_: sub-target, component
 
 **Structural change**:
@@ -277,7 +277,7 @@ A location's animated move from the presence it is shown at toward its target pr
 _Avoid_: flight, fly, takeoff, land, ride, ride along, lift, lifted node, location animation, ad-hoc tween, per-feature animation
 
 **Structural location**:
-A scene location that layout places, together with its transform. Today presenters wrap it in `StructuralLocation`. Under ADR 0052, `StructuralLocation` is removed and the layout run creates and drives each layout item's scene location directly (ADR 0050, ADR 0052).
+A scene location that layout places, together with its transform. Every layout item has one, and only layout runs write it (ADR 0050, ADR 0052).
 _Avoid_: structural animator, managed location
 
 **Presence**:
@@ -285,7 +285,7 @@ A location's transform and visibility alpha, which a structural animation moves 
 _Avoid_: pose, placement (layout's term)
 
 **Location transition**:
-One scene change that writes a location and its transform and says how the renderer shows the new values. Today its kind shows them at once, animates from where the location is shown, animates from a given start, or makes the location a follower of a leader below it. ADR 0052 removes animating from a given start. The renderer reads where the location is shown, writes the values, and starts or ends the structural animation in one step, in the order of the scene changes (ADR 0050). A change without a location transition leaves a running animation running, toward the new values.
+One scene change that writes a location and its transform and says how the renderer shows the new values. Its kind shows them at once, animates from where the location is shown, or makes the location a follower of a leader below it. The renderer reads where the location is shown, writes the values, and starts or ends the structural animation in one step, in the order of the scene changes (ADR 0050). A change without a location transition leaves a running animation running, toward the new values.
 _Avoid_: mark, transition flag, transitioned location
 
 **Follower**:
@@ -537,7 +537,7 @@ A task's record of its animation time and of when its last running animation end
 _Avoid_: animation controller, animation scheduler
 
 **Movement**:
-A presenter's or control's long-lived value together with the function that applies motion to it. The movement runtime advances it across animation cycles until its motions end. Presenters and controls change it only through queued modifications.
+A control's long-lived value together with the function that applies motion to it. The movement runtime advances it across animation cycles until its motions end. Controls change it only through queued modifications.
 _Avoid_: animation, animator, tween
 
 **Movement runtime**:

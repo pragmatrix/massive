@@ -18,11 +18,11 @@ Amends [ADR 0011](0011-desktop-is-a-fractal-of-projects-in-slots.md), replacing 
 presenter maps with a recursive control tree and adding a content-to-slot index on
 `RuntimeConfiguration`. Amends
 [ADR 0019](archive/0019-instance-title-bar-is-part-of-the-instance-extent.md), moving the title bar
-inside `PanelControl` while keeping its click selection on the instance. Amends
+inside `InstanceControl` while keeping its click selection on the instance. Amends
 [ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md), moving
 the key handlers of the desktop, project, and launcher levels to their controls. Amends
-[ADR 0022](archive/0022-presenters-own-the-layout-of-their-targets.md), where it describes how
-the desktop lays out projects and launchers. Amends
+[ADR 0022](archive/0022-presenters-own-the-layout-of-their-targets.md), where it describes how the
+desktop lays out projects and launchers. Amends
 [ADR 0043](archive/0043-effects-are-ordered-by-what-they-read-and-marked-through-the-transaction.md),
 replacing `Measure`, `Place`, `ApplyPlacement`, and `LayoutZoomLevelIndicator` with a single
 subject-less `DesktopEffect::Layout`. Amends
@@ -52,13 +52,10 @@ views. The desktop would place the panels on the visor's arc and know nothing ab
 Today, the desktop lays out its projects and launchers itself. Each presenter implements
 `TargetLayout` ([ADR 0022](archive/0022-presenters-own-the-layout-of-their-targets.md)). The
 launcher's presenter places the visor's arc
-([launcher_presenter.rs](../../desktop/src/projects/launcher_presenter.rs)), and the project's
-presenter places the matrix
-([project_presenter.rs](../../desktop/src/projects/project_presenter.rs)). Both read what they need
-from the desktop through a shared `LayoutContext`
-([target_layout.rs](../../desktop/src/desktop_system/target_layout.rs)). `LayoutContext` holds the
-hierarchy, the configuration, the shared column counts, the default panel size, the window size, the
-focused instance, and the title bar metrics.
+(`launcher_presenter.rs`), and the project's presenter places the matrix (`project_presenter.rs`).
+Both read what they need from the desktop through a shared `LayoutContext` (`target_layout.rs`).
+`LayoutContext` holds the hierarchy, the configuration, the shared column counts, the default panel
+size, the window size, the focused instance, and the title bar metrics.
 
 One tree, `OrderedHierarchy<DesktopTarget>`, serves five jobs at once. It holds the structure of
 projects, launchers, instances, and views. It carries the focus, the key path of
@@ -174,9 +171,8 @@ says about where layout runs, its effect rank, and its reads still holds.
   - `Layout` declares `reads: &[RefreshColumnCount, RefreshMcpIndicators]`, so column count updates
     and MCP header text changes always finish before layout runs and mark `Layout` automatically.
     `ShowZoomLevel` is not in `Layout`'s reads because `Badge::show` changes neither size nor
-    position ([zoom_level_indicator.rs](../../desktop/src/desktop_system/zoom_level_indicator.rs)).
-    Any pending `LayoutChange` emitted during a transaction's changes also marks
-    `DesktopEffect::Layout` before effects run.
+    position (`zoom_level_indicator.rs`). Any pending `LayoutChange` emitted during a transaction's
+    changes also marks `DesktopEffect::Layout` before effects run.
   - `UpdateDesiredCamera` and `UpdateHover` declare `reads: &[Layout]`, preserving ADR 0043's
     automatic marking so both re-run right after layout, including in the `Setup` transaction.
     `RefreshColumnCount` remains in `DesktopEffect` because configuration planning and selection
@@ -200,25 +196,25 @@ says about where layout runs, its effect rank, and its reads still holds.
       and no size callbacks run. Pure arrangements never receive size callbacks.
   - After the run, the `Layout` effect sends any `ViewEvent::Resized` events recorded
     by `HostedView` through `InstanceManager`
-    ([layout_effects.rs](../../desktop/src/desktop_system/layout_effects.rs#L166-L179)).
+    (`layout_effects.rs`).
 
 ### Projects and launchers are composite controls defining arrangements, not instances
 
 - Every visual level of the desktop is a **control** ([ADR 0052](0052-controls.md)) that defines
   its own arrangements and owns its child controls recursively.
   - `DesktopControl` owns its root arrangement, its root `ProjectControl`, its camera-space `Badge`
-    (`Direct`), and its `HoverOutline` (a non-hittable `Direct` layout item at a fixed root
-    placement whose rect and transform move in its own client-side movement because `UpdateHover`
-    runs after `Layout`).
+    (`Direct`), and its `HoverOutline` (no layout item, because it moves from target to target in
+    its own client-side movement).
   - `ProjectControl` owns a `VStack` arrangement over its `TitleBar` control and its `Matrix`
     arrangement, and owns its child slot controls (`LauncherControl` and nested `ProjectControl`s).
   - `LauncherControl` owns a `Layered` arrangement (configured with `LayerSizing::PrimaryChild(0)`
     so the launcher always measures one slot extent from `LauncherFace`) over its clickable
-    `LauncherFace` control and its `Visor` arrangement, owns its `PanelControl`s (in Step 2, a
-    `VStack` arrangement over a `TitleBar` control and one `HostedView` control), and owns its
-    connector overlay in Step 4. `StartInstance` creates the instance's primary `PanelControl`
-    immediately, reserving the default panel size with its `TitleBar` visible showing the launcher's
-    title before `CreateView` arrives.
+    `LauncherFace` control and its `Visor` arrangement, owns its `InstanceControl`s, and owns its
+    connector overlay in Step 4. In Step 2, an `InstanceControl` is a `VStack` arrangement over a
+    `TitleBar` control and one `HostedView` control. From Step 3 on, it owns one `PanelControl` per
+    panel ([ADR 0052](0052-controls.md)). `StartInstance` creates it immediately, reserving the
+    space of the view with its `TitleBar` visible showing the launcher's title before `CreateView`
+    arrives.
 - Neither projects nor launchers are instances. Everything runs in the desktop's task, and one
   layout processor pass measures and places every arrangement in one animation cycle.
 - `MoveSlot`, `Group`, and `Ungroup` move slot controls between `ProjectControl`s and update the
@@ -233,9 +229,8 @@ says about where layout runs, its effect rank, and its reads still holds.
 - `DesktopTarget` and `FocusableTarget` collapse into one 5-variant enum naming addressable targets
   only: `Desktop`, `Project(ProjectId)`, `Launcher(LaunchProfileId)`, `Instance(InstanceId)`, and
   `View(InstanceId, ViewId)`. `ProjectPart`, `InstancePart`, `OrderedHierarchy<DesktopTarget>`,
-  `TopologyChange`, and [reparenting.rs](../../desktop/src/desktop_system/reparenting.rs) are
-  deleted. Internal layout parts (`Header`, `Matrix`, `TitleBar`) live inside their owning controls
-  and leave the target tree.
+  `TopologyChange`, and `reparenting.rs` are deleted. Internal layout parts (`Header`, `Matrix`,
+  `TitleBar`) live inside their owning controls and leave the target tree.
 - `DesktopTopology<'a>` becomes a zero-storage borrowed view over `(&'a RuntimeConfiguration,
   &'a InstanceStore)`, where `InstanceStore` holds `Map<InstanceId, InstanceState>`,
   `Map<LaunchProfileId, Vec<InstanceId>>`, and per-launcher `center_visor_instance` (so focus on
@@ -285,7 +280,7 @@ says about where layout runs, its effect rank, and its reads still holds.
 - **Key handling:** Each level keeps its own key handler
   ([ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md)). The
   handlers of the desktop, project, launcher, and instance levels move from the presenters to
-  `DesktopControl`, `ProjectControl`, `LauncherControl`, and `PanelControl`.
+  `DesktopControl`, `ProjectControl`, `LauncherControl`, and `InstanceControl`.
 - **Views and per-instance state live in `InstanceState`:** Views and per-view state (id, title,
   cursor, IME area, held keys), together with `launcher`, `pacing`, `parameters`,
   `full_screen`, `nested_instances`, and `parent_instance`, live in
@@ -294,7 +289,7 @@ says about where layout runs, its effect rank, and its reads still holds.
   or a `HostedView`.
 - Where layout structure differs from the logical target hierarchy, the owning control maps it
   directly:
-  - `LauncherControl`'s `Visor` arrangement holds `PanelControl`s rather than instances.
+  - `LauncherControl`'s `Visor` arrangement holds panels rather than instances from Step 3 on.
   - A nested instance's panels are placed into its parent instance's launcher visor by
     `LauncherControl`.
   - A non-primary view that has not yet been given panel and stack indices has no `HostedView`
@@ -335,8 +330,7 @@ pub trait Layouter: fmt::Debug + Send {
     a selected slot rectangle using a pure helper `matrix_area_box(matrix_inputs,
     matrix_measured_size, child_sizes, matrix_settled_box, rect) -> TransformedBox` shared with the
     `Matrix` layouter
-    ([matrix_layout.rs](../../desktop/src/projects/matrix_layout.rs#L100-L104)), replacing
-    `LayoutContext` and `DesktopTarget::matrix` reads.
+    (`matrix_layout.rs`), replacing `LayoutContext` and `DesktopTarget::matrix` reads.
   - **Shared project scale
     ([ADR 0015](archive/0015-nested-projects-share-a-width-derived-presentation-scale.md),
     [ADR 0023](archive/0023-matrix-slots-share-one-slot-extent-and-center-their-content.md)):**
@@ -348,11 +342,11 @@ pub trait Layouter: fmt::Debug + Send {
     focus state into its `Visor` layouter input. When panels, views, ports, or connectors change in
     Step 4, `LauncherControl` calls the connector overlay's pure route-topology function and pushes
     the resulting connector lane counts into its `Visor` layouter input.
-  - **Environment inputs (`window_size`, `default_panel_size`):** Controls push them directly into
-    the arrangements that read them (`Matrix`, `Visor`, full-screen `PanelControl`, and `Badge`
-    inside the non-animating resize transaction). `LayoutContext` goes away. ADR 0052 narrows
-    this for values that change every frame, such as `window_size` during a live resize. They
-    reach layout only as a measured size or a placement, never as a layouter input.
+  - **Environment inputs (`window_size`, `default_view_size`):** Controls push them directly into
+    the arrangements that read them (`Matrix`, `Visor`, full-screen `InstanceControl`, and `Badge`
+    inside the non-animating resize transaction). `LayoutContext` goes away. ADR 0052 narrows this
+    for values that change every frame, such as `window_size` during a live resize. They reach
+    layout only as a measured size or a placement, never as a layouter input.
 - The `Layouter` trait and reusable 3D layout primitives (`VStack`, `HStack`, and `Layered` with
   `LayerSizing::{ MaxOfChildren, PrimaryChild(usize) }`) live in `massive-layout`.
   Desktop-specific layouters (`Matrix`, `Visor`) live in `massive-desktop`.
@@ -370,24 +364,24 @@ pub trait Layouter: fmt::Debug + Send {
   always start another one.
 - The indices of the layout metadata count within the view's instance, so panel 0 of one instance
   and panel 0 of another are different panels.
-- `StartInstance` immediately creates the instance's primary `PanelControl` on the launcher's visor
-  before `CreateView` arrives, reserving the default panel size with its `TitleBar` visible showing
-  the launcher's title and with `Entry::From(origin)` when started from another instance.
+- `StartInstance` immediately creates the `InstanceControl` on the launcher's visor before
+  `CreateView` arrives, reserving the space of its view with its `TitleBar` visible showing the
+  launcher's title and with `Entry::From(origin)` when started from another instance.
   `StartInstance` passes no instance scale, because the `Visor` layouter computes each instance's
-  scale at place time. Focus camera framing and title bar metrics
-  (`instance_camera` in
-  [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs))
-  therefore exist as soon as the instance starts. An instance with one view declares nothing. Its
-  primary view attaches to its panel when `CreateView` arrives, so the applications that run today
-  do not change. Any other view stays unplaced until its instance gives it indices.
-- In Step 2, each instance has one `PanelControl` laid out as a `VStack` over its `TitleBar` and its
-  single `HostedView`, keeping today's instance background (ADR 0041 replaces it per view in
+  scale at place time. Focus camera framing and title bar metrics (`instance_camera` in
+  [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs)) therefore exist
+  as soon as the instance starts. An instance with one view declares nothing. Its primary view
+  attaches to its panel when `CreateView` arrives, so the applications that run today do not change.
+  Any other view stays unplaced until its instance gives it indices.
+- In Step 2, each instance has one `InstanceControl` laid out as a `VStack` over its `TitleBar` and
+  its single `HostedView`, keeping today's instance background (ADR 0041 replaces it per view in
   Step 3). Which panel holds an instance's primary view, what stands for an `Instance` target with
   several panels, how a collapsed visor behaves across multiple panels, and whether Step 3 adds a
   dedicated panel layouter are deferred to Step 3 (see Open questions).
-- Panels are the `Visor` arrangement's direct children. Each `PanelControl` is identified by its
-  instance and its panel index. If the application changes a view's panel index in Step 3,
-  `LauncherControl` moves the `HostedView` to the destination panel and removes any emptied panel.
+- From Step 3 on, panels are the `Visor` arrangement's direct children. Each `PanelControl` is
+  identified by its instance and its panel index. If the application changes a view's panel index in
+  Step 3, `LauncherControl` moves the `HostedView` to the destination panel and removes any emptied
+  panel.
 - One `Visor` layouter lays out the whole arc. It joins the panels of all instances of the launcher,
   one group of panels per instance, in the order of the instances and without gaps.
 - The `Visor` layouter takes over what ADR 0045 gave to the layout step in the instance, apart from
@@ -417,8 +411,7 @@ pub trait Layouter: fmt::Debug + Send {
   time. The instance scale is the largest scale, at most 1, at which the panel of the instance's
   primary view, with its title bar, fits the slot. This generalizes today's `fullscreen_scale` rule
   ([fullscreen.rs](../../desktop/src/desktop_system/fullscreen.rs),
-  [instance_presenter.rs](../../desktop/src/instance_presenter.rs)) and adds the `at most 1` cap so
-  smaller primary views are never enlarged.
+  `instance_presenter.rs`) and adds the `at most 1` cap so smaller primary views are never enlarged.
 - At the Focus zoom level, the camera comes close enough to cancel the instance scale, so the
   focused instance's panels are shown 1:1 on screen.
 - Full Screen Mode enlarges the primary view
@@ -494,21 +487,20 @@ pub trait Layouter: fmt::Debug + Send {
    code ahead of Step 2 so behavioral system tests decouple from internal fields before the switch.
 2. Switch the desktop over in the two steps of [ADR 0052](0052-controls.md), Phase 4: first its
    state and ownership, then its layout and hit testing. Convert desktop presenters into recursive
-   controls (`DesktopControl`, `ProjectControl`, `LauncherControl`, `PanelControl`, `TitleBar`,
+   controls (`DesktopControl`, `ProjectControl`, `LauncherControl`, `InstanceControl`, `TitleBar`,
    `LauncherFace`, `HostedView`, `Badge`, `HoverOutline`) with pure `Matrix` and `Visor` layouters,
    replace `OrderedHierarchy<DesktopTarget>` and `TopologyChange` with derived
    `DesktopTopology<'a>`, keep `EventRouter<DesktopTarget>` over the hit targets of the arrangement
    tree and `DesktopControl::layout_item_of`, replace `Measure`/`Place`/
    `ApplyPlacement`/`LayoutZoomLevelIndicator` with `DesktopEffect::Layout` (keeping
-   `RefreshColumnCount`), push `window_size` from today's `DesktopChange::WindowResized`
-   (handled in [command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs)), keep
-   today's instance background, remove `LayoutContext`, `TargetLayout`, and `StructuralLocation`,
-   and delete `TransitionKind::AnimateFrom`. Today's behavioral desktop system tests guard this step
-   (about 70 test sites that currently reach into deleted internals migrate to the query facade, and
-   the pinned test
-   `a_view_selects_itself_while_a_title_bar_selects_its_instance` in
-   [target.rs](../../desktop/src/desktop_system/target.rs) becomes a
-   test of the hit targets `PanelControl` sets).
+   `RefreshColumnCount`), push `window_size` from today's `DesktopChange::WindowResized` (handled in
+   [command_dispatch.rs](../../desktop/src/desktop_system/command_dispatch.rs)), keep today's
+   instance background, remove `LayoutContext`, `TargetLayout`, and `StructuralLocation`, and delete
+   `TransitionKind::AnimateFrom`. Today's behavioral desktop system tests guard this step (about 70
+   test sites that currently reach into deleted internals migrate to the query facade, and the
+   pinned test `a_view_selects_itself_while_a_title_bar_selects_its_instance` in
+   [target.rs](../../desktop/src/desktop_system/target.rs) becomes a test of the hit targets
+   `InstanceControl` sets).
 3. Add view layout metadata (`panel_index`, `stack_index`, ports, connectors) in
    `massive-applications`, replace the single `ViewHost::view_parent`
    ([instance_context.rs](../../applications/src/instance_context.rs)) with per-view desktop-owned
@@ -535,12 +527,11 @@ pub trait Layouter: fmt::Debug + Send {
   a second hierarchy copy duplicates structural state and violates P3's one source per structure.
   Rejected.
 - **Migrating presenters incrementally with `DesktopLayoutState` (today's layout state table in
-  [layout_state.rs](../../desktop/src/desktop_system/layout_state.rs)) and the arrangement tree
-  coexisting.** An earlier version of this ADR rejected switching over at once. Coexistence would
-  require bridging placements, hit testing, and two target-tree representations across half-migrated
-  presenters. Because the arrangement tree and all reusable layouters are verified by unit tests in
-  Step 1, Step 2 switches layout and hit testing over at once, guarded by the full
-  behavioral system test suite. Rejected.
+  `layout_state.rs`) and the arrangement tree coexisting.** An earlier version of this ADR rejected
+  switching over at once. Coexistence would require bridging placements, hit testing, and two
+  target-tree representations across half-migrated presenters. Because the arrangement tree and all
+  reusable layouters are verified by unit tests in Step 1, Step 2 switches layout and hit testing
+  over at once, guarded by the full behavioral system test suite. Rejected.
 - **A layout processor downstream of the desktop task (in the shell or renderer, beside the lifetime
   processor).** Rejected. The desktop task must read settled placements synchronously for camera
   framing (ADR 0050), 3D ray hit testing, IME coordinate mapping, `TitleBar` text fitting, and

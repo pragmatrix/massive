@@ -16,13 +16,13 @@ views.
 - Every launcher presents its instances as a visor
   ([ADR 0044](../adr/archive/0044-launchers-present-only-as-visors.md)). The visor places them on an arc
   around its center visor instance and collapses to that instance when the focus leaves the launcher
-  ([launcher_presenter.rs](../../desktop/src/projects/launcher_presenter.rs)).
+  (`launcher_presenter.rs`).
 - The arc's placement takes an instance's index and the number of instances
-  ([visor_layout.rs:13](../../desktop/src/projects/visor_layout.rs#L13)). So it assumes that all
+  (`visor_layout.rs:13`). So it assumes that all
   instances are equally wide.
 - An instance can present exactly one view. `present_view` rejects every view that is not the
   primary view, and a second primary view
-  ([instance_presenter.rs:312](../../desktop/src/instance_presenter.rs#L312)).
+  (`instance_presenter.rs:312`).
 - The desktop positions the one view itself. A view is a part of its instance
   (`InstancePart::View`), and the instance presenter lays it out
   ([ADR 0022](../adr/archive/0022-presenters-own-the-layout-of-their-targets.md)).
@@ -36,7 +36,7 @@ views.
 - The desktop decides Full Screen Mode. It gives the view the window's size, and the instance only
   receives `ViewEvent::Resized`. The view is then fitted back into its panel with
   `fullscreen_scale` ([fullscreen.rs:30](../../desktop/src/desktop_system/fullscreen.rs#L30),
-  [instance_presenter.rs:581](../../desktop/src/instance_presenter.rs#L581),
+  `instance_presenter.rs:581`,
   [ADR 0014](../adr/archive/0014-fullscreen-mode-is-per-launcher-content-scaling.md)).
 
 ## Decisions

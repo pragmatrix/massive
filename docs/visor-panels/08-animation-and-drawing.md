@@ -25,7 +25,7 @@ connectors from the current values.
   side and sent again every frame (`massive-animation`,
   [ADR 0039](../adr/archive/0039-the-shell-hosts-one-instance-and-the-desktop-is-that-instance.md)).
 - The launcher's presenter animates its instances on the visor this way today
-  ([launcher_presenter.rs](../../desktop/src/projects/launcher_presenter.rs)).
+  (`launcher_presenter.rs`).
 - The desktop hit-tests by its own placements, not by scene transforms
   ([hit_tester.rs](../../desktop/src/hit_tester.rs)).
 - Each view has a local transform that the instance owns

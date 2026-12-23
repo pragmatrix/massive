@@ -92,7 +92,7 @@ nested project may preview below legibility, and legibility returns by zooming
 in.
 
 The preview's *size* is not derived from the nested scene: a project-assigned
-slot measures like an instance panel (`default_panel_size`), and the scale is
+slot measures like an instance at the default view size, and the scale is
 that slot rect over the nested project's own size. The scale lives in the slot's
 placement transform, where `set_placement` already carries it (`TransformedRect`),
 and `absolute_placement` propagates it to everything below — hover rects and

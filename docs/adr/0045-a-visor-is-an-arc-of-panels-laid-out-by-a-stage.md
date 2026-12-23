@@ -20,8 +20,8 @@ P1 of the [roadmap](../../ROADMAP.md).
 Every launcher presents its instances as a visor
 ([ADR 0044](archive/0044-launchers-present-only-as-visors.md)). A visor places the instances of a launcher
 on an arc around its center visor instance. When the keyboard focus leaves the launcher, the visor
-collapses to that instance ([launcher_presenter.rs](../../desktop/src/projects/launcher_presenter.rs),
-[visor_layout.rs](../../desktop/src/projects/visor_layout.rs)).
+collapses to that instance (`launcher_presenter.rs`,
+`visor_layout.rs`).
 
 The view columns plan, now revised as [visor panels](../visor-panels/README.md), lets one instance
 present many views, arranged in view columns and joined by connectors. In that plan the view
