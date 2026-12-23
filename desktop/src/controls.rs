@@ -9,14 +9,11 @@
 
 use massive_layout::Size as LayoutSize;
 
-mod animated_box;
 mod desktop_control;
 mod instance_control;
 mod launcher_control;
-mod prelude;
 mod project_control;
 mod slot_control;
-mod title_bar;
 
 pub use desktop_control::DesktopControl;
 pub use instance_control::{

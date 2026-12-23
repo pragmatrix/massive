@@ -3,11 +3,11 @@ use std::sync::Arc;
 use tokio::sync::mpsc::UnboundedSender;
 
 use massive_applications::{InstanceId, InstanceMessage, ViewEvent, ViewId};
+use massive_controls::AnimatedBox;
+use massive_controls::prelude::*;
 use massive_geometry::Quaternion;
 use massive_scene::LocationSpace;
 
-use crate::controls::animated_box::AnimatedBox;
-use crate::controls::prelude::*;
 use crate::desktop_system::{DesktopTarget, KeyContext, KeyHandler, KeyInput, KeyOutcome};
 use crate::policy::colors;
 use crate::policy::constants::structural_animation;

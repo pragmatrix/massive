@@ -15,6 +15,7 @@ massive-input.workspace = true
 massive-layout.workspace = true
 massive-motion.workspace = true
 massive-scene.workspace = true
+massive-shapes.workspace = true
 massive-util.workspace = true
 
 anyhow.workspace = true
@@ -28,5 +29,3 @@ winit.workspace = true
 [dev-dependencies]
 # Computes the camera rays that the hit tests take.
 massive-renderer.workspace = true
-# The font manager that a task context needs.
-massive-shapes.workspace = true

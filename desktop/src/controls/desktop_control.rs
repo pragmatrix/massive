@@ -1,22 +1,19 @@
-mod badge;
-mod hover_outline;
-
 use massive_applications::InstanceId;
+use massive_controls::prelude::*;
+use massive_controls::{Badge, BadgeStyle, HoverOutline, HoverOutlineStyle};
 use massive_geometry::TransformedBox;
 use massive_layout::VStack;
 use massive_scene::LocationSpace;
 
-use badge::Badge;
-use hover_outline::HoverOutline;
-
 use super::{InstanceControl, LauncherControl, ProjectControl, SlotControl};
-use crate::controls::prelude::*;
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
     DesktopCommand, DesktopTarget, DesktopTopology, KeyContext, KeyHandler, KeyInput, KeyOutcome,
     SelectionOperation, Shortcut, ZoomLevel,
 };
 use crate::instance_store::InstanceStore;
+use crate::policy::colors;
+use crate::policy::constants::{hover_outline, zoom_level_indicator};
 use crate::policy::when::{self, PressingEscape};
 use crate::projects::{LaunchProfileId, ProjectId, RuntimeConfiguration, SlotContent};
 
@@ -58,14 +55,14 @@ impl DesktopControl {
             },
             &item,
         );
-        let badge = Badge::new(viewport.to_ref());
+        let badge = Badge::new(viewport.to_ref(), badge_style());
 
         Self {
             item,
             viewport,
             root,
             badge,
-            hover_outline: HoverOutline::new(),
+            hover_outline: HoverOutline::new(hover_outline_style()),
         }
     }
 
@@ -227,7 +224,7 @@ impl DesktopControl {
 
     /// Shows the framed level and the nesting depth of the zoom project (ADR 0018).
     pub fn show_zoom_level(&mut self, zoom_level: ZoomLevel, project_depth: usize) {
-        self.badge.show(zoom_level, project_depth);
+        self.badge.show(&zoom_level_text(zoom_level, project_depth));
     }
 
     /// Moves the hover outline to `outlined`, or fades it out for `None`.
@@ -286,5 +283,41 @@ impl KeyHandler for DesktopControl {
         };
 
         KeyOutcome::Consumed(command.into())
+    }
+}
+
+/// Returns the text of the zoom level indicator (ADR 0018).
+fn zoom_level_text(zoom_level: ZoomLevel, project_depth: usize) -> String {
+    let label = match zoom_level {
+        ZoomLevel::Project => "Project",
+        ZoomLevel::Row => "Row",
+        ZoomLevel::Slot => "Slot",
+        // `Focus` reaches the indicator only on an instance; other targets read as `Slot`.
+        ZoomLevel::Focus => "Instance",
+    };
+    format!("{label} {project_depth}")
+}
+
+fn badge_style() -> BadgeStyle {
+    BadgeStyle {
+        duration: zoom_level_indicator::DURATION,
+        fade_in: zoom_level_indicator::FADE_IN,
+        fade_out: zoom_level_indicator::FADE_OUT,
+        fade_interpolation: zoom_level_indicator::FADE_INTERPOLATION,
+        margin: zoom_level_indicator::MARGIN,
+        font_size: zoom_level_indicator::FONT_SIZE,
+        padding: zoom_level_indicator::PADDING,
+        corner_radius: zoom_level_indicator::CORNER_RADIUS,
+        background_color: colors::zoom_level_indicator::BACKGROUND
+            .with_alpha(colors::zoom_level_indicator::BACKGROUND_OPACITY),
+        text_color: colors::zoom_level_indicator::TEXT,
+    }
+}
+
+fn hover_outline_style() -> HoverOutlineStyle {
+    HoverOutlineStyle {
+        color: colors::hover_outline::OUTLINE,
+        stroke: hover_outline::STROKE,
+        motion_profile: hover_outline::PROFILE,
     }
 }

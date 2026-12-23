@@ -1,34 +1,41 @@
 use std::sync::Arc;
 
-use massive_geometry::{Rect, TransformedBox, TransformedRect};
-use massive_motion::AnimationAllocator;
+use massive_geometry::{Color, Rect, TransformedBox, TransformedRect};
+use massive_motion::{AnimationAllocator, MotionProfile};
 use massive_shapes::StrokeRect;
 
-use crate::controls::prelude::*;
-use crate::policy::colors;
-use crate::policy::constants::hover_outline;
+use crate::decal_orders;
+use crate::prelude::*;
 
-/// Right below the zoom level badge, which has the highest order. The outline thereby covers the
-/// title bars that fade out, whose orders grow with the nesting depth of their projects.
-const OUTLINE_DECAL_ORDER: usize = usize::MAX - 1;
+/// How a hover outline looks and moves.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HoverOutlineStyle {
+    pub color: Color,
+    /// The width of the stroke in pixels, at the sides and at the top and the bottom. The stroke
+    /// lies outside the outlined box.
+    pub stroke: (f64, f64),
+    /// How the outline fades, and moves to another box.
+    pub motion_profile: MotionProfile,
+}
 
-/// The outline around the hovered or focused target, or around the selection (ADR 0025).
+/// An outline around one box, such as the one that the pointer hovers over.
 ///
-/// It is no layout item, because it moves from target to target on its own and takes no space.
+/// It is no layout item, because it moves from box to box on its own and takes no space.
 #[derive(Debug)]
 pub struct HoverOutline {
     movement: Movement<HoverMovement>,
 }
 
 impl HoverOutline {
-    pub fn new() -> Self {
+    /// Creates an outline that surrounds nothing yet.
+    pub fn new(style: HoverOutlineStyle) -> Self {
         let (mut transform, location) = identity_location().submit();
-        let mut visual = outline_shapes(None)
+        let mut visual = outline_shapes(None, &style)
             .into_visual()
             .at(&location)
-            .with_decal_order(OUTLINE_DECAL_ORDER)
+            .with_decal_order(decal_orders::HOVER_OUTLINE)
             .submit();
-        let movement = movement(HoverMovement::default(), move |movement, progress| {
+        let movement = movement(HoverMovement::new(style), move |movement, progress| {
             movement.apply(progress, &mut transform, &mut visual);
         })
         .mount();
@@ -44,13 +51,22 @@ impl HoverOutline {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct HoverMovement {
+    style: HoverOutlineStyle,
     alpha: Animated<f32>,
     outline: Animated<TransformedRect>,
 }
 
 impl HoverMovement {
+    fn new(style: HoverOutlineStyle) -> Self {
+        Self {
+            style,
+            alpha: Animated::default(),
+            outline: Animated::default(),
+        }
+    }
+
     fn apply(
         &mut self,
         progress: AnimationProgress,
@@ -63,7 +79,7 @@ impl HoverMovement {
         let rect_alpha = (alpha != 0.0).then_some((local_rect, alpha));
         transform.update_if_changed(outline.pivoted_at_origin());
 
-        visual.set_shapes(outline_shapes(rect_alpha));
+        visual.set_shapes(outline_shapes(rect_alpha, &self.style));
     }
 
     fn set_outlined(
@@ -71,31 +87,28 @@ impl HoverMovement {
         context: &mut dyn AnimationAllocator,
         outlined: Option<TransformedBox>,
     ) {
+        let motion_profile = self.style.motion_profile;
         match outlined {
             Some(outlined) => {
                 let outline = TransformedRect::new(outlined.transform, outlined.size.xy());
-                self.alpha
-                    .animate_with(context, 1.0, hover_outline::PROFILE);
+                self.alpha.animate_with(context, 1.0, motion_profile);
                 if *self.alpha.latest() == 0.0 {
                     self.outline.snap(outline);
                 } else {
-                    self.outline
-                        .animate_with(context, outline, hover_outline::PROFILE);
+                    self.outline.animate_with(context, outline, motion_profile);
                 }
             }
-            None => self
-                .alpha
-                .animate_with(context, 0.0, hover_outline::PROFILE),
+            None => self.alpha.animate_with(context, 0.0, motion_profile),
         }
     }
 }
 
-fn outline_shapes(rect_alpha: Option<(Rect, f32)>) -> Arc<[Shape]> {
+fn outline_shapes(rect_alpha: Option<(Rect, f32)>, style: &HoverOutlineStyle) -> Arc<[Shape]> {
     rect_alpha
         .map(|(rect, alpha)| StrokeRect {
-            rect: rect.with_outset(hover_outline::STROKE),
-            stroke: hover_outline::STROKE.into(),
-            color: colors::hover_outline::OUTLINE.with_alpha(alpha),
+            rect: rect.with_outset(style.stroke),
+            stroke: style.stroke.into(),
+            color: style.color.with_alpha(style.color.alpha * alpha),
         })
         .map(IntoShape::into_shape)
         .into_iter()

@@ -1,29 +1,32 @@
 use std::iter;
 use std::slice;
-#[cfg(test)]
 use std::sync::Arc;
 
 use massive_geometry::Color;
 use massive_layout::MeasuredLayout;
+use massive_motion::MotionProfile;
 
-use super::animated_box::AnimatedBox;
-use crate::controls::prelude::*;
-use crate::policy::colors;
-use crate::policy::constants::{mcp_indicator, structural_animation};
+use crate::animated_box::AnimatedBox;
+use crate::decal_orders;
+use crate::prelude::*;
 
-const TEXT_DECAL_ORDER: usize = 0;
-/// The lowest decal order of the bars that fade out. They cover a bar that is shown at the same
-/// place, with its text.
-const FIRST_FADING_DECAL_ORDER: usize = TEXT_DECAL_ORDER + 1;
 const ELLIPSIS: char = '…';
 
+/// How a title bar looks and moves.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TitleBarStyle {
     pub background_color: Color,
+    pub text_color: Color,
     pub font_size: f32,
     /// Horizontal text indent in pixels.
     pub indent: f64,
     pub height: TitleBarHeight,
+    /// How the bar moves, resizes, and fades. It must be the profile that
+    /// [`current_layout::install`](crate::current_layout::install) got, because the bar moves along
+    /// with the layout.
+    pub motion_profile: MotionProfile,
+    /// How the background fades to another color.
+    pub color_motion_profile: MotionProfile,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -35,8 +38,8 @@ pub enum TitleBarHeight {
 
 /// A colored bar with a single line of vertically centered text.
 ///
-/// It asks for no width, because its text must not make its project or instance wider (ADR 0034),
-/// and stretches to the width it is given. If the text does not fit, its start is elided.
+/// It asks for no width, because its text must not widen the control it belongs to (ADR 0034), and
+/// stretches to the width it is given. If the text does not fit, its start is elided.
 #[derive(Debug)]
 pub struct TitleBar {
     item: Leaf,
@@ -51,8 +54,9 @@ pub struct TitleBar {
 
 impl TitleBar {
     pub fn new(style: TitleBarStyle, text: &str) -> Self {
-        let item = Leaf::new(measured(&style, &fitted_text(text, None, style.font_size)));
-        let animated_box = AnimatedBox::new(&item, structural_animation::PROFILE);
+        let fitted = fitted_text(text, None, style.font_size, style.text_color);
+        let item = Leaf::new(measured(&style, &fitted));
+        let animated_box = AnimatedBox::new(&item, style.motion_profile);
         let (text_transform, text_location) = identity_location()
             .relative_to(animated_box.location())
             .submit();
@@ -60,7 +64,7 @@ impl TitleBar {
         // Both visuals start without shapes, because the size is known only after the layout.
         let background = Visual::new(animated_box.location(), []).submit();
         let text_visual = Visual::new(&text_location, [])
-            .with_decal_order(TEXT_DECAL_ORDER)
+            .with_decal_order(decal_orders::TITLE_BAR_TEXT)
             .submit();
 
         let initial = TitleBarMovement {
@@ -95,7 +99,6 @@ impl TitleBar {
     }
 
     /// Returns the shapes of the text, which a bar that fades out still shows.
-    #[cfg(test)]
     pub fn text_shapes(&self) -> Arc<[Shape]> {
         self.text_visual.value().shapes.clone()
     }
@@ -109,19 +112,18 @@ impl TitleBar {
         self.item.set_measured(measured(&self.style, &fitted));
     }
 
-    /// Fades to `color`, for example when an MCP root starts or stops covering the bar (ADR 0036).
+    /// Fades the background to `color`.
     pub fn set_background_color(&mut self, color: Color) {
         if self.style.background_color == color {
             return;
         }
         self.style.background_color = color;
+        let motion_profile = self.style.color_motion_profile;
         self.movement
             .queue_modification(self.item.animation_mode(), move |movement, context| {
-                movement.background_color.animate_with(
-                    context,
-                    color,
-                    mcp_indicator::COLOR_PROFILE,
-                );
+                movement
+                    .background_color
+                    .animate_with(context, color, motion_profile);
             });
     }
 
@@ -158,8 +160,7 @@ impl TitleBar {
     /// The bar moves and scales along with `parent`.
     ///
     /// It covers a bar that is shown at the same place. Of several bars that fade out there, the
-    /// one with the highest `nesting_depth` covers the others. That is the number of projects above
-    /// the one the bar belongs to.
+    /// one with the highest `nesting_depth` covers the others.
     ///
     /// It is dropped at once when it or `parent` is not visible, when one of them got a new parent
     /// or anchor since the last layout run, or when the transaction snaps.
@@ -213,8 +214,7 @@ impl TitleBar {
             .to_location()
             .relative_to(parent.location())
             .submit();
-        // Each bar takes two decal orders, so its background also covers the texts of lower bars.
-        let background_order = FIRST_FADING_DECAL_ORDER + 2 * nesting_depth;
+        let background_order = decal_orders::fading_title_bar_background(nesting_depth);
         self.text_visual
             .update_with(|text| text.decal_order = Some(background_order + 1));
         self.movement.modify(move |movement, context| {
@@ -244,7 +244,12 @@ impl TitleBar {
         let available_width = self
             .size
             .map(|size| (size.width - 2.0 * self.style.indent).max(0.0) as u32);
-        let mut fitted = fitted_text(&self.text, available_width, self.style.font_size);
+        let TitleBarStyle {
+            font_size,
+            text_color,
+            ..
+        } = self.style;
+        let mut fitted = fitted_text(&self.text, available_width, font_size, text_color);
         if let Some(size) = self.size {
             let (shape, text_height) = fitted.shown.take().unzip();
             self.text_visual.set_shapes(shape.into_iter().collect());
@@ -324,7 +329,12 @@ struct FittedText {
 
 /// Elides the start of `text` character by character until it fits. If even a single character
 /// does not fit, that is shown anyway.
-fn fitted_text(text: &str, available_width: Option<u32>, font_size: f32) -> FittedText {
+fn fitted_text(
+    text: &str,
+    available_width: Option<u32>,
+    font_size: f32,
+    color: Color,
+) -> FittedText {
     let elided = text
         .char_indices()
         .skip(1)
@@ -349,7 +359,7 @@ fn fitted_text(text: &str, available_width: Option<u32>, font_size: f32) -> Fitt
     FittedText {
         shown: shaped.map(|run| {
             let height = run.metrics.size().height as f64;
-            (run.with_color(colors::title_bar::TEXT).into_shape(), height)
+            (run.with_color(color).into_shape(), height)
         }),
         full_height: full_height.unwrap_or_default(),
     }

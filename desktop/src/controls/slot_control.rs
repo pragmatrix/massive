@@ -1,7 +1,8 @@
 use derive_more::From;
 
+use massive_controls::prelude::*;
+
 use super::{LauncherControl, ProjectControl};
-use crate::controls::prelude::*;
 use crate::projects::SlotContent;
 
 /// Shows what a slot holds.

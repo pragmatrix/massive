@@ -7,20 +7,21 @@ use std::sync::Arc;
 
 use indexmap::IndexMap;
 
+use massive_controls::prelude::*;
+use massive_controls::{TitleBar, TitleBarHeight, TitleBarStyle};
 use massive_geometry::TransformedBox;
 use massive_layout::VStack;
 
 use matrix::Matrix;
 
 use super::SlotControl;
-use super::title_bar::{TitleBar, TitleBarHeight, TitleBarStyle};
-use crate::controls::prelude::*;
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
     DesktopCommand, DesktopTarget, KeyContext, KeyFocus, KeyHandler, KeyInput, KeyOutcome,
     McpActivation, SelectionOperation, Shortcut,
 };
-use crate::policy::constants::project;
+use crate::policy::colors;
+use crate::policy::constants::{mcp_indicator, project, structural_animation};
 use crate::projects::{MatrixRect, ProjectId, SlotContent, SlotPosition};
 
 /// Shows a project: its header above the matrix with its slots (ADR 0011).
@@ -45,9 +46,12 @@ impl ProjectControl {
     ) -> Self {
         let style = TitleBarStyle {
             background_color: mcp_activation.project_header_background(),
+            text_color: colors::title_bar::TEXT,
             font_size: project::HEADER_FONT_SIZE,
             indent: 0.0,
             height: TitleBarHeight::AtLeast(project::HEADER_MIN_HEIGHT),
+            motion_profile: structural_animation::PROFILE,
+            color_motion_profile: mcp_indicator::COLOR_PROFILE,
         };
         let mut header = TitleBar::new(style, header_text);
         let mut matrix = Arrangement::new(Matrix::new(column_count, slot_extent));
@@ -138,7 +142,8 @@ impl ProjectControl {
     /// insert them elsewhere.
     ///
     /// The header moves along with that slot, so it stays above the slots while they move.
-    /// See [`TitleBar::fade_out_on`] for `nesting_depth`.
+    /// `nesting_depth` is the number of projects above this one. A header covers those of projects
+    /// with a lower one while they fade out, too (see [`TitleBar::fade_out_on`]).
     pub fn fade_out_header_on(
         self,
         content: SlotContent,
@@ -200,7 +205,7 @@ impl ProjectControl {
     /// ungrouped, while the header at the old place moves there and fades out (ADR 0052).
     ///
     /// `ungrouped` must be the only content. `first_content` is in one of its slots, and all of
-    /// them must move into this project before the next layout run. See [`TitleBar::fade_out_on`]
+    /// them must move into this project before the next layout run. See [`Self::fade_out_header_on`]
     /// for `nesting_depth`.
     pub fn take_over_header(
         &mut self,

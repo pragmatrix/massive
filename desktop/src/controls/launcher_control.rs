@@ -5,6 +5,7 @@ use indexmap::IndexMap;
 use uuid::Uuid;
 
 use massive_applications::{InstanceId, InstanceParameters, ViewEvent};
+use massive_controls::prelude::*;
 use massive_geometry::TransformedBox;
 use massive_layout::{LayerRole, LayerSizing, Layered};
 
@@ -12,7 +13,6 @@ use launcher_face::LauncherFace;
 use visor::Visor;
 
 use super::InstanceControl;
-use crate::controls::prelude::*;
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
     Commands, DesktopCommand, DesktopTarget, FocusIntent, KeyContext, KeyHandler, KeyInput,

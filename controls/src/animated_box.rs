@@ -15,7 +15,7 @@
 //! }
 //!
 //! let item = Leaf::new(size);
-//! let animated_box = AnimatedBox::new(&item, structural_animation::PROFILE);
+//! let animated_box = AnimatedBox::new(&item, motion_profile);
 //! let background = Visual::new(animated_box.location(), []).submit();
 //! let movement = movement(
 //!     PanelMovement { animated_box, background },
@@ -28,8 +28,8 @@
 //! ```
 //!
 //! The [`MotionProfile`] says how the box moves, resizes, and fades. A box whose size follows the
-//! layout, or that makes an attached move, needs `structural_animation::PROFILE`, because the
-//! layout animates with it.
+//! layout, or that makes an attached move, needs the one that [`current_layout::install`] got,
+//! because the layout animates with it.
 //!
 //! Then change the box in a modification of that movement:
 //!
@@ -40,8 +40,8 @@
 //!
 //! # Attached moves
 //!
-//! A control that has to stay with another item while that item animates, such as a header with its
-//! slots, needs an attached move (see `GLOSSARY.md`). Next to the item, on its own, it would drift
+//! A control that has to stay with another item while that item animates, such as a header with the
+//! content below it, needs an attached move (see `GLOSSARY.md`). Next to the item, on its own, it would drift
 //! away as soon as one of the two animations gets interrupted.
 //!
 //! 1. Before the layout run, take the control's place relative to the other item.
@@ -55,11 +55,13 @@
 //! A control that is removed has no new place. It goes below the other item's location with
 //! [`AnimatedBox::set_parent`] instead, and moves there with [`AnimatedBox::move_to`] while it
 //! fades out.
+//!
+//! [`current_layout::install`]: crate::current_layout::install
 
 use massive_motion::{AnimationAllocator, MotionProfile, RatioSize};
 use massive_scene::LocationParent;
 
-use crate::controls::prelude::*;
+use crate::prelude::*;
 
 /// Where, how large, and how opaque a control is shown while it moves, resizes, and fades.
 ///

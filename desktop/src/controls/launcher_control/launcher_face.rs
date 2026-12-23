@@ -4,10 +4,10 @@ use winit::event::MouseButton;
 use winit::keyboard::ModifiersState;
 
 use massive_applications::ViewEvent;
+use massive_controls::prelude::*;
 use massive_geometry::Color;
 use massive_input::EventManager;
 
-use crate::controls::prelude::*;
 use crate::policy::colors;
 use crate::policy::constants::{launcher, mcp_indicator};
 

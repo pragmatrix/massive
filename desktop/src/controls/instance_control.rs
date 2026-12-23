@@ -3,18 +3,19 @@ mod hosted_view;
 use uuid::Uuid;
 
 use massive_applications::{InstanceId, InstanceParameters};
+use massive_controls::prelude::*;
+use massive_controls::{TitleBar, TitleBarHeight, TitleBarStyle};
 use massive_geometry::Size3;
 use massive_layout::VStack;
 
-use super::title_bar::{TitleBar, TitleBarHeight, TitleBarStyle};
-use crate::controls::prelude::*;
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
     DesktopCommand, DesktopTarget, FocusIntent, KeyContext, KeyHandler, KeyInput, KeyOutcome,
     McpActivation, Shortcut, StartInstance,
 };
 use crate::instance_store::InstanceKind;
-use crate::policy::constants::instance_title_bar;
+use crate::policy::colors;
+use crate::policy::constants::{instance_title_bar, mcp_indicator, structural_animation};
 use crate::policy::when::{self, PressingCommandEnter};
 
 pub use hosted_view::{ApplicationView, HostedView, InstanceRoot};
@@ -48,9 +49,12 @@ impl InstanceControl {
         let launcher_title = launcher_title(launcher_name, kind);
         let style = TitleBarStyle {
             background_color: mcp_activation.instance_title_bar_background(kind),
+            text_color: colors::title_bar::TEXT,
             font_size: title_bar_metrics.font_size,
             indent: title_bar_metrics.indent,
             height: TitleBarHeight::Fixed(title_bar_metrics.height),
+            motion_profile: structural_animation::PROFILE,
+            color_motion_profile: mcp_indicator::COLOR_PROFILE,
         };
         let mut title_bar = TitleBar::new(style, &title_bar_text("", &launcher_title));
         title_bar
