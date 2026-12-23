@@ -5,9 +5,9 @@
 //! name the launchers and projects they host, so no recursive type is needed.
 
 use std::cmp::Ordering;
-use std::collections::HashSet;
-use std::iter;
+use std::collections::{HashMap, HashSet};
 use std::ops::Index;
+use std::{iter, mem};
 
 use anyhow::{Context, Result, bail, ensure};
 use derive_more::{Constructor, From, Into};
@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use massive_applications::{Direction, McpConfiguration};
 
-use crate::desktop_system::{ConfigurationCommand, DesktopTarget, FocusableTarget, SlotShift};
+use crate::desktop_system::{ConfigurationCommand, DesktopTarget, SlotShift};
 use crate::policy::when::{self, Booting};
 
 /// Spawn parameters of a launcher, passed to the spawned application. A value is any JSON value, and
@@ -31,7 +31,7 @@ pub type Params = Map<String, Value>;
 pub const ROOT_PROJECT_NAME: &str = "Projects";
 
 /// The default name a project created by an assignment takes when the assignment
-/// names none; a taken name is indexed (see [`DesktopConfiguration::new_project_name`]).
+/// names none; a taken name is indexed (see [`RuntimeConfiguration::new_project_name`]).
 pub const DEFAULT_NEW_PROJECT_NAME: &str = "New Project";
 
 /// The default name a launcher created by an assignment takes. The parse also
@@ -70,14 +70,17 @@ pub struct RuntimeConfiguration {
     /// like the document reads; ids are unique, which the map's key type makes
     /// structural rather than a discipline every call site re-checks.
     projects: IndexMap<ProjectId, Project>,
+    /// The slot of every launcher and every nested project, so that finding one does not search
+    /// all projects. The slots themselves live in `projects`, and only [`Self::put_slot`] and
+    /// [`Self::take_slot`] change both.
+    slot_of: HashMap<SlotContent, ProjectSlot>,
     startup: Option<LaunchProfileId>,
     startup_path: Option<String>,
 }
 
 impl RuntimeConfiguration {
     /// Builds the aggregate from the parsed projects. The root project (`Projects`,
-    /// id [`ProjectId::ROOT`]) comes with the parsed slots; the boot command
-    /// re-applies it (see [`DesktopConfiguration::add_project`]).
+    /// id [`ProjectId::ROOT`]) comes with the parsed slots.
     ///
     /// A configuration whose launchers all sit in nested projects is legal, and so
     /// is one with no launcher anywhere: a separate step adds a launcher to the
@@ -87,8 +90,17 @@ impl RuntimeConfiguration {
             .into_iter()
             .map(|project| (project.id, project))
             .collect();
+        let slot_of = projects
+            .values()
+            .flat_map(|project| {
+                project
+                    .slot_contents()
+                    .map(|(position, content)| (content, ProjectSlot::new(project.id, position)))
+            })
+            .collect();
         let mut configuration = Self {
             projects,
+            slot_of,
             startup: None,
             startup_path: startup.map(str::to_owned),
         };
@@ -138,34 +150,27 @@ impl RuntimeConfiguration {
         }
     }
 
-    /// Assigns `content` to `parent`'s slot at `position`, and returns the parent project the
-    /// content was assigned into. It returns `None` when the assignment created the root project.
+    /// Assigns `content` to `parent`'s slot at `position`.
     ///
     /// Assigning a project that does not exist creates it, because there is no separate
-    /// "add project" operation. A `None` parent creates the root the same way. The root hangs under
-    /// the `Desktop` target and not under a matrix, so it takes no slot.
+    /// "add project" operation.
     ///
     /// Replacing content is a clear plus an assign, so the caller clears the slot first.
     pub fn assign_slot(
         &mut self,
-        parent: Option<ProjectId>,
+        parent: ProjectId,
         position: SlotPosition,
         content: SlotAssignment,
-    ) -> Option<ProjectId> {
+    ) {
         match content {
             SlotAssignment::Launcher { id, profile } => {
-                let parent = parent.expect("a launcher is always assigned into a project's slot");
                 let launcher = Launcher {
                     id,
                     name: profile.name.clone(),
                     params: profile.params.clone(),
                     full_screen_mode: profile.full_screen_mode,
                 };
-                let project = self
-                    .project_mut(parent)
-                    .expect("the parent project of a launcher exists");
-                project.assign_slot(Slot::launcher(position, launcher));
-                Some(parent)
+                self.put_slot(parent, Slot::launcher(position, launcher));
             }
             SlotAssignment::Project(NamedProject { id, name }) => {
                 // A duplicate id is re-application — the boot Setup transaction
@@ -175,12 +180,7 @@ impl RuntimeConfiguration {
                     let name = self.new_project_name(id, DEFAULT_NEW_PROJECT_NAME, &name);
                     self.add_project(id, name);
                 }
-                if let Some(parent) = parent {
-                    self.project_mut(parent)
-                        .expect("the parent project of the assignment exists")
-                        .assign_slot(Slot::project(position, id));
-                }
-                parent
+                self.put_slot(parent, Slot::project(position, id));
             }
         }
     }
@@ -214,15 +214,12 @@ impl RuntimeConfiguration {
     /// is not stored, so clearing it again does nothing.
     ///
     /// Returns the content that left the configuration: the slot's content and, for a nested
-    /// project, everything below it. The caller removes their presenters.
+    /// project, everything below it. The caller removes their controls.
     pub fn clear_slot(&mut self, slot: ProjectSlot) -> RemovedContent {
         let mut removed = RemovedContent::default();
-        let Some(content) = self.content_at(slot) else {
+        let Some(content) = self.take_slot(slot).map(|slot| slot.content()) else {
             return removed;
         };
-        self.project_mut(slot.project)
-            .expect("the project hosting the slot exists")
-            .remove_slot(slot.position);
         removed.content.push(content);
         if let SlotContent::Project(nested) = content {
             self.remove_project_subtree(nested, &mut removed);
@@ -241,6 +238,7 @@ impl RuntimeConfiguration {
             removed.mcp_roots.push(project);
         }
         for (_, content) in removed_project.slot_contents() {
+            self.slot_of.remove(&content);
             removed.content.push(content);
             if let SlotContent::Project(nested) = content {
                 self.remove_project_subtree(nested, removed);
@@ -255,43 +253,14 @@ impl RuntimeConfiguration {
     /// destination is inside the moved project's own subtree, or when the
     /// destination project is not in the tree.
     pub fn move_slot(&mut self, source: ProjectSlot, dest: ProjectSlot) -> bool {
-        let ProjectSlot {
-            project: source_project,
-            position: source_position,
-        } = source;
-        let ProjectSlot {
-            project: dest_project,
-            position: dest_position,
-        } = dest;
-
-        if source == dest || self.project(dest_project).is_none() {
+        if !self.can_move_slot(source, dest) {
             return false;
         }
-        let Some(content) = self.content_at(source) else {
-            return false;
-        };
-        if let SlotContent::Project(moved) = content
-            && self.is_in_subtree(moved, dest_project)
-        {
-            return false;
-        }
-
-        let Some(index) = self
-            .project(source_project)
-            .and_then(|project| project.slot_index(source_position))
-        else {
-            return false;
-        };
-        let Some(source_project_mut) = self.project_mut(source_project) else {
-            return false;
-        };
-        let mut slot = source_project_mut.slots.remove(index);
-        // The destination and the removed slot are distinct positions, so
-        // re-adding under the new position cannot collide with the source slot.
-        slot.position = dest_position;
-        self.project_mut(dest_project)
-            .expect("the destination project was checked above")
-            .assign_slot(slot);
+        let mut slot = self
+            .take_slot(source)
+            .expect("the source slot was checked above");
+        slot.position = dest.position;
+        self.put_slot(dest.project, slot);
         true
     }
 
@@ -309,31 +278,16 @@ impl RuntimeConfiguration {
             project_position,
             moves,
         } = slots_after_grouping(&grouped.positions);
-        let parent_project = self
-            .project_mut(parent)
-            .expect("the parent of grouped slots exists");
-        let slots: Vec<Slot> = moves
-            .into_iter()
-            .map(|SlotMove { from, to }| {
-                let index = parent_project
-                    .slot_index(from)
-                    .expect("a grouped slot has content");
-                let mut slot = parent_project.slots.remove(index);
-                slot.position = to;
-                slot
-            })
-            .collect();
         let name = self.new_project_name(project, DEFAULT_NEW_PROJECT_NAME, &into_project.name);
         self.add_project(project, name);
-        let grouped = self
-            .project_mut(project)
-            .expect("the new project was just added");
-        for slot in slots {
-            grouped.assign_slot(slot);
+        for SlotMove { from, to } in moves {
+            let mut slot = self
+                .take_slot((parent, from))
+                .expect("a grouped slot has content");
+            slot.position = to;
+            self.put_slot(project, slot);
         }
-        self.project_mut(parent)
-            .expect("the parent of grouped slots exists")
-            .assign_slot(Slot::project(project_position, project));
+        self.put_slot(parent, Slot::project(project_position, project));
     }
 
     /// Removes the project in the `grouped` slot and moves its slots up into the parent project.
@@ -350,17 +304,14 @@ impl RuntimeConfiguration {
             .shift_remove(&project)
             .expect("the ungrouped project exists");
 
-        let parent_project = self
-            .project_mut(grouped.project)
-            .expect("the parent of an ungrouped slot exists");
-        parent_project.remove_slot(grouped.position);
+        self.take_slot(grouped);
         for (mut slot, SlotMove { to, .. }) in grouped_project.slots.into_iter().zip(moves) {
             assert!(
-                parent_project.content_at(to).is_none(),
+                self.content_at((grouped.project, to)).is_none(),
                 "the slot {to:?} was cleared before ungrouping"
             );
             slot.position = to;
-            parent_project.assign_slot(slot);
+            self.put_slot(grouped.project, slot);
         }
     }
 
@@ -469,15 +420,10 @@ impl RuntimeConfiguration {
 
     /// Exchanges the contents of `project`'s slots at `a` and `b`. Both slots hold content.
     pub fn swap_slots(&mut self, project: ProjectId, a: SlotPosition, b: SlotPosition) {
-        let project = self
-            .project_mut(project)
-            .expect("the project of swapped slots exists");
-        let index_a = project.slot_index(a).expect("a swapped slot has content");
-        let index_b = project.slot_index(b).expect("a swapped slot has content");
-        project.slots[index_a].position = b;
-        project.slots[index_b].position = a;
-        // The aggregate's readers rely on slots in position order.
-        sort_slots(&mut project.slots);
+        self.relocate_slots(
+            project,
+            &[SlotMove { from: a, to: b }, SlotMove { from: b, to: a }],
+        );
     }
 
     /// Moves the contents of `project`'s slots to new slots of the same matrix, all `moves` at
@@ -486,31 +432,25 @@ impl RuntimeConfiguration {
     /// as an ordered chain of swaps and moves, whose result would depend on the order the changes
     /// run in.
     pub fn relocate_slots(&mut self, project: ProjectId, moves: &[SlotMove]) {
-        let project = self
-            .project_mut(project)
-            .expect("the project of relocated slots exists");
-        // All indices are taken before any position changes, so the slot a move starts from cannot
-        // be confused with a content that another move has just put there.
-        let indices: Vec<usize> = moves
+        // Every content leaves its slot before the first one arrives, so a move never replaces a
+        // content that has yet to move.
+        let slots: Vec<Slot> = moves
             .iter()
             .map(|slot_move| {
-                project
-                    .slot_index(slot_move.from)
-                    .expect("a relocated slot has content")
+                let mut slot = self
+                    .take_slot((project, slot_move.from))
+                    .expect("a relocated slot has content");
+                slot.position = slot_move.to;
+                slot
             })
             .collect();
-        for (index, slot_move) in indices.into_iter().zip(moves) {
-            project.slots[index].position = slot_move.to;
+        for slot in slots {
+            assert!(
+                self.content_at((project, slot.position)).is_none(),
+                "relocated contents never share a slot"
+            );
+            self.put_slot(project, slot);
         }
-        // The aggregate's readers rely on slots in position order.
-        sort_slots(&mut project.slots);
-        assert!(
-            project
-                .slots
-                .windows(2)
-                .all(|pair| pair[0].position != pair[1].position),
-            "relocated contents never share a slot"
-        );
     }
 
     /// Whether the content of `source` can move to `dest`.
@@ -537,6 +477,28 @@ impl RuntimeConfiguration {
             return false;
         }
         true
+    }
+
+    /// Puts `slot` into `project`'s matrix. It replaces the content at its position.
+    fn put_slot(&mut self, project: ProjectId, slot: Slot) {
+        let content = slot.content();
+        let project_slot = ProjectSlot::new(project, slot.position);
+        let replaced = self
+            .project_mut(project)
+            .expect("the project of an assigned slot exists")
+            .assign_slot(slot);
+        if let Some(replaced) = replaced {
+            self.slot_of.remove(&replaced);
+        }
+        self.slot_of.insert(content, project_slot);
+    }
+
+    /// Takes the slot at `slot` out of its project's matrix. Returns `None` when it is unassigned.
+    fn take_slot(&mut self, slot: impl Into<ProjectSlot>) -> Option<Slot> {
+        let ProjectSlot { project, position } = slot.into();
+        let taken = self.project_mut(project)?.remove_slot(position)?;
+        self.slot_of.remove(&taken.content());
+        Some(taken)
     }
 
     // --- Query API ---
@@ -625,11 +587,9 @@ impl RuntimeConfiguration {
                 .with_context(|| format!("project {project:?} is not in the configuration"))?;
             segments.push(record.name.clone());
             project = self
-                .projects
-                .values()
-                .find(|candidate| candidate.nested_projects().contains(&record.id))
+                .slot_of_content(project)
                 .context("nested project has no parent")?
-                .id;
+                .project;
         }
 
         ensure!(
@@ -736,13 +696,6 @@ impl RuntimeConfiguration {
     /// (ADR 0012).
     pub fn has_launcher(&self) -> bool {
         self.projects.values().any(|project| project.has_launcher())
-    }
-
-    /// All launchers in the configuration, grouped by project document order.
-    pub fn launchers(&self) -> impl Iterator<Item = &Launcher> + '_ {
-        self.projects
-            .values()
-            .flat_map(|project| project.launchers())
     }
 
     /// How many launchers the configuration defines across all projects.
@@ -866,12 +819,7 @@ impl RuntimeConfiguration {
 
     /// The slot holding `content`.
     pub fn slot_of_content(&self, content: impl Into<SlotContent>) -> Option<ProjectSlot> {
-        let content = content.into();
-        self.projects.values().find_map(|project| {
-            project
-                .position_of_content(content)
-                .map(|position| ProjectSlot::new(project.id, position))
-        })
+        self.slot_of.get(&content.into()).copied()
     }
 
     /// The content of `slot`, `None` when the slot is unassigned. A caller that holds the project
@@ -898,14 +846,12 @@ impl RuntimeConfiguration {
     /// Mutable access to a launcher record, for Full Screen Mode changes
     /// (ADR 0014). The launcher lives in its slot's payload.
     pub fn launcher_mut(&mut self, launcher: LaunchProfileId) -> Option<&mut Launcher> {
-        self.projects
-            .values_mut()
-            .find_map(|project| project.launcher_mut(launcher))
+        let launcher_slot = self.slot_of_content(launcher)?;
+        self.project_mut(launcher_slot.project)?
+            .launcher_mut(launcher)
     }
 
-    /// The project a launcher belongs to, by searching each project's slots. The
-    /// topology's `project_of_target` answers from parent links instead, and is
-    /// the right source when the scene hierarchy is available.
+    /// The project a launcher belongs to.
     pub fn project_of_launcher(&self, launcher: LaunchProfileId) -> Option<&Project> {
         self.slot_of_content(launcher)
             .and_then(|launcher_slot| self.project(launcher_slot.project))
@@ -974,7 +920,7 @@ impl RuntimeConfiguration {
             .any(|nested| self[nested].mcp.is_some() || self.has_mcp_root_below(nested))
     }
 
-    pub fn project_mut(&mut self, id: ProjectId) -> Option<&mut Project> {
+    fn project_mut(&mut self, id: ProjectId) -> Option<&mut Project> {
         self.projects.get_mut(&id)
     }
 }
@@ -983,26 +929,13 @@ impl RuntimeConfiguration {
 /// from the root, so a slot's parent project and matrix exist before the slot's
 /// content is assigned under them.
 ///
-/// The walk starts with the root project's own `AssignSlot { parent: None }`,
-/// which parents the root project under the `Desktop` target; every other
-/// project's creation is its slot assignment.
+/// The root project itself is not among them, because the desktop starts with it.
 pub fn to_commands(configuration: &RuntimeConfiguration) -> Vec<ConfigurationCommand> {
     let mut commands = Vec::new();
 
     commands.push(ConfigurationCommand::SetStartupPath(
         configuration.startup_path.clone(),
     ));
-    let root_name = configuration
-        .project(ProjectId::ROOT)
-        .map(|project| project.name.clone())
-        .unwrap_or_else(|| ROOT_PROJECT_NAME.to_string());
-    commands.push(ConfigurationCommand::AssignSlot {
-        parent: None,
-        slot: SlotPosition::new(0, 0),
-        content: SlotAssignment::Project(NamedProject::new(ProjectId::ROOT, root_name)),
-        // Ignored for the parentless root creation.
-        shift: SlotShift::default(),
-    });
     subtree_commands(configuration, ProjectId::ROOT, &mut commands);
 
     commands
@@ -1031,7 +964,7 @@ fn subtree_commands(
         };
 
         commands.push(ConfigurationCommand::AssignSlot {
-            parent: Some(project),
+            parent: project,
             slot: slot.position,
             content,
             // Boot re-applies positions the aggregate already holds, so nothing
@@ -1088,18 +1021,18 @@ impl Project {
         }
     }
 
-    /// Puts `slot` into the matrix, replacing whatever content is assigned to
-    /// its position.
+    /// Puts `slot` into the matrix, and returns the content it replaced at its position.
     ///
     /// An assign into an assigned slot cannot displace the assigned content —
     /// the shift happens in the plan, before the live model sees the assignment.
-    pub(crate) fn assign_slot(&mut self, slot: Slot) {
+    fn assign_slot(&mut self, slot: Slot) -> Option<SlotContent> {
         if let Some(index) = self.slot_index(slot.position) {
-            self.slots[index] = slot;
-            return;
+            let replaced = mem::replace(&mut self.slots[index], slot);
+            return Some(replaced.content());
         }
         self.slots.push(slot);
         sort_slots(&mut self.slots);
+        None
     }
 
     /// The launcher assigned to `slot`, if it holds one.
@@ -1190,15 +1123,6 @@ impl Project {
             })
     }
 
-    /// The position of the slot whose ids match `content`.
-    pub fn position_of_content(&self, content: impl Into<SlotContent>) -> Option<SlotPosition> {
-        let content = content.into();
-        self.slots
-            .iter()
-            .find(|slot| slot.content() == content)
-            .map(|slot| slot.position)
-    }
-
     /// The launcher called `name` of this matrix, nearest first in position
     /// order — duplicates resolve to the first.
     pub fn launcher_by_name(&self, name: &str) -> Option<LaunchProfileId> {
@@ -1208,9 +1132,10 @@ impl Project {
         })
     }
 
-    /// Unassigns `slot`, if it is assigned.
-    pub(crate) fn remove_slot(&mut self, slot: SlotPosition) {
-        self.slots.retain(|stored| stored.position != slot);
+    /// Removes the slot at `position`. Returns `None` when it is unassigned.
+    fn remove_slot(&mut self, position: SlotPosition) -> Option<Slot> {
+        self.slot_index(position)
+            .map(|index| self.slots.remove(index))
     }
 
     /// The index of `slot` among the stored slots, if it is assigned.
@@ -1323,8 +1248,7 @@ impl Launcher {
     }
 }
 
-/// The spawnable profile of a launcher, carried by changes and shown by the
-/// `LauncherPresenter`.
+/// What a launcher starts, and under which name it is shown.
 #[derive(Debug, Clone)]
 pub struct LaunchProfile {
     pub name: String,
@@ -1362,20 +1286,10 @@ pub enum SlotContent {
 }
 
 impl SlotContent {
-    /// The topology target that presents this content, mirroring
-    /// [`SlotPayload::target`].
     pub fn target(self) -> DesktopTarget {
         match self {
-            SlotContent::Launcher(launcher) => DesktopTarget::Launcher(launcher),
+            SlotContent::Launcher(launcher) => launcher.into(),
             SlotContent::Project(project) => project.into(),
-        }
-    }
-
-    /// The keyboard-focus target for this content: a project is focused as a slot.
-    pub fn focusable_target(self) -> FocusableTarget {
-        match self {
-            SlotContent::Launcher(launcher) => FocusableTarget::Launcher(launcher),
-            SlotContent::Project(project) => FocusableTarget::Project(project),
         }
     }
 }
@@ -1625,9 +1539,7 @@ impl ProjectId {
         Self(Uuid::new_v4())
     }
 
-    /// The root project's fixed id. It is a constant so the boot command can
-    /// name the root before the system exists and the live model can never
-    /// disagree with the aggregate about which project is the root.
+    /// The fixed id of the root project, which exists as long as the desktop runs.
     pub const ROOT: Self = Self(Uuid::nil());
 }
 
@@ -1739,6 +1651,50 @@ mod tests {
             .map(|(position, _)| position)
             .collect();
         assert_eq!(positions, [first_at, second_at]);
+    }
+
+    /// Every kind of slot change keeps the lookup by content in step with the slots, for the
+    /// contents it moves, the ones it creates, and the ones that leave.
+    #[test]
+    fn every_slot_change_updates_the_slot_of_its_contents() {
+        let at = |column| SlotPosition::new(column, 0);
+        let mut configuration = configuration([("a", at(0)), ("b", at(1)), ("c", at(2))]);
+        let root = root_id_of(&configuration);
+        assert_slot_lookup_matches(&configuration);
+
+        configuration.swap_slots(root, at(0), at(1));
+        assert_slot_lookup_matches(&configuration);
+
+        configuration.relocate_slots(root, &[slot_move(at(2), at(3)), slot_move(at(1), at(2))]);
+        assert_slot_lookup_matches(&configuration);
+
+        let grouped = ProjectSlots {
+            project: root,
+            positions: vec![at(2), at(3)],
+        };
+        let labs = ProjectId::new();
+        configuration.group_slots(&grouped, &NamedProject::new(labs, "labs"));
+        assert_slot_lookup_matches(&configuration);
+
+        assert!(configuration.move_slot((root, at(0)).into(), (labs, at(5)).into()));
+        assert_slot_lookup_matches(&configuration);
+
+        configuration.ungroup_slot((root, at(2)).into());
+        assert_slot_lookup_matches(&configuration);
+
+        let nested = ProjectId::new();
+        configuration.assign_slot(root, at(0), named_project(nested, "nested"));
+        let inner = LaunchProfileId::new();
+        configuration.assign_slot(nested, at(0), launcher_assignment_for(inner));
+        assert_slot_lookup_matches(&configuration);
+
+        // The new launcher replaces the one at its position.
+        let replacing = LaunchProfileId::new();
+        configuration.assign_slot(nested, at(0), launcher_assignment_for(replacing));
+        assert_slot_lookup_matches(&configuration);
+
+        configuration.clear_slot((root, at(0)).into());
+        assert_slot_lookup_matches(&configuration);
     }
 
     #[test]
@@ -1861,7 +1817,7 @@ mod tests {
             Some(SlotContent::Launcher(existing))
         );
 
-        configuration.assign_slot(Some(root), position, nested_assignment(nested));
+        configuration.assign_slot(root, position, nested_assignment(nested));
         assert_eq!(
             configuration.content_at((root, position)),
             Some(SlotContent::Project(nested))
@@ -1874,7 +1830,7 @@ mod tests {
         let nested = ProjectId::new();
         let mut configuration = configuration([("only", position)]);
         let root = root_id_of(&configuration);
-        configuration.assign_slot(Some(root), position, named_project(nested, "nested"));
+        configuration.assign_slot(root, position, named_project(nested, "nested"));
 
         let inner = SlotPosition::new(0, 0);
         let source = ProjectSlot::new(root, position);
@@ -1890,7 +1846,7 @@ mod tests {
         let mut configuration = configuration([("only", SlotPosition::new(0, 0))]);
         let root = root_id_of(&configuration);
 
-        configuration.assign_slot(Some(root), position, named_project(nested, "labs"));
+        configuration.assign_slot(root, position, named_project(nested, "labs"));
 
         assert_eq!(configuration.child_project_at(root, position), Some(nested));
         assert_eq!(
@@ -1900,10 +1856,8 @@ mod tests {
             Some("labs")
         );
         assert_eq!(
-            configuration
-                .project(root)
-                .and_then(|project| { project.position_of_content(SlotContent::Project(nested)) }),
-            Some(position)
+            configuration.slot_of_content(nested),
+            Some(ProjectSlot::new(root, position))
         );
     }
 
@@ -1915,11 +1869,11 @@ mod tests {
         let mut configuration = configuration([("top", SlotPosition::new(1, 0))]);
         let root = root_id_of(&configuration);
         let labs = ProjectId::new();
-        configuration.assign_slot(Some(root), slot, named_project(labs, "labs"));
+        configuration.assign_slot(root, slot, named_project(labs, "labs"));
         let inner = ProjectId::new();
-        configuration.assign_slot(Some(labs), slot, named_project(inner, "inner"));
+        configuration.assign_slot(labs, slot, named_project(inner, "inner"));
         let launcher = LaunchProfileId::new();
-        configuration.assign_slot(Some(inner), slot, launcher_assignment_for(launcher));
+        configuration.assign_slot(inner, slot, launcher_assignment_for(launcher));
 
         let removed = configuration
             .clear_slot(ProjectSlot::new(root, slot))
@@ -1946,13 +1900,9 @@ mod tests {
         let mut configuration = configuration([("only", SlotPosition::new(1, 0))]);
         let root = root_id_of(&configuration);
         let labs = ProjectId::new();
-        configuration.assign_slot(Some(root), root_position, named_project(labs, "labs"));
+        configuration.assign_slot(root, root_position, named_project(labs, "labs"));
         let inner = ProjectId::new();
-        configuration.assign_slot(
-            Some(labs),
-            SlotPosition::new(0, 0),
-            named_project(inner, "inner"),
-        );
+        configuration.assign_slot(labs, SlotPosition::new(0, 0), named_project(inner, "inner"));
 
         configuration.remove_project(labs);
 
@@ -1967,9 +1917,9 @@ mod tests {
         let mut configuration = configuration([("top", SlotPosition::new(0, 1))]);
         let root = root_id_of(&configuration);
         let nested = ProjectId::new();
-        configuration.assign_slot(Some(root), position, named_project(nested, "labs"));
+        configuration.assign_slot(root, position, named_project(nested, "labs"));
         configuration.assign_slot(
-            Some(nested),
+            nested,
             position,
             launcher_assignment_for(LaunchProfileId::new()),
         );
@@ -1988,9 +1938,9 @@ mod tests {
         let root = root_id_of(&configuration);
         configuration.clear_slot(ProjectSlot::new(root, SlotPosition::new(0, 1)));
         let nested = ProjectId::new();
-        configuration.assign_slot(Some(root), position, named_project(nested, "labs"));
+        configuration.assign_slot(root, position, named_project(nested, "labs"));
         let inner = LaunchProfileId::new();
-        configuration.assign_slot(Some(nested), position, launcher_assignment_for(inner));
+        configuration.assign_slot(nested, position, launcher_assignment_for(inner));
 
         assert_eq!(configuration.first_launcher_depth_first(), Some(inner));
     }
@@ -2000,20 +1950,14 @@ mod tests {
         let mut configuration = configuration([("root-launcher", SlotPosition::new(0, 0))]);
         let root = root_id_of(&configuration);
         let labs = ProjectId::new();
-        configuration.assign_slot(
-            Some(root),
-            SlotPosition::new(0, 1),
-            named_project(labs, "labs"),
-        );
+        configuration.assign_slot(root, SlotPosition::new(0, 1), named_project(labs, "labs"));
         let shell = LaunchProfileId::new();
         configuration.assign_slot(
-            Some(labs),
+            labs,
             SlotPosition::new(0, 0),
             launcher_assignment_for(shell),
         );
         configuration
-            .project_mut(labs)
-            .expect("the launcher was just assigned")
             .launcher_mut(shell)
             .expect("the launcher was just assigned")
             .name = "shell".into();
@@ -2043,39 +1987,6 @@ mod tests {
         );
     }
 
-    /// The boot command list opens with the root project's parentless assignment
-    /// so its slots' parents exist before the slots are assigned under them.
-    #[test]
-    fn to_commands_starts_with_the_root_parentless_assign_slot() {
-        let configuration = configuration([("shell", SlotPosition::new(0, 0))]);
-
-        let commands = to_commands(&configuration);
-
-        let mut commands = commands.into_iter();
-        assert!(matches!(
-            commands.next(),
-            Some(ConfigurationCommand::SetStartupPath(None))
-        ));
-        assert!(matches!(
-            commands.next(),
-            Some(ConfigurationCommand::AssignSlot {
-                parent: None,
-                content: SlotAssignment::Project(NamedProject {
-                    id: ProjectId::ROOT,
-                    ..
-                }),
-                ..
-            })
-        ));
-        assert!(matches!(
-            commands.next(),
-            Some(ConfigurationCommand::AssignSlot {
-                parent: Some(ProjectId::ROOT),
-                ..
-            })
-        ));
-    }
-
     /// A root project holding the given launchers, with the parent links derived
     /// the way parsing derives them.
     fn configuration(
@@ -2087,11 +1998,20 @@ mod tests {
             .collect();
         let mut root = Project::new(ROOT_PROJECT_NAME.into(), slots);
         root.id = ProjectId::ROOT;
-        RuntimeConfiguration {
-            projects: IndexMap::from([(root.id, root)]),
-            startup: None,
-            startup_path: None,
-        }
+        RuntimeConfiguration::new(vec![root], None)
+    }
+
+    /// Asserts that the lookup by content names exactly the slots the projects hold.
+    fn assert_slot_lookup_matches(configuration: &RuntimeConfiguration) {
+        let expected: HashMap<_, _> = configuration
+            .projects()
+            .flat_map(|project| {
+                project
+                    .slot_contents()
+                    .map(|(position, content)| (content, ProjectSlot::new(project.id, position)))
+            })
+            .collect();
+        assert_eq!(configuration.slot_of, expected);
     }
 
     fn nested_assignment(id: ProjectId) -> SlotAssignment {

@@ -1,9 +1,17 @@
 # The desktop is a fractal of projects in slots
 
+**Solves:** A project can hold other projects to any depth, where the desktop had exactly two
+levels.
+
 ## Status: accepted
 
 Amended by [ADR 0044](./archive/0044-launchers-present-only-as-visors.md): a launcher has no mode and
 presents its instances only as a visor.
+
+Amended by [ADR 0046](./0046-projects-and-launchers-are-layout-stages.md) (proposed) and
+[ADR 0052](archive/0052-controls.md) (implemented). The flat presenter maps in `Aggregates` become a
+recursive control tree, and `RuntimeConfiguration` keeps an O(1) content-to-slot reverse index
+(revising the "never stored separately" note in "Slots in the runtime tree").
 
 The desktop previously had exactly two levels: the `Desktop` (the implicit root
 that fit all projects) holding top-level projects, each project owning a matrix
@@ -84,7 +92,7 @@ nested project may preview below legibility, and legibility returns by zooming
 in.
 
 The preview's *size* is not derived from the nested scene: a project-assigned
-slot measures like an instance panel (`default_panel_size`), and the scale is
+slot measures like an instance at the default view size, and the scale is
 that slot rect over the nested project's own size. The scale lives in the slot's
 placement transform, where `set_placement` already carries it (`TransformedRect`),
 and `absolute_placement` propagates it to everything below — hover rects and
@@ -160,9 +168,8 @@ to the nearest depth-first launcher from the root when it does not resolve.
 
 ## Consequences
 
-- The topology helpers that type-enforced launcher-only matrices
-  (`launcher_of_instance`, `project_of_launcher`, `matrix_launchers`,
-  `launcher_instances`) classify slot content instead of assuming it.
+- The topology helpers that type-enforced launcher-only matrices classify slot
+  content instead of assuming it.
 - `project_of_target` answers the focused project's id for every target — one
   exception being documented: `Desktop` goes *down*, not up, resolving to the
   root project (a hit-test miss produces a `Desktop` target), and the exception

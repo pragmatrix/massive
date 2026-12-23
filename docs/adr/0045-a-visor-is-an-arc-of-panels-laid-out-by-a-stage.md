@@ -1,19 +1,27 @@
 # A visor is an arc of panels, and a layout stage lays out the views in them
 
+**Solves:** An instance can present many views at once, as panels on the same visor arc that already
+arranges a launcher's instances.
+
 ## Status: proposed
 
-Amended by [ADR 0046](0046-projects-and-launchers-are-layout-stages.md) (proposed). Applications are
-no longer multi-instance or multi-panel, every instance shares one instance scale across its panels,
-and the layout stage's work moves into the desktop. The visor stage stacks and slides the panels,
-and a connector stage routes and draws the connectors.
+Amended by [ADR 0046](0046-projects-and-launchers-are-layout-stages.md) (proposed) and
+[ADR 0052](archive/0052-controls.md) (implemented). Applications are no longer multi-instance or
+multi-panel, every instance shares one instance scale across its panels, and layout moves into the
+desktop's arrangement tree. `LauncherControl`'s `Visor` layouter stacks and slides the panels, and
+its connector overlay routes and draws the connectors.
+
+## Problems this ADR should solve
+
+P1 of the [roadmap](../../ROADMAP.md).
 
 ## Context
 
 Every launcher presents its instances as a visor
 ([ADR 0044](archive/0044-launchers-present-only-as-visors.md)). A visor places the instances of a launcher
 on an arc around its center visor instance. When the keyboard focus leaves the launcher, the visor
-collapses to that instance ([launcher_presenter.rs](../../desktop/src/projects/launcher_presenter.rs),
-[visor_layout.rs](../../desktop/src/projects/visor_layout.rs)).
+collapses to that instance (`launcher_presenter.rs`,
+`visor_layout.rs`).
 
 The view columns plan, now revised as [visor panels](../visor-panels/README.md), lets one instance
 present many views, arranged in view columns and joined by connectors. In that plan the view

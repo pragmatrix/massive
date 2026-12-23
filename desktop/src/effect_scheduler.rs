@@ -80,18 +80,6 @@ pub fn mark<E: Effect>(pending: &'static LocalKey<RefCell<PendingEffects<E>>>, e
         .expect("Effects are marked only inside a transaction (ADR 0043)");
 }
 
-/// Drops the pending effects that `keep` rejects.
-pub fn retain<E: Effect>(
-    pending: &'static LocalKey<RefCell<PendingEffects<E>>>,
-    mut keep: impl FnMut(&E) -> bool,
-) {
-    pending.with(|pending| {
-        for effects in &mut pending.borrow_mut().by_rank {
-            effects.retain(&mut keep);
-        }
-    });
-}
-
 /// Runs `f` with fresh pending effects installed in `pending`, the scope of one transaction.
 pub fn scope<E: Effect, R>(
     pending: &'static LocalKey<RefCell<PendingEffects<E>>>,

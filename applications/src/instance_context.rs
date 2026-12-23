@@ -411,7 +411,7 @@ mod tests {
         .completion_event(|| MovementCompleted)
         .mount();
         movement.modify(|value, allocator| {
-            value.animate_with(allocator, 1.0, MOVEMENT_DURATION, Interpolation::Linear);
+            value.animate_with(allocator, 1.0, (MOVEMENT_DURATION, Interpolation::Linear));
         });
         // Ending the frame's cycle starts the queued animation.
         context.submit(frame.submission()).unwrap();

@@ -1,16 +1,22 @@
-//! The task's animation world: the frame-cycle protocol and movement mounting.
+//! The task's animation world: the frame-cycle protocol, movement mounting, and the traits that
+//! animate values on the task's clock.
 //!
 //! Crate-only on purpose (ADR 0008): animation access is gated on a live frame, so the witness
 //! that carries the gate must not be reachable by consumers.
 
 use std::any::Any;
+use std::marker::PhantomData;
 use std::panic::Location;
 use std::time::Duration;
 
 use massive_animation::{
-    AnimationCoordinator, CycleEnd, Movement, MovementInstance, MovementRuntime,
+    AnimationCoordinator, AnimationMode, CycleEnd, Movement, MovementInstance, MovementRuntime,
+    TimeScale,
 };
-use massive_motion::{AnimationProgress, Instant};
+use massive_motion::{
+    Animated, AnimationAllocation, AnimationAllocator, AnimationProgress, Instant, Interpolatable,
+    MotionProfile,
+};
 
 use super::ANIMATION;
 
@@ -71,9 +77,131 @@ pub fn animation_time() -> Instant {
     with_frame_animation(|animation| animation.animation_time())
 }
 
-/// Allocate an animation duration on the current frame's clock and return its start time.
-pub fn allocate_animation_time(duration: Duration) -> Instant {
-    with_frame_animation(|animation| animation.allocate_animation_time(duration))
+/// Reserves animation time that starts now and lasts for `duration`, so the task keeps running
+/// animation cycles until then. Inside a snap scope it reserves nothing and returns
+/// [`AnimationAllocation::Snap`].
+pub fn allocate_animation_time(duration: Duration) -> AnimationAllocation {
+    with_animation_state(|state| {
+        match state.coordinator.animation_mode() {
+            AnimationMode::Animate => state.assert_frame_live(),
+            // A snap needs no animation time, so it works outside a frame. Only tests use that.
+            AnimationMode::Snap => {}
+        }
+        state.coordinator.allocate_animation_time(duration)
+    })
+}
+
+/// Opens a snap scope, in which nothing the current task changes animates. See [`SnapScope`].
+pub fn snap_scope() -> SnapScope {
+    with_animation_state(|state| state.coordinator.begin_snap_scope());
+    SnapScope {
+        _not_send_sync: PhantomData,
+    }
+}
+
+/// Returns whether changes the current task makes now animate. They snap inside a snap scope.
+pub fn animation_mode() -> AnimationMode {
+    with_animation_state(|state| state.coordinator.animation_mode())
+}
+
+/// While it exists, changes of the task that opened it show at once instead of animating (ADR
+/// 0052).
+///
+/// A change also ends an animation that is running on the same value, unless that already goes to
+/// the new target. Animations of other values keep running.
+///
+/// For a [`Movement`], it counts when [`TaskMovement::modify`] was called, not when the closure
+/// runs. A movement that only snapped emits no completion event.
+#[must_use]
+#[derive(Debug)]
+pub struct SnapScope {
+    // Makes it neither `Send` nor `Sync`, so it is dropped in the task that opened it.
+    _not_send_sync: PhantomData<*const ()>,
+}
+
+impl Drop for SnapScope {
+    fn drop(&mut self) {
+        with_animation_state(|state| state.coordinator.end_snap_scope());
+    }
+}
+
+/// Changes the value of a movement.
+pub trait TaskMovement<T> {
+    /// Queues a closure that changes the value and may start animations. These snap when this is
+    /// called inside a snap scope, even if the closure runs later.
+    ///
+    /// Panics when called from inside another `modify` closure or the movement's apply closure.
+    fn modify(
+        &self,
+        modifier: impl FnOnce(&mut T, &mut dyn AnimationAllocator) + Send + Sync + 'static,
+    );
+}
+
+impl<T> TaskMovement<T> for Movement<T>
+where
+    T: Any + Send + Sync,
+{
+    fn modify(
+        &self,
+        modifier: impl FnOnce(&mut T, &mut dyn AnimationAllocator) + Send + Sync + 'static,
+    ) {
+        self.queue_modification(animation_mode(), modifier);
+    }
+}
+
+/// Animates and reads a value on the clock of the current task.
+pub trait TaskAnimated<T> {
+    /// Animate the value to `target`, or show `target` at once inside a snap scope. Does nothing
+    /// when the value already goes there, so it can be called on every frame.
+    fn animate(&mut self, target: T, motion_profile: impl Into<MotionProfile>);
+
+    /// Advance the animation to the current frame and read the value.
+    fn proceed(&mut self) -> &T;
+}
+
+impl<T> TaskAnimated<T> for Animated<T>
+where
+    T: Send + Interpolatable + PartialEq + 'static,
+{
+    fn animate(&mut self, target: T, motion_profile: impl Into<MotionProfile>) {
+        self.animate_with(&mut TaskAnimationAllocator, target, motion_profile);
+    }
+
+    fn proceed(&mut self) -> &T {
+        Animated::proceed_with(self, animation_time())
+    }
+}
+
+/// Lets `animate` use the current task's clock through [`Animated::animate_with`].
+#[derive(Debug)]
+struct TaskAnimationAllocator;
+
+impl AnimationAllocator for TaskAnimationAllocator {
+    fn allocate_animation_time(&mut self, duration: Duration) -> AnimationAllocation {
+        allocate_animation_time(duration)
+    }
+}
+
+/// Create and advance a [`TimeScale`] on the current task's frame clock.
+///
+/// The explicit twins [`TimeScale::new_with`] and [`TimeScale::scale_seconds_with`] take the
+/// timestamp.
+pub trait TaskTimeScale {
+    /// Create a [`TimeScale`] whose first update cycle starts in the current frame.
+    fn new() -> Self;
+
+    /// Scale a value that is relative to seconds by the current frame's elapsed time.
+    fn scale_seconds(&mut self) -> f64;
+}
+
+impl TaskTimeScale for TimeScale {
+    fn new() -> Self {
+        TimeScale::new_with(animation_time())
+    }
+
+    fn scale_seconds(&mut self) -> f64 {
+        TimeScale::scale_seconds_with(self, animation_time())
+    }
 }
 
 /// Mutably access the current task's animation coordinator. Requires a live frame.
@@ -174,8 +302,8 @@ where
             completion_event,
         } = self;
 
-        // Mounting is the one ungated animation access: it happens at presenter construction,
-        // before any frame exists, and touches only the movement runtime's action inbox.
+        // Mounting needs no frame, because it happens at presenter construction, before any frame
+        // exists. It touches only the movement runtime's action inbox.
         with_animation_state(|state| {
             state.movement.mount(MovementInstance::new(
                 value,

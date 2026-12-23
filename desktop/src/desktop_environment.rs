@@ -9,6 +9,8 @@ use massive_applications::{Application, DrawTarget, InstanceContext};
 use massive_shapes::FontPolicy;
 use massive_shell::{Result, shell};
 
+use crate::arrangement_tree::current_layout;
+use crate::policy::constants::structural_animation;
 use crate::tools::ToolCatalog;
 use crate::{application_registry::ApplicationRegistry, desktop::Desktop};
 
@@ -71,7 +73,10 @@ impl DesktopEnvironment {
                 .expect("the desktop environment's lock is never poisoned")
                 .take()
                 .expect("the shell runs one instance of the desktop");
-            environment.run_desktop(context)
+            current_layout::install(
+                structural_animation::PROFILE,
+                environment.run_desktop(context),
+            )
         })
         .with_draw_target(DrawTarget::Windows);
         shell::run(application, font_policy)

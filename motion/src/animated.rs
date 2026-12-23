@@ -1,13 +1,12 @@
 use std::time::Duration;
 
 use crate::time::Instant;
-use crate::{BlendedAnimation, Interpolatable, Interpolation};
+use crate::{BlendedAnimation, Interpolatable, MotionProfile};
 
+/// How far the motions of a movement advance when the movement is applied.
 #[derive(Debug, Copy, Clone)]
 pub enum AnimationProgress {
     Proceed(Instant),
-    /// Completes an animation without producing a movement completion event.
-    Snap,
 }
 
 impl From<Instant> for AnimationProgress {
@@ -16,8 +15,17 @@ impl From<Instant> for AnimationProgress {
     }
 }
 
+/// Whether a motion runs or snaps, as an [`AnimationAllocator`] decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnimationAllocation {
+    /// The motion runs and starts at this instant.
+    Animate(Instant),
+    /// The value shows its target at once.
+    Snap,
+}
+
 pub trait AnimationAllocator {
-    fn allocate_animation_time(&mut self, duration: Duration) -> Instant;
+    fn allocate_animation_time(&mut self, duration: Duration) -> AnimationAllocation;
 }
 
 #[derive(Debug, Default)]
@@ -45,51 +53,49 @@ impl<T: Send + Interpolatable> Animated<T> {
         }
     }
 
-    pub fn animate_if_changed_with(
+    /// Animate toward `target_value`, or show it at once if `context` says so.
+    ///
+    /// Does nothing when the value already goes there. A new animation would arrive later, and
+    /// calling this on every frame would keep it from ever arriving.
+    pub fn animate_with(
         &mut self,
         context: &mut dyn AnimationAllocator,
         target_value: T,
-        duration: Duration,
-        interpolation: Interpolation,
+        motion_profile: impl Into<MotionProfile>,
+    ) where
+        T: 'static + PartialEq,
+    {
+        // Before the allocation, so no animation time is reserved for nothing.
+        if *self.target() == target_value {
+            return;
+        }
+        let motion_profile = motion_profile.into();
+        match context.allocate_animation_time(motion_profile.duration) {
+            AnimationAllocation::Animate(instant) => {
+                self.animation
+                    .animate_to(self.value.clone(), instant, target_value, motion_profile)
+            }
+            AnimationAllocation::Snap => self.snap(target_value),
+        }
+    }
+
+    /// Animate toward `target_value` starting at `instant`. Does nothing when the value already
+    /// goes there, like [`Self::animate_with`].
+    ///
+    /// For callers that know the start time and have no allocator.
+    pub fn animate_at(
+        &mut self,
+        instant: Instant,
+        target_value: T,
+        motion_profile: impl Into<MotionProfile>,
     ) where
         T: 'static + PartialEq,
     {
         if *self.target() == target_value {
             return;
         }
-
-        self.animate_with(context, target_value, duration, interpolation);
-    }
-
-    /// Animate toward `target_value`, timestamps allocated through the given `context`.
-    pub fn animate_with(
-        &mut self,
-        context: &mut dyn AnimationAllocator,
-        target_value: T,
-        duration: Duration,
-        interpolation: Interpolation,
-    ) where
-        T: 'static,
-    {
-        let instant = context.allocate_animation_time(duration);
-        self.animate_at(instant, target_value, duration, interpolation);
-    }
-
-    /// Animate toward `target_value` starting at `instant`.
-    ///
-    /// For callers that already resolved the start time and hold no allocator.
-    pub fn animate_at(
-        &mut self,
-        instant: Instant,
-        target_value: T,
-        duration: Duration,
-        interpolation: Interpolation,
-    ) where
-        T: 'static,
-    {
-        let value = self.value.clone();
         self.animation
-            .animate_to(value, instant, target_value, duration, interpolation);
+            .animate_to(self.value.clone(), instant, target_value, motion_profile);
     }
 
     pub fn snap(&mut self, value: T) {
@@ -113,10 +119,8 @@ impl<T: Send + Interpolatable> Animated<T> {
 
     /// Advance the animation to `progress`, reading the value after the update.
     pub fn proceed_with(&mut self, progress: impl Into<AnimationProgress>) -> &T {
-        match progress.into() {
-            AnimationProgress::Proceed(instant) => self.proceed_animation(instant),
-            AnimationProgress::Snap => self.finish(),
-        }
+        let AnimationProgress::Proceed(instant) = progress.into();
+        self.proceed_animation(instant);
         self.latest()
     }
 
@@ -134,5 +138,76 @@ impl<T: Send + Interpolatable> Animated<T> {
 
     pub fn animation_count(&self) -> usize {
         self.animation.count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Interpolation;
+
+    const MOTION_PROFILE: MotionProfile =
+        MotionProfile::new(Duration::from_secs(1), Interpolation::Linear);
+
+    /// A snapped motion shows its own target at once. It also ends a motion that is still running,
+    /// which a motion that runs would blend into instead.
+    #[test]
+    fn a_snapped_motion_ends_a_running_one_at_its_own_target() {
+        let mut value = Animated::new(0.0);
+        value.animate_at(Instant::now(), 1.0, MOTION_PROFILE);
+
+        value.animate_with(&mut SnappingAllocator, 2.0, MOTION_PROFILE);
+
+        assert_eq!(*value.latest(), 2.0);
+        assert!(!value.is_animating());
+    }
+
+    /// A snap toward the target a running motion already heads for leaves that motion running, so
+    /// a snap scope does not cut off an animation the scope merely repeats.
+    #[test]
+    fn a_snap_to_the_target_already_headed_for_keeps_the_motion_running() {
+        let mut value = Animated::new(0.0);
+        value.animate_at(Instant::now(), 1.0, MOTION_PROFILE);
+
+        value.animate_with(&mut SnappingAllocator, 1.0, MOTION_PROFILE);
+
+        assert!(value.is_animating());
+    }
+
+    /// A caller that re-issues the target its value heads for on every frame still arrives on
+    /// time, because each new animation toward that target would move the arrival later.
+    #[test]
+    fn re_issuing_the_target_every_frame_arrives_on_time() {
+        let start = Instant::now();
+        let mut value = Animated::new(0.0);
+        let mut clock = FrameClock(start);
+
+        for frame in 0..=10 {
+            clock.0 = start + MOTION_PROFILE.duration * frame / 10;
+            value.proceed_with(clock.0);
+            value.animate_with(&mut clock, 1.0, MOTION_PROFILE);
+        }
+
+        assert_eq!(*value.latest(), 1.0);
+        assert!(!value.is_animating());
+    }
+
+    #[derive(Debug)]
+    struct SnappingAllocator;
+
+    impl AnimationAllocator for SnappingAllocator {
+        fn allocate_animation_time(&mut self, _duration: Duration) -> AnimationAllocation {
+            AnimationAllocation::Snap
+        }
+    }
+
+    /// Grants every motion animation time from the instant of the current frame.
+    #[derive(Debug)]
+    struct FrameClock(Instant);
+
+    impl AnimationAllocator for FrameClock {
+        fn allocate_animation_time(&mut self, _duration: Duration) -> AnimationAllocation {
+            AnimationAllocation::Animate(self.0)
+        }
     }
 }

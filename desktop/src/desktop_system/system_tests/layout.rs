@@ -1,3 +1,6 @@
+use massive_applications::ViewChange;
+
+use super::lookups::width_of;
 use super::*;
 
 const LONG_AND_SHORT_NAMES_CONFIG: &str = r#"
@@ -17,26 +20,24 @@ async fn a_project_name_does_not_change_the_project_size() -> Result<()> {
     with_desktop_context(async {
         let (mut system, receiver) = system_from(LONG_AND_SHORT_NAMES_CONFIG);
         let mut instance_manager = instance_manager(&receiver);
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            run(&mut system, &mut instance_manager, command.into())?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
 
-        let measured_sizes: Vec<_> = system
+        let sizes: Vec<_> = system
             .aggregates
             .configuration
             .ordered_slots_of(ProjectId::ROOT)
             .map(|(_, content)| match content {
                 SlotContent::Project(project) => {
                     system
-                        .layout_state
-                        .measured(&DesktopTarget::Project(project, ProjectPart::Project))
+                        .target_box(DesktopTarget::Project(project))
+                        .bounds
                         .size
                 }
                 SlotContent::Launcher(_) => panic!("the root holds only projects"),
             })
             .collect();
-        assert_eq!(measured_sizes.len(), 2);
-        assert_eq!(measured_sizes[0], measured_sizes[1]);
+        assert_eq!(sizes.len(), 2);
+        assert_eq!(sizes[0], sizes[1]);
         Ok(())
     })
     .await
@@ -69,9 +70,7 @@ async fn sibling_projects_lay_out_the_columns_of_the_widest_one() -> Result<()> 
     with_desktop_context(async {
         let (mut system, receiver) = system_from(SIBLINGS_OF_DIFFERENT_SHAPES_CONFIG);
         let mut instance_manager = instance_manager(&receiver);
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            run(&mut system, &mut instance_manager, command.into())?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
         let projects: Vec<ProjectId> = system
             .aggregates
             .configuration
@@ -81,25 +80,15 @@ async fn sibling_projects_lay_out_the_columns_of_the_widest_one() -> Result<()> 
                 SlotContent::Launcher(_) => panic!("the root holds only projects"),
             })
             .collect();
-        let widths = |system: &DesktopSystem| -> Vec<(u32, u32)> {
+        let widths = |system: &DesktopSystem| -> Vec<f64> {
             projects
                 .iter()
-                .map(|&project| {
-                    let target = DesktopTarget::Project(project, ProjectPart::Project);
-                    let measured = system.layout_state.measured(&target).size[0];
-                    let placed = system
-                        .layout_state
-                        .absolute_placement(&target, &system.aggregates.hierarchy)
-                        .rect
-                        .size[0];
-                    (measured, placed)
-                })
+                .map(|&project| width_of(system.target_box(DesktopTarget::Project(project))))
                 .collect()
         };
 
         let three_columns = widths(&system);
         assert!(three_columns.iter().all(|&width| width == three_columns[0]));
-        assert_eq!(three_columns[0].0, three_columns[0].1);
 
         run(
             &mut system,
@@ -114,7 +103,39 @@ async fn sibling_projects_lay_out_the_columns_of_the_widest_one() -> Result<()> 
 
         let two_columns = widths(&system);
         assert!(two_columns.iter().all(|&width| width == two_columns[0]));
-        assert!(two_columns[0].0 < three_columns[0].0);
+        assert!(two_columns[0] < three_columns[0]);
+        Ok(())
+    })
+    .await
+}
+
+/// The title belongs to the view, so without the view the title bar shows only the launcher's name.
+#[tokio::test]
+async fn a_destroyed_view_takes_its_title_out_of_the_title_bar() -> Result<()> {
+    with_desktop_context(async {
+        let frame = massive_applications::begin_frame();
+        let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
+        let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
+        let title_without_view = system.title_of(instance).to_string();
+        deliver_view(&mut system, &mut instance_manager, instance)?;
+        let view = system.view_of(instance).expect("the view was delivered");
+        submit(
+            &mut system,
+            &mut instance_manager,
+            instance,
+            InstanceChange::View(view, ViewChange::SetTitle("notes".into())),
+        )?;
+        assert_ne!(system.title_of(instance), title_without_view);
+
+        submit(
+            &mut system,
+            &mut instance_manager,
+            instance,
+            InstanceChange::DestroyView(view),
+        )?;
+        assert_eq!(system.title_of(instance), title_without_view);
+
+        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await

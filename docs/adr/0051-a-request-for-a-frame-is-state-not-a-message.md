@@ -1,5 +1,8 @@
 # A request for a frame is state, not a message
 
+**Solves:** A request for a frame cannot get lost, where it was a message that counted only in one
+of the render thread's two modes.
+
 ## Status: proposed
 
 ## Context

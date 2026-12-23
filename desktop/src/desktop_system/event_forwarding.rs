@@ -2,7 +2,7 @@ use anyhow::Result;
 use log::warn;
 use massive_applications::{InstanceId, ViewEvent, ViewId};
 
-use super::{Aggregates, Commands, DesktopSystem, DesktopTarget, InstancePart, ProjectPart};
+use super::{Commands, DesktopSystem, DesktopTarget};
 use crate::instance_manager::InstanceManager;
 use crate::projects::SlotContent;
 use crate::targeted_event::{EventTransitions, TargetedEvent, convert_to_targeted_events};
@@ -20,8 +20,11 @@ impl DesktopSystem {
         // (and are in sync).
         let keyboard_modifiers = self.event_router.keyboard_modifiers();
 
-        let targeted_events =
-            convert_to_targeted_events(transitions, keyboard_modifiers, &self.aggregates.hierarchy);
+        let targeted_events = convert_to_targeted_events(
+            transitions,
+            keyboard_modifiers,
+            &self.aggregates.topology(),
+        );
 
         // Robustness: While we need to forward all transitions we currently process only one intent.
         for event in targeted_events {
@@ -43,24 +46,21 @@ impl DesktopSystem {
         // Design: This is the only place where we get the proper unfocus traversal for free. But I
         // don't like that.
         if matches!(&event, ViewEvent::Focused(false)) {
-            self.remember_unfocused_project_slot(&target);
+            self.remember_unfocused_project_slot(target);
         }
 
         // Route to the appropriate handler based on the last target in the path
         match target {
             DesktopTarget::Launcher(launcher_id) => {
-                // The configuration (params) and the presenter are separate fields of the
-                // same aggregate struct, so split borrows keep both readable in one call.
-                let Aggregates {
-                    launchers,
-                    configuration,
-                    ..
-                } = &mut self.aggregates;
-                let params = &configuration[launcher_id];
-                let launcher = launchers.get_mut(&launcher_id).expect("Launcher not found");
-                return launcher.process(event, &params.params);
+                let configuration = &self.aggregates.configuration;
+                let params = &configuration[launcher_id].params;
+                let launcher = self
+                    .control
+                    .launcher_mut(launcher_id, configuration)
+                    .expect("a launcher that receives an event has a control");
+                return Ok(launcher.process(event, params));
             }
-            DesktopTarget::Instance(instance, InstancePart::View(view_id)) => {
+            DesktopTarget::View(instance, view_id) => {
                 for event in self.view_events_for((instance, view_id), event) {
                     // Hit testing already returned view-local coordinates.
                     if let Err(e) =
@@ -72,57 +72,44 @@ impl DesktopSystem {
                     }
                 }
             }
-            _ => {}
+            DesktopTarget::Desktop | DesktopTarget::Project(_) | DesktopTarget::Instance(_) => {}
         }
 
         Ok(Commands::Empty)
     }
 
-    /// The events the view receives for `event`; its presenter keeps its key presses and releases
-    /// paired.
+    /// The events the view receives for `event`, with its key presses and releases paired.
     fn view_events_for(&mut self, view: (InstanceId, ViewId), event: ViewEvent) -> Vec<ViewEvent> {
         let (instance, view_id) = view;
-        let presented = self
+        let shown = self
             .aggregates
             .instances
-            .get_mut(&instance)
-            .and_then(|instance| instance.presented_view_mut(view_id));
-        match presented {
+            .get_mut(instance)
+            .and_then(|instance| instance.view_mut(view_id));
+        match shown {
             Some(view) => view.pair_key_events(event),
             None => {
-                // Keyboard focus only reaches presented views; hiding a view moves the focus away
-                // in the same change application.
+                // Keyboard focus only reaches shown views; hiding a view moves the focus away
+                // first.
                 assert!(
                     !matches!(event, ViewEvent::KeyboardInput { .. }),
-                    "Key event for a view that isn't presented: {event:?}"
+                    "Key event for a view that isn't shown: {event:?}"
                 );
                 vec![event]
             }
         }
     }
 
-    fn remember_unfocused_project_slot(&mut self, target: &DesktopTarget) {
+    fn remember_unfocused_project_slot(&mut self, target: DesktopTarget) {
         let content = match target {
-            DesktopTarget::Launcher(launcher) => SlotContent::Launcher(*launcher),
-            DesktopTarget::Project(project, ProjectPart::Project) => SlotContent::Project(*project),
-            _ => return,
+            DesktopTarget::Launcher(launcher) => SlotContent::Launcher(launcher),
+            DesktopTarget::Project(project) => SlotContent::Project(project),
+            DesktopTarget::Desktop | DesktopTarget::Instance(_) | DesktopTarget::View(..) => return,
         };
-        let Some(DesktopTarget::Project(project, ProjectPart::Matrix)) =
-            self.aggregates.hierarchy.parent(target)
-        else {
-            return;
-        };
-        let project = *project;
-        let slot = self
-            .aggregates
-            .configuration
-            .project(project)
-            .and_then(|record| record.position_of_content(content))
-            .expect("unfocused slot is present in project configuration");
-        self.aggregates
-            .projects
-            .get_mut(&project)
-            .expect("project has a presenter")
-            .last_focused_slot = Some(slot);
+        // The root project sits in no slot, and neither does a project that is just being
+        // ungrouped.
+        if let Some(slot) = self.aggregates.configuration.slot_of_content(content) {
+            self.navigation_state.remember_focus_slot(slot);
+        }
     }
 }

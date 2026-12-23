@@ -1,16 +1,16 @@
 use massive_applications::{InstanceId, InstanceParameters, InstanceSubmission, McpConfiguration};
-use massive_geometry::{SizePx, Vector3};
+use massive_geometry::SizePx;
 use massive_scene::{Handle, Location};
 use massive_util::{CollectingSet, CollectingVec};
 
 use super::selection::Selection;
-use super::{FocusableTarget, InputFocus, KeyboardFocusReason};
-use crate::DesktopTarget;
+use super::{DesktopTarget, InputFocus, KeyboardFocusReason};
+use crate::controls::InstanceRoot;
 use crate::desktop_system::ZoomLevel;
-use crate::instance_presenter::{InstanceKind, InstanceRoot};
+use crate::instance_store::InstanceKind;
 use crate::projects::{
-    LaunchProfileId, NamedProject, ProjectId, ProjectSlot, ProjectSlots, SlotAssignment,
-    SlotContent, SlotMove, SlotPosition,
+    LaunchProfileId, NamedProject, ProjectId, ProjectSlot, ProjectSlots, SlotAssignment, SlotMove,
+    SlotPosition,
 };
 use crate::targeted_event::EventTransitions;
 use crate::window_state::WindowState;
@@ -44,16 +44,14 @@ pub enum DesktopChange {
     /// Boxed, because the presentation carries the instance root, which holds several scene handles
     /// with their values inline (ADR 0040). Unboxed, every change would be as large as this one.
     PresentInstance(Box<InstancePresentation>),
-    HideInstance {
-        launcher: LaunchProfileId,
-        instance: InstanceId,
-    },
+    /// Removes a stopped instance from the desktop. A focus on it moves to its launcher.
+    HideInstance(InstanceId),
     SetFocus {
         // None: Completely removes the focus from the application.
-        target: Option<FocusableTarget>,
+        target: Option<DesktopTarget>,
     },
     /// Sets the navigation column affinity. `None` clears it (used by non-navigation focus
-    /// changes via `set_focus_change`).
+    /// changes via `set_focus`).
     SetNavigationAffinity(Option<u32>),
     /// Sets the slot selection around the focused slot (ADR 0025, ADR 0030).
     SetSelection(Selection),
@@ -69,7 +67,6 @@ pub enum DesktopChange {
     /// Requests the desktop shell to toggle native window fullscreen.
     ToggleWindowFullScreen,
     ResizeAll(SizePx),
-    Topology(TopologyChange),
     ForwardEvents(EventTransitions<DesktopTarget>),
     /// Remembers where the last typed key went (ADR 0020).
     SetInputFocus(InputFocus),
@@ -83,7 +80,10 @@ pub type Changes = CollectingVec<DesktopChange>;
 #[derive(Debug)]
 pub struct InstancePresentation {
     pub launcher: LaunchProfileId,
-    pub initial_center_translation: Option<Vector3>,
+    /// Where the instance goes among those of its launcher, counted from the left.
+    pub position: usize,
+    /// The instance this one was started from. The new instance animates in from there.
+    pub originator: Option<InstanceId>,
     pub instance: InstanceId,
     pub root: InstanceRoot,
     pub parameters: InstanceParameters,
@@ -115,12 +115,8 @@ pub enum ConfigurationChange {
     /// Assigns `assignment` to `parent`'s `slot`. Replacing content is a
     /// clear plus an assign; displacement is expanded into `MoveSlot`s by the
     /// plan, never applied here.
-    ///
-    /// A `None` parent creates the assigned project instead of slotting it: the
-    /// root project is hosted by the `Desktop` target, not a matrix (see
-    /// [`DesktopConfiguration::assign_slot`]).
     AssignSlot {
-        parent: Option<ProjectId>,
+        parent: ProjectId,
         slot: SlotPosition,
         assignment: SlotAssignment,
     },
@@ -200,21 +196,7 @@ impl ConfigurationChange {
     /// named where it is applied, because only the removal knows the subtree it takes along.
     pub fn touched_projects(&self) -> CollectingSet<ProjectId> {
         match self {
-            // Without a parent, the assignment creates the root, which no slot hosts.
-            Self::AssignSlot {
-                parent: None,
-                assignment,
-                ..
-            } => match assignment.content() {
-                SlotContent::Project(root) => root.into(),
-                SlotContent::Launcher(_) => {
-                    unreachable!("a launcher is always assigned into a project's slot")
-                }
-            },
-            Self::AssignSlot {
-                parent: Some(parent),
-                ..
-            }
+            Self::AssignSlot { parent, .. }
             | Self::SwapSlots { parent, .. }
             | Self::RelocateSlots { parent, .. } => (*parent).into(),
             Self::ClearSlot { slot } | Self::Ungroup { slot } => slot.project.into(),
@@ -256,7 +238,7 @@ impl ConfigurationChange {
 /// Emits `SetFocus`, and — when the focus reason resets navigation affinity — a sibling
 /// `SetNavigationAffinity(None)` so the reset flows through change application rather than being
 /// applied inline in `focus()`.
-pub fn set_focus(target: Option<FocusableTarget>, reason: KeyboardFocusReason) -> Changes {
+pub fn set_focus(target: Option<DesktopTarget>, reason: KeyboardFocusReason) -> Changes {
     let mut changes: Changes = DesktopChange::SetFocus { target }.into();
     if reason.resets_navigation_affinity() {
         changes <<= DesktopChange::SetNavigationAffinity(None);
@@ -274,40 +256,6 @@ pub fn move_slots_within(project: ProjectId, moves: impl IntoIterator<Item = Slo
         };
     }
     changes
-}
-
-#[derive(Debug)]
-pub enum TopologyChange {
-    // May combine this with Insert?
-    Add {
-        what: DesktopTarget,
-        under: DesktopTarget,
-        after: Option<DesktopTarget>,
-    },
-    AddNested {
-        what: Vec<DesktopTarget>,
-        under: DesktopTarget,
-    },
-    Insert {
-        what: DesktopTarget,
-        at_index: usize,
-        under: DesktopTarget,
-    },
-    /// Moves a target and everything below it under another parent. The keyboard focus is left
-    /// alone, because all moved targets stay in the topology.
-    Reparent {
-        what: DesktopTarget,
-        under: DesktopTarget,
-    },
-    /// Sets the focus to the parent if a nested or itself has the focus first. Also removes the
-    /// pointer focus.
-    Remove(DesktopTarget),
-}
-
-impl From<TopologyChange> for DesktopChange {
-    fn from(value: TopologyChange) -> Self {
-        Self::Topology(value)
-    }
 }
 
 impl From<ConfigurationChange> for DesktopChange {

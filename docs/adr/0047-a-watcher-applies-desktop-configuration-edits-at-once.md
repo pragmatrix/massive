@@ -1,5 +1,8 @@
 # A watcher applies edits of the desktop configuration file at once
 
+**Solves:** A hand edit of the desktop configuration file takes effect at once, where the next
+change made in the desktop undid it without notice.
+
 ## Status: proposed
 
 Amends [ADR 0037](archive/0037-desktop-configuration-is-kdl-reconciled-from-the-aggregate.md) where it

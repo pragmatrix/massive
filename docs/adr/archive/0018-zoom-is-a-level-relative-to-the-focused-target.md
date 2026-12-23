@@ -1,5 +1,8 @@
 # Zoom is a level relative to the focused target
 
+**Solves:** An arrow key always acts on the target the user sees focused, whatever the zoom, and a
+project can be focused and navigated as a whole, where the zoom decided what an arrow moved.
+
 ## Status: accepted, implemented
 
 Supersedes [ADR 0017](./0017-zoom-depth-is-counted-from-the-root.md).
@@ -98,6 +101,9 @@ keeps P's own focus slot, which Zoom In and Enter restore.
 The indicator shows what is framed: `Focus` on an instance reads `Instance`,
 `Focus` on any other target reads `Slot`. The nesting depth is that of the zoom
 project, root = 0.
+
+The badge is as wide as its text. Its right edge stays where it is when the
+text changes.
 
 ## Consequences
 

@@ -1,6 +1,4 @@
-use std::time::Duration;
-
-use crate::{Ease, Interpolatable, Interpolation, interpolate, time::Instant};
+use crate::{Ease, Interpolatable, MotionProfile, interpolate, time::Instant};
 
 #[derive(Debug)]
 pub struct BlendedAnimation<T> {
@@ -30,15 +28,13 @@ impl<T> BlendedAnimation<T> {
         current_value: T,
         current_time: Instant,
         to: T,
-        duration: Duration,
-        interpolation: Interpolation,
+        motion_profile: impl Into<MotionProfile>,
     ) {
         self.animations.push(Animation {
             from: current_value,
             to,
             start_time: current_time,
-            duration,
-            interpolation,
+            motion_profile: motion_profile.into(),
         });
     }
 
@@ -129,10 +125,7 @@ struct Animation<T> {
     to: T,
     /// The time the animation got started.
     start_time: Instant,
-    /// The duration of the animation.
-    duration: Duration,
-    /// How to adjust t before interpolating the value.
-    interpolation: Interpolation,
+    motion_profile: MotionProfile,
 }
 
 impl<T> Animation<T> {
@@ -143,12 +136,13 @@ impl<T> Animation<T> {
             return 0.;
         }
 
-        let end_time = self.start_time + self.duration;
+        let end_time = self.start_time + self.motion_profile.duration;
         if instant >= end_time {
             return 1.;
         }
 
-        let t = (instant - self.start_time).as_secs_f64() / self.duration.as_secs_f64();
+        let t =
+            (instant - self.start_time).as_secs_f64() / self.motion_profile.duration.as_secs_f64();
 
         // `t` may be NaN if duration is zero.
         if t >= 1.0 || !t.is_finite() {
@@ -175,7 +169,7 @@ impl<T> Animation<T> {
         }
 
         // Apply the easing function to `t`.
-        let t = Ease::interpolate(t, self.interpolation);
+        let t = Ease::interpolate(t, self.motion_profile.interpolation);
 
         // An eased `t` may leave `[0, 1]` for an easing that overshoots, which the free
         // `interpolate` would cut off at the ends.
@@ -186,18 +180,21 @@ impl<T> Animation<T> {
 #[cfg(test)]
 mod tests {
     use std::f64::consts::{FRAC_PI_3, FRAC_PI_4};
+    use std::time::Duration;
 
     use massive_geometry::{Quaternion, Transform, Vector3};
 
     use super::*;
+    use crate::Interpolation;
     use crate::interpolatable::assert_transforms_close;
 
     /// Interrupted 3D animations that blend several curves still keep a rigid child locked to its
     /// parent at every step, because each blend step is itself a `Transform::interpolate`.
     #[test]
     fn blended_animations_keep_a_child_rigidly_attached_in_3d() {
+        const MOTION_PROFILE: MotionProfile =
+            MotionProfile::new(Duration::from_millis(500), Interpolation::CubicOut);
         let start = Instant::now();
-        let duration = Duration::from_millis(500);
         let p0 = Transform::IDENTITY;
         let p1 = Transform::new(
             (200.0, 50.0, -40.0),
@@ -217,26 +214,14 @@ mod tests {
 
         let mut parent_anim = BlendedAnimation::default();
         let mut child_anim = BlendedAnimation::default();
-        parent_anim.animate_to(p0, start, p1, duration, Interpolation::CubicOut);
-        child_anim.animate_to(
-            p0 * local_child,
-            start,
-            p1 * local_child,
-            duration,
-            Interpolation::CubicOut,
-        );
+        parent_anim.animate_to(p0, start, p1, MOTION_PROFILE);
+        child_anim.animate_to(p0 * local_child, start, p1 * local_child, MOTION_PROFILE);
 
         let interrupt = start + Duration::from_millis(150);
         let parent_mid = parent_anim.proceed(interrupt).unwrap();
         let child_mid = child_anim.proceed(interrupt).unwrap();
-        parent_anim.animate_to(parent_mid, interrupt, p2, duration, Interpolation::CubicOut);
-        child_anim.animate_to(
-            child_mid,
-            interrupt,
-            p2 * local_child,
-            duration,
-            Interpolation::CubicOut,
-        );
+        parent_anim.animate_to(parent_mid, interrupt, p2, MOTION_PROFILE);
+        child_anim.animate_to(child_mid, interrupt, p2 * local_child, MOTION_PROFILE);
 
         for ms in (175..=650).step_by(50) {
             let instant = start + Duration::from_millis(ms);

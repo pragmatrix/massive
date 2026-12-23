@@ -3,18 +3,17 @@
 //! MCP root covers the colors of [`colors::mcp`]. The MCP access indicator names the access scopes
 //! in the MCP root's header.
 //!
-//! A presenter takes its indicators when it is created. A configuration change that can change
+//! A control takes its indicators when it is created. A configuration change that can change
 //! which MCP root covers existing content marks `RefreshMcpIndicators` for a project, and that
 //! effect refreshes the indicators of the project's whole subtree.
 
-use massive_applications::McpConfiguration;
 use massive_geometry::Color;
 
-use crate::desktop_system::effects::DesktopEffect;
-use crate::desktop_system::{DesktopSystem, DesktopTarget};
-use crate::instance_presenter::InstanceKind;
+use crate::controls::{ProjectControl, SlotControl};
+use crate::desktop_system::{Aggregates, DesktopSystem};
+use crate::instance_store::{InstanceKind, InstanceStore};
 use crate::policy::colors;
-use crate::projects::{ProjectId, SlotContent};
+use crate::projects::{Project, ProjectId, RuntimeConfiguration};
 
 impl DesktopSystem {
     /// Refreshes the indicators of `project` and everything below it. A project the transaction
@@ -23,76 +22,55 @@ impl DesktopSystem {
         if self.aggregates.configuration.project(project).is_none() {
             return;
         }
-        let mcp_activation = self.mcp_activation(project);
-        self.refresh_content_indicators(SlotContent::Project(project), mcp_activation);
-        // Configuring MCP changes the project's header text, so the header needs a new measure.
-        DesktopEffect::Measure(DesktopTarget::header(project)).mark();
+        let Aggregates {
+            configuration,
+            instances,
+            ..
+        } = &self.aggregates;
+        let control = self
+            .control
+            .project_mut(project, configuration)
+            .expect("a configured project has a control");
+        let mcp_activation = McpActivation::of(project, configuration);
+        refresh_project_indicators(control, mcp_activation, configuration, instances);
     }
+}
 
-    /// Whether an MCP root covers `project`, and with it everything in its matrix.
-    pub(super) fn mcp_activation(&self, project: ProjectId) -> McpActivation {
-        match self.aggregates.configuration.mcp_root_of(project) {
-            Some(_) => McpActivation::Active,
-            None => McpActivation::Inactive,
-        }
-    }
-
-    pub(super) fn project_header_text(&self, project: ProjectId) -> String {
-        let project = &self.aggregates.configuration[project];
-        project_header_text(&project.name, project.mcp.as_ref())
-    }
-
-    /// An MCP root covers its whole subtree, so the MCP activation found at `content` holds for
-    /// everything below it. A project that is itself an MCP root activates MCP for its subtree, even
-    /// when nothing above it does.
-    fn refresh_content_indicators(&mut self, content: SlotContent, mcp_activation: McpActivation) {
-        match content {
-            SlotContent::Launcher(launcher) => {
-                self.aggregates
-                    .launchers
-                    .get_mut(&launcher)
-                    .expect("a configured launcher has a presenter")
-                    .set_mcp_activation(mcp_activation);
-                let instances: Vec<_> = self
-                    .aggregates
-                    .hierarchy
-                    .launcher_instances(launcher)
-                    .collect();
-                for instance in instances {
-                    self.aggregates
-                        .instances
-                        .get_mut(&instance)
-                        .expect("a running instance has a presenter")
-                        .set_mcp_activation(mcp_activation);
-                }
+/// Refreshes the indicators of a project and everything below it. `mcp_activation` is the one
+/// around the project.
+///
+/// An MCP root covers its whole subtree, so what holds for a project holds for everything below it.
+/// A project that is itself an MCP root activates MCP for its subtree, even when nothing above it
+/// does.
+fn refresh_project_indicators(
+    control: &mut ProjectControl,
+    mcp_activation: McpActivation,
+    configuration: &RuntimeConfiguration,
+    instances: &InstanceStore,
+) {
+    let project = &configuration[control.id()];
+    let mcp_activation = match project.mcp {
+        Some(_) => McpActivation::Active,
+        None => mcp_activation,
+    };
+    control.set_header(&project_header_text(project), mcp_activation);
+    for slot in control.slots_mut() {
+        match slot {
+            SlotControl::Project(nested) => {
+                refresh_project_indicators(nested, mcp_activation, configuration, instances);
             }
-            SlotContent::Project(project) => {
-                let mcp_activation = match self.aggregates.configuration[project].mcp {
-                    Some(_) => McpActivation::Active,
-                    None => mcp_activation,
-                };
-                let text = self.project_header_text(project);
-                self.aggregates
-                    .projects
-                    .get_mut(&project)
-                    .expect("a configured project has a presenter")
-                    .set_header(&text, mcp_activation);
-                let slots: Vec<_> = self
-                    .aggregates
-                    .configuration
-                    .ordered_slots_of(project)
-                    .map(|(_, content)| content)
-                    .collect();
-                for content in slots {
-                    self.refresh_content_indicators(content, mcp_activation);
+            SlotControl::Launcher(launcher) => {
+                launcher.set_mcp_activation(mcp_activation);
+                for (instance, control) in launcher.instances_mut() {
+                    control.set_mcp_activation(mcp_activation, instances[instance].kind());
                 }
             }
         }
     }
 }
 
-/// Whether MCP is active for a project, a launcher, or an instance, which is the case exactly when an
-/// MCP root covers it. Each presenter picks the colors of its MCP activation indicator from it.
+/// Whether MCP is active for a project, a launcher, or an instance, which is the case exactly when
+/// an MCP root covers it. Each control picks the colors of its MCP activation indicator from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpActivation {
     Inactive,
@@ -100,6 +78,14 @@ pub enum McpActivation {
 }
 
 impl McpActivation {
+    /// Whether an MCP root covers `project`, and with it everything in its matrix.
+    pub fn of(project: ProjectId, configuration: &RuntimeConfiguration) -> Self {
+        match configuration.mcp_root_of(project) {
+            Some(_) => Self::Active,
+            None => Self::Inactive,
+        }
+    }
+
     pub fn project_header_background(self) -> Color {
         match self {
             Self::Inactive => colors::project::HEADER_BACKGROUND,
@@ -131,9 +117,10 @@ impl McpActivation {
 
 /// The text of a project's header: its name, followed by the MCP access indicator when the project
 /// is an MCP root, as in `home · MCP observe organize`.
-fn project_header_text(name: &str, mcp: Option<&McpConfiguration>) -> String {
-    let Some(mcp) = mcp else {
-        return name.to_string();
+pub fn project_header_text(project: &Project) -> String {
+    let name = &project.name;
+    let Some(mcp) = &project.mcp else {
+        return name.clone();
     };
     let mut text = format!("{name} · MCP");
     for scope in &mcp.access_scopes {

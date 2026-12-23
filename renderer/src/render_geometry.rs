@@ -6,8 +6,8 @@
 use std::cell::RefCell;
 
 use massive_geometry::{
-    DepthRange, Matrix4, PerspectiveDivide, PixelCamera, Plane, Point, Ray, SizePx, Vector3,
-    Vector4,
+    Bounds3, DepthRange, Matrix4, PerspectiveDivide, PixelCamera, Plane, Point, Ray, RayHit,
+    SizePx, Transform, Vector3, Vector4,
 };
 use massive_scene::LocationSpace;
 
@@ -125,43 +125,39 @@ impl RenderGeometry {
         perspective_matrix * view_matrix * model_to_ndc
     }
 
-    /// Un-projects a screen-space pixel position into model space at z==0 (the matrix describing a
-    /// plane to hit).
+    /// Unprojects a surface pixel position onto the plane at z 0 of `model`.
     ///
-    /// Returns the hit point in model-local coordinates or None if the ray is parallel or
-    /// numerically unstable.
+    /// Returns the point in model-local coordinates, or `None` when the ray is parallel to the
+    /// plane or `model` has scale 0.
     pub fn unproject_to_model_z0(
         &self,
         pos_px: Point,
-        model: &Matrix4,
+        model: Transform,
         space: LocationSpace,
     ) -> Option<Vector3> {
+        let plane = Plane::new((0.0, 0.0, 0.0), (0.0, 0.0, 1.0));
+        self.camera_ray(pos_px)?
+            .in_model(model, space)?
+            .intersect_plane(&plane)
+    }
+
+    /// Computes the ray under the surface pixel `pos_px`. Returns `None` when the surface is empty.
+    pub fn camera_ray(&self, pos_px: Point) -> Option<CameraRay> {
         let depth_range = self.ndc_depth_range();
-        let projections = self.view_projections();
-        let projection = match space {
-            LocationSpace::World => projections.world,
-            LocationSpace::Camera => projections.camera,
-        };
-        let mvp = projection * *model;
-        // Note: The determinant can be very small (e.g., 1e-10) due to the coordinate system
-        // scaling, but the matrix is still invertible. We rely on downstream checks
-        // (perspective_divide, Ray::from_points, intersect_plane) to handle degenerate cases.
-        let inverted_mvp = mvp.inverse();
+        let inverted_projection = self.view_projections().camera.inverse();
 
         // Screen -> NDC (flip Y)
         let (ndc_x, ndc_y) = self.screen_to_ndc(pos_px).into();
 
-        // Unproject near/far in plane space directly
         let clip_near = Vector4::new(ndc_x, ndc_y, depth_range.near, 1.0);
         let clip_far = Vector4::new(ndc_x, ndc_y, depth_range.far, 1.0);
-        let near_h = inverted_mvp * clip_near;
-        let far_h = inverted_mvp * clip_far;
-        let near_p = near_h.perspective_divide()?;
-        let far_p = far_h.perspective_divide()?;
+        let near = (inverted_projection * clip_near).perspective_divide()?;
+        let far = (inverted_projection * clip_far).perspective_divide()?;
 
-        let ray = Ray::from_points(near_p, far_p)?;
-        let plane = Plane::new((0.0, 0.0, 0.0), (0.0, 0.0, 1.0));
-        ray.intersect_plane(&plane)
+        Some(CameraRay {
+            ray: finite(Ray::new(near, far - near))?,
+            view: self.camera.view_transform(),
+        })
     }
 
     /// Projects a model-local point to surface pixels.
@@ -173,14 +169,18 @@ impl RenderGeometry {
         model: &Matrix4,
         space: LocationSpace,
     ) -> Option<Point> {
-        let projections = self.view_projections();
-        let projection = match space {
-            LocationSpace::World => projections.world,
-            LocationSpace::Camera => projections.camera,
-        };
-        let clip = projection * *model * model_pos.extend(1.0);
+        let clip = self.projection(space) * *model * model_pos.extend(1.0);
         let ndc = clip.perspective_divide()?;
         Some(self.ndc_to_screen((ndc.x, ndc.y).into()))
+    }
+
+    /// Returns the projection from `space` to the surface.
+    fn projection(&self, space: LocationSpace) -> Matrix4 {
+        let projections = self.view_projections();
+        match space {
+            LocationSpace::World => projections.world,
+            LocationSpace::Camera => projections.camera,
+        }
     }
 
     /// Map normalized WGPU device coordinates to screen pixel coordinates.
@@ -202,6 +202,51 @@ impl RenderGeometry {
         let ndc_y = 1.0 - (pos_px.y / surface_size.height as f64) * 2.0;
         (ndc_x, ndc_y).into()
     }
+}
+
+/// The ray under a surface pixel, from the near to the far plane.
+///
+/// It keeps what is the same for every model, so testing many models computes that once.
+#[derive(Debug, Clone)]
+pub struct CameraRay {
+    /// In camera space, and not normalized, so `t` is 0 on the near plane and 1 on the far plane.
+    ray: Ray,
+    /// Maps world space into camera space.
+    view: Transform,
+}
+
+impl CameraRay {
+    /// Computes where the ray first meets `bounds`, a box in the local coordinates of `model`.
+    /// Returns `None` when it misses the box or meets it beyond the far plane.
+    ///
+    /// The hit's `t` runs from 0 on the near plane to 1 on the far plane, so it is comparable
+    /// between models whatever their scale.
+    pub fn intersect_model_box(
+        &self,
+        model: Transform,
+        bounds: Bounds3,
+        space: LocationSpace,
+    ) -> Option<RayHit> {
+        let hit = self.in_model(model, space)?.intersect_box(bounds)?;
+        (hit.t <= 1.0).then_some(hit)
+    }
+
+    /// Maps the ray into the local coordinates of `model`. Returns `None` for a model of scale 0.
+    ///
+    /// The mapping goes through camera space, because world coordinates lose 0.1 px at a scale of
+    /// 1e-8.
+    fn in_model(&self, model: Transform, space: LocationSpace) -> Option<Ray> {
+        let model = match space {
+            LocationSpace::World => self.view * model,
+            LocationSpace::Camera => model,
+        };
+        finite(model.inverse().transform_ray(&self.ray))
+    }
+}
+
+/// Returns `ray`, or `None` when it has a coordinate that is infinite or not a number.
+fn finite(ray: Ray) -> Option<Ray> {
+    (ray.origin.is_finite() && ray.dir.is_finite()).then_some(ray)
 }
 
 #[derive(Debug, Default)]
@@ -237,7 +282,6 @@ fn world_clip_range(camera: &PixelCamera) -> (f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use massive_geometry::{Transform, Vector4};
 
     /// Whether the model origin (a point on the focal plane) survives depth clipping.
     fn origin_is_inside_depth_range(distance: f64) -> bool {
@@ -297,17 +341,82 @@ mod tests {
             fovy,
         );
         let geometry = RenderGeometry::new(SizePx::new(1000, 700), camera);
-        let model = Transform::from_xy(-300.0, 200.0).to_matrix4();
+        let model = Transform::from_xy(-300.0, 200.0);
 
         let screen_pos = Point::new(130.0, 610.0);
         let model_pos = geometry
-            .unproject_to_model_z0(screen_pos, &model, LocationSpace::World)
+            .unproject_to_model_z0(screen_pos, model, LocationSpace::World)
             .unwrap();
         let projected = geometry
-            .project_to_surface(model_pos, &model, LocationSpace::World)
+            .project_to_surface(model_pos, &model.to_matrix4(), LocationSpace::World)
             .unwrap();
 
         assert!((projected - screen_pos).length() < 1e-6);
+    }
+
+    /// The camera is as close as one that frames content nested down to a scale of 1e-8.
+    #[test]
+    fn a_box_hit_is_as_precise_at_deep_nesting_and_its_t_does_not_depend_on_the_scale() {
+        use massive_geometry::Quaternion;
+
+        const DEEP: f64 = 1e-8;
+        let fovy = PixelCamera::DEFAULT_FOVY;
+        let place = |scale| {
+            let rotation = Quaternion::from_rotation_y(0.3);
+            Transform::new((300.0, -200.0, 0.0), rotation, scale)
+        };
+        let camera = PixelCamera::look_at(
+            Transform::from_xy(300.0, -200.0),
+            PixelCamera::pixel_perfect_distance(fovy) * DEEP,
+            fovy,
+        );
+        let geometry = RenderGeometry::new(SizePx::new(1000, 700), camera);
+        let pos_px = Point::new(620.0, 410.0);
+        let plane = Bounds3::new((-1e6, -1e6, 0.0), (1e6, 1e6, 0.0));
+        let ray = geometry.camera_ray(pos_px).unwrap();
+        let hit = |scale| {
+            ray.intersect_model_box(place(scale), plane, LocationSpace::World)
+                .unwrap()
+        };
+
+        let deep_hit = hit(DEEP);
+
+        assert!((deep_hit.t - hit(1.0).t).abs() < 1e-9);
+        let unprojected = geometry
+            .unproject_to_model_z0(pos_px, place(DEEP), LocationSpace::World)
+            .unwrap();
+        assert!((deep_hit.local_pos - unprojected).length() < 1e-3);
+    }
+
+    #[test]
+    fn a_box_beyond_the_far_plane_is_not_hit() {
+        let geometry = RenderGeometry::new(SizePx::new(1000, 700), PixelCamera::default());
+        let far_z = -CAMERA_CLIP_RANGE.1 * 350.0;
+        let bounds = Bounds3::new((-1e6, -1e6, 0.0), (1e6, 1e6, 0.0));
+        let ray = geometry.camera_ray((500.0, 350.0).into()).unwrap();
+        let is_hit = |z: f64| {
+            let model = Transform::from_translation((0.0, 0.0, z));
+            ray.intersect_model_box(model, bounds, LocationSpace::World)
+                .is_some()
+        };
+
+        assert!(is_hit(far_z * 0.9));
+        assert!(!is_hit(far_z * 1.1));
+    }
+
+    /// The pointer over an item animating in from scale 0 must not get a position that is not a
+    /// number.
+    #[test]
+    fn a_model_of_scale_0_has_no_point_under_a_pixel() {
+        let geometry = RenderGeometry::new(SizePx::new(1000, 700), PixelCamera::default());
+        for space in [LocationSpace::World, LocationSpace::Camera] {
+            let point = geometry.unproject_to_model_z0(
+                (500.0, 350.0).into(),
+                Transform::from_scale(0.0),
+                space,
+            );
+            assert_eq!(point, None);
+        }
     }
 
     /// A world point placed in `LocationSpace::Camera` through `PixelCamera::view_transform`

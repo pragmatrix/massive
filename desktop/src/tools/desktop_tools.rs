@@ -24,7 +24,7 @@ use crate::desktop_system::{
     ConfigurationCommand, DesktopCommand, DesktopSystem, FocusIntent, RunningInstances,
     StartInstance,
 };
-use crate::instance_presenter::InstanceKind;
+use crate::instance_store::InstanceKind;
 use crate::projects::{
     FullScreenMode, LaunchProfile, LaunchProfileId, NamedProject, ProjectId, ProjectSlot,
     ProjectSlots, SlotAssignment, SlotContent, SlotPosition,
@@ -193,7 +193,7 @@ impl<'a> DesktopTools<'a> {
             SlotContent::Project(project) => uuid::Uuid::from(project),
         };
         let command = ConfigurationCommand::AssignSlot {
-            parent: Some(slot.project),
+            parent: slot.project,
             slot: slot.position,
             content,
             shift: params.shift.into(),

@@ -16,7 +16,21 @@ type, function or concept in code or an ADR, and add the term there when you int
 ## ADRs
 
 `docs/adr/` holds the decisions still being built. ADRs that are fully implemented or superseded
-move to `docs/adr/archive/`. An implemented ADR there still applies.
+move to `docs/adr/archive/`. An implemented ADR there still applies. Every ADR opens with one
+`**Solves:**` sentence under its title, which says in plain words what the decision solves and
+leaves out how.
+
+## Roadmap
+
+`ROADMAP.md` lists the problems massive has to solve, each with its source and date, and the ADRs
+that should solve them. Read it before writing or revising an ADR, and name in the ADR the problems
+it should solve. Add a problem on top when a plan, an ADR or a design session names one, and mark
+it solved in the change that solves it.
+
+## Incremental work
+
+Work after a change is proportional to what the change affects, never to how many items exist. A
+pass over all items of a kind is a design error, even when the items are few or it measures faster.
 
 ## Exceptional behaviors
 
@@ -34,6 +48,13 @@ descriptor, or MCP, and update it in the same change.
 
 A size, duration, threshold, or easing curve that was picked by taste rather than derived lives in
 `desktop/src/policy/constants.rs`, and a color lives in `desktop/src/policy/colors.rs`.
+
+## Command behavior
+
+What a command does is written down in its `DesktopCommand` or `ConfigurationCommand` doc
+(`desktop/src/desktop_system/commands.rs`), `docs/keyboard-shortcuts.md`,
+`docs/mcp-desktop-tools.md`, `GLOSSARY.md`, and the ADR that decided it. A change to that behavior
+updates each of them that describes it.
 
 ## Key bindings
 

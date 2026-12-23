@@ -1,5 +1,8 @@
 # Dual shaping engines: parley (default) and cosmic-text
 
+**Solves:** Text can be shaped by either parley or cosmic-text, chosen at startup, so the two
+engines can be measured against each other in one build.
+
 Text shaping is provided by two engines behind one capability contract in `massive-shapes`: the existing parley-based path and a cosmic-text-based path, both producing the same engine-neutral shaped-glyph data (`GlyphRun` and engine-neutral shaped glyphs) and sharing the swash rasterization path. The engine is selected at runtime when a `FontManager` is constructed — the client exposes this as the `shaping_engine` setting, applied at startup only. Parley is the default per the benchmark evidence below, and both engines compile in by default (cargo features `parley` and `cosmic-text` on `massive-shapes`; a build enabling neither fails to compile).
 
 ## Status: accepted, implemented

@@ -33,7 +33,7 @@ async fn navigation_escapes_to_the_parent_and_restores_focus_on_return() -> Resu
         navigate(&mut system, &mut instance_manager, Direction::Right)?;
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Instance(instance_b))
+            Some(DesktopTarget::Instance(instance_b))
         );
         assert_eq!(
             system
@@ -46,7 +46,7 @@ async fn navigation_escapes_to_the_parent_and_restores_focus_on_return() -> Resu
         navigate(&mut system, &mut instance_manager, Direction::Left)?;
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Instance(instance_a))
+            Some(DesktopTarget::Instance(instance_a))
         );
 
         drop(frame.submission::<SceneChange>());
@@ -61,9 +61,7 @@ async fn zooming_out_in_the_root_keeps_focus_on_the_root_slot() -> Result<()> {
         let frame = massive_applications::begin_frame();
         let (mut system, receiver) = system();
         let mut instance_manager = instance_manager(&receiver);
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            run(&mut system, &mut instance_manager, command.into())?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
         let launcher = system
             .aggregates
             .configuration
@@ -83,7 +81,7 @@ async fn zooming_out_in_the_root_keeps_focus_on_the_root_slot() -> Result<()> {
             );
             assert_eq!(
                 system.keyboard_focus.focused(),
-                Some(FocusableTarget::Instance(instance))
+                Some(DesktopTarget::Instance(instance))
             );
         }
         assert!(system.plan(DesktopCommand::Zoom(Zoom::Out))?.is_empty());
@@ -108,17 +106,10 @@ async fn esc_escapes_from_an_instance_to_the_root_frame() -> Result<()> {
             instance_a,
             ..
         } = nested_siblings()?;
-        let Some(SlotContent::Launcher(launcher_a)) = system
-            .aggregates
-            .hierarchy
-            .slot_content_of_target(&DesktopTarget::Instance(instance_a, InstancePart::Instance))
-        else {
-            panic!("the instance belongs to a launcher");
-        };
+        let launcher_a = system.launcher_of(instance_a);
         let labs_a = system
-            .aggregates
-            .hierarchy
-            .project_of_target(&DesktopTarget::Launcher(launcher_a));
+            .project_hosting(launcher_a)
+            .expect("a project hosts the launcher");
         let press = |system: &mut DesktopSystem,
                      instance_manager: &mut InstanceManager,
                      modifiers: ModifiersState| {
@@ -135,28 +126,22 @@ async fn esc_escapes_from_an_instance_to_the_root_frame() -> Result<()> {
         let zoom_level = system.zoom_level;
 
         press(&mut system, &mut instance_manager, ModifiersState::empty())?;
-        assert_eq!(
-            focused(&system),
-            Some(FocusableTarget::Instance(instance_a))
-        );
+        assert_eq!(focused(&system), Some(DesktopTarget::Instance(instance_a)));
 
         press(&mut system, &mut instance_manager, ModifiersState::SUPER)?;
-        assert_eq!(
-            focused(&system),
-            Some(FocusableTarget::Launcher(launcher_a))
-        );
+        assert_eq!(focused(&system), Some(DesktopTarget::Launcher(launcher_a)));
         assert_eq!(system.zoom_level, zoom_level);
 
         press(&mut system, &mut instance_manager, ModifiersState::empty())?;
-        assert_eq!(focused(&system), Some(FocusableTarget::Project(labs_a)));
+        assert_eq!(focused(&system), Some(DesktopTarget::Project(labs_a)));
         assert_eq!(system.zoom_level, ZoomLevel::Focus);
 
         press(&mut system, &mut instance_manager, ModifiersState::empty())?;
-        assert_eq!(focused(&system), Some(FocusableTarget::Project(labs_a)));
+        assert_eq!(focused(&system), Some(DesktopTarget::Project(labs_a)));
         assert_eq!(system.zoom_level, ZoomLevel::Project);
 
         press(&mut system, &mut instance_manager, ModifiersState::empty())?;
-        assert_eq!(focused(&system), Some(FocusableTarget::Project(labs_a)));
+        assert_eq!(focused(&system), Some(DesktopTarget::Project(labs_a)));
         assert_eq!(system.zoom_level, ZoomLevel::Project);
 
         drop(frame);

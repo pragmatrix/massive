@@ -1,6 +1,14 @@
 # Keys are delivered top-down along the keyboard focus path, and the consumer is the input focus
 
+**Solves:** Every key takes one route from the desktop down to the application, so a desktop
+shortcut clears the hover outline like any other key, where shortcuts took a separate route that
+left the outline under a still pointer.
+
 ## Status: accepted, implemented
+
+Amended by [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) (proposed) and
+[ADR 0052](0052-controls.md) (implemented). Each level's key handler moved from its presenter to
+its control.
 
 Keys used to take one of two routes: a desktop shortcut matched before input processing and was planned directly, or the event router delivered the key to the keyboard-focused target. Only the second route cleared pointer focus, so shortcuts such as Cmd+arrows left the hover outline under a stationary pointer. The desktop now delivers every key down the keyboard focus path, outermost first. The level that consumes it becomes the **input focus**, and the hover outline and mouse cursor visibility are derived from it.
 

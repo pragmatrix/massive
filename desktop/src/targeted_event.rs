@@ -134,14 +134,18 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use std::collections::HashMap;
+
     use winit::event::DeviceId;
 
-    use crate::OrderedHierarchy;
+    use super::*;
 
-    impl PathResolver<i32> for OrderedHierarchy<i32> {
-        fn parent(&self, id: &i32) -> Option<&i32> {
-            self.parent(id)
+    /// The parent of each id.
+    struct Tree(HashMap<i32, i32>);
+
+    impl PathResolver<i32> for Tree {
+        fn parent(&self, id: &i32) -> Option<i32> {
+            self.0.get(id).copied()
         }
     }
 
@@ -162,25 +166,20 @@ mod tests {
             .collect()
     }
 
-    fn tree_with_shared_root() -> OrderedHierarchy<i32> {
-        let mut hierarchy = OrderedHierarchy::default();
-        hierarchy.add(1, 2).unwrap();
-        hierarchy.add(2, 3).unwrap();
-        hierarchy.add(1, 4).unwrap();
-        hierarchy.add(4, 5).unwrap();
-        hierarchy
+    fn tree_with_shared_root() -> Tree {
+        Tree(HashMap::from([(2, 1), (3, 2), (4, 1), (5, 4)]))
     }
 
     #[test]
     fn keyboard_focus_change_adds_enter_exit_and_modifiers_tail() {
-        let hierarchy = tree_with_shared_root();
+        let tree = tree_with_shared_root();
         let transitions = convert_to_targeted_events(
             [EventTransition::ChangeKeyboardFocus {
                 from: Some(3),
                 to: Some(5),
             }],
             Modifiers::default(),
-            &hierarchy,
+            &tree,
         );
 
         assert_eq!(
@@ -197,14 +196,14 @@ mod tests {
 
     #[test]
     fn pointer_focus_change_also_includes_modifiers_tail() {
-        let hierarchy = tree_with_shared_root();
+        let tree = tree_with_shared_root();
         let transitions = convert_to_targeted_events(
             [EventTransition::ChangePointerFocus {
                 from: Some((3, DeviceId::dummy())),
                 to: Some((5, DeviceId::dummy())),
             }],
             Modifiers::default(),
-            &hierarchy,
+            &tree,
         );
 
         assert_eq!(
@@ -221,14 +220,14 @@ mod tests {
 
     #[test]
     fn none_to_none_focus_change_produces_no_transitions() {
-        let hierarchy = tree_with_shared_root();
+        let tree = tree_with_shared_root();
         let transitions = convert_to_targeted_events(
             [EventTransition::ChangeKeyboardFocus {
                 from: None,
                 to: None,
             }],
             Modifiers::default(),
-            &hierarchy,
+            &tree,
         );
 
         assert!(transitions.is_empty());

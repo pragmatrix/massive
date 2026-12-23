@@ -1,6 +1,14 @@
 # Effects are ordered by what they read and marked through the transaction
 
+**Solves:** The work that follows from a transaction's changes runs in an order derived from what
+each step reads, where the order was written by hand in three places and nothing said what a step
+depended on.
+
 ## Status: accepted, implemented
+
+Amended by [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) (proposed) and
+[ADR 0052](0052-controls.md) (implemented). `DesktopEffect::Layout` replaces `Measure`,
+`Place`, `ApplyPlacement`, and `LayoutZoomLevelIndicator`, while `RefreshColumnCount` remains.
 
 ## Context
 

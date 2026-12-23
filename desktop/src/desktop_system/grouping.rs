@@ -1,56 +1,74 @@
 //! Grouping wraps slots into a new project (Cmd+G, ADR 0026). The new project takes the slots'
-//! place, so they stay where they were on the desktop, one nesting level deeper.
+//! place, so they stay where they were on the desktop, one nesting level deeper. Cmd+G keeps the
+//! focus and selects the grouped slots around it, unless it groups a lone project.
 //!
 //! Ungrouping is the inverse (Cmd+Shift+G). It moves a project's slots into the project's parent,
 //! starting at the project's own slot, removes the project, and selects the ungrouped slots.
 
 use euclid::{point2, vec2};
 
-use super::change::{
-    Changes, ConfigurationChange, DesktopChange, TopologyChange, move_slots_within, set_focus,
-};
-use super::configuration_planning::plan_add_project_topology;
-use super::reparenting;
+use super::change::{Changes, ConfigurationChange, DesktopChange, move_slots_within, set_focus};
 use super::selection::Selection;
-use super::{DesktopTarget, FocusIntent, FocusableTarget, KeyboardFocusReason, ProjectPart};
+use super::{DesktopTarget, KeyboardFocusReason};
 use crate::policy::when::UngroupingFocus;
 use crate::projects::{
     NamedProject, ProjectId, ProjectSlot, ProjectSlots, RuntimeConfiguration, SlotContent,
-    SlotMove, SlotPosition, matrix_bounding_box, slots_after_grouping,
+    SlotMove, SlotPosition, matrix_bounding_box,
 };
 
-/// Plans grouping the `selected_slots` into `into_project`, and focusing it when `focus` follows.
+/// What grouping does with the keyboard focus and the selection, as
+/// [`grouping_focus`](crate::policy::when::grouping_focus) decides it.
 ///
-/// The changes run in this order, because each one needs what the one before it creates. The
-/// `Group` change creates the project and its presenter. The topology change adds the project's
-/// nodes under the parent's matrix. The re-parents then move each slot's node and presenter under
-/// the new project's matrix, which keeps its running instances and lets it animate into place.
+/// The plan needs its own type because selecting the grouped slots needs the focused slot's
+/// position, which the rule does not know. The planner adds that position.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FocusAfterGrouping {
+    /// The focus stays, and a selection in the grouped slots' matrix collapses (ADR 0025).
+    Keep,
+    /// The focus stays on the content at this slot of the parent, one of the grouped slots. The
+    /// grouped slots are then selected around it, so Cmd+Shift+G gives them back at once.
+    SelectAround(SlotPosition),
+    /// The new project takes the focus.
+    FocusNewProject,
+}
+
+/// Plans grouping the `selected_slots` into `into_project`, and moving the focus or selecting the
+/// grouped slots as `focus` asks.
 pub fn plan(
     selected_slots: ProjectSlots,
     into_project: NamedProject,
-    focus: FocusIntent,
-    configuration: &RuntimeConfiguration,
+    focus: FocusAfterGrouping,
 ) -> Changes {
-    let parent = selected_slots.project;
-    let project = into_project.id;
-    let moves = slots_after_grouping(&selected_slots.positions).moves;
+    let focus_changes = match focus {
+        FocusAfterGrouping::Keep => Changes::Empty,
+        FocusAfterGrouping::SelectAround(focused) => {
+            DesktopChange::SetSelection(grouped_selection(focused, &selected_slots.positions))
+                .into()
+        }
+        FocusAfterGrouping::FocusNewProject => set_focus(
+            Some(DesktopTarget::Project(into_project.id)),
+            KeyboardFocusReason::AddSlotContent,
+        ),
+    };
 
     let mut changes = Changes::Empty;
     changes <<= ConfigurationChange::Group {
         slots: selected_slots,
         into_project,
     };
-    changes += plan_add_project_topology(project, DesktopTarget::matrix(parent));
-    for SlotMove { from, .. } in moves {
-        changes += reparenting::plan(ProjectSlot::new(parent, from), project, configuration);
-    }
-    if focus == FocusIntent::Follow {
-        changes += set_focus(
-            Some(FocusableTarget::Project(project)),
-            KeyboardFocusReason::AddSlotContent,
-        );
-    }
+    // The `Group` change creates the project that may take the focus. It also collapses the
+    // selection in the parent's matrix, so the new selection follows it.
+    changes += focus_changes;
     changes
+}
+
+/// The selection that covers all `grouped` slots in the new project's matrix, around the slot that
+/// the parent's `focused` slot moves to.
+fn grouped_selection(focused: SlotPosition, grouped: &[SlotPosition]) -> Selection {
+    // A selection holds only offsets from the focused slot. The grouped slots keep their
+    // arrangement, so their offsets in the parent also apply in the new project.
+    let bounds = matrix_bounding_box(grouped.iter().map(|&position| position.into()));
+    Selection::from_rect(focused, bounds)
 }
 
 /// Plans ungrouping the non-empty `project`, and selecting its ungrouped slots when the focus moves
@@ -62,12 +80,8 @@ pub fn plan(
 ///    [`ungrouped_selection`]). The project's removal would otherwise move the focus to the parent
 ///    project.
 /// 2. Slots of the parent that are in the way are pushed aside.
-/// 3. Each of the project's slots is re-parented under the parent's matrix. This happens while the
-///    project is still placed, so the slots animate from where they are.
-/// 4. The project's topology node is removed. Its slots are no longer below it.
-/// 5. The `Ungroup` change moves the slots into the parent's configuration and removes the
-///    project there.
-/// 6. When the focus moved, the selection reaches from the focused slot to the opposite corner. It
+/// 3. The `Ungroup` change moves the slots into the parent and removes the project.
+/// 4. When the focus moved, the selection reaches from the focused slot to the opposite corner. It
 ///    comes last, so that it survives the focus and configuration changes before it.
 pub fn plan_ungroup(
     project: ProjectId,
@@ -89,10 +103,7 @@ pub fn plan_ungroup(
         UngroupingFocus::MoveToUngroupedSlots => {
             let (focused, selection) =
                 ungrouped_focus(project, slot, &moves, &destinations, configuration);
-            changes += set_focus(
-                Some(focused.focusable_target()),
-                KeyboardFocusReason::Ungroup,
-            );
+            changes += set_focus(Some(focused.target()), KeyboardFocusReason::Ungroup);
             selection
         }
         UngroupingFocus::Keep => None,
@@ -101,10 +112,6 @@ pub fn plan_ungroup(
         parent,
         configuration.ungroup_pushes(parent, slot, &destinations),
     );
-    for SlotMove { from, .. } in moves {
-        changes += reparenting::plan(ProjectSlot::new(project, from), parent, configuration);
-    }
-    changes <<= TopologyChange::Remove(DesktopTarget::Project(project, ProjectPart::Project));
     changes <<= ConfigurationChange::Ungroup { slot: project_slot };
     if let Some(ungrouped) = selection {
         changes <<= DesktopChange::SetSelection(ungrouped);

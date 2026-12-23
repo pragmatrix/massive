@@ -316,7 +316,7 @@ async fn a_slot_tool_acts_only_inside_its_mcp_root() -> Result<()> {
         );
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Instance(instance_a))
+            Some(DesktopTarget::Instance(instance_a))
         );
         Ok(())
     })
@@ -510,7 +510,7 @@ async fn a_slot_tool_leaves_a_selection_in_another_project_alone() -> Result<()>
         let labs_a = project_at(&system, "/labs-a");
         system.transact(
             set_focus(
-                Some(FocusableTarget::Project(labs_a)),
+                Some(DesktopTarget::Project(labs_a)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -540,8 +540,6 @@ async fn a_slot_tool_leaves_a_selection_in_another_project_alone() -> Result<()>
 #[tokio::test]
 async fn ungrouping_the_project_that_holds_the_selection_collapses_it() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting animates the slot content, which allocates animation time from a frame.
-        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -586,7 +584,7 @@ async fn ungrouping_the_project_that_holds_the_selection_collapses_it() -> Resul
         };
         system.transact(
             set_focus(
-                Some(FocusableTarget::Launcher(first)),
+                Some(DesktopTarget::Launcher(first)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -612,7 +610,6 @@ async fn ungrouping_the_project_that_holds_the_selection_collapses_it() -> Resul
         run(&mut system, &mut instance_manager, command)?;
 
         assert_eq!(system.selection, Selection::default());
-        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -735,7 +732,7 @@ async fn a_slot_tool_refuses_to_nest_projects_beyond_the_limit() -> Result<()> {
                 first
             };
             configuration.assign_slot(
-                Some(host),
+                host,
                 slot,
                 SlotAssignment::Project(NamedProject::new(nested, "nested")),
             );
@@ -745,12 +742,12 @@ async fn a_slot_tool_refuses_to_nest_projects_beyond_the_limit() -> Result<()> {
         let (outer, inner) = (ProjectId::new(), ProjectId::new());
         let free = SlotPosition::new(2, 0);
         configuration.assign_slot(
-            Some(labs_a),
+            labs_a,
             free,
             SlotAssignment::Project(NamedProject::new(outer, "outer")),
         );
         configuration.assign_slot(
-            Some(outer),
+            outer,
             first,
             SlotAssignment::Project(NamedProject::new(inner, "inner")),
         );
@@ -791,8 +788,6 @@ async fn a_slot_tool_refuses_to_nest_projects_beyond_the_limit() -> Result<()> {
 #[tokio::test]
 async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting animates the slot content, which allocates animation time from a frame.
-        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
@@ -806,8 +801,8 @@ async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
             &[AccessScope::Organize, AccessScope::Act],
         )?;
         let labs_a = project_at(&system, "/labs-a");
-        let shell_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
-        let focused = Some(FocusableTarget::Instance(instance_a));
+        let shell_a = system.launcher_of(instance_a);
+        let focused = Some(DesktopTarget::Instance(instance_a));
 
         let start = serde_json::json!({ "launcher_id": uuid::Uuid::from(shell_a).to_string() });
         let ToolCallPlan::Issue {
@@ -848,7 +843,7 @@ async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
             &mut instance_manager,
             TransactionEffectsMode::Setup,
         )?;
-        assert!(system.aggregates.instances.contains_key(&instance));
+        assert!(system.is_present(&instance));
         assert_eq!(system.keyboard_focus.focused(), focused);
 
         let group = serde_json::json!({
@@ -871,7 +866,6 @@ async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
             Some(SlotContent::Project(created_project(&grouped)))
         );
         assert_eq!(system.keyboard_focus.focused(), focused);
-        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await

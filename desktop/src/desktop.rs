@@ -20,14 +20,13 @@ use massive_renderer::RenderPacing;
 use massive_shell::{AsyncWindowRenderer, InstanceWindows, ShellWindow};
 
 use crate::DesktopEnvironment;
+use crate::controls::{InstanceRoot, InstanceTitleBarMetrics, instance_extent};
 use crate::desktop_system::change::{Changes, DesktopChange, DesktopSystemEffect};
 use crate::desktop_system::{
     DesktopCommand, DesktopSystem, FocusIntent, Planned, StartInstance, TransactionEffectsMode,
 };
 use crate::instance_manager::{InstanceEnd, InstanceManager};
-use crate::instance_presenter::{
-    InstanceKind, InstanceRoot, InstanceTitleBarMetrics, instance_extent,
-};
+use crate::instance_store::InstanceKind;
 use crate::policy::colors;
 use crate::policy::constants::lifecycle;
 use crate::projects::persistence::{self, ConfigurationPersistence};
@@ -79,8 +78,8 @@ impl Desktop {
         let boot_parameters = configuration[boot_launcher].params.clone();
 
         // The desktop task's change queue: installed by the shell's task context for an instance
-        // that draws its own windows (ADR 0008). Presenters submit their handles through the
-        // ambient accessors.
+        // that draws its own windows (ADR 0008). Controls submit their handles through the
+        // task context.
 
         let (outputs_tx, mut outputs_rx) = unbounded_channel();
         let socket_path = desktop_socket_path(&projects_dir(&env)?);
@@ -159,7 +158,7 @@ impl Desktop {
         // placements come from this same instance the commands were read from.
         let configuration_commands = to_commands(&configuration);
 
-        let mut system = DesktopSystem::new(env, default_size, title_bar_metrics, configuration)?;
+        let mut system = DesktopSystem::new(env, default_size, title_bar_metrics, configuration);
 
         // The session boots into the startup launcher the configuration names. The
         // load gives a launcher-less configuration one, and the fallback derived
@@ -532,7 +531,7 @@ fn finalize_desktop_frame(
     submission.submit_to(window_context.renderer)?;
 
     window_context.presentation_state.sync(
-        system.window_presentation_state(window_context.renderer.geometry().surface_size())?,
+        system.window_presentation_state(window_context.renderer.geometry().surface_size()),
         window_context.window,
     );
     Ok(())

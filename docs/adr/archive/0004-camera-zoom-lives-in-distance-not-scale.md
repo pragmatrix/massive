@@ -1,5 +1,8 @@
 # Camera zoom lives in a dolly distance, not a model scale
 
+**Solves:** A camera transition that zooms moves content steadily towards its new place, where
+zooming out could sway the content about 100 pixels to one side and back.
+
 Supersedes the "morph feel" decision of ADR 0003. `PixelCamera` stored zoom as a uniform model `scale: f64` that multiplied the camera space; transitions lerped that model scale against the moving `look_at` anchor as two independent channels at the same eased `t`. Because the two channels are a product, a flat-band zoom-out (focus an instance, then the overview) traced a quadratic screen path and visibly swayed ~100px to one side and back instead of zooming monotonic. The camera's "zoom" is now a dolly distance along its view axis with the model scale removed; a quotient-of-`distance` projection is strictly monotonic, so the same transition never backtracks regardless of how the `look_at` anchor moves.
 
 ## Status: accepted, implemented

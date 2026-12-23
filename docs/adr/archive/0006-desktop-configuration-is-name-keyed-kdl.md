@@ -1,5 +1,8 @@
 # Desktop configuration is a name-keyed KDL file, edited surgically and persisted on change
 
+**Solves:** The desktop configuration survives restarts in a file that a person can edit by hand,
+and the desktop's own writes keep the comments and formatting of that file.
+
 > **Superseded by [ADR 0013](./0013-desktop-configuration-is-json-derived-from-the-aggregate.md):
 > the configuration is stored as JSON, derived from the aggregate at every flush.**
 

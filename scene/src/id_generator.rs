@@ -10,7 +10,7 @@ use crate::{Id, Object};
 
 /// One generator per object kind, indexed by [`Object::INDEX`].
 ///
-/// One lock for all kinds, because every task that creates objects and the lifetime stage that
+/// One lock for all kinds, because every task that creates objects and the lifetime processor that
 /// releases them share these id spaces.
 static GENERATORS: Mutex<[Generator; OBJECT_KINDS]> =
     Mutex::new([const { Generator::new() }; OBJECT_KINDS]);
@@ -19,8 +19,8 @@ pub fn acquire<T: Object>() -> Id<T> {
     Id::from_index(GENERATORS.lock()[T::INDEX].acquire())
 }
 
-/// Return the ids of ended objects, so later objects can reuse them. The lifetime stage calls this
-/// once per scene change batch, after resolving it (ADR 0040).
+/// Return the ids of ended objects, so later objects can reuse them. The lifetime processor calls
+/// this once per scene change batch, after resolving it (ADR 0040).
 pub(crate) fn release_all(ended: &[TaggedId]) {
     if ended.is_empty() {
         return;
@@ -58,6 +58,10 @@ impl Generator {
     }
 
     fn release(&mut self, index: u32) {
+        assert!(
+            index < self.next_index,
+            "Released id {index} was never handed out"
+        );
         self.free_list.push(index);
     }
 }

@@ -1,23 +1,17 @@
 //! What the host's window shows of the desktop: its title, the cursor, and where the IME composes.
 
-use anyhow::Result;
-
 use massive_applications::ViewId;
-use massive_geometry::{BoxPx, Point, Rect, SizePx};
+use massive_geometry::{BoxPx, Point, Rect, SizePx, Vector3};
 use massive_renderer::RenderGeometry;
 
 use super::{DesktopSystem, DesktopTarget};
-use crate::coordinate_mapper::CoordinateMapper;
+use crate::controls::TITLE_SEPARATOR;
 use crate::instance_manager::ViewPath;
-use crate::instance_presenter::TITLE_SEPARATOR;
 use crate::window_state::WindowPresentationState;
 
 impl DesktopSystem {
-    pub fn window_presentation_state(
-        &self,
-        surface_size: SizePx,
-    ) -> Result<WindowPresentationState> {
-        let (view_path, view_window_state) = self.focused_view_window_state()?.unzip();
+    pub fn window_presentation_state(&self, surface_size: SizePx) -> WindowPresentationState {
+        let (view_path, view_window_state) = self.focused_view_window_state().unzip();
         let view_window_state = view_window_state.unwrap_or_default();
         let (ime_view, input_area) =
             self.window_ime(view_path.zip(view_window_state.ime_area), surface_size);
@@ -25,13 +19,13 @@ impl DesktopSystem {
         let cursor = view_window_state.cursor;
         // Pointer-feedback state drives cursor visibility (hidden during keyboard navigation).
         let cursor_visible = self.event_router.pointer_focus().is_some();
-        Ok(WindowPresentationState {
+        WindowPresentationState {
             title,
             cursor_visible,
             cursor,
             ime_view,
             input_area,
-        })
+        }
     }
 
     /// The view the IME composes for, and where macOS places its text input UI. Only a focused
@@ -45,7 +39,7 @@ impl DesktopSystem {
         let ime_view = focused_ime.map(|(view_path, _)| view_path.view);
         let ime_target = focused_ime.map(|(view_path, area)| {
             (
-                DesktopTarget::view(view_path.instance, view_path.view),
+                DesktopTarget::View(view_path.instance, view_path.view),
                 area,
             )
         });
@@ -59,47 +53,54 @@ impl DesktopSystem {
         ime: Option<(DesktopTarget, Rect)>,
         surface_size: SizePx,
     ) -> Option<BoxPx> {
-        // Projected through the camera's target, so the area moves once instead of following an
-        // animation; placements are layout targets already.
-        let geometry = RenderGeometry::new(surface_size, *self.camera.target());
-        let mapper =
-            CoordinateMapper::new(&self.aggregates.hierarchy, &self.layout_state, &geometry);
         let (target, ime_area) = match ime {
             Some((target, area)) => (target, Some(area)),
-            None => (self.focused_target()?, None),
+            None => (self.keyboard_focus.focused()?, None),
         };
-        let surface = mapper.surface(&target)?;
-        let area = ime_area.unwrap_or_else(|| Rect::from_size(surface.size));
+        let shown = self
+            .control
+            .layout_item_of(target, self.aggregates.topology())?
+            .target_box()
+            .filter(|target| target.visible)?;
+        let area = ime_area.unwrap_or_else(|| shown.bounds.size.xy().to_rect());
+
+        // Projected through the camera's target, so the area moves once instead of following an
+        // animation. The target's box is where it is once its animations have ended already.
+        let geometry = RenderGeometry::new(surface_size, *self.camera.target());
+        let transform = shown.bounds.pivoted_at_origin().to_matrix4();
         let corners = area
             .to_quad()
             .into_iter()
-            .map(|corner| mapper.to_surface(corner, &surface))
+            .map(|corner| {
+                let corner = Vector3::new(corner.x, corner.y, 0.0);
+                geometry
+                    .project_to_surface(corner, &transform, shown.space)
+                    .expect("a visible target lies in front of the camera")
+            })
             .collect();
         Some(surface_bounds(corners))
     }
 
     fn window_title(&self, terminal_title: String) -> String {
-        // Window title suffixes are configuration names, read from the aggregate, not
-        // from presenters.
-        let launcher = self
-            .focused_target()
-            .and_then(|target| self.aggregates.hierarchy.launcher_of_target(&target))
+        let topology = self.aggregates.topology();
+        let focused = self.keyboard_focus.focused();
+        let launcher = focused
+            .and_then(|target| topology.launcher_of_target(target))
             .map(|id| {
                 self.aggregates
                     .configuration
                     .launcher(id)
-                    .expect("Focused launcher has no presenter")
+                    .expect("the focused launcher is configured")
                     .name
                     .as_str()
             });
-        let project = self
-            .focused_target()
-            .map(|target| self.aggregates.hierarchy.project_of_target(&target))
+        let project = focused
+            .map(|target| topology.project_of_target(target))
             .map(|id| {
                 self.aggregates
                     .configuration
                     .project(id)
-                    .expect("Focused project has no presenter")
+                    .expect("the focused project is configured")
                     .name
                     .as_str()
             });

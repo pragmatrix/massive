@@ -1,6 +1,6 @@
 use std::ops::{Mul, MulAssign};
 
-use crate::{Matrix4, Point, Quaternion, ToVector3, Vector3};
+use crate::{Matrix4, Point, Quaternion, Ray, ToVector3, Vector3};
 
 /// A uniform scale and a rotation around a local point, the pivot, followed by a translation that
 /// moves the pivot to `translate`. The transform itself does not record which point is its pivot.
@@ -86,6 +86,17 @@ impl Transform {
             return vector;
         }
         self.rotate * (vector * self.scale)
+    }
+
+    /// Maps `ray` through this transform.
+    ///
+    /// The direction is not normalized, so the same `t` names the same point on both rays. Hits in
+    /// boxes of different scales can therefore be compared by `t`.
+    pub fn transform_ray(&self, ray: &Ray) -> Ray {
+        Ray::new(
+            self.transform_point(ray.origin),
+            self.transform_vector(ray.dir),
+        )
     }
 
     pub fn inverse(&self) -> Self {
@@ -189,16 +200,16 @@ impl Transform {
 
     /// The same mapping as this transform, which is pivoted at `pivot`, but pivoted at the local
     /// origin. The returned `translate` is the image of the origin.
-    pub fn pivoted_at_origin(self, pivot: Point) -> Self {
-        let pivot = pivot.with_z(0.0);
+    pub fn pivoted_at_origin(self, pivot: impl Into<Vector3>) -> Self {
+        let pivot = pivot.into();
         let origin_translation = self.translate + self.rotate * (-pivot * self.scale);
         Self::new(origin_translation, self.rotate, self.scale)
     }
 
     /// The same mapping as this transform, which is pivoted at the local origin, but pivoted at
     /// `pivot`. The returned `translate` is the image of `pivot`.
-    pub fn pivoted_at(self, pivot: Point) -> Self {
-        let pivot = pivot.with_z(0.0);
+    pub fn pivoted_at(self, pivot: impl Into<Vector3>) -> Self {
+        let pivot = pivot.into();
         let pivot_translation = self.translate + self.rotate * (pivot * self.scale);
         Self::new(pivot_translation, self.rotate, self.scale)
     }
@@ -272,6 +283,7 @@ mod tests {
     use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
 
     use super::*;
+    use crate::{Size, Size3, TransformedBox};
 
     /// A transform that halves its scale and moves zooms about the point it keeps in place, so a
     /// child laid out in it does not drift away from that point on the way.
@@ -298,5 +310,39 @@ mod tests {
             "{:?}",
             half.rotate
         );
+    }
+
+    /// A small box near the camera and a large box far away compare by their distance along the
+    /// world ray. Re-normalizing the local direction would measure `t` in each box's own units and
+    /// put the far box in front.
+    #[test]
+    fn hits_in_differently_scaled_boxes_compare_by_t() {
+        let world_ray = Ray::new(
+            (30.0, -20.0, 1000.0),
+            Vector3::new(0.1, 0.2, -1.0).normalize(),
+        );
+        let at = |t: f64| world_ray.origin + world_ray.dir * t;
+        let far = TransformedBox::new(
+            Transform::new(at(900.0), Quaternion::from_rotation_z(0.3), 4.0),
+            Size3::planar(Size::new(100.0, 100.0)),
+        );
+        let near = TransformedBox::new(
+            Transform::new(at(400.0), Quaternion::from_rotation_x(0.2), 0.25),
+            (40.0, 40.0, 20.0),
+        );
+
+        let hit_in = |placed_box: TransformedBox| {
+            let transform = placed_box.pivoted_at_origin();
+            let local_ray = transform.inverse().transform_ray(&world_ray);
+            let hit = local_ray.intersect_box(placed_box.bounds()).unwrap();
+            let world_pos = transform.transform_point(hit.local_pos);
+            assert!((world_pos - at(hit.t)).length() < 1e-9, "{hit:?}");
+            hit
+        };
+
+        let far_hit = hit_in(far);
+        let near_hit = hit_in(near);
+        assert!((far_hit.t - 900.0).abs() < 1e-9, "{far_hit:?}");
+        assert!(near_hit.t < far_hit.t, "{near_hit:?}");
     }
 }

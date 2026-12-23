@@ -1,11 +1,11 @@
+use std::collections::HashMap;
+
 use anyhow::Result;
 use log::error;
 
 use super::change::{Changes, DesktopChange, set_focus};
 use super::topology::DesktopTopology;
-use super::{
-    DesktopSystem, Direction, FocusableTarget, KeyboardFocusReason, LauncherMap, ProjectMap,
-};
+use super::{DesktopSystem, DesktopTarget, Direction, KeyboardFocusReason};
 use crate::projects::{
     LaunchProfileId, ProjectId, ProjectSlot, RuntimeConfiguration, SlotContent, SlotPosition,
 };
@@ -33,12 +33,16 @@ enum VerticalDirection {
     Down,
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct NavigationControl {
+/// What navigation remembers from one step to the next.
+#[derive(Debug, Default)]
+pub struct NavigationState {
     column_affinity: Option<u32>,
+    /// The slot where entering a project continues, which is the one of its slots that had the
+    /// focus last. A project whose slots never had the focus has no entry.
+    focus_slots: HashMap<ProjectId, SlotPosition>,
 }
 
-impl NavigationControl {
+impl NavigationState {
     /// Computes the column affinity a navigation step would produce, without mutating.
     ///
     /// Horizontal moves clear the affinity; the first vertical move latches the origin
@@ -63,11 +67,27 @@ impl NavigationControl {
     pub fn commit_column_affinity(&mut self, column_affinity: Option<u32>) {
         self.column_affinity = column_affinity;
     }
+
+    /// Returns the slot where entering `project` continues, or `None` when none of its slots had
+    /// the focus. The slot may be unassigned since.
+    pub fn focus_slot(&self, project: ProjectId) -> Option<SlotPosition> {
+        self.focus_slots.get(&project).copied()
+    }
+
+    /// Makes `slot` the one where entering its project continues.
+    pub fn remember_focus_slot(&mut self, slot: ProjectSlot) {
+        self.focus_slots.insert(slot.project, slot.position);
+    }
+
+    /// Forgets the focus slot of a removed `project`.
+    pub fn forget_focus_slot(&mut self, project: ProjectId) {
+        self.focus_slots.remove(&project);
+    }
 }
 
 #[derive(Debug, Clone)]
 pub struct NavigationPlan {
-    candidate: FocusableTarget,
+    candidate: DesktopTarget,
     column_affinity: Option<u32>,
 }
 
@@ -95,11 +115,8 @@ impl DesktopSystem {
         };
 
         let Some(plan) = plan_navigation_candidate(
-            &self.aggregates.hierarchy,
-            &self.aggregates.projects,
-            &self.aggregates.launchers,
-            &self.aggregates.configuration,
-            &self.navigation_control,
+            self.aggregates.topology(),
+            &self.navigation_state,
             focused,
             direction,
         ) else {
@@ -123,20 +140,14 @@ impl DesktopSystem {
 
     pub(super) fn zoom_geometry(&self) -> ZoomGeometry<'_> {
         ZoomGeometry::new(
-            &self.aggregates.hierarchy,
-            &self.aggregates.configuration,
-            &self.layout_state,
+            &self.control,
+            self.aggregates.topology(),
             self.window_state.inner_size,
         )
     }
 
     pub(super) fn focus_targets(&self) -> FocusTargets<'_> {
-        FocusTargets::new(
-            &self.aggregates.hierarchy,
-            &self.aggregates.configuration,
-            &self.aggregates.projects,
-            &self.aggregates.launchers,
-        )
+        FocusTargets::new(self.aggregates.topology(), &self.navigation_state)
     }
 }
 
@@ -145,18 +156,16 @@ impl DesktopSystem {
 /// Resolves the candidate target and the column affinity the step would commit.
 /// Call `apply_navigation_plan` to commit the affinity once the move is taken.
 fn plan_navigation_candidate(
-    hierarchy: &DesktopTopology,
-    projects: &ProjectMap,
-    launchers: &LauncherMap,
-    configuration: &RuntimeConfiguration,
-    navigation_control: &NavigationControl,
-    from: FocusableTarget,
+    topology: DesktopTopology<'_>,
+    navigation_state: &NavigationState,
+    from: DesktopTarget,
     direction: Direction,
 ) -> Option<NavigationPlan> {
-    let origin = resolve_navigation_origin(hierarchy, configuration, from)?;
+    let configuration = topology.configuration;
+    let origin = resolve_navigation_origin(topology, from)?;
     let origin_position = navigation_origin_position(configuration, origin);
-    let column_affinity = navigation_control.plan_column_affinity(direction, origin_position);
-    let matrix_navigation = MatrixNavigation::new(hierarchy, configuration);
+    let column_affinity = navigation_state.plan_column_affinity(direction, origin_position);
+    let matrix_navigation = MatrixNavigation::new(topology);
     let step = navigate_from_origin(matrix_navigation, origin, direction, column_affinity)?;
     // An escape into an ancestor matrix re-latches the vertical affinity from the column of the
     // slot hosting the origin there; the nested matrix's column means nothing in it.
@@ -165,12 +174,12 @@ fn plan_navigation_candidate(
         _ => column_affinity,
     };
     let target = match step.target {
-        FocusableTarget::Project(project) => {
-            remembered_project_target(projects, configuration, project)
+        DesktopTarget::Project(project) => {
+            remembered_project_target(navigation_state, configuration, project)
         }
         target => target,
     };
-    let candidate = resolve_navigation_focus_target(hierarchy, launchers, target, direction);
+    let candidate = resolve_navigation_focus_target(topology, target, direction);
     Some(NavigationPlan {
         candidate,
         column_affinity,
@@ -181,49 +190,49 @@ fn plan_navigation_candidate(
 /// moving back to where focus came from restores it. A project without a remembered focus slot
 /// is focused as a slot, and so is a nested project the descent reaches without one.
 fn remembered_project_target(
-    projects: &ProjectMap,
+    navigation_state: &NavigationState,
     configuration: &RuntimeConfiguration,
     project: ProjectId,
-) -> FocusableTarget {
-    let remembered = projects
-        .get(&project)
-        .and_then(|presenter| presenter.last_focused_slot)
+) -> DesktopTarget {
+    let remembered = navigation_state
+        .focus_slot(project)
         .and_then(|slot| configuration.content_at((project, slot)));
 
     match remembered {
         Some(SlotContent::Project(nested)) => {
-            remembered_project_target(projects, configuration, nested)
+            remembered_project_target(navigation_state, configuration, nested)
         }
-        Some(content) => content.focusable_target(),
-        None => FocusableTarget::Project(project),
+        Some(content) => content.target(),
+        None => DesktopTarget::Project(project),
     }
 }
 
 fn resolve_navigation_origin(
-    hierarchy: &DesktopTopology,
-    configuration: &RuntimeConfiguration,
-    from: FocusableTarget,
+    topology: DesktopTopology<'_>,
+    from: DesktopTarget,
 ) -> Option<NavigationOrigin> {
     match from {
-        FocusableTarget::Launcher(launcher_id) => configuration
+        DesktopTarget::Launcher(launcher_id) => topology
+            .configuration
             .slot_of_content(launcher_id)
             .map(NavigationOrigin::MatrixSlot),
-        FocusableTarget::Project(project) => configuration
+        DesktopTarget::Project(project) => topology
+            .configuration
             .slot_of_content(project)
             .map(NavigationOrigin::MatrixSlot),
-        FocusableTarget::Instance(instance_id) => {
-            let launcher = hierarchy.launcher_of_instance(instance_id);
-            let index = hierarchy
-                .launcher_instances(launcher)
-                .position(|instance| instance == instance_id)?;
+        DesktopTarget::Instance(instance_id) => {
+            let launcher = topology.instances[instance_id].launcher();
+            let index = topology
+                .instances
+                .of_launcher(launcher)
+                .iter()
+                .position(|instance| *instance == instance_id)?;
             Some(NavigationOrigin::Child { launcher, index })
         }
-        FocusableTarget::View(instance, _) => resolve_navigation_origin(
-            hierarchy,
-            configuration,
-            FocusableTarget::Instance(instance),
-        ),
-        FocusableTarget::Desktop => None,
+        DesktopTarget::View(instance, _) => {
+            resolve_navigation_origin(topology, DesktopTarget::Instance(instance))
+        }
+        DesktopTarget::Desktop => None,
     }
 }
 
@@ -257,23 +266,21 @@ fn navigate_from_origin(
 
 /// Normalizes a raw navigation result into a concrete, focusable target.
 ///
-/// Matrix navigation may return a `Launcher` shell. This step converts launcher
-/// targets into concrete child instances when appropriate, and an instance resolves
-/// to its view when it has one. A project
-/// target stays the project (ADR 0018). This is the directional variant of
-/// `DesktopSystem::slot_focus_target`: a launcher without a focus anchor picks its edge instance by
-/// direction.
+/// Matrix navigation may return a `Launcher` shell. This step converts launcher targets into
+/// concrete child instances when appropriate, and an instance resolves to its view when it has one.
+/// A project target stays the project (ADR 0018). This is the directional variant of
+/// [`FocusTargets::slot_focus_target`]: a launcher whose visor has no center instance picks its
+/// edge instance by direction.
 fn resolve_navigation_focus_target(
-    topology: &DesktopTopology,
-    launchers: &LauncherMap,
-    target: FocusableTarget,
+    topology: DesktopTopology<'_>,
+    target: DesktopTarget,
     direction: Direction,
-) -> FocusableTarget {
+) -> DesktopTarget {
     match target {
-        FocusableTarget::Launcher(launcher_id) => {
-            concrete_navigation_target(topology, launchers, launcher_id, direction)
+        DesktopTarget::Launcher(launcher_id) => {
+            concrete_navigation_target(topology, launcher_id, direction)
         }
-        FocusableTarget::Instance(instance) => topology.instance_focus_target(instance),
+        DesktopTarget::Instance(instance) => topology.instance_focus_target(instance),
         target => target,
     }
 }
@@ -281,31 +288,26 @@ fn resolve_navigation_focus_target(
 /// Chooses a concrete focus target for a launcher.
 ///
 /// If the launcher has instances, returns the preferred instance's focus target for the
-/// direction: the visor's focus anchor when it has one, otherwise the edge instance the direction
-/// enters from.
+/// direction: the visor's center instance when it has one, otherwise the edge instance the
+/// direction enters from.
 /// Otherwise, it falls back to the launcher itself.
 fn concrete_navigation_target(
-    topology: &DesktopTopology,
-    launchers: &LauncherMap,
+    topology: DesktopTopology<'_>,
     launcher_id: LaunchProfileId,
     direction: Direction,
-) -> FocusableTarget {
-    // A launcher without a presenter falls back to itself.
-    let Some(launcher) = launchers.get(&launcher_id) else {
-        return FocusableTarget::Launcher(launcher_id);
-    };
-    let focus_anchor_instance = launcher.focus_anchor_instance;
-
-    let instances: Vec<_> = topology.launcher_instances(launcher_id).collect();
-    let preferred_index = focus_anchor_instance
-        .and_then(|focused| instances.iter().position(|instance| *instance == focused));
+) -> DesktopTarget {
+    let instances = topology.instances.of_launcher(launcher_id);
+    let preferred_index = topology
+        .instances
+        .center_visor_instance(launcher_id)
+        .and_then(|center| instances.iter().position(|instance| *instance == center));
 
     if let Some(target_index) =
         select_concrete_instance_index(instances.len(), direction, preferred_index)
     {
         topology.instance_focus_target(instances[target_index])
     } else {
-        FocusableTarget::Launcher(launcher_id)
+        DesktopTarget::Launcher(launcher_id)
     }
 }
 
@@ -379,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn concrete_instance_selection_prefers_focus_anchor_when_available() {
+    fn concrete_instance_selection_prefers_the_center_instance() {
         assert_eq!(
             select_concrete_instance_index(4, Direction::Left, Some(2)),
             Some(2)
@@ -387,7 +389,7 @@ mod tests {
     }
 
     #[test]
-    fn concrete_instance_selection_ignores_invalid_focus_anchor() {
+    fn concrete_instance_selection_ignores_an_invalid_center_instance() {
         assert_eq!(
             select_concrete_instance_index(2, Direction::Right, Some(7)),
             Some(0)
@@ -395,15 +397,15 @@ mod tests {
     }
 
     #[test]
-    fn navigation_control_clears_column_affinity_on_horizontal_navigation() {
-        let mut control = NavigationControl::default();
+    fn navigation_state_clears_column_affinity_on_horizontal_navigation() {
+        let mut state = NavigationState::default();
 
-        let vertical = control.plan_column_affinity(Direction::Down, Some((3, 0).into()));
-        control.commit_column_affinity(vertical);
-        let horizontal = control.plan_column_affinity(Direction::Right, Some((3, 1).into()));
-        control.commit_column_affinity(horizontal);
-        let next_vertical = control.plan_column_affinity(Direction::Up, Some((1, 1).into()));
-        control.commit_column_affinity(next_vertical);
+        let vertical = state.plan_column_affinity(Direction::Down, Some((3, 0).into()));
+        state.commit_column_affinity(vertical);
+        let horizontal = state.plan_column_affinity(Direction::Right, Some((3, 1).into()));
+        state.commit_column_affinity(horizontal);
+        let next_vertical = state.plan_column_affinity(Direction::Up, Some((1, 1).into()));
+        state.commit_column_affinity(next_vertical);
 
         assert_eq!(vertical, Some(3));
         assert_eq!(horizontal, None);
@@ -411,14 +413,14 @@ mod tests {
     }
 
     #[test]
-    fn navigation_control_reset_all_clears_affinity() {
-        let mut control = NavigationControl::default();
+    fn navigation_state_reset_all_clears_affinity() {
+        let mut state = NavigationState::default();
 
-        let initial = control.plan_column_affinity(Direction::Down, Some((4, 0).into()));
-        control.commit_column_affinity(initial);
-        control.commit_column_affinity(None);
-        let vertical = control.plan_column_affinity(Direction::Down, Some((2, 1).into()));
-        control.commit_column_affinity(vertical);
+        let initial = state.plan_column_affinity(Direction::Down, Some((4, 0).into()));
+        state.commit_column_affinity(initial);
+        state.commit_column_affinity(None);
+        let vertical = state.plan_column_affinity(Direction::Down, Some((2, 1).into()));
+        state.commit_column_affinity(vertical);
 
         assert_eq!(vertical, Some(2));
     }

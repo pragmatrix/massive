@@ -1,13 +1,19 @@
 # Visor panels
 
-Status: **draft, decisions taken, not approved** (2026-11-07, revised 2026-11-14). The decisions
+Status: **draft, partially superseded** (2026-11-07, revised 2026-11-14). The initial decisions
 were taken in three design sessions. The first one planned view columns inside one instance. The
 second one unified view columns with the visor and is recorded in
 [ADR 0045](../adr/0045-a-visor-is-an-arc-of-panels-laid-out-by-a-stage.md). The third one moved the
 layout from the instance into the desktop and is recorded in
-[ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md). Each document in this directory
-covers one part of the work and lists its own decisions and open questions. The documents are meant
-to be fleshed out further before any of them is implemented.
+[ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md). Since then,
+[ADR 0050](../adr/archive/0050-structural-animations-run-in-the-renderer.md) moved structural
+animations into the renderer, and the revised
+[ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md) and
+[ADR 0052](../adr/archive/0052-controls.md) replaced the stage tree, `SyncChildren`, `Stage` trait, and
+client-side placement movements across documents 03 and 05 to 08 with recursive controls,
+pure 3D layouters, and an in-task `LayoutProcessor`. Those documents still hold the detailed visor
+geometry, panel sliding, and connector routing designs, and need updating to match ADR 0046,
+ADR 0050, and ADR 0052 before implementation.
 
 ## Goal
 
@@ -28,9 +34,12 @@ tree, a stage, a stage's parent side and child side, and the placed node.
 
 - **Panel**: one unit of a visor. A panel holds a vertical stack of one or more views of one
   instance. A launcher's visor places the panels of all its instances side by side on one arc, with
-  no space between them. A panel is a target that its instance and its panel index identify. This
-  replaces the term "view column" of the first session. It also replaces the earlier meaning of
-  "panel", which was the rect that holds all of an instance's content.
+  no space between them. Under the revised
+  [ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md) and
+  [ADR 0052](../adr/archive/0052-controls.md), a panel is a `PanelControl` rather than a target in the
+  target tree (identified within its launcher by its instance and panel index). This replaces the
+  term "view column" of the first session and the earlier meaning of "panel", which was the rect
+  that holds all of an instance's content.
 - **Layout metadata**: what a view declares about its place. It consists of a panel index, a stack
   index, the view's ports, and its outgoing connectors.
 - **Panel index** and **stack index**: the two numbers in a view's layout metadata. The panel index

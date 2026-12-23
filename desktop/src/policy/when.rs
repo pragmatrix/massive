@@ -2,7 +2,6 @@
 //!
 //! Each rule is named after its situation and is a pure function of the facts its caller passes in.
 
-use crate::DirectionBias;
 use crate::desktop_system::{Direction, FocusIntent, KeyFocus};
 use crate::policy::constants;
 use crate::projects::Project;
@@ -22,6 +21,29 @@ pub fn removing_slot_content(instances_run_below: bool) -> RemovingSlotContent {
         return RemovingSlotContent::KeepWhileInstancesRun;
     }
     RemovingSlotContent::Remove
+}
+
+/// Where the focus goes when slots are grouped into a new project (ADR 0026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GroupingFocus {
+    /// The focus stays, and a selection in the grouped slots' matrix collapses (ADR 0025).
+    Keep,
+    /// The focus stays on its content, and the selection covers the grouped slots around it.
+    SelectGroupedSlots,
+    /// The new project takes the focus.
+    MoveToNewProject,
+}
+
+/// A lone grouped project gives the focus to the new project, so that Cmd+Shift+G undoes the
+/// grouping. With the focus left on the grouped project, nothing would count as extended, and
+/// Cmd+Shift+G would ungroup the focused project instead of the new one (ADR 0029).
+#[must_use]
+pub fn grouping_focus(intent: FocusIntent, grouping_lone_project: bool) -> GroupingFocus {
+    match intent {
+        FocusIntent::Keep => GroupingFocus::Keep,
+        FocusIntent::Follow if grouping_lone_project => GroupingFocus::MoveToNewProject,
+        FocusIntent::Follow => GroupingFocus::SelectGroupedSlots,
+    }
 }
 
 /// What Cmd+Shift+G does (ADR 0026).
@@ -234,15 +256,19 @@ pub fn booting(startup_resolves: bool) -> Booting {
 /// A candidate for the keyboard focus after the focused instance stops.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceSuccessor {
-    Neighbor(DirectionBias),
+    /// The instance before it on the visor.
+    Previous,
+    /// The instance after it on the visor.
+    Next,
     Launcher,
 }
 
 /// The candidates in order of preference. The first that exists takes the focus.
 #[must_use]
-pub fn stopping_focused_instance() -> [InstanceSuccessor; 2] {
+pub fn stopping_focused_instance() -> [InstanceSuccessor; 3] {
     [
-        InstanceSuccessor::Neighbor(DirectionBias::Begin),
+        InstanceSuccessor::Previous,
+        InstanceSuccessor::Next,
         InstanceSuccessor::Launcher,
     ]
 }

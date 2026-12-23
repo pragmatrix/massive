@@ -1,5 +1,8 @@
 # Transforms name their pivot, not an anchor space
 
+**Solves:** The functions that move a transform's pivot say what they do, where their names spoke of
+a change of coordinate space and of an anchor, a word that already meant other things.
+
 ## Status: accepted, implemented
 
 ## Problem

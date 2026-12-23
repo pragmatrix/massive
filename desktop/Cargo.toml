@@ -41,6 +41,7 @@ panic-message.workspace = true
 schemars.workspace = true
 serde_json.workspace = true
 serde.workspace = true
+slotmap.workspace = true
 strum.workspace = true
 uuid.workspace = true
 winit.workspace = true

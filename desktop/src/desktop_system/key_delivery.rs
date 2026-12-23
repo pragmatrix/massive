@@ -8,11 +8,9 @@ use anyhow::Result;
 use massive_applications::{InstanceId, ViewEvent, ViewId};
 
 use super::change::{Changes, DesktopChange};
-use super::{
-    Commands, DesktopFocusPath, DesktopSystem, DesktopTarget, FocusableTarget, InputFocus, KeyInput,
-};
-use crate::desktop_system::topology::DesktopTopology;
-use crate::projects::{ProjectId, RuntimeConfiguration};
+use super::topology::DesktopTopology;
+use super::{Commands, DesktopSystem, DesktopTarget, InputFocus, KeyInput};
+use crate::projects::ProjectId;
 use crate::targeted_event::EventTransition;
 
 /// A level of the keyboard focus path that may consume a key.
@@ -32,7 +30,7 @@ pub enum KeyOutcome {
 
 #[derive(Debug)]
 pub struct KeyLevel<'a> {
-    pub target: FocusableTarget,
+    pub target: DesktopTarget,
     pub handler: &'a dyn KeyHandler,
 }
 
@@ -55,8 +53,9 @@ impl DesktopSystem {
         let delivery = {
             let focused = self.keyboard_focus.focused();
             let focused_slot_project = focused.and_then(|focused| {
-                self.selection_context()
-                    .focused_slot(focused)
+                self.aggregates
+                    .topology()
+                    .slot_of_target(focused)
                     .map(|(_, slot)| slot.project)
             });
             let context = KeyContext {
@@ -64,10 +63,9 @@ impl DesktopSystem {
                 fully_zoomed_in: self.zoom_navigation().is_fully_zoomed_in(),
                 focused_slot_project,
                 focus: KeyFocus::new(focused, self.selection.is_extended()),
-                hierarchy: &self.aggregates.hierarchy,
-                configuration: &self.aggregates.configuration,
+                topology: self.aggregates.topology(),
             };
-            let levels = self.key_levels(&self.focused_path());
+            let levels = self.key_levels(focused);
             offer_key_to_levels(&levels, input, context)
         };
 
@@ -86,7 +84,7 @@ impl DesktopSystem {
                 event,
             } => {
                 changes <<= DesktopChange::ForwardEvents(
-                    EventTransition::Send(DesktopTarget::view(instance, view), event).into(),
+                    EventTransition::Send(DesktopTarget::View(instance, view), event).into(),
                 );
                 InputFocus::Application(view)
             }
@@ -98,32 +96,42 @@ impl DesktopSystem {
         Ok(changes)
     }
 
-    /// The handlers of the keyboard focus path, outermost first.
-    pub(super) fn key_levels<'s>(&'s self, focused_path: &DesktopFocusPath) -> Vec<KeyLevel<'s>> {
-        let aggregates = &self.aggregates;
-        focused_path
-            .iter()
-            .filter_map(DesktopTarget::as_focusable)
+    /// The handlers of the path from the desktop to the `focused` target, outermost first.
+    fn key_levels(&self, focused: Option<DesktopTarget>) -> Vec<KeyLevel<'_>> {
+        let topology = self.aggregates.topology();
+        let DesktopTopology {
+            configuration,
+            instances,
+        } = topology;
+        let mut levels: Vec<_> = focused
+            .into_iter()
+            .flat_map(|focused| topology.parent_chain(focused))
             .map(|target| {
-                let handler: &dyn KeyHandler = match target {
-                    FocusableTarget::Desktop => &self.desktop_presenter,
-                    FocusableTarget::Project(project) => aggregates
-                        .projects
-                        .get(&project)
-                        .expect("A project on the focus path has a presenter"),
-                    FocusableTarget::Launcher(launcher) => aggregates
-                        .launchers
-                        .get(&launcher)
-                        .expect("A launcher on the focus path has a presenter"),
-                    FocusableTarget::Instance(instance) => aggregates
-                        .instances
-                        .get(&instance)
-                        .expect("An instance on the focus path has a presenter"),
-                    FocusableTarget::View(..) => &ApplicationKeys,
+                let handler: Option<&dyn KeyHandler> = match target {
+                    DesktopTarget::Desktop => Some(&self.control),
+                    DesktopTarget::Project(project) => self
+                        .control
+                        .project(project, configuration)
+                        .map(|project| project as _),
+                    DesktopTarget::Launcher(launcher) => self
+                        .control
+                        .launcher(launcher, configuration)
+                        .map(|launcher| launcher as _),
+                    DesktopTarget::Instance(instance) => self
+                        .control
+                        .instance(instance, configuration, instances)
+                        .map(|instance| instance as _),
+                    DesktopTarget::View(instance, _) => self
+                        .control
+                        .instance(instance, configuration, instances)
+                        .map(|instance| instance.view() as _),
                 };
+                let handler = handler.expect("everything on the focus path has a control");
                 KeyLevel { target, handler }
             })
-            .collect()
+            .collect();
+        levels.reverse();
+        levels
     }
 }
 
@@ -143,7 +151,7 @@ fn offer_key_to_levels(
             KeyOutcome::Pass => {}
             KeyOutcome::Consumed(commands) => return KeyDelivery::Consumed(commands),
             KeyOutcome::Forward(event) => {
-                let FocusableTarget::View(instance, view) = level.target else {
+                let DesktopTarget::View(instance, view) = level.target else {
                     unreachable!("Only the application's view level forwards a key");
                 };
                 return KeyDelivery::Forwarded {
@@ -158,16 +166,6 @@ fn offer_key_to_levels(
     KeyDelivery::Dropped
 }
 
-/// The last level of the path: the application behind a view receives every key that reaches it.
-#[derive(Debug)]
-struct ApplicationKeys;
-
-impl KeyHandler for ApplicationKeys {
-    fn handle_key(&self, input: &KeyInput, _context: &KeyContext<'_>) -> KeyOutcome {
-        KeyOutcome::Forward(input.view_event().clone())
-    }
-}
-
 /// What the desktop's key handlers read while deciding.
 #[derive(Debug, Clone, Copy)]
 pub struct KeyContext<'a> {
@@ -175,7 +173,7 @@ pub struct KeyContext<'a> {
     /// above it.
     pub is_focused: bool,
     /// Whether the camera frames the keyboard-focused target itself (zoom level `Focus`). Cmd+Enter
-    /// zooms there first and acts only when already there; presenters cannot read the zoom state.
+    /// zooms there first and acts only when already there; controls cannot read the zoom state.
     pub fully_zoomed_in: bool,
     /// The project whose matrix holds the keyboard-focused slot. It takes Cmd+A while a launcher
     /// or a nested project has the focus (ADR 0030). `None` when nothing, the desktop, or the root
@@ -183,10 +181,9 @@ pub struct KeyContext<'a> {
     pub focused_slot_project: Option<ProjectId>,
     /// Who owns the keys the desktop shares with applications, such as Cmd+A and Esc.
     pub focus: KeyFocus,
-    /// Cmd+T on an instance starts the new instance under that instance's launcher.
-    pub hierarchy: &'a DesktopTopology,
-    /// A launcher starts its instances with the parameters configured for it.
-    pub configuration: &'a RuntimeConfiguration,
+    /// The launchers and the running instances. A new instance is started with the parameters of
+    /// the one it is started from.
+    pub topology: DesktopTopology<'a>,
 }
 
 /// Where the keyboard focus sits, as far as the keys the desktop shares with applications are
@@ -207,7 +204,7 @@ impl KeyFocus {
     /// Derives the key focus from the keyboard focus and the selection, once per key. It panics
     /// when an instance has the focus while a selection is extended, because then the focus
     /// hand-over above was skipped somewhere.
-    pub fn new(focused: Option<FocusableTarget>, selection_is_extended: bool) -> Self {
+    pub fn new(focused: Option<DesktopTarget>, selection_is_extended: bool) -> Self {
         match focused {
             Some(focused) if focused.is_instance_target() => {
                 assert!(

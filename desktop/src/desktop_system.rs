@@ -1,7 +1,5 @@
 //! The Desktop as an event sourced user interface system.
 //!
-//! The presenter hierarchy is treated as an aggregate built up from the events.
-//!
 //! The decision to use event sourcing stems from the fact that we want to run everything as
 //! incrementally as possible, because we want to add projects, etc.
 //!
@@ -18,29 +16,21 @@ mod effect_handling;
 mod effects;
 mod event_forwarding;
 mod focus_input;
-mod focus_path_ext;
 mod fullscreen;
 mod grouping;
-mod hierarchy_focus;
 mod key_delivery;
 mod key_input;
 mod keyboard_focus;
 mod keyboard_shortcuts;
-mod layout_algorithm;
-mod layout_effects;
-mod layout_state;
 mod mcp_indicator;
 mod navigation;
 mod presentation;
-mod reparenting;
 mod selection;
 #[cfg(test)]
 mod system_tests;
 mod target;
-mod target_layout;
 mod topology;
 mod window_presentation;
-mod zoom_level_indicator;
 
 use std::collections::VecDeque;
 
@@ -48,9 +38,9 @@ use anyhow::Result;
 use derive_more::Debug;
 use log::warn;
 
-use massive_applications::{InstanceId, ViewId};
-use massive_geometry::{PixelCamera, SizePx, Transform};
-use massive_layout::{LayoutTopology, Placement};
+use massive_applications::InstanceId;
+use massive_applications::task_context::{self, SnapScope};
+use massive_geometry::{PixelCamera, SizePx};
 use massive_renderer::RenderPacing;
 use massive_util::CollectingVec;
 
@@ -58,46 +48,36 @@ use camera_presentation::{CameraPresentation, CameraPresentationMode};
 use change::{Changes, DesktopChange, DesktopSystemEffect};
 use effects::DesktopEffect;
 use keyboard_focus::KeyboardFocus;
-use layout_algorithm::DesktopLayoutAlgorithm;
-pub use layout_state::DesktopLayoutState;
-use navigation::NavigationControl;
+use mcp_indicator::project_header_text;
+use navigation::NavigationState;
 use selection::Selection;
-use zoom_level_indicator::ZoomLevelIndicatorPresenter;
+pub use topology::DesktopTopology;
 
 pub use commands::{
     ConfigurationCommand, DesktopCommand, FocusIntent, RunningInstances, SelectionOperation,
     StartInstance,
 };
 pub use configuration_planning::{Planned, Refusal};
-pub use fullscreen::{fullscreen_scale, view_size};
+pub use fullscreen::view_size;
 pub use key_delivery::{KeyContext, KeyFocus, KeyHandler, KeyOutcome};
 pub use key_input::KeyInput;
 pub use keyboard_focus::InputFocus;
 pub use keyboard_shortcuts::Shortcut;
-pub use layout_algorithm::{
-    expand_cross_axis_child_sizes, expand_main_axis_child_size, measure_container,
-    place_container_children,
-};
 pub use massive_applications::{Direction, SlotShift};
 pub use mcp_indicator::McpActivation;
-pub use target::{DesktopTarget, FocusableTarget, InstancePart, ProjectPart};
-pub use target_layout::{AppliedPlacement, LayoutContext, LayoutInputs, TargetLayout};
+pub use target::DesktopTarget;
 
-use crate::desktop_presenter::DesktopPresenter;
-use crate::focus_path::{FocusPath, PathResolver};
+use crate::arrangement_tree::{Resizes, current_layout};
+use crate::controls::{
+    DesktopControl, InstanceControl, InstanceTitleBarMetrics, LauncherControl, ProjectControl,
+    instance_extent,
+};
 use crate::instance_manager::{InstanceManager, ViewPath};
-use crate::instance_presenter::{
-    InstanceKind, InstancePresenter, InstanceTitleBarMetrics, ViewWindowState, instance_extent,
-};
-use crate::projects::{
-    LaunchProfileId, LauncherPresenter, ProjectId, ProjectPresenter, RuntimeConfiguration,
-    SharedColumnCounts, SlotContent,
-};
-use crate::structural_location::StructuralLocation;
+use crate::instance_store::{InstanceKind, InstanceStore};
+use crate::projects::{LaunchProfileId, ProjectId, RuntimeConfiguration, SharedColumnCounts};
+use crate::view_state::ViewWindowState;
 use crate::window_state::WindowState;
-use crate::{DesktopEnvironment, EventRouter, Map, OrderedHierarchy};
-
-pub type DesktopFocusPath = FocusPath<DesktopTarget>;
+use crate::{DesktopEnvironment, EventRouter};
 
 pub type Commands = CollectingVec<DesktopCommand>;
 
@@ -148,22 +128,32 @@ impl ZoomLevel {
     }
 }
 
-/// What the effects of a transaction read about the transaction itself. `transact` sets it up from
-/// the effects mode. Effects that the changes marked adjust it before the effects that read it
-/// run, because those effects declare the adjusting effects as read (ADR 0043).
+/// What the effects of a transaction read about it, and the snap scope of a transaction that does
+/// not animate. `transact` fixes it before the first change, because a movement decides when it is
+/// modified whether it animates (ADR 0052).
 #[derive(Debug)]
 struct TransactionContext {
     effects_mode: TransactionEffectsMode,
-    /// Set by `SnapPresentation`, which a window resize marks. Read through `camera_mode` and
-    /// `animates_placements`.
-    snap_presentation: bool,
+    /// The snap scope that stays open for the whole transaction, so that its layout run and every
+    /// movement it modifies show at once. `None` when the transaction animates.
+    presentation_snap: Option<SnapScope>,
 }
 
 impl TransactionContext {
-    fn new(effects_mode: TransactionEffectsMode) -> Self {
+    /// Creates the context of a transaction and decides whether the transaction animates.
+    ///
+    /// It does not when its effects mode permits no animation, or when it resizes the window,
+    /// because each resize step would otherwise restart an animation toward a size the next step
+    /// already replaces.
+    ///
+    /// A transaction that does not animate snaps the locations and movements it sets, so they
+    /// allocate no animation time (`a_window_resize_allocates_no_animation_time`). Animations it
+    /// does not set keep running (`a_window_resize_leaves_a_fade_it_does_not_set_running`).
+    fn new(effects_mode: TransactionEffectsMode, resizes_window: bool) -> Self {
+        let animates = effects_mode.permit_animations() && !resizes_window;
         Self {
             effects_mode,
-            snap_presentation: false,
+            presentation_snap: (!animates).then(task_context::snap_scope),
         }
     }
 
@@ -171,17 +161,11 @@ impl TransactionContext {
     /// because fullscreen transitions expose intermediate sizes, and animating toward them makes
     /// the camera visibly leave the focused content.
     fn camera_mode(&self) -> CameraPresentationMode {
-        if self.snap_presentation && self.effects_mode == TransactionEffectsMode::Normal {
+        if self.presentation_snap.is_some() && self.effects_mode == TransactionEffectsMode::Normal {
             CameraPresentationMode::Snap
         } else {
             self.effects_mode.camera_presentation_mode()
         }
-    }
-
-    /// Whether placements animate. A resize snaps them, because each resize step would
-    /// otherwise restart an animation toward a size the next step already replaces.
-    fn animates_placements(&self) -> bool {
-        self.effects_mode.permit_animations() && !self.snap_presentation
     }
 }
 
@@ -261,9 +245,9 @@ pub struct TransactionOutput {
 pub struct DesktopSystem {
     env: DesktopEnvironment,
 
-    default_panel_size: SizePx,
+    default_view_size: SizePx,
     /// The window state, committed by `DesktopChange::WindowResized` — the
-    /// constructor seeds it from the instance extent, the default panel size plus the title bar
+    /// constructor seeds it from the instance extent, the default view size plus the title bar
     /// (ADR 0014: the spawn path reads the inner size to seed a fullscreen instance's application
     /// canvas).
     window_state: WindowState,
@@ -274,37 +258,27 @@ pub struct DesktopSystem {
 
     camera: CameraPresentation,
     zoom_level: ZoomLevel,
-    navigation_control: NavigationControl,
+    navigation_state: NavigationState,
     /// The focused instance that layout reads instead of the live keyboard focus (ADR 0002). It
     /// catches up only in transactions that may move the camera, so a press never moves a visor
     /// under the pointer.
     layout_focus: Option<InstanceId>,
 
-    #[debug(skip)]
-    layout_state: DesktopLayoutState,
-
-    zoom_level_indicator: ZoomLevelIndicatorPresenter,
-    desktop_presenter: DesktopPresenter,
+    /// Shows what `aggregates` holds. Each structural change updates both.
+    control: DesktopControl,
+    /// Empty between two layouts, and kept so that a layout does not allocate.
+    resizes: Resizes,
     aggregates: Aggregates,
 }
-
-pub type LauncherMap = Map<LaunchProfileId, LauncherPresenter>;
-pub type ProjectMap = Map<ProjectId, ProjectPresenter>;
-pub type InstanceMap = Map<InstanceId, InstancePresenter>;
 
 /// Aggregates are separated, so that we can control borrowing them in a more granular way.
 #[derive(Debug)]
 struct Aggregates {
-    hierarchy: OrderedHierarchy<DesktopTarget>,
-
-    // presenters
-    projects: ProjectMap,
-    launchers: LauncherMap,
     configuration: RuntimeConfiguration,
     /// Derived from `configuration` and refreshed in the effects of every transaction that
     /// changed it (ADR 0035).
     shared_column_counts: SharedColumnCounts,
-    instances: InstanceMap,
+    instances: InstanceStore,
 
     /// The sizes of the instance title bar (ADR 0019).
     instance_title_bar_metrics: InstanceTitleBarMetrics,
@@ -312,18 +286,13 @@ struct Aggregates {
 
 impl Aggregates {
     pub fn new(
-        hierarchy: OrderedHierarchy<DesktopTarget>,
         configuration: RuntimeConfiguration,
         instance_title_bar_metrics: InstanceTitleBarMetrics,
     ) -> Self {
         Self {
-            hierarchy,
-            projects: Map::default(),
-
-            launchers: Map::default(),
             shared_column_counts: SharedColumnCounts::new(&configuration),
             configuration,
-            instances: Map::default(),
+            instances: InstanceStore::default(),
             instance_title_bar_metrics,
         }
     }
@@ -332,49 +301,32 @@ impl Aggregates {
 impl DesktopSystem {
     pub fn new(
         env: DesktopEnvironment,
-        default_panel_size: SizePx,
+        default_view_size: SizePx,
         instance_title_bar_metrics: InstanceTitleBarMetrics,
-        aggregate: RuntimeConfiguration,
-    ) -> Result<Self> {
-        // Architecture: This is a direct requirement from the desktop presenter. But where does our
-        // root location actually come from, shouldn't it be provided by the caller.
-        let location = StructuralLocation::new_root();
-        let desktop_presenter = DesktopPresenter::new(location);
-        let zoom_level_indicator = ZoomLevelIndicatorPresenter::new();
+        configuration: RuntimeConfiguration,
+    ) -> Self {
+        let aggregates = Aggregates::new(configuration, instance_title_bar_metrics);
+        // The window starts at the extent of an instance: its title bar and its view (ADR 0019).
+        let slot_extent = instance_extent(default_view_size, instance_title_bar_metrics.height);
+        let root = aggregates.new_project_control(ProjectId::ROOT, slot_extent);
 
-        let event_router = EventRouter::new();
-
-        let layout_state = DesktopLayoutState::new();
-
-        let system = Self {
+        Self {
             env,
 
-            default_panel_size,
-            // The window starts at the extent of an instance: its title bar and its panel (ADR 0019).
-            window_state: WindowState::new(
-                instance_extent(default_panel_size, instance_title_bar_metrics.height),
-                false,
-            ),
+            default_view_size,
+            window_state: WindowState::new(slot_extent, false),
 
-            event_router,
+            event_router: EventRouter::new(),
             keyboard_focus: KeyboardFocus::default(),
             selection: Selection::default(),
             camera: CameraPresentation::new(PixelCamera::default()),
             zoom_level: ZoomLevel::Focus,
-            navigation_control: NavigationControl::default(),
+            navigation_state: NavigationState::default(),
             layout_focus: None,
-            layout_state,
-
-            zoom_level_indicator,
-            desktop_presenter,
-            aggregates: Aggregates::new(
-                OrderedHierarchy::default(),
-                aggregate,
-                instance_title_bar_metrics,
-            ),
-        };
-
-        Ok(system)
+            control: DesktopControl::new(root, slot_extent),
+            resizes: Resizes::default(),
+            aggregates,
+        }
     }
 
     // Architecture: Is it really necessary to think in terms of transaction, if we update the
@@ -399,22 +351,33 @@ impl DesktopSystem {
         let effects_mode = effects_mode
             .into()
             .unwrap_or_else(|| self.live_effects_mode());
+        let resizes_window = changes
+            .iter()
+            .any(|change| matches!(change, DesktopChange::WindowResized(_)));
+        let context = TransactionContext::new(effects_mode, resizes_window);
 
-        effects::scope(|| {
-            self.apply_changes_and_handle_effects(changes, instance_manager, effects_mode)
-        })
+        effects::scope(|| self.apply_changes_and_handle_effects(changes, context, instance_manager))
     }
 
     /// Runs the changes to completion, then the effects they marked (ADR 0043).
     fn apply_changes_and_handle_effects(
         &mut self,
         changes: Changes,
+        context: TransactionContext,
         instance_manager: &mut InstanceManager,
-        effects_mode: TransactionEffectsMode,
     ) -> Result<TransactionOutput> {
         let mut changes: VecDeque<DesktopChange> = changes.into_iter().collect();
         while let Some(change) = changes.pop_front() {
             let output = self.apply_change(change, instance_manager)?;
+            // A follow-up resize would come too late to stop the transaction from animating,
+            // because the context decided that from the changes before the first one ran.
+            assert!(
+                !output
+                    .changes
+                    .iter()
+                    .any(|change| matches!(change, DesktopChange::WindowResized(_))),
+                "a change never follows up with a window resize"
+            );
             // Pushing the follow-up changes to the front in reverse keeps their order and runs
             // them before the remaining changes.
             for new_change in output.changes.into_iter().rev() {
@@ -422,10 +385,6 @@ impl DesktopSystem {
             }
         }
 
-        let mut context = TransactionContext::new(effects_mode);
-        // No effect has run yet, so the camera mode here does not include a resize's
-        // `SnapPresentation`. That does not change the outcome. A snapped camera may move as well,
-        // and a resize marks `SynchronizeCamera` through `UpdateDesiredCamera` anyway.
         let camera_mode = context.camera_mode();
         // When the camera may not move, large visual changes such as a visor that expands or
         // re-centers are held back as well. So layout catches up with the focus only here
@@ -440,24 +399,17 @@ impl DesktopSystem {
             DesktopEffect::SynchronizeCamera.mark();
         }
 
-        // A later change in the same transaction may remove a target that an earlier change
-        // marked.
-        effects::retain(|effect| {
-            effect
-                .target()
-                .is_none_or(|target| self.aggregates.hierarchy.exists(target))
-        });
+        if current_layout::needs_layout() {
+            DesktopEffect::Layout.mark();
+        }
 
         let mut system_effects = Vec::new();
-        effects::run(|effect| {
-            self.handle_effect(effect, &mut context, instance_manager, &mut system_effects)
-        })?;
-
-        // Placements that do not animate show at once, so every running animation ends here.
-        // `animates_placements` is final only once the effects ran.
-        if !context.animates_placements() {
-            self.desktop_presenter.location.snap_subtree();
-        }
+        effects::run(|effect| self.handle_effect(effect, &context, &mut system_effects))?;
+        assert!(
+            !current_layout::needs_layout(),
+            "a transaction ends with everything laid out"
+        );
+        self.assert_controls_match();
 
         Ok(TransactionOutput {
             effects: system_effects,
@@ -465,7 +417,7 @@ impl DesktopSystem {
     }
 
     pub fn is_present(&self, instance: &InstanceId) -> bool {
-        self.aggregates.instances.contains_key(instance)
+        self.aggregates.instances.get(*instance).is_some()
     }
 
     /// The live configuration aggregate, for the caller's persistence (ADR 0013).
@@ -475,10 +427,11 @@ impl DesktopSystem {
 
     /// The project whose launcher runs `instance`, or `None` when no such instance runs.
     pub fn project_of_instance(&self, instance: InstanceId) -> Option<ProjectId> {
-        let hierarchy = &self.aggregates.hierarchy;
-        hierarchy
-            .exists(&instance.into())
-            .then(|| hierarchy.project_of_target(&instance.into()))
+        let topology = self.aggregates.topology();
+        let target = instance.into();
+        topology
+            .exists(target)
+            .then(|| topology.project_of_target(target))
     }
 
     /// The running instances of `launcher`, in the launcher's order.
@@ -486,22 +439,25 @@ impl DesktopSystem {
         &self,
         launcher: LaunchProfileId,
     ) -> impl Iterator<Item = InstanceId> {
-        self.aggregates.hierarchy.launcher_instances(launcher)
+        self.aggregates
+            .instances
+            .of_launcher(launcher)
+            .iter()
+            .copied()
     }
 
     /// How the running `instance` was started.
     pub fn instance_kind(&self, instance: InstanceId) -> InstanceKind {
-        self.instance_presenter(instance).kind()
+        self.aggregates.instances[instance].kind()
     }
 
     /// The title of the running `instance`'s primary view, empty while its application has set
     /// none.
     pub fn instance_title(&self, instance: InstanceId) -> String {
-        let presenter = self.instance_presenter(instance);
-        presenter
-            .primary_view_id()
-            .and_then(|view| presenter.view_window_state(view).ok())
-            .map(|state| state.title.clone())
+        self.aggregates.instances[instance]
+            .view
+            .as_ref()
+            .map(|view| view.window_state.title.clone())
             .unwrap_or_default()
     }
 
@@ -516,16 +472,9 @@ impl DesktopSystem {
         &self.env.primary_application
     }
 
-    fn instance_presenter(&self, instance: InstanceId) -> &InstancePresenter {
-        self.aggregates
-            .instances
-            .get(&instance)
-            .expect("a running instance has a presenter")
-    }
-
     /// The view presented at the latest [`Self::present_camera`].
     #[cfg(test)]
-    pub fn camera_view(&self) -> Transform {
+    pub fn camera_view(&self) -> massive_geometry::Transform {
         self.camera.presented_view()
     }
 
@@ -556,8 +505,8 @@ impl DesktopSystem {
     }
 
     pub fn set_instance_pacing(&mut self, instance: InstanceId, pacing: RenderPacing) {
-        if let Some(instance_presenter) = self.aggregates.instances.get_mut(&instance) {
-            instance_presenter.pacing = pacing;
+        if let Some(state) = self.aggregates.instances.get_mut(instance) {
+            state.pacing = pacing;
         } else {
             warn!("Setting pacing on an unknown instance");
         }
@@ -568,15 +517,15 @@ impl DesktopSystem {
             .instances
             .iter()
             .filter(|(_, instance)| instance.pacing == RenderPacing::Smooth)
-            .map(|(id, _)| *id)
+            .map(|(id, _)| id)
     }
 
     pub fn effective_pacing(&self) -> RenderPacing {
         if self
             .aggregates
             .instances
-            .values()
-            .any(|instance| instance.pacing == RenderPacing::Smooth)
+            .iter()
+            .any(|(_, instance)| instance.pacing == RenderPacing::Smooth)
         {
             RenderPacing::Smooth
         } else {
@@ -584,131 +533,96 @@ impl DesktopSystem {
         }
     }
 
-    pub fn focused_view_window_state(&self) -> Result<Option<(ViewPath, ViewWindowState)>> {
-        let Some(instance) = self.focused_path().instance() else {
-            return Ok(None);
-        };
-        let Some(instance_presenter) = self.aggregates.instances.get(&instance) else {
-            panic!("Focused instance has no presenter");
-        };
-
-        let Some(view) = self.aggregates.view_of_instance(instance) else {
-            return Ok(None);
-        };
-
-        Ok(Some((
-            (instance, view).into(),
-            instance_presenter.view_window_state(view)?.clone(),
-        )))
+    /// The focused view and what the window shows for it. `None` while no view has the focus.
+    pub fn focused_view_window_state(&self) -> Option<(ViewPath, ViewWindowState)> {
+        let instance = self.keyboard_focus.focused()?.instance()?;
+        let view = self.aggregates.instances[instance].view.as_ref()?;
+        Some(((instance, view.id()).into(), view.window_state.clone()))
     }
 
-    /// Remove the target from the hierarchy. Specific target aggregates are left
-    /// untouched (they may be needed for fading out, etc.).
-    fn remove_target(&mut self, target: &DesktopTarget) -> Result<DesktopTarget> {
-        // Check if all components that hold reference actually removed them.
-        self.event_router.notify_removed(target)?;
+    /// Checks that neither the pointer nor the keyboard focus refers to `target`, which is about to
+    /// be removed.
+    fn check_not_focused(&self, target: DesktopTarget) -> Result<()> {
+        self.event_router.notify_removed(&target)?;
         self.keyboard_focus.assert_not_referenced(target);
-
-        let parent = self
-            .aggregates
-            .hierarchy
-            .parent(target)
-            .cloned()
-            .expect("Internal error: remove_target called for root target");
-
-        // Evict the removed subtree's cache entries. Not needed for recompute correctness (the
-        // parent remeasure below reads only the surviving children); this just prevents stale
-        // entries from leaking, since this is their only eviction path.
-        self.layout_state
-            .remove_subtree(target, &self.aggregates.hierarchy);
-
-        // Finally remove them.
-        self.aggregates.hierarchy.remove(target)?;
-        // Mark the surviving parent, not the removed node:
-        // - removed nodes are ignored by incremental recompute root collection,
-        // - parent refresh updates cached children and recomputes sibling placement.
-        Ok(parent)
+        Ok(())
     }
 
-    fn placement(&self, target: &DesktopTarget) -> Placement<Transform, 2> {
-        self.layout_state
-            .absolute_placement(target, &self.aggregates.hierarchy)
+    /// Returns the size of a slot: the extent of a regular instance (ADR 0044).
+    pub fn slot_extent(&self) -> SizePx {
+        instance_extent(
+            self.default_view_size,
+            self.aggregates.instance_title_bar_metrics.height,
+        )
     }
 
-    pub(super) fn focused_path(&self) -> DesktopFocusPath {
-        self.path_of(self.focused_target().as_ref())
+    /// Returns the size `instance` presents its view at (ADR 0014).
+    fn view_size_of(&self, instance: InstanceId) -> SizePx {
+        let aggregates = &self.aggregates;
+        view_size(
+            aggregates.instances[instance].presented_full_screen_mode(&aggregates.configuration),
+            self.default_view_size,
+            self.window_state.inner_size,
+            aggregates.instance_title_bar_metrics.height,
+        )
     }
 
-    /// The keyboard focus as a hierarchy target.
-    pub(super) fn focused_target(&self) -> Option<DesktopTarget> {
-        self.keyboard_focus.focused().map(DesktopTarget::from)
+    /// Gives the view of `instance` the size it presents at.
+    fn update_view_size(&mut self, instance: InstanceId) {
+        let view_size = self.view_size_of(instance);
+        self.instance_control_mut(instance).set_view_size(view_size);
     }
 
-    pub(super) fn path_of<'a>(
-        &'a self,
-        target: impl Into<Option<&'a DesktopTarget>>,
-    ) -> DesktopFocusPath {
-        self.aggregates.hierarchy.resolve_path(target.into())
+    fn project_control_mut(&mut self, project: ProjectId) -> &mut ProjectControl {
+        self.control
+            .project_mut(project, &self.aggregates.configuration)
+            .unwrap_or_else(|| panic!("{project:?} has no control"))
+    }
+
+    fn launcher_control_mut(&mut self, launcher: LaunchProfileId) -> &mut LauncherControl {
+        self.control
+            .launcher_mut(launcher, &self.aggregates.configuration)
+            .unwrap_or_else(|| panic!("{launcher:?} has no control"))
+    }
+
+    fn instance_control_mut(&mut self, instance: InstanceId) -> &mut InstanceControl {
+        let Aggregates {
+            configuration,
+            instances,
+            ..
+        } = &self.aggregates;
+        self.control
+            .instance_mut(instance, configuration, instances)
+            .unwrap_or_else(|| panic!("{instance:?} has no control"))
+    }
+
+    /// Panics in tests and debug builds when something on the desktop has no control, or when a
+    /// control shows something in another place than it is.
+    fn assert_controls_match(&self) {
+        // CI runs the tests in release mode, which has no debug assertions.
+        if cfg!(any(test, debug_assertions)) {
+            self.aggregates
+                .topology()
+                .assert_matches_controls(&self.control, self.layout_focus);
+        }
     }
 }
 
 impl Aggregates {
-    pub fn view_of_instance(&self, instance: InstanceId) -> Option<ViewId> {
-        self.hierarchy
-            .get_nested(&instance.into())
-            .iter()
-            .find_map(|target| match target {
-                DesktopTarget::Instance(_, InstancePart::View(view)) => Some(*view),
-                _ => None,
-            })
+    /// Creates the control of `project`, with no slots yet.
+    fn new_project_control(&self, project: ProjectId, slot_extent: SizePx) -> ProjectControl {
+        let configured = &self.configuration[project];
+        ProjectControl::new(
+            project,
+            &project_header_text(configured),
+            McpActivation::of(project, &self.configuration),
+            self.shared_column_counts.initial_column_count(configured),
+            slot_extent,
+        )
     }
 
-    // The parent project always has a presenter before it can host a slot, so
-    // a missing one is an invariant violation.
-    pub fn project_matrix_location(&self, project: ProjectId) -> &StructuralLocation {
-        self.projects
-            .get(&project)
-            .unwrap_or_else(|| panic!("project {project:?} has no presenter"))
-            .matrix
-            .location()
-    }
-
-    /// The structural location of the presenter that shows `content`.
-    pub fn slot_content_location(&self, content: SlotContent) -> &StructuralLocation {
-        match content {
-            SlotContent::Launcher(launcher) => self.launchers[&launcher].location(),
-            SlotContent::Project(project) => self.projects[&project].location(),
-        }
-    }
-
-    pub fn slot_content_location_mut(&mut self, content: SlotContent) -> &mut StructuralLocation {
-        match content {
-            SlotContent::Launcher(launcher) => self
-                .launchers
-                .get_mut(&launcher)
-                .expect("slot content has a presenter")
-                .location_mut(),
-            SlotContent::Project(project) => self
-                .projects
-                .get_mut(&project)
-                .expect("slot content has a presenter")
-                .location_mut(),
-        }
-    }
-}
-
-impl LayoutTopology<DesktopTarget> for OrderedHierarchy<DesktopTarget> {
-    fn exists(&self, id: &DesktopTarget) -> bool {
-        OrderedHierarchy::exists(self, id)
-    }
-
-    /// Returns the direct children of `id`, or `[]` when the target is not present.
-    fn children_of(&self, id: &DesktopTarget) -> &[DesktopTarget] {
-        self.get_nested(id)
-    }
-
-    fn parent_of(&self, id: &DesktopTarget) -> Option<&DesktopTarget> {
-        self.parent(id)
+    pub fn topology(&self) -> DesktopTopology<'_> {
+        DesktopTopology::new(&self.configuration, &self.instances)
     }
 }
 

@@ -1,5 +1,9 @@
 # Keyboard focus changes are command-mediated
 
+**Solves:** A click or a window focus change moves the keyboard focus through the same command as
+every other focus change, where input handling changed the focus directly and ran its follow-up
+layout on a second path.
+
 The event router no longer mutates keyboard focus inline. `process()` surfaces a *focus suggestion* (`ProcessOutcome::Focus { target, event }`), which the desktop system lowers into an explicit `DesktopCommand::NavigateTo { target, event }`. The actual focus change happens only when that command runs, and the focus-driven launcher relayout and visor-anchor sync follow at the transaction boundary (see Consequences), so input handling produces a single `Cmd` instead of a `(Cmd, Effects)` pair.
 
 ## Status: superseded by [ADR 0021](./0021-keyboard-focus-state-lives-beside-the-router-not-in-it.md)

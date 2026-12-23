@@ -32,11 +32,8 @@ impl SceneState {
     /// expensive value computation is done here. Nothing creates a new version unless the scene
     /// change batch changes something or an animation moved.
     pub fn apply_changes(&mut self, changes: Vec<RenderSceneChange>, animation_time: Instant) {
-        // Whether a location or its transform changed, which can change an animation's target.
-        let mut locations_changed = false;
-        // After each location transition, a new version is created for the changes that follow it,
-        // so a structural animation can tell whether its location was written after its transition.
         let mut change_version = LazyVersion::default();
+        let mut update = self.animations.update(&mut self.scene);
         for change in changes {
             match change {
                 RenderSceneChange::Object(change) => {
@@ -45,39 +42,30 @@ impl SceneState {
                     let version = change_version.get_or_create(&mut self.transaction_manager);
                     match change {
                         RenderObjectChange::Transform(change) => {
-                            locations_changed = true;
-                            self.scene.apply_transform(change, version);
+                            update.apply_transform(change, version);
                         }
                         RenderObjectChange::Location(change) => {
-                            locations_changed = true;
-                            self.scene.apply_location(change, version);
+                            update.apply_location(change, version);
                         }
                         RenderObjectChange::Visual(change) => {
                             self.changed_visuals.add(change.id());
-                            self.scene.apply_visual(change);
+                            update.apply_visual(change);
                         }
                     }
                 }
                 RenderSceneChange::LocationTransition(transition) => {
-                    locations_changed = true;
-                    change_version = LazyVersion::default();
-                    let version = self.transaction_manager.new_transaction().current_version();
-                    self.animations
-                        .apply_transition(&mut self.scene, transition, version);
+                    let version = change_version.get_or_create(&mut self.transaction_manager);
+                    update.apply_transition(transition, version);
                 }
             }
         }
 
-        // An animation presence that changes takes the version of the changes since the latest
-        // location transition, so a step that moves nothing creates no version and the locations
-        // are not resolved again.
+        // Without changes, the first animation presence that changes creates the version, so a step
+        // that moves nothing creates none and the locations are not resolved again.
         let transaction_manager = &mut self.transaction_manager;
-        self.animations.advance(
-            &mut self.scene,
-            locations_changed,
-            animation_time,
-            &mut || change_version.get_or_create(transaction_manager),
-        );
+        update.advance(animation_time, &mut || {
+            change_version.get_or_create(transaction_manager)
+        });
     }
 
     /// Drain the visuals that changed since the previous call, each with its current state, or

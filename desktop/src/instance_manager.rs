@@ -184,6 +184,16 @@ impl InstanceManager {
         self.instances.keys().copied()
     }
 
+    /// Returns the sender of the messages that `instance` receives, such as its view events.
+    pub fn event_sender(&self, instance: InstanceId) -> UnboundedSender<InstanceMessage> {
+        match self.instances.get(&instance) {
+            Some(instance) => instance.events_tx.clone(),
+            // The desktop integrates the last views of an instance after it has ended. Nobody
+            // receives their events.
+            None => unbounded_channel().0,
+        }
+    }
+
     pub fn send_view_event(&self, path: impl Into<ViewPath>, event: ViewEvent) -> Result<()> {
         let (instance, view) = path.into().into();
         self.send_event(instance, InstanceMessage::View(view, event))
@@ -285,7 +295,7 @@ mod tests {
     use massive_renderer::{FontManager, ShapingEngineKind};
     use massive_scene::prelude::*;
     use massive_scene::{
-        LifetimeStage, RenderChange, RenderObjectChange, RenderSceneChange, SceneChange,
+        LifetimeProcessor, RenderChange, RenderObjectChange, RenderSceneChange, SceneChange,
     };
     use uuid::Uuid;
 
@@ -334,7 +344,7 @@ mod tests {
                 }
             }
 
-            let ended = LifetimeStage::default().resolve(changes).into_iter().any(|change| {
+            let ended = LifetimeProcessor::default().resolve(changes).into_iter().any(|change| {
                 matches!(change, RenderSceneChange::Object(RenderObjectChange::Location(RenderChange::Delete(id))) if id == location_id)
             });
             assert!(ended, "the ended instance's view parent stays alive");

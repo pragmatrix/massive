@@ -18,6 +18,7 @@ mod rect;
 mod size;
 mod size3;
 mod transform;
+mod transformed_box;
 mod transformed_rect;
 mod unit_interval;
 
@@ -36,6 +37,7 @@ pub use rect::*;
 pub use size::*;
 pub use size3::*;
 pub use transform::*;
+pub use transformed_box::*;
 pub use transformed_rect::*;
 pub use unit_interval::*;
 

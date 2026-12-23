@@ -1,5 +1,4 @@
 use std::fmt::Debug;
-use std::hash::Hash;
 
 use derive_more::Constructor;
 
@@ -88,25 +87,4 @@ impl<'a, T, const RANK: usize> ChildPlacement<'a, T, RANK> {
             placements,
         }
     }
-}
-
-pub trait LayoutTopology<Id>: Debug
-where
-    Id: Eq + Hash + Clone,
-{
-    fn exists(&self, id: &Id) -> bool;
-    fn children_of(&self, id: &Id) -> &[Id];
-    fn parent_of(&self, id: &Id) -> Option<&Id>;
-}
-
-pub trait LayoutAlgorithm<Id, T, const RANK: usize>
-where
-    Id: Eq + Hash + Clone,
-    T: Debug + Copy + PartialEq + Default,
-{
-    fn measure(&self, id: &Id, child_measurements: &[MeasuredLayout<RANK>])
-    -> MeasuredLayout<RANK>;
-
-    /// Writes one placement per child into the slots of `children`.
-    fn place_children(&self, id: &Id, children: ChildPlacement<'_, T, RANK>);
 }

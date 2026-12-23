@@ -4,7 +4,8 @@ use massive_applications::{InstanceId, InstanceParameters, McpConfiguration, Slo
 
 use super::Direction;
 use super::change::Zoom;
-use crate::instance_presenter::{InstanceKind, InstanceRoot};
+use crate::controls::InstanceRoot;
+use crate::instance_store::InstanceKind;
 use crate::projects::{
     LaunchProfileId, MatrixRect, NamedProject, ProjectId, ProjectSlot, ProjectSlots,
     SlotAssignment, SlotContent, SlotPosition,
@@ -121,12 +122,9 @@ pub enum FocusIntent {
 pub enum ConfigurationCommand {
     /// Assigns slot content, displacing the assigned content according to `shift`.
     ///
-    /// A `None` parent creates the assigned project instead — there is no separate
-    /// "add project" operation. The root is assigned to the `Desktop` target, which
-    /// hosts no slots, so `slot` and `shift` are ignored; only
-    /// [`ProjectId::ROOT`] may be assigned there, exactly once.
+    /// Assigning a project creates it, because there is no separate "add project" operation.
     AssignSlot {
-        parent: Option<ProjectId>,
+        parent: ProjectId,
         slot: SlotPosition,
         content: SlotAssignment,
         shift: SlotShift,
@@ -170,7 +168,9 @@ pub enum ConfigurationCommand {
     },
     /// Wraps `slots` into `into_project`, which takes their place in their project (ADR 0026). The
     /// issuer creates the project's id, as for [`ConfigurationCommand::AssignSlot`], so a tool can
-    /// answer with it. With [`FocusIntent::Follow`], the project receives the focus.
+    /// answer with it. With [`FocusIntent::Follow`], the focus stays and the slots are selected
+    /// around it, so the slots must contain the focused slot. A lone grouped project hands the focus
+    /// to the new project instead ([`when::grouping_focus`](crate::policy::when::grouping_focus)).
     Group {
         slots: ProjectSlots,
         into_project: NamedProject,

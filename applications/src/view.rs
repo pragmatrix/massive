@@ -58,19 +58,16 @@ impl View {
         self.location.id()
     }
 
-    /// Updates the view's local origin for a desktop-assigned extent.
+    /// Takes over the extent the desktop assigned with
+    /// [`ViewEvent::Resized`](crate::ViewEvent::Resized).
+    ///
+    /// Call it in the submission that draws the view at the new extent. The desktop scales what was
+    /// drawn before until then.
     pub fn set_extent(&mut self, size: SizePx) {
+        submit(InstanceChange::View(self.id, ViewChange::SetExtent(size)));
         let size: Size = size.into();
         self.transform
             .update_if_changed(Transform::from(-size.center()));
-    }
-
-    #[allow(unused)]
-    fn resize(&mut self, new_extents: impl Into<ViewExtent>) {
-        submit(InstanceChange::View(
-            self.id,
-            ViewChange::Resize(new_extents.into().into()),
-        ))
     }
 
     pub fn set_title(&mut self, title: impl Into<String>) {
@@ -130,8 +127,10 @@ impl ViewCreationInfo {
 
 #[derive(Debug)]
 pub enum ViewChange {
+    /// The view is drawn at this extent from this submission on.
+    ///
     /// Feature: This should probably specify a depth too.
-    Resize(BoxPx),
+    SetExtent(SizePx),
     /// Set the title of the view. The desktop decides how to display it.
     SetTitle(String),
     /// Set the cursor icon for the view.

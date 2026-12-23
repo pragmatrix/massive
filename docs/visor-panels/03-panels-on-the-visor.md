@@ -16,13 +16,13 @@ views.
 - Every launcher presents its instances as a visor
   ([ADR 0044](../adr/archive/0044-launchers-present-only-as-visors.md)). The visor places them on an arc
   around its center visor instance and collapses to that instance when the focus leaves the launcher
-  ([launcher_presenter.rs](../../desktop/src/projects/launcher_presenter.rs)).
+  (`launcher_presenter.rs`).
 - The arc's placement takes an instance's index and the number of instances
-  ([visor_layout.rs:13](../../desktop/src/projects/visor_layout.rs#L13)). So it assumes that all
+  (`visor_layout.rs:13`). So it assumes that all
   instances are equally wide.
 - An instance can present exactly one view. `present_view` rejects every view that is not the
   primary view, and a second primary view
-  ([instance_presenter.rs:312](../../desktop/src/instance_presenter.rs#L312)).
+  (`instance_presenter.rs:312`).
 - The desktop positions the one view itself. A view is a part of its instance
   (`InstancePart::View`), and the instance presenter lays it out
   ([ADR 0022](../adr/archive/0022-presenters-own-the-layout-of-their-targets.md)).
@@ -36,7 +36,7 @@ views.
 - The desktop decides Full Screen Mode. It gives the view the window's size, and the instance only
   receives `ViewEvent::Resized`. The view is then fitted back into its panel with
   `fullscreen_scale` ([fullscreen.rs:30](../../desktop/src/desktop_system/fullscreen.rs#L30),
-  [instance_presenter.rs:581](../../desktop/src/instance_presenter.rs#L581),
+  `instance_presenter.rs:581`,
   [ADR 0014](../adr/archive/0014-fullscreen-mode-is-per-launcher-content-scaling.md)).
 
 ## Decisions
@@ -63,8 +63,9 @@ views.
   ([05](05-layout-stage.md)). An instance with one view contributes one panel.
 - **Panels are the visor stage's direct children.** Instances exist only in the target tree. One
   visor layouter lays out the whole arc ([06](06-visor-layouter.md)).
-- **A panel is a target.** Its instance and its panel index identify it. If the application changes
-  a panel index, the panel moves.
+- **A panel is a `PanelControl`, not a target.** Its instance and its panel index identify it within
+  its launcher's visor ([ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md),
+  [ADR 0052](../adr/archive/0052-controls.md)). If the application changes a panel index, the panel moves.
 - **The visor stage joins the groups in the order of the instances.** A nested instance's group goes
   after the panel of its parent instance that the parent names
   ([ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md)).
@@ -80,10 +81,12 @@ views.
 - **Each panel has a title bar.** It shows the title of the panel's remembered view
   ([ADR 0019](../adr/archive/0019-instance-title-bar-is-part-of-the-instance-extent.md) applies per panel).
   The title bar is a node of the stage tree under its panel.
-- **A title bar is a part of the panel's remembered view.** A click on it selects that view, as a
-  part selects the target it belongs to today. The view is already centered in its panel, so the
-  click slides nothing, and the arc centers on the panel. When the panel's remembered view changes,
-  the title bar's target changes with it.
+- **A title bar belongs to its `PanelControl` and selects the instance.** Under the revised
+  [ADR 0046](../adr/0046-projects-and-launchers-are-layout-stages.md) and
+  [ADR 0052](../adr/archive/0052-controls.md), a click on a panel's title bar selects the instance
+  ([ADR 0019](../adr/archive/0019-instance-title-bar-is-part-of-the-instance-extent.md)) rather
+  than selecting a view directly. How multi-panel title bars and `Instance` targets interact is open
+  before Step 3 of ADR 0046.
 
 ### Scale
 

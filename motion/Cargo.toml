@@ -7,6 +7,8 @@ edition.workspace = true
 # For implementing Interpolatable on geometry types.
 massive-geometry.workspace = true
 
+derive_more.workspace = true
+
 [dev-dependencies]
 # Enable bitmap backend and encoder so `BitMapBackend::new` is available, plus TTF for font rendering.
 plotters = { version = "0.3.7", default-features = false, features = ["bitmap_backend", "bitmap_encoder", "ttf", "line_series"] }

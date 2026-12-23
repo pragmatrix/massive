@@ -1,5 +1,8 @@
 # The shell hosts one instance, and the desktop is that instance
 
+**Solves:** Every application can run on its own in a window or as an instance on the desktop, where
+examples ran only on their own and applications only in the desktop.
+
 ## Status: accepted, implemented
 
 ## Context

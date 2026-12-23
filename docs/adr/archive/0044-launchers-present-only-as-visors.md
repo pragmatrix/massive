@@ -1,5 +1,8 @@
 # Launchers present only as visors
 
+**Solves:** Laying out, framing, hit testing and drawing a launcher take one path, where each of
+them branched on a band mode that nobody used.
+
 ## Status: accepted, implemented
 
 Amends [ADR 0011](../0011-desktop-is-a-fractal-of-projects-in-slots.md),

@@ -1,7 +1,14 @@
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use massive_applications::{Frame, task_context};
 use massive_geometry::{Matrix4, Transform};
 use massive_renderer::SceneState;
-use massive_scene::{Id, LifetimeStage, Location, LocationSpace, SceneChange};
+use massive_scene::{
+    Id, LifetimeProcessor, Location, LocationParent, LocationSpace, RenderChange,
+    RenderObjectChange, RenderSceneChange, SceneChange, Visual,
+};
+use massive_shapes::Shape;
 
 use crate::desktop_system::DesktopSystem;
 
@@ -9,8 +16,11 @@ use crate::desktop_system::DesktopSystem;
 /// the renderer shows a location while animations run (ADR 0050).
 #[derive(Debug, Default)]
 pub struct RenderedScene {
-    lifetimes: LifetimeStage,
+    lifetimes: LifetimeProcessor,
     state: SceneState,
+    parents: HashMap<Id<Location>, LocationParent>,
+    /// The width of the rectangle at each location that shows only one.
+    rect_widths: HashMap<Id<Location>, f64>,
     /// The presented camera view of the latest submission.
     camera_view: Transform,
 }
@@ -23,21 +33,62 @@ impl RenderedScene {
         let camera = system.present_camera();
         let (changes, _) = frame.submission::<SceneChange>().into_parts();
         let changes = self.lifetimes.resolve(changes.release());
+        for change in &changes {
+            self.record(change);
+        }
         self.state.apply_changes(changes, animation_time);
         self.camera_view = camera.view_transform();
         self.camera_view
     }
 
+    /// Returns the visual that shows each of `shapes`, compared by the allocation they share with
+    /// it.
+    ///
+    /// It searches only the visuals that changed since the last call.
+    pub fn visuals_showing<const N: usize>(&mut self, shapes: &[Arc<[Shape]>; N]) -> [Visual; N] {
+        let changed: Vec<_> = self
+            .state
+            .take_changed_visuals()
+            .filter_map(|(_, visual)| visual)
+            .collect();
+        shapes.each_ref().map(|shapes| {
+            changed
+                .iter()
+                .find(|visual| Arc::ptr_eq(&visual.shapes, shapes))
+                .map(|&visual| visual.clone())
+                .expect("a changed visual shows the shapes")
+        })
+    }
+
+    /// Returns the width of the background of the title bar whose text is at `text`.
+    pub fn background_width(&self, text: Id<Location>) -> f64 {
+        let LocationParent::Location(bar) = self.parents[&text] else {
+            panic!("the text of a title bar is below the location of the bar");
+        };
+        self.rect_widths[&bar]
+    }
+
     /// Returns the world matrix of `location`.
     pub fn world_matrix(&mut self, location: Id<Location>) -> Matrix4 {
-        self.state.resolve_locations([location].into_iter());
+        let [matrix] = self.world_matrices([location]);
+        matrix
+    }
+
+    /// Returns the world matrix of each location.
+    ///
+    /// The scene resolves locations once per submission, so all locations a test needs from one
+    /// submission go into one call.
+    pub fn world_matrices<const N: usize>(&mut self, locations: [Id<Location>; N]) -> [Matrix4; N] {
+        self.state.resolve_locations(locations.into_iter());
         let resolved = self.state.locations();
-        assert_eq!(
-            resolved.get_space(location),
-            LocationSpace::World,
-            "the location resolves in camera space"
-        );
-        *resolved.get_matrix(location)
+        locations.map(|location| {
+            assert_eq!(
+                resolved.get_space(location),
+                LocationSpace::World,
+                "the location resolves in camera space"
+            );
+            *resolved.get_matrix(location)
+        })
     }
 
     /// Returns the alpha the renderer shows `location` with, its own multiplied by its ancestors'.
@@ -58,5 +109,30 @@ impl RenderedScene {
                 LocationSpace::Camera => matrix,
             }
         })
+    }
+
+    /// Records what [`Self::background_width`] needs.
+    fn record(&mut self, change: &RenderSceneChange) {
+        let RenderSceneChange::Object(change) = change else {
+            return;
+        };
+        match change {
+            RenderObjectChange::Location(
+                RenderChange::Create(id, location) | RenderChange::Update(id, location),
+            ) => {
+                self.parents.insert(*id, location.parent);
+            }
+            RenderObjectChange::Visual(
+                RenderChange::Create(_, visual) | RenderChange::Update(_, visual),
+            ) => {
+                if let [Shape::Rect(rect)] = &*visual.shapes {
+                    let width = rect.rect.size().width;
+                    self.rect_widths.insert(visual.location, width);
+                }
+            }
+            RenderObjectChange::Transform(_)
+            | RenderObjectChange::Location(RenderChange::Delete(_))
+            | RenderObjectChange::Visual(RenderChange::Delete(_)) => {}
+        }
     }
 }

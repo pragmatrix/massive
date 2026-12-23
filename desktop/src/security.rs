@@ -30,12 +30,12 @@ pub fn configuring_mcp(issued_by_covered_instance: bool) -> ConfiguringMcp {
     ConfiguringMcp::Allow
 }
 
-/// Whether a configuration request may resize the panels of every instance.
+/// Whether a configuration request may change the default size of all views.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResizingPanels {
     Allow,
-    /// A panel without area would make the desktop panic, because a title bar cannot be laid out
-    /// into no width.
+    /// A view without area would make the desktop panic, because a title bar cannot be laid out into
+    /// no width.
     RefuseEmptySize,
 }
 

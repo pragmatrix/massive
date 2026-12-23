@@ -1,52 +1,9 @@
 use massive_applications::{AccessScope, McpConfiguration};
 
+use super::lookups::width_of;
+use super::rendered_scene::RenderedScene;
 use super::*;
-
-#[tokio::test]
-async fn a_second_parentless_assign_slot_is_rejected() -> Result<()> {
-    with_desktop_context(async {
-        let (mut system, receiver) = system();
-        let mut instance_manager = instance_manager(&receiver);
-
-        let changes = system.plan(
-            ConfigurationCommand::AssignSlot {
-                parent: None,
-                slot: SlotPosition::new(0, 0),
-                content: SlotAssignment::Project(NamedProject::new(
-                    ProjectId::ROOT,
-                    projects::ROOT_PROJECT_NAME,
-                )),
-                shift: SlotShift::default(),
-            }
-            .into(),
-        )?;
-        system.transact(
-            changes,
-            &mut instance_manager,
-            TransactionEffectsMode::Setup,
-        )?;
-
-        for id in [ProjectId::ROOT, ProjectId::new()] {
-            assert!(
-                system
-                    .plan(
-                        ConfigurationCommand::AssignSlot {
-                            parent: None,
-                            slot: SlotPosition::new(0, 0),
-                            content: SlotAssignment::Project(NamedProject::new(id, "again")),
-                            shift: SlotShift::default(),
-                        }
-                        .into()
-                    )
-                    .is_err(),
-                "a second parentless AssignSlot must be rejected"
-            );
-        }
-
-        Ok(())
-    })
-    .await
-}
+use crate::controls::ProjectControl;
 
 /// Cmd+N inserts between the focused launcher and its right neighbour, which shifts on, and the
 /// new launcher takes the focus.
@@ -61,9 +18,7 @@ async fn add_launcher_inserts_right_of_the_focused_slot_and_focuses_it() -> Resu
             "#,
         );
         let mut instance_manager = instance_manager(&receiver);
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            run(&mut system, &mut instance_manager, command.into())?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
         let at = |column| SlotPosition::new(column, 0);
         let a = system.aggregates.configuration.boot_launcher().unwrap();
         let b = system
@@ -73,7 +28,7 @@ async fn add_launcher_inserts_right_of_the_focused_slot_and_focuses_it() -> Resu
             .unwrap();
         system.transact(
             set_focus(
-                Some(FocusableTarget::Launcher(a)),
+                Some(DesktopTarget::Launcher(a)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -95,7 +50,7 @@ async fn add_launcher_inserts_right_of_the_focused_slot_and_focuses_it() -> Resu
         assert_eq!(configuration.content_at((ProjectId::ROOT, at(2))), Some(b));
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Launcher(added))
+            Some(DesktopTarget::Launcher(added))
         );
 
         Ok(())
@@ -108,15 +63,13 @@ async fn add_launcher_inserts_right_of_the_focused_slot_and_focuses_it() -> Resu
 #[tokio::test]
 async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting animates the slot content, which allocates animation time from a frame.
-        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
             instance_a,
             ..
         } = nested_siblings()?;
-        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let launcher_a = system.launcher_of(instance_a);
         let ProjectSlot {
             project: project_a,
             position: slot_a,
@@ -150,23 +103,13 @@ async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
             system.aggregates.configuration.slot_of_content(launcher_a),
             Some(ProjectSlot::new(project_b, dest))
         );
-        assert_eq!(
-            system
-                .aggregates
-                .hierarchy
-                .parent(&DesktopTarget::Launcher(launcher_a)),
-            Some(&DesktopTarget::matrix(project_b))
-        );
-        assert_eq!(
-            system.aggregates.hierarchy.launcher_of_instance(instance_a),
-            launcher_a
-        );
+        assert_eq!(system.project_hosting(launcher_a), Some(project_b));
+        assert_eq!(system.launcher_of(instance_a), launcher_a);
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Instance(instance_a))
+            Some(DesktopTarget::Instance(instance_a))
         );
 
-        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -176,19 +119,16 @@ async fn move_slot_across_projects_keeps_instances_and_focus() -> Result<()> {
 #[tokio::test]
 async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting animates the slot content, which allocates animation time from a frame.
-        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
             instance_a,
             instance_b,
         } = nested_siblings()?;
-        let hierarchy = &system.aggregates.hierarchy;
         let project_of = |instance| {
-            hierarchy.project_of_target(&DesktopTarget::Launcher(
-                hierarchy.launcher_of_instance(instance),
-            ))
+            system
+                .project_hosting(system.launcher_of(instance))
+                .expect("a project hosts the instance's launcher")
         };
         let (project_a, project_b) = (project_of(instance_a), project_of(instance_b));
         let ProjectSlot {
@@ -211,24 +151,16 @@ async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
             .into(),
         )?;
 
-        let hierarchy = &system.aggregates.hierarchy;
+        assert_eq!(system.project_hosting(project_b), Some(project_a));
         assert_eq!(
-            hierarchy.parent(&DesktopTarget::Project(project_b, ProjectPart::Project)),
-            Some(&DesktopTarget::matrix(project_a))
-        );
-        assert_eq!(hierarchy.parent_project_of(project_b), Some(project_a));
-        assert_eq!(
-            hierarchy.project_of_target(&DesktopTarget::Launcher(
-                hierarchy.launcher_of_instance(instance_b)
-            )),
-            project_b
+            system.project_hosting(system.launcher_of(instance_b)),
+            Some(project_b)
         );
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Instance(instance_a))
+            Some(DesktopTarget::Instance(instance_a))
         );
 
-        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -236,19 +168,17 @@ async fn move_slot_across_projects_carries_a_nested_project() -> Result<()> {
 
 /// Cmd+G wraps the content of the focused slot into a new project in the content's slot.
 /// The content moves into the project together with its running instance. Afterwards, the parent
-/// holds only the new project, and the new project has the focus.
+/// holds only the new project, and the focus stays on the instance.
 #[tokio::test]
 async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting animates the slot content, which allocates animation time from a frame.
-        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
             instance_a,
             ..
         } = nested_siblings()?;
-        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let launcher_a = system.launcher_of(instance_a);
         let ProjectSlot {
             project: project_a,
             position: slot_a,
@@ -274,34 +204,24 @@ async fn group_wraps_the_focused_slot_in_a_new_project_in_its_slot() -> Result<(
             Some(ProjectSlot::new(group, SlotPosition::new(0, 0)))
         );
         assert_eq!(configuration.ordered_slots_of(project_a).count(), 1);
-        assert_eq!(
-            system.aggregates.hierarchy.launcher_of_instance(instance_a),
-            launcher_a
-        );
-        assert_eq!(
-            system
-                .aggregates
-                .hierarchy
-                .parent(&DesktopTarget::Launcher(launcher_a)),
-            Some(&DesktopTarget::matrix(group))
-        );
+        assert_eq!(system.launcher_of(instance_a), launcher_a);
+        assert_eq!(system.project_hosting(launcher_a), Some(group));
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Project(group))
+            Some(DesktopTarget::Instance(instance_a))
         );
 
-        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
 }
 
-/// Cmd+Shift+G on a project that Cmd+G created gives back exactly what was grouped. The content
-/// returns to its slot with its running instance and takes the focus, and the project is gone.
+/// Grouping a project's first slot leaves the slot's placement relative to its matrix as it was,
+/// so only its parent changes. The scene still shows the slot in the group, because layout moves
+/// its location under the group's matrix, and a setup transaction shows it there at once.
 #[tokio::test]
-async fn ungroup_reverses_group() -> Result<()> {
+async fn a_grouped_slot_that_keeps_its_placement_is_shown_in_the_group() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting animates the slot content, which allocates animation time from a frame.
         let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
@@ -309,7 +229,51 @@ async fn ungroup_reverses_group() -> Result<()> {
             instance_a,
             ..
         } = nested_siblings()?;
-        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let launcher_a = system.launcher_of(instance_a);
+        let box_in_project = system.box_in_project(launcher_a);
+
+        run(
+            &mut system,
+            &mut instance_manager,
+            DesktopCommand::ConfigureSelection(SelectionOperation::Group),
+        )?;
+        let moved_by = system.box_in_project(launcher_a).transform.translate
+            - box_in_project.transform.translate;
+        assert!(
+            moved_by.length() < 1e-6,
+            "the test needs a slot whose placement in its matrix stays the same"
+        );
+
+        let mut scene = RenderedScene::default();
+        scene.submit(&mut system, frame);
+        let shown = scene.world_matrix(system.location_of(DesktopTarget::Launcher(launcher_a)));
+        let placed = system
+            .target_box(DesktopTarget::Launcher(launcher_a))
+            .bounds
+            .pivoted_at_origin()
+            .to_matrix4();
+        assert!(
+            shown.abs_diff_eq(placed, 0.001),
+            "the scene shows the launcher at {shown:?}, but layout places it at {placed:?}"
+        );
+        Ok(())
+    })
+    .await
+}
+
+/// Cmd+Shift+G on a project that Cmd+G created gives back exactly what was grouped. The content
+/// returns to its slot with its running instance, its launcher takes the focus, and the project is
+/// gone.
+#[tokio::test]
+async fn ungroup_reverses_group() -> Result<()> {
+    with_desktop_context(async {
+        let NestedSiblings {
+            mut system,
+            mut instance_manager,
+            instance_a,
+            ..
+        } = nested_siblings()?;
+        let launcher_a = system.launcher_of(instance_a);
         let slot_a = system
             .aggregates
             .configuration
@@ -320,8 +284,10 @@ async fn ungroup_reverses_group() -> Result<()> {
             &mut instance_manager,
             DesktopCommand::ConfigureSelection(SelectionOperation::Group),
         )?;
-        let Some(FocusableTarget::Project(group)) = system.keyboard_focus.focused() else {
-            panic!("grouping focuses the new project");
+        let Some(ProjectSlot { project: group, .. }) =
+            system.aggregates.configuration.slot_of_content(launcher_a)
+        else {
+            panic!("grouping keeps the launcher in a slot");
         };
 
         run(
@@ -333,22 +299,289 @@ async fn ungroup_reverses_group() -> Result<()> {
         let configuration = &system.aggregates.configuration;
         assert_eq!(configuration.slot_of_content(launcher_a), Some(slot_a));
         assert!(configuration.project(group).is_none());
-        assert!(
-            !system
-                .aggregates
-                .hierarchy
-                .exists(&DesktopTarget::Project(group, ProjectPart::Project))
-        );
-        assert_eq!(
-            system.aggregates.hierarchy.launcher_of_instance(instance_a),
-            launcher_a
-        );
+        assert!(!system.has_target(DesktopTarget::Project(group)));
+        assert_eq!(system.launcher_of(instance_a), launcher_a);
         assert_eq!(
             system.keyboard_focus.focused(),
-            Some(FocusableTarget::Launcher(launcher_a))
+            Some(DesktopTarget::Launcher(launcher_a))
         );
 
-        drop(frame.submission::<SceneChange>());
+        Ok(())
+    })
+    .await
+}
+
+/// The header of the next outer project appears right above the ungrouped slots at its normal size,
+/// also while the ungrouping before still animates. The header of the ungrouped project fades out
+/// over it, below those that fade out there already. The outer project's earlier header shrinks to
+/// that place while it fades out, and goes on from where the ungrouping before had moved it.
+///
+/// Left to themselves, both would sweep through the window at up to several times that size,
+/// because the camera follows the slots.
+#[tokio::test]
+async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() -> Result<()> {
+    const NESTED: &str = r#"
+        startup "/outer/middle/inner/left"
+        project outer at="0,0" {
+            project middle at="0,0" {
+                project inner at="0,0" {
+                    launcher left at="0,0"
+                    launcher right at="1,0"
+                }
+            }
+        }
+    "#;
+    // Fewer than an animation takes, so every ungrouping interrupts the one before it.
+    const FRAMES_PER_UNGROUPING: u32 = 2;
+    const FRAMES_PER_ANIMATION: u32 = 8;
+
+    with_desktop_context(async {
+        let mut scene = RenderedScene::default();
+        let frame = massive_applications::begin_frame();
+        let (mut system, receiver) = system_from(NESTED);
+        let mut instance_manager = instance_manager(&receiver);
+        replay_boot(&mut system, &mut instance_manager)?;
+        let launcher = system
+            .aggregates
+            .configuration
+            .boot_launcher()
+            .expect("the test configuration has a startup launcher");
+        system.transact(
+            set_focus(
+                Some(DesktopTarget::Launcher(launcher)),
+                KeyboardFocusReason::InputTransition,
+            ),
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
+        let project_around = |project: ProjectId| {
+            system
+                .aggregates
+                .configuration
+                .slot_of_content(SlotContent::Project(project))
+                .expect("the project is nested")
+                .project
+        };
+        let inner = system
+            .project_hosting(launcher)
+            .expect("a project hosts the launcher");
+        let middle = project_around(inner);
+        let projects = [inner, middle, project_around(middle), ProjectId::ROOT];
+        let header_texts =
+            projects.map(|project| project_control(&system, project).header_text_shapes());
+        // The header right above the slots. Each ungrouping puts another one there.
+        let header_location = |system: &DesktopSystem| {
+            let project = system
+                .project_hosting(launcher)
+                .expect("a project hosts the launcher");
+            project_control(system, project).header_item().location()
+        };
+        // Later than now, because a frame in which nothing animates yet starts no earlier than now.
+        let start_time = task_context::animation_time() + structural_animation::PROFILE.duration;
+        scene.submit(&mut system, frame);
+        // The camera keeps the slots where they are in the window, and so the header above them.
+        let [inner_text, middle_text, outer_text, root_text] = scene
+            .visuals_showing(&header_texts)
+            .map(|text| text.location);
+        let [at_rest, texts_at_rest @ ..] = scene.screens([
+            header_location(&system),
+            inner_text,
+            middle_text,
+            outer_text,
+            root_text,
+        ]);
+        let [inner_at_rest, middle_at_rest, ..] = texts_at_rest;
+        let mut fading_alpha = 1.0;
+        let mut fading_order = None;
+        // Where the headers the test began with were shown in the previous frame.
+        let mut texts_before = texts_at_rest;
+
+        for frame_index in 0..3 * FRAMES_PER_UNGROUPING {
+            let time = start_time
+                + structural_animation::PROFILE.duration * frame_index / FRAMES_PER_ANIMATION;
+            task_context::with_animation_and_movement(|animation, movements| {
+                animation.upgrade_to_refresh_cycle(time);
+                movements.apply_animations(animation.animation_time());
+            });
+            let frame = massive_applications::begin_frame();
+            let mut fading_text = None;
+            if frame_index % FRAMES_PER_UNGROUPING == 0 {
+                let project = system
+                    .project_hosting(launcher)
+                    .expect("a project hosts the launcher");
+                fading_text = Some(project_control(&system, project).header_text_shapes());
+                let ungroup = ConfigurationCommand::Ungroup {
+                    project,
+                    focus: FocusIntent::Keep,
+                };
+                let changes = system.plan(ungroup.into())?;
+                system.transact(
+                    changes,
+                    &mut instance_manager,
+                    TransactionEffectsMode::Normal,
+                )?;
+            }
+            scene.submit(&mut system, frame);
+            if let Some(text) = fading_text {
+                let [ungrouped] = scene.visuals_showing(&[text]);
+                assert!(
+                    fading_order.is_none() || ungrouped.decal_order < fading_order,
+                    "frame {frame_index}: the header covers one that fades out already"
+                );
+                fading_order = ungrouped.decal_order;
+            }
+            let [shown, texts_shown @ ..] = scene.screens([
+                header_location(&system),
+                inner_text,
+                middle_text,
+                outer_text,
+                root_text,
+            ]);
+            let [inner_shown, ..] = texts_shown;
+            // The header of the project that the latest ungrouping moved the slots into.
+            let outer = (frame_index / FRAMES_PER_UNGROUPING + 1) as usize;
+            let [outer_before, outer_shown] = [texts_before, texts_shown].map(|texts| texts[outer]);
+            assert!(
+                shown.abs_diff_eq(at_rest, 1e-6),
+                "frame {frame_index}: the header is {:.2} times as large as at rest and {:.0} \
+                 pixels away",
+                shown.y_axis.length() / at_rest.y_axis.length(),
+                (shown.w_axis - at_rest.w_axis).length()
+            );
+            assert!(
+                inner_shown.abs_diff_eq(inner_at_rest, 1e-6),
+                "frame {frame_index}: the header that fades out left its place"
+            );
+            if frame_index == 0 {
+                assert!(outer_shown.abs_diff_eq(outer_before, 1e-6));
+            } else if frame_index % FRAMES_PER_UNGROUPING == 0 {
+                // The ungrouping before moves it to the place of the middle header.
+                let left = (middle_at_rest.w_axis - outer_before.w_axis).length();
+                let moved = (outer_shown.w_axis - outer_before.w_axis).length();
+                assert!(
+                    moved < 0.5 * left,
+                    "frame {frame_index}: the outer header jumps {moved:.0} of {left:.0} pixels"
+                );
+            } else {
+                let [before, scale] =
+                    [outer_before, outer_shown].map(|shown| shown.y_axis.length());
+                assert!(
+                    inner_at_rest.y_axis.length() < scale && scale < before,
+                    "frame {frame_index}: the outer header goes from {before} to {scale}"
+                );
+            }
+            texts_before = texts_shown;
+            let inner_alpha = scene.alpha(inner_text);
+            assert!(
+                0.0 < inner_alpha && (inner_alpha < fading_alpha || frame_index == 0),
+                "frame {frame_index}: the alpha goes from {fading_alpha} to {inner_alpha}"
+            );
+            fading_alpha = inner_alpha;
+        }
+        assert_eq!(system.project_hosting(launcher), Some(ProjectId::ROOT));
+        Ok(())
+    })
+    .await
+}
+
+/// The header of a project always covers the width of its slots while they get grouped, also when
+/// the next grouping comes before the last one has ended.
+///
+/// Grouping two launchers changes a header's proportions. A header whose size and scale animate
+/// apart gets narrower than the slots on its way.
+#[tokio::test]
+async fn quick_grouping_keeps_the_header_as_wide_as_the_slots() -> Result<()> {
+    const CONFIGURATION: &str = r#"
+        startup "/project/left"
+        project project at="0,0" {
+            launcher left at="0,0"
+            launcher right at="1,0"
+        }
+    "#;
+    // Fewer than an animation takes, so every grouping interrupts the one before it.
+    const FRAMES_PER_GROUPING: u32 = 5;
+    const FRAMES_PER_ANIMATION: u32 = 16;
+
+    with_desktop_context(async {
+        let mut scene = RenderedScene::default();
+        let frame = massive_applications::begin_frame();
+        let (mut system, receiver) = system_from(CONFIGURATION);
+        let mut instance_manager = instance_manager(&receiver);
+        replay_boot(&mut system, &mut instance_manager)?;
+        let launcher = system
+            .aggregates
+            .configuration
+            .boot_launcher()
+            .expect("the test configuration has a startup launcher");
+        let project = system
+            .project_hosting(launcher)
+            .expect("a project hosts the launcher");
+        let [first_slot, last_slot] = system
+            .aggregates
+            .configuration
+            .ordered_slots_of(project)
+            .map(|(_, content)| content.target())
+            .collect::<Vec<_>>()
+            .try_into()
+            .expect("the project holds two launchers");
+        let slot_width = width_of(system.target_box(last_slot));
+        system.transact(
+            set_focus(
+                Some(DesktopTarget::Launcher(launcher)),
+                KeyboardFocusReason::InputTransition,
+            ),
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
+        let select_both = system.plan(DesktopCommand::ExtendSelection(Direction::Right))?;
+        system.transact(
+            select_both,
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
+        // Later than now, because a frame in which nothing animates yet starts no earlier than now.
+        let start_time = task_context::animation_time() + structural_animation::PROFILE.duration;
+        scene.submit(&mut system, frame);
+        let header_text = project_control(&system, project).header_text_shapes();
+        let [header] = scene
+            .visuals_showing(&[header_text])
+            .map(|text| text.location);
+
+        for frame_index in 0..3 * FRAMES_PER_GROUPING {
+            let time = start_time
+                + structural_animation::PROFILE.duration * frame_index / FRAMES_PER_ANIMATION;
+            task_context::with_animation_and_movement(|animation, movements| {
+                animation.upgrade_to_refresh_cycle(time);
+                movements.apply_animations(animation.animation_time());
+            });
+            let frame = massive_applications::begin_frame();
+            if frame_index % FRAMES_PER_GROUPING == 0 {
+                let changes = system.plan(DesktopCommand::ConfigureSelection(
+                    SelectionOperation::Group,
+                ))?;
+                system.transact(
+                    changes,
+                    &mut instance_manager,
+                    TransactionEffectsMode::Normal,
+                )?;
+            }
+            scene.submit(&mut system, frame);
+            let [first, last, header_shown] = scene.screens([
+                system.location_of(first_slot),
+                system.location_of(last_slot),
+                header,
+            ]);
+            let slots_start = first.w_axis.x;
+            let slots_end = last.w_axis.x + slot_width * last.x_axis.length();
+            let header_start = header_shown.w_axis.x;
+            let header_end =
+                header_start + scene.background_width(header) * header_shown.x_axis.length();
+            assert!(
+                header_start <= slots_start + 0.01 && slots_end <= header_end + 0.01,
+                "frame {frame_index}: the header goes from {header_start:.1} to {header_end:.1}, \
+                 but the slots from {slots_start:.1} to {slots_end:.1}"
+            );
+        }
         Ok(())
     })
     .await
@@ -360,23 +593,20 @@ async fn ungroup_reverses_group() -> Result<()> {
 #[tokio::test]
 async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> {
     with_desktop_context(async {
-        // Re-parenting animates the slot content, which allocates animation time from a frame.
-        let frame = massive_applications::begin_frame();
         let NestedSiblings {
             mut system,
             mut instance_manager,
             instance_a,
             ..
         } = nested_siblings()?;
-        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let launcher_a = system.launcher_of(instance_a);
         let project_a = system
-            .aggregates
-            .hierarchy
-            .project_of_target(&DesktopTarget::Launcher(launcher_a));
+            .project_hosting(launcher_a)
+            .expect("a project hosts the launcher");
 
         system.transact(
             set_focus(
-                Some(FocusableTarget::Project(project_a)),
+                Some(DesktopTarget::Project(project_a)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -392,7 +622,7 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
         // An idle launcher, grouped into a project of its own.
         system.transact(
             set_focus(
-                Some(FocusableTarget::Launcher(launcher_a)),
+                Some(DesktopTarget::Launcher(launcher_a)),
                 KeyboardFocusReason::InputTransition,
             ),
             &mut instance_manager,
@@ -403,7 +633,7 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
             &mut instance_manager,
             DesktopCommand::ConfigureSelection(SelectionOperation::AddLauncher),
         )?;
-        let Some(FocusableTarget::Launcher(idle)) = system.keyboard_focus.focused() else {
+        let Some(DesktopTarget::Launcher(idle)) = system.keyboard_focus.focused() else {
             panic!("the added launcher takes the focus");
         };
         run(
@@ -411,9 +641,21 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
             &mut instance_manager,
             DesktopCommand::ConfigureSelection(SelectionOperation::Group),
         )?;
-        let Some(FocusableTarget::Project(idle_project)) = system.keyboard_focus.focused() else {
-            panic!("grouping focuses the new project");
+        let Some(ProjectSlot {
+            project: idle_project,
+            ..
+        }) = system.aggregates.configuration.slot_of_content(idle)
+        else {
+            panic!("grouping keeps the launcher in a slot");
         };
+        system.transact(
+            set_focus(
+                Some(DesktopTarget::Project(idle_project)),
+                KeyboardFocusReason::InputTransition,
+            ),
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
 
         run(
             &mut system,
@@ -428,7 +670,7 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
                 .slot_of_content(idle_project)
                 .is_none()
         );
-        // The removed project and its launcher leave the configuration, and their presenters go too.
+        // The removed project and its launcher leave the configuration, and their controls go too.
         assert!(
             system
                 .aggregates
@@ -437,17 +679,10 @@ async fn remove_slot_keeps_projects_with_instances_at_any_depth() -> Result<()> 
                 .is_none()
         );
         assert!(system.aggregates.configuration.launcher(idle).is_none());
-        assert!(system.aggregates.projects.get(&idle_project).is_none());
-        assert!(system.aggregates.launchers.get(&idle).is_none());
-        let hierarchy = &system.aggregates.hierarchy;
-        assert!(!hierarchy.exists(&DesktopTarget::Project(idle_project, ProjectPart::Project)));
-        assert!(!hierarchy.exists(&DesktopTarget::Launcher(idle)));
-        assert_eq!(
-            system.aggregates.hierarchy.launcher_of_instance(instance_a),
-            launcher_a
-        );
+        assert!(!system.has_target(DesktopTarget::Project(idle_project)));
+        assert!(!system.has_target(DesktopTarget::Launcher(idle)));
+        assert_eq!(system.launcher_of(instance_a), launcher_a);
 
-        drop(frame.submission::<SceneChange>());
         Ok(())
     })
     .await
@@ -464,11 +699,10 @@ async fn a_removal_request_stops_the_instances_below() -> Result<()> {
             instance_a,
             instance_b,
         } = nested_siblings()?;
-        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let launcher_a = system.launcher_of(instance_a);
         let project_a = system
-            .aggregates
-            .hierarchy
-            .project_of_target(&DesktopTarget::Launcher(launcher_a));
+            .project_hosting(launcher_a)
+            .expect("a project hosts the launcher");
 
         request(
             &mut system,
@@ -481,7 +715,7 @@ async fn a_removal_request_stops_the_instances_below() -> Result<()> {
         )?;
 
         assert!(system.aggregates.configuration.project(project_a).is_none());
-        assert!(!system.aggregates.hierarchy.exists(&instance_a.into()));
+        assert!(!system.has_target(DesktopTarget::Instance(instance_a)));
 
         Ok(())
     })
@@ -499,7 +733,7 @@ async fn a_move_request_onto_an_assigned_neighbor_swaps() -> Result<()> {
             instance_a,
             ..
         } = nested_siblings()?;
-        let launcher_a = system.aggregates.hierarchy.launcher_of_instance(instance_a);
+        let launcher_a = system.launcher_of(instance_a);
         let ProjectSlot {
             project: project_a,
             position: slot_a,
@@ -645,4 +879,11 @@ async fn mcp_is_configured_only_from_outside_every_mcp_root_and_roots_never_nest
         Ok(())
     })
     .await
+}
+
+fn project_control(system: &DesktopSystem, project: ProjectId) -> &ProjectControl {
+    system
+        .control
+        .project(project, &system.aggregates.configuration)
+        .expect("the project is on the desktop")
 }

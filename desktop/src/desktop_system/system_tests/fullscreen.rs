@@ -1,22 +1,25 @@
+use std::collections::HashMap;
+use std::convert::Infallible;
+
+use massive_applications::{
+    Application, CreationMode, InstanceEvent, ViewChange, ViewEvent, ViewId,
+};
+use massive_geometry::Vector3;
+use tokio::sync::mpsc::UnboundedSender;
+
+use super::lookups::width_of;
+use super::rendered_scene::RenderedScene;
 use super::*;
 
 /// Regression (ADR 0014): toggling Full Screen Mode must rescale the focused instance's
 /// view in the same transaction, not only after focus moved away and back.
-/// The fullscreen scale lives on the instance's view placement, so the
-/// toggle must invalidate the whole launcher subtree (views included), not
-/// just the launcher's own measurement.
 #[tokio::test]
 async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Result<()> {
     with_desktop_context(async {
         let (mut system, receiver) = system();
         let mut instance_manager = instance_manager(&receiver);
         let frame = massive_applications::begin_frame();
-        for command in projects::to_commands(&system.aggregates.configuration) {
-            // Tests at panel size: the system's constructor already
-            // committed the 800×600 window state.
-            let changes = system.plan(command.into())?;
-            system.transact(changes, &mut instance_manager, TransactionEffectsMode::Setup)?;
-        }
+        replay_boot(&mut system, &mut instance_manager)?;
 
         // A native fullscreen 1000×800 window on the 800×600 panel: the fullscreen toggle
         // frames content at the window, so the tests need the larger state
@@ -64,11 +67,12 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
             TransactionEffectsMode::Setup
 )?;
 
-        let view = system.aggregates.instances[&instance]
-            .primary_view_id()
+        let view = system
+            .view_of(instance)
             .expect("the initial submission created a primary view");
         let scale_before = system
-            .placement(&DesktopTarget::view(instance, view))
+            .target_box(DesktopTarget::View(instance, view))
+            .bounds
             .transform
             .scale;
 
@@ -81,7 +85,8 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
 )?;
 
         let scale_after = system
-            .placement(&DesktopTarget::view(instance, view))
+            .target_box(DesktopTarget::View(instance, view))
+            .bounds
             .transform
             .scale;
 
@@ -132,13 +137,11 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
             Option::<TransactionEffectsMode>::None,
         )?;
 
-        let view_b = system.aggregates.instances[&instance_b]
-            .primary_view_id()
+        let view_b = system
+            .view_of(instance_b)
             .expect("the second instance created a primary view");
-        let view_b_size_fullscreen = system
-            .placement(&DesktopTarget::view(instance_b, view_b))
-            .rect
-            .size;
+        let view_b_width_fullscreen =
+            width_of(system.target_box(DesktopTarget::View(instance_b, view_b)));
 
         let changes = system.plan(DesktopCommand::ToggleFullScreen)?;
         system.transact(
@@ -147,19 +150,17 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
             Option::<TransactionEffectsMode>::None
 )?;
 
-        let view_b_size_after = system
-            .placement(&DesktopTarget::view(instance_b, view_b))
-            .rect
-            .size;
+        let view_b_width_after =
+            width_of(system.target_box(DesktopTarget::View(instance_b, view_b)));
         assert!(
             system.aggregates.configuration[launcher].full_screen_mode
                 == FullScreenMode::Regular,
             "the second toggle restored the launcher's Regular mode"
         );
         assert!(
-            (view_b_size_after[0] as f64 - 800.0).abs() < 0.01
-                && view_b_size_fullscreen[0] as f64 >= 1000.0,
-            "the visor view must be measured back to its panel size in the toggle-off transaction: fullscreen {view_b_size_fullscreen:?}, after {view_b_size_after:?}"
+            (view_b_width_after - 800.0).abs() < 0.01
+                && view_b_width_fullscreen >= 1000.0,
+            "the visor view must be measured back to its panel width in the toggle-off transaction: fullscreen {view_b_width_fullscreen}, after {view_b_width_after}"
         );
 
         drop(frame.submission::<SceneChange>());
@@ -175,7 +176,7 @@ async fn fullscreen_request_enters_native_fullscreen_before_toggling_instance_mo
         let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
         let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
         assert_eq!(system.zoom_level, ZoomLevel::Focus);
-        assert_eq!(system.focused_path().instance(), Some(instance));
+        assert_eq!(system.keyboard_focus.focused(), Some(instance.into()));
 
         let changes = system.plan(DesktopCommand::ToggleFullScreen)?;
         assert!(matches!(
@@ -270,10 +271,7 @@ async fn native_fullscreen_resize_keeps_the_presented_camera_on_the_focused_inst
             drop(frame.submission::<SceneChange>());
             assert_eq!(system.keyboard_focus.focused(), focused);
             assert_eq!(system.zoom_level, ZoomLevel::Focus);
-            let desired = system
-                .camera_framing()
-                .desired_camera()
-                .expect("the instance is focused");
+            let desired = system.desired_camera().expect("the instance is focused");
             assert_eq!(
                 system.camera_view(),
                 desired.view_transform(),
@@ -298,8 +296,8 @@ async fn native_window_resize_remeasures_a_fullscreen_instance_at_window_resolut
         let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
         let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
         deliver_view(&mut system, &mut instance_manager, instance)?;
-        let view = system.aggregates.instances[&instance]
-            .primary_view_id()
+        let view = system
+            .view_of(instance)
             .expect("the delivered view is the primary view");
 
         let window_size = SizePx::new(2560, 1440);
@@ -309,17 +307,64 @@ async fn native_window_resize_remeasures_a_fullscreen_instance_at_window_resolut
             Option::<TransactionEffectsMode>::None,
         )?;
 
-        let measured_width = |target: DesktopTarget| system.layout_state.measured(&target).size[0];
+        let window_width = f64::from(window_size.width);
         assert_eq!(
-            measured_width(DesktopTarget::view(instance, view)),
-            window_size.width,
+            width_of(system.target_box(DesktopTarget::View(instance, view))),
+            window_width,
             "the view must be measured at the resized window's width"
         );
         assert_eq!(
-            measured_width(DesktopTarget::title_bar(instance)),
-            window_size.width,
+            width_of(system.title_bar_box(instance)),
+            window_width,
             "the title bar must be measured at the resized window's width"
         );
+
+        drop(frame.submission::<SceneChange>());
+        Ok(())
+    })
+    .await
+}
+
+/// The size of a view in Full Screen Mode depends on the window alone, so a new panel size must not
+/// reach its application.
+#[tokio::test]
+async fn resizing_all_panels_resizes_only_the_views_outside_full_screen_mode() -> Result<()> {
+    with_desktop_context(async {
+        let frame = massive_applications::begin_frame();
+        let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
+        let fullscreen = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
+        let regular = start_assistant(&mut system, &mut instance_manager, launcher)?;
+        let (resizes_tx, mut resizes_rx) = unbounded_channel();
+        for instance in [fullscreen, regular] {
+            instance_manager.spawn(
+                instance,
+                &resize_reporting_application(resizes_tx.clone()),
+                CreationMode::Restore,
+                InstanceRoot::new().1,
+            )?;
+            deliver_view(&mut system, &mut instance_manager, instance)?;
+        }
+        drop(resizes_tx);
+
+        let panel_size = SizePx::new(640, 480);
+        system.transact(
+            DesktopChange::ResizeAll(panel_size),
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
+        instance_manager.request_shutdown_all()?;
+        let mut last_sizes = HashMap::new();
+        while let Some((view, size)) = resizes_rx.recv().await {
+            last_sizes.insert(view, size);
+        }
+
+        let last_size_of = |instance| last_sizes[&system.view_of(instance).unwrap()];
+        let title_bar_height = system.aggregates.instance_title_bar_metrics.height;
+        assert_eq!(
+            last_size_of(fullscreen),
+            SizePx::new(1000, 800 - title_bar_height)
+        );
+        assert_eq!(last_size_of(regular), panel_size);
 
         drop(frame.submission::<SceneChange>());
         Ok(())
@@ -390,4 +435,194 @@ async fn a_new_base_instance_in_a_fullscreen_launcher_frames_fullscreen_from_its
         Ok(())
     })
     .await
+}
+
+/// A size without height cannot animate, so toggling would panic.
+#[tokio::test]
+async fn full_screen_mode_toggles_in_a_window_no_higher_than_the_title_bar() -> Result<()> {
+    with_desktop_context(async {
+        let mut scene = RenderedScene::default();
+        let frame = massive_applications::begin_frame();
+        let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
+        start_instance(&mut system, &mut instance_manager, launcher, 0)?;
+        let title_bar_height = system.aggregates.instance_title_bar_metrics.height;
+        system.transact(
+            DesktopChange::WindowResized(WindowState::new(
+                SizePx::new(1000, title_bar_height),
+                true,
+            )),
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
+        scene.submit(&mut system, frame);
+
+        let frame = massive_applications::begin_frame();
+        system.transact(
+            DesktopChange::ToggleFullScreenMode(ToggleFullScreenModeTarget::Launcher(launcher)),
+            &mut instance_manager,
+            TransactionEffectsMode::Normal,
+        )?;
+        let start_time = task_context::animation_time();
+        scene.submit(&mut system, frame);
+
+        task_context::with_animation_and_movement(|animation, movements| {
+            animation
+                .upgrade_to_refresh_cycle(start_time + structural_animation::PROFILE.duration / 4);
+            movements.apply_animations(animation.animation_time());
+        });
+        Ok(())
+    })
+    .await
+}
+
+/// A toggle changes the size of a view and the scale it is shown at, and the application draws at
+/// the new size only later. If one of them came alone, the view would jump to another size.
+#[tokio::test]
+async fn a_full_screen_mode_toggle_keeps_a_view_where_it_is_shown() -> Result<()> {
+    with_desktop_context(async {
+        let mut scene = RenderedScene::default();
+        let frame = massive_applications::begin_frame();
+        let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
+        let (root, view_location) = InstanceRoot::new();
+        let instance = uuid::Uuid::new_v4().into();
+        let start = system.plan(
+            StartInstance {
+                launcher,
+                instance,
+                root: Some(root),
+                parameters: Default::default(),
+                kind: InstanceKind::Primary,
+                focus: FocusIntent::Follow,
+            }
+            .into(),
+        )?;
+        system.transact(start, &mut instance_manager, TransactionEffectsMode::Setup)?;
+        deliver_view(&mut system, &mut instance_manager, instance)?;
+        let view = system.view_of(instance).unwrap();
+        let view_size = |system: &DesktopSystem| {
+            let size = system
+                .target_box(DesktopTarget::View(instance, view))
+                .bounds
+                .size
+                .xy();
+            SizePx::new(size.width as u32, size.height as u32)
+        };
+        let draw_at = |extent| InstanceChange::View(view, ViewChange::SetExtent(extent));
+        // The width and the center of what the application drew at `extent`.
+        let shown = |scene: &mut RenderedScene, extent: SizePx| {
+            let matrix = scene.world_matrix(view_location.id());
+            (
+                f64::from(extent.width) * matrix.x_axis.x,
+                matrix.w_axis.truncate(),
+            )
+        };
+        let assert_same = |(width, center): (f64, Vector3),
+                           (was_width, was_center): (f64, Vector3)| {
+            assert!((width - was_width).abs() < 1e-6, "{was_width} -> {width}");
+            assert!(
+                center.abs_diff_eq(was_center, 1e-6),
+                "{was_center} -> {center}"
+            );
+        };
+
+        let old_extent = view_size(&system);
+        submit(
+            &mut system,
+            &mut instance_manager,
+            instance,
+            draw_at(old_extent),
+        )?;
+        scene.submit(&mut system, frame);
+        let before = shown(&mut scene, old_extent);
+
+        let frame = massive_applications::begin_frame();
+        system.transact(
+            DesktopChange::ToggleFullScreenMode(ToggleFullScreenModeTarget::Launcher(launcher)),
+            &mut instance_manager,
+            TransactionEffectsMode::Normal,
+        )?;
+        let start_time = task_context::animation_time();
+        scene.submit(&mut system, frame);
+        assert_same(shown(&mut scene, old_extent), before);
+
+        let frame = massive_applications::begin_frame();
+        let extent = view_size(&system);
+        assert_ne!(extent, old_extent);
+        submit(
+            &mut system,
+            &mut instance_manager,
+            instance,
+            draw_at(extent),
+        )?;
+        scene.submit(&mut system, frame);
+        // The new extent has other proportions, so only the center stays exactly.
+        let (width, center) = shown(&mut scene, extent);
+        assert!(
+            (width / before.0 - 1.0).abs() < 0.05,
+            "{} -> {width}",
+            before.0
+        );
+        assert!(
+            center.abs_diff_eq(before.1, 1e-6),
+            "{} -> {center}",
+            before.1
+        );
+
+        task_context::with_animation_and_movement(|animation, movements| {
+            animation.upgrade_to_refresh_cycle(start_time + structural_animation::PROFILE.duration);
+            movements.apply_animations(animation.animation_time());
+        });
+        scene.submit(&mut system, massive_applications::begin_frame());
+        let placed = system
+            .target_box(DesktopTarget::View(instance, view))
+            .bounds;
+        assert_same(
+            shown(&mut scene, extent),
+            (placed.size.xy().width, placed.transform.translate),
+        );
+        Ok(())
+    })
+    .await
+}
+
+/// Starts an assistant instance.
+fn start_assistant(
+    system: &mut DesktopSystem,
+    instance_manager: &mut InstanceManager,
+    launcher: LaunchProfileId,
+) -> Result<InstanceId> {
+    let instance = uuid::Uuid::new_v4().into();
+    let start = system.plan(
+        StartInstance {
+            launcher,
+            instance,
+            root: Some(InstanceRoot::new().0),
+            parameters: Default::default(),
+            kind: InstanceKind::Assistant,
+            focus: FocusIntent::Follow,
+        }
+        .into(),
+    )?;
+    system.transact(start, instance_manager, TransactionEffectsMode::Setup)?;
+    Ok(instance)
+}
+
+/// Creates an application that reports every size its views get, until it is shut down.
+fn resize_reporting_application(resizes: UnboundedSender<(ViewId, SizePx)>) -> Application {
+    Application::new("reports-resizes", move |mut context| {
+        let resizes = resizes.clone();
+        async move {
+            loop {
+                for event in context.wait_for_events::<Infallible>().await? {
+                    match event {
+                        InstanceEvent::View(view, ViewEvent::Resized(size)) => {
+                            resizes.send((view, size))?;
+                        }
+                        InstanceEvent::Shutdown(_) => return Ok(()),
+                        _ => {}
+                    }
+                }
+            }
+        }
+    })
 }
