@@ -401,6 +401,25 @@ mod tests {
         .await
     }
 
+    /// Teardown runs the changes that are still queued. No animation cycle is open then, so a change
+    /// that starts an animation has to snap instead of asking for the animation time.
+    #[tokio::test]
+    async fn a_change_that_is_queued_when_the_instance_ends_snaps() {
+        with_context(instance_task_context(), async {
+            let (context, _events, movement) = instance_with_a_moving_movement();
+            let (final_value, mut final_values) = unbounded_channel();
+            movement.modify(move |value, allocator| {
+                value.animate_with(allocator, 2.0, (MOVEMENT_DURATION, Interpolation::Linear));
+                final_value.send(*value.latest()).unwrap();
+            });
+
+            drop(context);
+
+            assert_eq!(final_values.try_recv(), Ok(2.0));
+        })
+        .await
+    }
+
     fn instance_task_context() -> TaskContext {
         TaskContext::new(
             AnyCollector::for_type::<InstanceChange>(),

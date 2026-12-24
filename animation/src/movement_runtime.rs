@@ -135,8 +135,9 @@ impl MovementRuntime {
     /// unchanged values to the scene again.
     pub fn run_actions(&mut self, coordinator: &mut AnimationCoordinator) {
         mem::swap(&mut self.actions, &mut *self.action_inbox.lock());
-        // There is no current cycle only when an instance flushes its actions during teardown.
-        // Nothing is shown after teardown, so its modifies are not applied.
+        // There is no current cycle only when an instance flushes its actions during teardown. No
+        // frame follows in which an animation could run, so its modifies snap, and they are not
+        // applied, because nothing is shown any more.
         let cycle_time = coordinator.cycle_time();
 
         for action in self.actions.drain(..) {
@@ -147,6 +148,10 @@ impl MovementRuntime {
                     mode,
                 } => {
                     if let Some(instance) = self.movements.get_mut(&movement) {
+                        let mode = match cycle_time {
+                            Some(_) => mode,
+                            None => AnimationMode::Snap,
+                        };
                         let mut allocator = MovementAnimationAllocator {
                             coordinator,
                             activity: &mut instance.activity,
