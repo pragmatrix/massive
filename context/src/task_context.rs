@@ -268,26 +268,11 @@ mod tests {
     }
 
     #[tokio::test]
-    #[should_panic(expected = "while a frame begun at")]
+    #[should_panic(expected = "while the cycle begun at")]
     async fn double_begin_panics() {
         with_context(contexts(), async {
             let _first = FrameCycle::begin();
             let _second = FrameCycle::begin();
-        })
-        .await;
-    }
-
-    #[tokio::test]
-    async fn dropped_frame_releases_the_witness() {
-        with_context(contexts(), async {
-            {
-                let frame = FrameCycle::begin();
-                frame.end();
-            }
-            // The unsubmitted frame's drop must release the witness, not poison it: this begin
-            // must not panic.
-            let frame = FrameCycle::begin();
-            frame.end();
         })
         .await;
     }

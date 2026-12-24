@@ -20,8 +20,8 @@ mod frame_cycle;
 mod shaper;
 mod task_context;
 
-// The functions of the frame-cycle protocol stay private, because only a `FrameCycle` may open or
-// close a cycle (ADR 0008).
+// The functions of the frame-cycle protocol stay private, because only a `FrameCycle` opens a cycle
+// (ADR 0008). Instance teardown ends one without it, through `with_animation_and_movement`.
 pub use animation::{
     SnapScope, TaskAnimated, TaskMovement, TaskMovementBuilder, TaskTimeScale,
     allocate_animation_time, animation_mode, animation_time, movement, snap_scope,

@@ -42,14 +42,13 @@ impl AnimationState {
     pub fn assert_frame_live(&self) {
         if self.witness.is_none() {
             panic!(
-                "animation state is only accessible inside a frame: no frame is live, \
-                 call begin_frame() first"
+                "animation state is only accessible inside a frame cycle: none is open, \
+                 call FrameCycle::begin() first"
             );
         }
     }
 
-    /// Whether an animation cycle is open. A frame's cycle stays open from `begin_frame()` until
-    /// its submission, so the frame's drop reads an open cycle as a missing submission.
+    /// Returns whether an animation cycle is open.
     pub fn is_cycle_open(&self) -> bool {
         self.coordinator.cycle_time().is_some()
     }
@@ -62,7 +61,7 @@ impl AnimationState {
 
 /// Proof that a frame is live and the task's animation state may be accessed.
 ///
-/// Records the creation site, so the panic for a second live `begin_frame()` names both frames.
+/// Records the creation site, so the panic for a second live `FrameCycle::begin` names both frames.
 #[derive(Debug)]
 pub struct FrameWitness {
     created_at: &'static Location<'static>,

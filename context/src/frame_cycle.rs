@@ -35,8 +35,8 @@ impl FrameCycle {
         // The returned site names the blocking frame so both frames appear in the panic.
         if let Err(live_at) = begin_frame_cycle(created_at) {
             panic!(
-                "begin_frame() attempted at {}:{}:{} while a frame begun at {}:{}:{} is still \
-                 live (a frame must be submitted before the next one opens)",
+                "FrameCycle::begin() called at {}:{}:{} while the cycle begun at {}:{}:{} is \
+                 still open (a frame cycle must end before the next one begins)",
                 created_at.file(),
                 created_at.line(),
                 created_at.column(),
@@ -65,18 +65,18 @@ impl FrameCycle {
 }
 
 impl Drop for FrameCycle {
-    // Release-only, unconditionally: frames are legitimately dropped unsubmitted on the normal
+    // Release-only, unconditionally: frames are legitimately dropped without `end` on the normal
     // quit paths (e.g. the desktop's CloseRequested return, which then opens further frames
-    // during shutdown), so a missing submit must never poison the witness for the next frame —
+    // during shutdown), so a missing `end` must never poison the witness for the next frame —
     // nor leak this frame's open cycle into the next frame's start time.
     fn drop(&mut self) {
-        // Only `end` closes the frame's cycle, so a cycle that is still open marks the frame as
-        // dropped unsubmitted. One borrow closes it and releases the witness.
+        // `end` closes the cycle, so one that is still open was dropped without it. One borrow
+        // closes it and releases the witness.
         with_animation_state(|state| {
             if state.is_cycle_open() {
                 state.flush_and_end_cycle();
                 error!(
-                    "Frame was dropped without being submitted: {}:{}:{}",
+                    "FrameCycle was dropped without `end`: {}:{}:{}",
                     self.created_at.file(),
                     self.created_at.line(),
                     self.created_at.column(),
