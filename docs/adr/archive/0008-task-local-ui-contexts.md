@@ -6,6 +6,10 @@ sites without saying anything about who owns them.
 
 ## Status: implemented
 
+The [last amendment](#amendment-the-task-local-contexts-are-in-massive-context-2026-12-24) names the
+crate the task-locals are in now. Where the text above it says `massive-applications` owns them,
+`massive-context` does.
+
 ## Problem
 
 The UI layer threads several contexts through presenters and call sites even though their ownership is already per task: the scene, animation coordinator, movement runtime, and shaping scratch contexts. This creates mechanical parameters across roughly 15 presenter constructors and 30 call sites in the examples, the clients, and the desktop without adding useful ownership information.
@@ -428,3 +432,31 @@ context out of the task-local.
 - The client keeps one context per task and opens a guard per frame batch, so the scratch's
   fallback-resolution caches persist across frames (ADR 0006).
 
+## Amendment: the task-local contexts are in `massive-context` (2026-12-24)
+
+The task-locals, their accessors, and the traits that read them move from `massive-applications` into
+`massive-context`. `massive-applications` depends on it and re-exports it, so an application's
+imports stay as they are.
+
+`massive-controls` is the reason ([ADR 0052](0052-controls.md)). A control animates and shapes text
+in the context of its task, but it needs neither an instance nor a renderer. With the contexts in
+`massive-applications`, every control would depend on both.
+
+### Decision
+
+- `FrameCycle` holds the animation cycle and the frame witness of one frame. `FrameCycle::begin()` is
+  the only opener. `FrameCycle::end()` runs the queued movement actions, ends the cycle, and returns
+  its animation time and how it ended. `Frame` stays in `massive-applications` and owns a
+  `FrameCycle`, because it submits changes with a render pacing, which `massive-context` does not
+  know.
+- `begin_frame_cycle` and `end_frame_cycle` are private to `massive-context`, so nothing outside it
+  can open a cycle without the type that ends it.
+- `with_animation_and_movement` replaces `with_coordinator_and_movement` and
+  `end_frame_cycle_detached` as the one access without a live frame. `InstanceContext` uses it for
+  both cases: for the step that applies movement animations while it waits for events, and for its
+  teardown.
+- Teardown runs the movement actions that are still queued, usually without an open cycle. There is
+  no animation time then and no frame that could show an animation, so `MovementRuntime::run_actions`
+  snaps every change without a cycle.
+- The traits are named after the type or capability they extend: `TaskAnimated` for
+  `AmbientAnimation` and `TaskShaper` for `AmbientShape`. They have no module of their own.

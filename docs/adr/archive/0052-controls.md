@@ -584,7 +584,7 @@ custom `Movement`s while animation control lives outside `Control`:
   `CameraRay` under the pointer, from the near to the far plane, serves all items of a hit test. A
   world-space item is moved into camera space with `PixelCamera::view_transform`, and the ray is
   mapped into the item through the inverse of that transform
-  ([render_geometry.rs](../../../renderer/src/render_geometry.rs)). In camera space an item has the
+  ([camera_ray.rs](../../../scene/src/camera_ray.rs)). In camera space an item has the
   size it is shown at, while a ray in world space loses about 0.1 px at fractal scale `1e-8`. The
   ray's direction is not normalized, so the hit parameter `t` in `[0, 1]` is the fraction of the way
   from the near to the far plane and is comparable between layout items of different scales.
@@ -786,11 +786,14 @@ pub enum LayerSizing {
 pub enum LayerRole { Primary, Other }
 ```
 
-### The arrangement tree and its handles (`massive-desktop`)
+### The arrangement tree and its handles (`massive-controls`)
 
-The arrangement tree, its handles, and `Control` start in a desktop-agnostic module inside
-`massive-desktop` (with zero desktop imports) and extract into a shared UI crate once an
-application outside the desktop builds controls in its own view.
+The arrangement tree, its handles, and `Control` are in `massive-controls`, so an application can
+build controls in its own view. The crate knows nothing of the desktop. The arrangement tree does
+not know `Control` either. The crate also holds the controls that any application can use:
+`TitleBar`, `Badge`, `HoverOutline`, and the `AnimatedBox` they draw with. Each takes its look as a
+style when it is created. `Matrix`, `Visor`, `LauncherFace`, `HostedView`, and the controls of the
+desktop's targets stay in `massive-desktop`.
 
 ```rust
 /// One layout item, held by the control it belongs to. Dropping it removes the item and detaches
@@ -966,13 +969,9 @@ pub struct Hit<T> {
 ### `current_layout` and `Control`
 
 ```rust
-/// Runs `future` with an empty arrangement tree. A run animates its placements with `duration`
-/// and `interpolation`.
-pub async fn install<F: Future>(
-    duration: Duration,
-    interpolation: Interpolation,
-    future: F,
-) -> F::Output;
+/// Runs `future` with an empty arrangement tree. A run animates its placements with
+/// `motion_profile`.
+pub async fn install<F: Future>(motion_profile: MotionProfile, future: F) -> F::Output;
 /// Returns whether a layout run has anything to do.
 pub fn needs_layout() -> bool;
 /// Lays out what changed since the last run, in the animation mode of the transaction that calls
@@ -983,13 +982,12 @@ pub fn needs_layout() -> bool;
 /// layout repeats. Also panics when the walk leaves the size of a leaf, which catches an outpost
 /// without its owner.
 pub fn lay_out(resizes: &mut Resizes, walk: impl FnOnce(&mut Resizes));
-/// Finds the visible layout item with a hit target that the ray under `screen_point` meets first.
-/// Panics when its target is not a `T`.
-pub fn hit_test<T: Any + Clone>(geometry: &RenderGeometry, screen_point: Point) -> Option<Hit<T>>;
-/// Projects `screen_point` onto the local `z = 0` plane of `item`'s target box, also outside the
+/// Finds the visible layout item with a hit target that `camera_ray` meets first. Panics when its
+/// target is not a `T`.
+pub fn hit_test<T: Any + Clone>(camera_ray: &CameraRay) -> Option<Hit<T>>;
+/// Returns where `camera_ray` meets the local `z = 0` plane of `item`'s target box, also outside the
 /// box (for drag capture and the desktop-plane fallback). Returns `None` for an invisible item.
-pub fn hit_test_plane(geometry: &RenderGeometry, screen_point: Point, item: LayoutItemRef)
-    -> Option<Vector3>;
+pub fn hit_test_plane(camera_ray: &CameraRay, item: LayoutItemRef) -> Option<Vector3>;
 
 /// A self-contained, single-phase UI control. Controls may be leaves or composites that define
 /// arrangements and own child controls directly. Layout never calls a control.
@@ -1150,7 +1148,7 @@ It built `ReservedId<T>` and `Change::Discard`, which let visuals refer to a loc
 first placement created it. Both are removed, because a layout item creates its location together
 with itself.
 
-### Phase 3: Pure 3D `Layouter`s, the arrangement tree, and `Control` core (`massive-layout`, `massive-desktop`)
+### Phase 3: Pure 3D `Layouter`s, the arrangement tree, and `Control` core (`massive-layout`, `massive-controls`)
 
 - The `Layouter` trait with `LayoutScratch` and the 3D layouters `VStack`, `HStack`, and `Layered`
   with `LayerSizing` are built in `massive-layout`. Add `ArrangementRule` next to them, with
@@ -1159,14 +1157,14 @@ with itself.
   `Arrangement<L>`, `Resizes`, `Resize`), `current_layout` (`install`, `needs_layout`, `lay_out`,
   `hit_test`, `hit_test_plane`), anchoring, owners with `owned_by` and the ownership and cycle
   checks, `Control`, target boxes composed on demand, and coplanar-safe 3D ray hit testing
-  in camera space with the `COPLANAR_T_EPSILON` tolerance, in `massive-desktop`'s
-  `arrangement_tree` module, which imports nothing from the rest of the desktop.
+  in camera space with the `COPLANAR_T_EPSILON` tolerance, in `massive-controls`, which imports
+  nothing from the desktop.
 - The arrangement tree replaces what this phase first built. That is the layout change queue in
   `current_layout.rs`, `layout_change.rs`, and `layout_item_handle.rs` in `massive-desktop`, and
   `IdGenerator` and `IdSpace` in `massive-scene`, whose only user is that queue. The doc comments
   that name the layout processor or the layout change queue change with it
   ([layouters.rs](../../../layout/src/layouters.rs), [id.rs](../../../scene/src/id.rs), and
-  [arrangement_tree.rs](../../../desktop/src/arrangement_tree.rs)).
+  [arrangement_tree.rs](../../../controls/src/arrangement_tree.rs)).
 - Land a target-based test query facade on today's code before Phase 4 so behavioral desktop system
   tests decouple from deleted internal fields before the switch-over.
 - *Verification:* unit tests for

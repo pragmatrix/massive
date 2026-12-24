@@ -15,7 +15,8 @@ processor, layout changes, layout events, `LayoutItemHandle`, `Direct` placement
 targets apply instead. Its arrangement rules keep their per-child inputs themselves, where this ADR
 hands stateless layouters per-child metadata, and its `Layouter` signature with `LayoutScratch`
 holds. `HostedView` sends `ViewEvent::Resized` itself, where this ADR has the `Layout` effect send
-recorded resizes. The arrangements, layouters, controls, and steps of this ADR still hold.
+recorded resizes. The shared UI crate that this ADR plans is `massive-controls`. It holds the
+arrangement tree. The arrangements, layouters, controls, and steps of this ADR still hold.
 
 Amends [ADR 0011](0011-desktop-is-a-fractal-of-projects-in-slots.md), replacing `Aggregates`' flat
 presenter maps with a recursive control tree and adding a content-to-slot index on

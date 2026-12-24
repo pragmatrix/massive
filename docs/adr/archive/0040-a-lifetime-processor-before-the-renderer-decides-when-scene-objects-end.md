@@ -128,7 +128,7 @@ vector per object kind, indexed by id, because ids are dense per kind. Its code 
   instance's queue, even when the desktop submitted the object, as it does for the view parent.
 - `massive-scene` reaches the current task's queue through a hook, a plain function
   (`CollectChange`) that collects one change and reports whether a queue was reached.
-  `massive-applications` registers it once per process, before it installs any task context, and
+  `massive-context` registers it once per process, before it installs any task context, and
   backs it with the task-local of ADR 0008. The choice of mechanism therefore stays in the layer
   that knows the runtimes. A later switch to thread-locals touches only that layer. The hook adds
   one indirect call to each create, update and drop. That call is small compared to the task-local
@@ -153,7 +153,7 @@ for it stays next to its cause.
   (`tokio::task::task_local`, `LocalKey::scope_inner`). The value moves between threads with the
   task, but two threads never access it at the same time. A spawned future therefore needs the value
   to be `Send`, not `Sync`. The task-locals `ANIMATION` and `SHAPER` in
-  `applications/src/task_context.rs` already hold a `RefCell`, and they run on the shell's
+  `context/src/task_context.rs` already hold a `RefCell`, and they run on the shell's
   multi-threaded runtime.
 - The queue's type stays erased, because one task-local serves tasks whose change type is
   `SceneChange` and tasks whose change type is `InstanceChange` (ADR 0008). The erased queue sits in

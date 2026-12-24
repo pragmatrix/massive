@@ -33,7 +33,7 @@ The window itself causes a resize. No desktop command produces one. `Desktop` tu
 `ViewEvent::Resized` into a `WindowResized` and adds the event's input changes to the same
 transaction ([desktop.rs](../../desktop/src/desktop.rs)). Today those input changes are always
 empty, because the event router ignores `Resized`
-([event_router.rs](../../desktop/src/event_router.rs)). Nothing keeps it that way.
+([event_router.rs](../../controls/src/event_router.rs)). Nothing keeps it that way.
 
 ## Decision
 
