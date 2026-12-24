@@ -156,7 +156,8 @@ impl TitleBar {
     /// The bar moves and scales along with `parent`.
     ///
     /// It covers a bar that is shown at the same place. Of several bars that fade out there, the
-    /// one with the highest `nesting_depth` covers the others.
+    /// one with the highest `nesting_depth` covers the others. `nesting_depth` is the number of
+    /// controls with a title bar that contain the control of this bar.
     ///
     /// It is dropped at once when it or `parent` is not visible, when one of them got a new parent
     /// or anchor since the last layout run, or when the transaction snaps.

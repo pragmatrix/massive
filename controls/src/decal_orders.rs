@@ -1,7 +1,7 @@
 //! The decal orders of this crate's controls, from the lowest to the highest.
 //!
-//! The renderer draws a visual with a higher decal order over one with a lower. The controls overlap
-//! in one window, so their orders are only right together.
+//! The renderer draws a visual with a higher decal order over one with a lower. The controls
+//! overlap in one window, so their orders are only right together.
 
 /// The text of a title bar, over its background, which has no decal order.
 pub const TITLE_BAR_TEXT: usize = 0;

@@ -40,8 +40,8 @@
 //! # Attached moves
 //!
 //! A control that has to stay with another item while that item animates, such as a header with the
-//! content below it, needs an attached move (see `GLOSSARY.md`). Next to the item, on its own, it would drift
-//! away as soon as one of the two animations gets interrupted.
+//! content below it, needs an attached move (see `GLOSSARY.md`). Next to the item, on its own, it
+//! would drift away as soon as one of the two animations gets interrupted.
 //!
 //! 1. Before the layout run, take the control's place relative to the other item.
 //! 2. Let the control's layout item, or one above it, follow the other item with

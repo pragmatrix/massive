@@ -102,9 +102,8 @@ impl Frame {
 /// The pacing a cycle end asks of the next frame.
 ///
 /// [`CycleEnd`] is animation vocabulary and [`RenderPacing`] render-target vocabulary, so the
-/// mapping lives here, with the frame that submits under it. Instance teardown maps its detached
-/// cycle end the same way: the last pacing of the instance is the pacing its final submission
-/// carries.
+/// mapping lives here, with the frame that submits under it. Instance teardown maps the end of its
+/// cycle the same way: the last pacing of the instance is the pacing its final submission carries.
 pub fn pacing_for(cycle_end: CycleEnd) -> RenderPacing {
     match cycle_end {
         CycleEnd::Animating => RenderPacing::Smooth,
