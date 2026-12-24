@@ -54,11 +54,16 @@ impl DesktopSystem {
         match target {
             DesktopTarget::Launcher(launcher_id) => {
                 let configuration = &self.aggregates.configuration;
+                let Some(launcher) = self.control.launcher_mut(launcher_id, configuration) else {
+                    // The event router reports that the pointer left a launcher only after the
+                    // launcher is gone. Keyboard focus moves away before a launcher is removed.
+                    assert!(
+                        !matches!(event, ViewEvent::KeyboardInput { .. }),
+                        "Key event for a removed launcher: {event:?}"
+                    );
+                    return Ok(Commands::Empty);
+                };
                 let params = &configuration[launcher_id].params;
-                let launcher = self
-                    .control
-                    .launcher_mut(launcher_id, configuration)
-                    .expect("a launcher that receives an event has a control");
                 return Ok(launcher.process(event, params));
             }
             DesktopTarget::View(instance, view_id) => {

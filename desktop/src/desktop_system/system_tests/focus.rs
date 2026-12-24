@@ -1,9 +1,11 @@
 use std::time::Instant;
 
-use massive_controls::{HitTest, TargetBox};
+use massive_controls::{EventTransition, HitTest, TargetBox};
 use massive_renderer::RenderGeometry;
+use winit::event::DeviceId;
 
 use super::*;
+use crate::desktop_system::commands::SelectionOperation;
 use crate::hit_tester::HitTester;
 
 #[tokio::test]
@@ -387,4 +389,48 @@ fn root_project_at(system: &DesktopSystem, column: u32) -> ProjectId {
         Some(SlotContent::Project(project)) => project,
         other => panic!("expected a project at column {column}, found {other:?}"),
     }
+}
+
+/// Closing the focused launcher while the pointer is over it. The key removes the launcher first, and
+/// then the event router reports that the pointer has left it.
+#[tokio::test]
+async fn an_event_for_a_removed_launcher_is_dropped() -> Result<()> {
+    with_desktop_context(async {
+        let frame = massive_applications::begin_frame();
+        let (mut system, receiver) = system_from(CONFIG);
+        let mut instance_manager = instance_manager(&receiver);
+        replay_boot(&mut system, &mut instance_manager)?;
+        let launcher = system
+            .aggregates
+            .configuration
+            .boot_launcher()
+            .expect("the test configuration has a startup launcher");
+        let target = DesktopTarget::Launcher(launcher);
+        system.transact(
+            set_focus(Some(target), KeyboardFocusReason::InputTransition),
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
+
+        let mut changes = system.plan(DesktopCommand::ConfigureSelection(
+            SelectionOperation::Remove,
+        ))?;
+        changes <<= DesktopChange::ForwardEvents(
+            EventTransition::ChangePointerFocus {
+                from: Some((target, DeviceId::dummy())),
+                to: None,
+            }
+            .into(),
+        );
+        system.transact(
+            changes,
+            &mut instance_manager,
+            TransactionEffectsMode::Setup,
+        )?;
+
+        assert!(!system.aggregates.topology().exists(target));
+        drop(frame);
+        Ok(())
+    })
+    .await
 }
