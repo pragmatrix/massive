@@ -39,7 +39,7 @@ pub fn needs_layout() -> bool {
 /// Lays out what changed since the last run.
 ///
 /// When that resized items, calls `walk` once, which passes `resizes` to
-/// [`Control::apply_layout`](super::Control::apply_layout) of the outermost control.
+/// [`Control::apply_layout`](crate::Control::apply_layout) of the outermost control.
 ///
 /// Items animate to their new places when the calling transaction animates.
 ///

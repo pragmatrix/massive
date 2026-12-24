@@ -24,9 +24,8 @@ use massive_scene::{
 use super::current_layout::test_task::{with_layout_task, with_layout_task_collecting};
 use super::current_layout::{hit_test, hit_test_plane, lay_out, needs_layout};
 use super::tree::{Resize, with_tree};
-use super::{
-    Anchor, Anchoring, Arrangement, Control, Entry, LayoutItem, LayoutItemRef, Leaf, Resizes,
-};
+use super::{Anchor, Anchoring, Arrangement, Entry, LayoutItem, LayoutItemRef, Leaf, Resizes};
+use crate::Control;
 use counting_allocator::allocations_of;
 
 #[tokio::test]

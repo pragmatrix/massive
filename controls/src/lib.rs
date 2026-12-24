@@ -30,6 +30,7 @@
 mod animated_box;
 mod arrangement_tree;
 mod badge;
+mod control;
 mod decal_orders;
 mod event_router;
 mod focus_path;
@@ -42,6 +43,7 @@ mod title_bar;
 pub use animated_box::AnimatedBox;
 pub use arrangement_tree::*;
 pub use badge::{Badge, BadgeStyle};
+pub use control::Control;
 pub use event_router::*;
 pub use focus_path::*;
 pub use hover_outline::{HoverOutline, HoverOutlineStyle};

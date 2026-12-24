@@ -1,4 +1,4 @@
-use super::{LayoutItem, Resizes};
+use crate::arrangement_tree::{LayoutItem, Resizes};
 
 /// A part of the user interface with its state, visuals, and layout items.
 ///
