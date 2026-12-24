@@ -11,14 +11,12 @@ use crate::prelude::*;
 /// How a badge looks, and how long it is shown.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BadgeStyle {
-    /// How long the badge is shown, including its fades.
-    pub duration: Duration,
-    /// How long the badge fades in at the start of `duration`.
     pub fade_in: Duration,
-    /// How long the badge fades out at the end of `duration`.
+    /// How long the badge is fully shown between its fades.
+    pub hold: Duration,
     pub fade_out: Duration,
     pub fade_interpolation: Interpolation,
-    /// The badge's distance from the window's top right corner.
+    /// The badge's distance from the viewport's top-right corner.
     pub margin: f64,
     pub font_size: f32,
     /// The horizontal and vertical padding around the text.
@@ -31,8 +29,8 @@ pub struct BadgeStyle {
 impl Default for BadgeStyle {
     fn default() -> Self {
         Self {
-            duration: Duration::from_millis(1375),
             fade_in: Duration::from_millis(125),
+            hold: Duration::from_millis(1000),
             fade_out: Duration::from_millis(250),
             fade_interpolation: Interpolation::CubicOut,
             margin: 16.0,
@@ -46,19 +44,32 @@ impl Default for BadgeStyle {
 }
 
 impl BadgeStyle {
-    /// Returns the end of the fade-in on the badge's timeline, which runs from 0 to 1 over its
-    /// duration.
-    fn fade_in_end(&self) -> f32 {
-        self.fade_in.as_secs_f32() / self.duration.as_secs_f32()
+    /// Returns how long the badge is shown, including its fades.
+    fn duration(&self) -> Duration {
+        self.fade_in + self.hold + self.fade_out
     }
 
-    /// Returns the start of the fade-out on the badge's timeline.
-    fn fade_out_start(&self) -> f32 {
-        1.0 - self.fade_out.as_secs_f32() / self.duration.as_secs_f32()
+    /// Returns the alpha at `timeline`, which runs from 0 to 1 over the badge's duration.
+    fn alpha_at(&self, timeline: f32) -> f32 {
+        // Without a fade-out, only this ends the badge.
+        if timeline >= 1.0 {
+            return 0.0;
+        }
+        let elapsed = timeline * self.duration().as_secs_f32();
+        let fade_in = self.fade_in.as_secs_f32();
+        if elapsed < fade_in {
+            return (elapsed / fade_in).interpolate(self.fade_interpolation);
+        }
+        let fade_out_start = fade_in + self.hold.as_secs_f32();
+        if elapsed <= fade_out_start {
+            return 1.0;
+        }
+        let fade_progress = ((elapsed - fade_out_start) / self.fade_out.as_secs_f32()).min(1.0);
+        1.0 - fade_progress.interpolate(self.fade_interpolation)
     }
 }
 
-/// The badge in the window's top-right corner that briefly shows a text.
+/// A badge in the top-right corner of a viewport that briefly shows a text.
 #[derive(Debug)]
 pub struct Badge {
     style: BadgeStyle,
@@ -100,8 +111,6 @@ impl Badge {
     }
 
     /// Shows `text`, in place of one that is still shown.
-    ///
-    /// A text without any glyph, such as an empty one, shows no badge.
     pub fn show(&mut self, text: &str) {
         let content = BadgeContent::new(text, &self.style);
         self.movement.modify(move |movement, context| {
@@ -126,7 +135,7 @@ impl Control for Badge {
 #[derive(Debug)]
 struct BadgeMovement {
     style: BadgeStyle,
-    /// `None` until the first text with a glyph is shown, and after one without.
+    /// `None` until the first text is shown, and after one that cannot be shaped.
     content: Option<BadgeContent>,
     timeline: Animated<f32>,
 }
@@ -144,21 +153,12 @@ impl BadgeMovement {
         self.content = content;
         self.timeline.snap(0.0);
         self.timeline
-            .animate_with(context, 1.0, (self.style.duration, Interpolation::Linear));
+            .animate_with(context, 1.0, (self.style.duration(), Interpolation::Linear));
     }
 
     fn apply(&mut self, progress: AnimationProgress, visual: &mut Handle<Visual>) {
         let timeline = *self.timeline.proceed_with(progress);
-        let fade_in_end = self.style.fade_in_end();
-        let fade_out_start = self.style.fade_out_start();
-        let alpha = if timeline < fade_in_end {
-            (timeline / fade_in_end).interpolate(self.style.fade_interpolation)
-        } else {
-            let fade_progress = ((timeline - fade_out_start) / (1.0 - fade_out_start))
-                .clamp(0.0, 1.0)
-                .interpolate(self.style.fade_interpolation);
-            1.0 - fade_progress
-        };
+        let alpha = self.style.alpha_at(timeline);
         let shapes = self
             .content
             .as_ref()
@@ -176,7 +176,7 @@ struct BadgeContent {
 }
 
 impl BadgeContent {
-    /// Returns `None` when `text` has no glyph.
+    /// Returns `None` when `text` cannot be shaped.
     fn new(text: &str, style: &BadgeStyle) -> Option<Self> {
         let mut glyph_run = text.size(style.font_size).shape()?;
         let (horizontal_padding, vertical_padding) = style.padding;
@@ -216,4 +216,22 @@ impl BadgeContent {
 
 fn faded(color: Color, alpha: f32) -> Color {
     color.with_alpha(color.alpha * alpha)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_badge_without_fades_is_opaque_until_it_ends() {
+        let style = BadgeStyle {
+            fade_in: Duration::ZERO,
+            fade_out: Duration::ZERO,
+            ..BadgeStyle::default()
+        };
+
+        assert_eq!(style.alpha_at(0.0), 1.0);
+        assert_eq!(style.alpha_at(0.999), 1.0);
+        assert_eq!(style.alpha_at(1.0), 0.0);
+    }
 }
