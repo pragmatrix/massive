@@ -7,6 +7,10 @@ project can be focused and navigated as a whole, where the zoom decided what an 
 
 Supersedes [ADR 0017](./0017-zoom-depth-is-counted-from-the-root.md).
 
+Amended by [ADR 0055](../0055-controls-are-assembled-from-parts-behavior-and-a-layout.md)
+(proposed). Each control answers what the camera frames and which child takes the focus, and a
+project remembers the child that last had the focus instead of its slot.
+
 ## Problem
 
 ADR 0017 counts zoom as a depth from the root and lets arrow keys navigate at

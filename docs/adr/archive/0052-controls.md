@@ -33,6 +33,11 @@ Phase 4 uses today's `DesktopChange::WindowResized`). Amends
 replacing its root snap and `SnapPresentation` effect with snap scopes, and deleting
 `StructuralLocation` and `TransitionKind::AnimateFrom`.
 
+Amended by [ADR 0055](../0055-controls-are-assembled-from-parts-behavior-and-a-layout.md)
+(proposed). A generic `Control` wraps the struct with a control's parts and holds the child controls,
+boxed and found by their target. The control assembler creates the arrangements. The trait `Control`
+becomes `ControlPart`, and `Entry` becomes `EntryAnimation`.
+
 ## Problems this ADR should solve
 
 P6 to P12 of the [roadmap](../../../ROADMAP.md), together with

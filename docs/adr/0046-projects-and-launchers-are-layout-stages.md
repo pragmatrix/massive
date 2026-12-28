@@ -18,6 +18,10 @@ holds. `HostedView` sends `ViewEvent::Resized` itself, where this ADR has the `L
 recorded resizes. The shared UI crate that this ADR plans is `massive-controls`. It holds the
 arrangement tree. The arrangements, layouters, controls, and steps of this ADR still hold.
 
+Amended by [ADR 0055](0055-controls-are-assembled-from-parts-behavior-and-a-layout.md)
+(proposed). The matrix and the visor become child layouters without state, which also decide where an
+arrow key goes.
+
 Amends [ADR 0011](0011-desktop-is-a-fractal-of-projects-in-slots.md), replacing `Aggregates`' flat
 presenter maps with a recursive control tree and adding a content-to-slot index on
 `RuntimeConfiguration`. Amends

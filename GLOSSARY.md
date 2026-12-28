@@ -76,9 +76,13 @@ _Avoid_: focused operation, key operation
 The fixed size every slot's content fits into: one instance extent, a panel at its default size. Every column of a matrix is as wide as it, no row is taller, and content smaller than its slot sits centered in it.
 _Avoid_: cell, slot size, default size
 
-**Project focus slot**:
-The one slot in a project through which the most recently keyboard-focused target descends. Each project on the focus path remembers only its own immediate slot; nested projects continue the path independently. If no remembered slot is available, focus falls back to the first launcher found depth-first in matrix order, or to the project itself when no launcher exists in its subtree. Zooming in on a project restores its focus slot one level deep; entering it follows the focus slots down to a leaf.
-_Avoid_: recent instance per project, focus history path
+**Remembered child**:
+The child of a control that last had the keyboard focus, itself or through something inside it. Each control on the focus path remembers only its own child, and a child stays remembered when it moves within its control. Zooming in on a project opens its remembered child, else its first child. Entering a project follows the remembered children as far as possible, else it goes to the first launcher found depth-first in matrix order, or stays at the project when no launcher exists in its subtree (ADR 0018, ADR 0055).
+_Avoid_: project focus slot, recent instance per project, focus history path
+
+**Navigation column**:
+The column that arrow keys up and down keep to, so that passing a short row does not change it. It counts only in the matrix it was set in (ADR 0055).
+_Avoid_: column affinity, navigation affinity, preferred column
 
 **Intrinsic project scene**:
 The placements of a project's contents in its own pixel coordinates, including the presentation of its children but excluding presentation scaling assigned by its parent.
@@ -101,7 +105,7 @@ The stable per-session identity of a launcher. Ids are newly created every sessi
 _Avoid_: profile id, launch profile
 
 **Runtime state**:
-The non-persisted desktop state reconstructed every session: running instances, focus, navigation affinity, and window size.
+The non-persisted desktop state reconstructed every session: running instances, focus, navigation column, and window size.
 _Avoid_: session state, ephemeral state
 
 **Instance title bar**:
@@ -129,23 +133,23 @@ The logical hierarchy of all addressable targets, which carries focus, navigatio
 _Avoid_: node tree, scene tree
 
 **Control tree**:
-The recursive owned tree of controls rooted at the desktop control. Structural changes mutate the control tree directly alongside domain state, and each control creates and changes its own layout items in the arrangement tree, which is independent of the control tree (ADR 0046, ADR 0052).
+The recursive owned tree of controls rooted at the desktop control. Structural changes mutate the control tree directly alongside domain state, and each control creates and changes its own layout items in the arrangement tree, which is independent of the control tree. All its controls share one control domain (ADR 0046, ADR 0052, ADR 0055).
 _Avoid_: presenter tree, widget tree
 
 **Arrangement tree**:
 The one tree of arrangements and layout items, which holds all spatial structure and which controls change directly. It is independent of the control tree, so a control can place its layout items anywhere (ADR 0046, ADR 0052).
 _Avoid_: node tree, layout tree, stage tree
 
-**Part**:
-A piece of a project or an instance that is laid out on its own: a project's header and matrix, an instance's title bar and views. It lives inside the control it belongs to. Of the parts, only views are targets (ADR 0052).
-_Avoid_: sub-target, component
+**Control part**:
+Something that a layout can place, such as a title bar, a launcher's face, or a badge. Every control is a control part, too. A part that only shows something is kept by its control and is not a target. It becomes a control when it has to react to events or keys (ADR 0055).
+_Avoid_: part (alone), sub-target, component
 
 **Structural change**:
 A change that adds, removes, or moves a target or rearranges controls, such as moving a slot between projects or moving a view between panels. It updates domain state, the control tree, and the matching layout items together while the transaction applies its changes. Effects never make structural changes (ADR 0052).
 _Avoid_: sync, structural effect
 
 **Zoom level**:
-What the camera frames relative to the keyboard-focused target, within its zoom project: `Project`, `Row`, `Slot` or `Focus`. `Focus` frames the target itself — an instance's panel, or for any other target the same rect as its slot. Navigation keeps the zoom level. Zooming out of a nested project's outermost row focuses that project as a slot of its parent; zooming in on a project target focuses its project focus slot at `Row`. Clicking a target, starting an instance, and `Cmd+Enter` set `Focus`; `Cmd+Enter` or `Enter` on a project target first enters it down to its focused leaf. A target is fully in when its zoom level is `Focus`. The indicator shows what is framed — `Focus` reads `Instance` on an instance and `Slot` otherwise — with the zoom project's nesting depth, root = 0, e.g. `Row 1`.
+What the camera frames relative to the keyboard-focused target, within its zoom project: `Project`, `Row`, `Slot` or `Focus`. `Focus` frames the target itself — an instance's panel, or for any other target the same rect as its slot. Navigation keeps the zoom level. Zooming out of a nested project's outermost row focuses that project as a slot of its parent; zooming in on a project target opens its remembered child at `Row`. Clicking a target, starting an instance, and `Cmd+Enter` set `Focus`; `Cmd+Enter` or `Enter` on a project target first enters it down to its focused leaf. A target is fully in when its zoom level is `Focus`. The indicator shows what is framed — `Focus` reads `Instance` on an instance and `Slot` otherwise — with the zoom project's nesting depth, root = 0, e.g. `Row 1`.
 _Avoid_: zoom depth, zoom-out steps, focus depth, framing level, innermost
 
 **Zoom project**:
@@ -181,7 +185,7 @@ The project containing the keyboard-focused target. Project-relative paths and c
 _Avoid_: current project, camera project
 
 **Navigate**:
-Directional movement of keyboard focus one step from the current target, driven by an arrow key. It depends only on the keyboard-focused target, never on the zoom level. When the project's matrix has no neighbor in that direction, the search escapes to the slot hosting the project in its parent's matrix and retries from there, up to the root; with no neighbor at any level the key does nothing. Landing on a project slot enters the project through its focus slots down to a leaf, so moving back restores the focus; a project with no remembered focus slot is focused as a slot itself. Landing on a launcher slot focuses its center visor instance, else its directional edge instance.
+Directional movement of keyboard focus one step from the current target, driven by an arrow key. It depends only on the keyboard-focused target, never on the zoom level. When the project's matrix has no neighbor in that direction, the search escapes to the slot hosting the project in its parent's matrix and retries from there, up to the root; with no neighbor at any level the key does nothing. Landing on a project slot enters the project through its remembered children down to a leaf, so moving back restores the focus; a project without a remembered child is focused as a slot itself. Landing on a launcher slot focuses its center visor instance, else its directional edge instance.
 _Avoid_: move, arrow
 
 **Escape**:
@@ -561,7 +565,7 @@ A span of a task in which the values it sets do not animate. A value set inside 
 _Avoid_: snap mode
 
 **Arrangement**:
-One use of a layouter on particular children, such as a project's matrix of slots or a launcher's visor of panels. Arrangements nest, and to its parent an arrangement is one layout item with one size. A control defines its arrangements (ADR 0046, ADR 0052).
+One use of a layouter on particular children, such as a project's matrix of slots or a launcher's visor of panels. Arrangements nest, and to its parent an arrangement is one layout item with one size. The layout of a control defines its arrangements (ADR 0046, ADR 0052, ADR 0055).
 _Avoid_: stage, layout stage, level, container, node
 
 **Layouter**:
@@ -571,6 +575,14 @@ _Avoid_: layout manager, arranger
 **Arrangement rule**:
 A layouter as one arrangement uses it, together with the input it keeps for each child, such as a slot position (ADR 0052).
 _Avoid_: stage, rule set
+
+**Child layouter**:
+The layouter of a control's children, such as a matrix or a visor. It also finds the neighbor of a child for an arrow key, and it keeps nothing itself (ADR 0055).
+_Avoid_: container, children arrangement
+
+**Layout input**:
+What a child layouter needs to know besides sizes: about the control, such as its column count, and about each child, such as its slot position (ADR 0055).
+_Avoid_: layout metadata, layout parameter
 
 **Layout item**:
 Something the arrangement tree places, inside an arrangement, anchored, or detached. It states its own size or is an arrangement itself, and it belongs to one control (ADR 0046, ADR 0052).
@@ -617,15 +629,43 @@ The number of parent and anchor links between a layout item and its coordinate s
 _Avoid_: scene depth, depth (which means distance along z), nesting level
 
 **Control**:
-A reusable UI unit that keeps its own state, visuals, movements, arrangements, and child controls behind one interface, such as a desktop, a project, a launcher, a title bar, a hosted view, or a badge. It defines its own arrangements and holds its child controls directly, with no separate mounted scene type (ADR 0052).
+A reusable UI unit that is assembled from its parts, its behavior, and its layout, and holds its child controls, such as a desktop, a project, a launcher, an instance, or a hosted view. It answers for itself what happens to keys, events, the focus, and the camera (ADR 0052, ADR 0055).
 _Avoid_: widget, node, presenter
+
+**Control assembler**:
+What combines parts, a behavior, and a layout into a control. It keeps nothing once the control exists (ADR 0055).
+_Avoid_: control builder, factory
+
+**Control behavior**:
+How a control reacts: to keys and events, to the focus arriving, to the camera asking what to show, and to inherited values. Its parts only show something (ADR 0055).
+_Avoid_: control kind, controller, handler
+
+**Control layout**:
+How the parts and the children of a control are arranged, stated apart from the parts when the control is assembled (ADR 0055).
+_Avoid_: template, control specification
+
+**Control domain**:
+The types that all controls of one control tree share: target, command, inherited values, key facts, and zoom level. The application defines it (ADR 0055).
+_Avoid_: tree types, control types
+
+**Inherited value**:
+A value that a control hands to everything inside it, such as the slot extent or the MCP activation. A control can change it for its children (ADR 0055).
+_Avoid_: context, environment value
+
+**Key facts**:
+What a control has to know for a key and cannot see from its place in the control tree, such as whether the selection is extended (ADR 0055).
+_Avoid_: key context
+
+**Focus reason**:
+Why the keyboard focus arrives at a control or goes on to a child: an arrow key, Zoom In, Enter, or taking the place of a target that had the focus. The control picks the child by it (ADR 0055).
+_Avoid_: arrival, focus intention
 
 **Id space**:
 The dense ids of one kind of thing, such as one scene object kind. A released id is reused first, so the ids stay small enough to index plain vectors (ADR 0040).
 
-**Entry**:
-How a layout item's scene location enters each time a layout run shows it again, the first time included: at once, or from a given transform (ADR 0050, ADR 0052).
-_Avoid_: arrival mode, spawn transform
+**Entry animation**:
+How a layout item appears each time a layout run shows it again, the first time included: at once, from a given transform, or out of another layout item (ADR 0050, ADR 0052, ADR 0055).
+_Avoid_: entry, arrival mode, spawn transform
 
 **Target box**:
 A layout item's 3D box in its coordinate space, from the values its scene location and those above it were last placed at. A running structural animation still moves the item toward it. Camera framing, hit testing, and IME coordinate mapping read it (ADR 0050, ADR 0052).

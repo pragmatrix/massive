@@ -10,6 +10,10 @@ Amended by [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) (prop
 [ADR 0052](0052-controls.md) (implemented). Each level's key handler moved from its presenter to
 its control.
 
+Amended by [ADR 0055](../0055-controls-are-assembled-from-parts-behavior-and-a-layout.md)
+(proposed). A key that no level took on the way in is offered again from the focused control
+outwards.
+
 Keys used to take one of two routes: a desktop shortcut matched before input processing and was planned directly, or the event router delivered the key to the keyboard-focused target. Only the second route cleared pointer focus, so shortcuts such as Cmd+arrows left the hover outline under a stationary pointer. The desktop now delivers every key down the keyboard focus path, outermost first. The level that consumes it becomes the **input focus**, and the hover outline and mouse cursor visibility are derived from it.
 
 - **Capture first, no bubbling.** Outer levels get first refusal, which keeps desktop shortcuts ahead of the application as today. Local navigation that passes a key up to a parent was considered and deferred; navigation stays a global desktop-level shortcut for now.
