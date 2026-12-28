@@ -164,6 +164,18 @@ cannot drift apart.
   found on 2026-12-23 and left as it is, because it is rare and only grouping and ungrouping use
   followers. The fix is to derive the follower's presence from the whole chain of leaders, up to the
   one that animates.
+- **Known problem: a leader that is deleted.** The following ends with it, and the follower jumps to
+  its final place at once. This happens when a launcher is grouped with Cmd+G and removed with
+  Cmd+Shift+W within the animation's duration. The header of the new group then jumps, by about 150
+  pixels right after the grouping and by less the later the launcher is removed. When the project
+  around the group holds nothing else, its header jumps, too. The fix is to let the follower animate
+  from where it is shown, with the timing of the deleted leader's animation.
+- **Why both stay.** A fix for both was tried on 2026-12-28 and dropped. It worked, but following a
+  chain of leaders, which can also form a ring, took too much code for two rare jumps.
+- **Known problem with an unknown cause.** When a launcher is removed with Cmd+Shift+W and a project
+  is ungrouped with Cmd+Shift+G within about 0.3 seconds, headers can jump vertically by 16 to 150
+  pixels. It was found on 2026-12-28 in 3 of 150 random command sequences. The fix above did not
+  remove it.
 
 ### Location transitions in the scene protocol
 
