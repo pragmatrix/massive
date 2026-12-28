@@ -309,6 +309,18 @@ before the layout run, because the run may move the item it belongs to. The run 
 the new item, and starts it in the middle of the box, as large as fits into it. `LauncherControl` no
 longer calculates this from sizes that no run has confirmed.
 
+An entry animation runs when a layout run places an item that the run before it left unplaced, or
+that no run has placed yet. The item then also gets its size, even if the size is the same as
+before, and its control shows it without animating.
+
+- **An invisible placement is a placement.** The instances of a collapsed visor are placed at its
+  front, and only the one at the center is visible. When the visor expands, the others fan out from
+  there. They have no entry animation again and get no size again. An item that is placed invisibly
+  at first has its entry animation then, unseen.
+- **Only a layout run takes a placement away.** An item that is detached and inserted elsewhere
+  before the next run moves on from its old place. A run that finds the item detached leaves it and
+  everything inside it unplaced.
+
 ## Structures and API
 
 ### Parts and behaviors (`massive-controls`)
@@ -869,7 +881,9 @@ each child. `SlotPosition` and `MatrixRect` move to `massive-controls` together 
 ### Changes to the arrangement tree and the title bar (`massive-controls`)
 
 ```rust
-/// Where a layout item's animation starts when a run shows it, the first time or again.
+/// Where a layout item's animation starts when a run places it and the run before did not.
+///
+/// An item that only turns visible again was placed all along, so it moves on from its place.
 pub enum EntryAnimation {
     /// The item appears in its place.
     None,
@@ -880,7 +894,7 @@ pub enum EntryAnimation {
 impl LayoutItem {
     /// Sets how the item appears.
     ///
-    /// Call it before the layout run that shows the item.
+    /// Call it before the layout run that places the item.
     pub fn set_entry_animation(&mut self, entry_animation: EntryAnimation);
 
     /// Makes a hit test pass through the item again.
@@ -1163,6 +1177,8 @@ In `massive-controls`, with test controls:
 - A child that moved in the list is still the remembered one, and a removed child is not.
 - A child inserted, taken, and inserted again keeps its layout input in step with the child list.
 - `EntryAnimation::FromBox` starts inside the box for both a larger and a smaller item.
+- An item that is placed invisibly and then turns visible has no entry animation again and gets no
+  size again.
 - `Matrix::neighbor` takes over the 10 unit tests of `matrix_navigation.rs`.
 
 In `massive-input`:

@@ -268,11 +268,12 @@ visible itself. A setter called in the same transaction therefore animates.
     during the creation transaction (such as `AddProject` plus `ConfigureMcp`, or `AddLauncher`
     plus `StartInstance`) start at their final value instead of animating out of constructor
     defaults. While shown, it returns `task_context::animation_mode()`. It returns `Snap` again
-    while the item is hidden or detached, because nothing visible could animate, and showing the
-    item again applies its `Entry` again and gives its control its size again, which snaps. It does
-    so also when the size stayed the same, because the tree keeps no size of a hidden item. The
-    handle reads whether a run shows the item from the arrangement tree, so no copy of that fact can
-    disagree.
+    while the item is invisible or detached, because nothing visible could animate. Placing a
+    detached item again applies its `Entry` again and gives its control its size again, which snaps.
+    It does so also when the size stayed the same, because the tree keeps no size of an item that is
+    not placed. An item that is placed invisibly, such as an instance in a collapsed visor, keeps
+    its size, so neither happens when it turns visible. The handle reads whether a run shows the
+    item from the arrangement tree, so no copy of that fact can disagree.
   - Explicit entry and one-shot animations (`TitleBar::fade_in`, `Badge::show`, and future flashes,
     shakes, or ripples) call `self.movement.modify(...)` directly. Because `TaskMovement::modify`
     captures `animation_mode()` when queued, `TitleBar::fade_in()` queued during `Group` keeps

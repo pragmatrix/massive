@@ -672,7 +672,7 @@ _Avoid_: arrival, focus intention
 The dense ids of one kind of thing, such as one scene object kind. A released id is reused first, so the ids stay small enough to index plain vectors (ADR 0040).
 
 **Entry animation**:
-How a layout item appears each time a layout run shows it again, the first time included: at once, or out of a given box, such as the place of another layout item (ADR 0050, ADR 0052, ADR 0055).
+How a layout item appears when a layout run places it and the run before did not, or when no run has placed it yet: at once, or out of a given box, such as the place of another layout item. An item that is placed invisibly and turns visible later moves on from its place instead (ADR 0050, ADR 0052, ADR 0055).
 _Avoid_: entry, arrival mode, spawn transform
 
 **Target box**:
