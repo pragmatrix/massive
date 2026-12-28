@@ -11,8 +11,8 @@ Amended by [ADR 0046](../0046-projects-and-launchers-are-layout-stages.md) (prop
 its control.
 
 Amended by [ADR 0055](../0055-controls-are-assembled-from-parts-behavior-and-a-layout.md)
-(proposed). A key that no level took on the way in is offered again from the focused control
-outwards.
+(proposed). The key decides whether the outermost or the focused control is asked for it first, and
+the matching of releases with presses moves to `massive-input`.
 
 Keys used to take one of two routes: a desktop shortcut matched before input processing and was planned directly, or the event router delivered the key to the keyboard-focused target. Only the second route cleared pointer focus, so shortcuts such as Cmd+arrows left the hover outline under a stationary pointer. The desktop now delivers every key down the keyboard focus path, outermost first. The level that consumes it becomes the **input focus**, and the hover outline and mouse cursor visibility are derived from it.
 

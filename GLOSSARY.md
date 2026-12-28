@@ -77,7 +77,7 @@ The fixed size every slot's content fits into: one instance extent, a panel at i
 _Avoid_: cell, slot size, default size
 
 **Remembered child**:
-The child of a control that last had the keyboard focus, itself or through something inside it. Each control on the focus path remembers only its own child, and a child stays remembered when it moves within its control. Zooming in on a project opens its remembered child, else its first child. Entering a project follows the remembered children as far as possible, else it goes to the first launcher found depth-first in matrix order, or stays at the project when no launcher exists in its subtree (ADR 0018, ADR 0055).
+The child of a control that last had the keyboard focus, itself or through something inside it. Each control on the focus path remembers only its own child, and a child stays remembered when it moves within its control. Zooming in on a project goes to its remembered child, else to its first child. Entering a project follows the remembered children as far as possible, else it goes to the first launcher found depth-first in matrix order, or stays at the project when no launcher exists in its subtree (ADR 0018, ADR 0055).
 _Avoid_: project focus slot, recent instance per project, focus history path
 
 **Navigation column**:
@@ -142,14 +142,14 @@ _Avoid_: node tree, layout tree, stage tree
 
 **Control part**:
 Something that a layout can place, such as a title bar, a launcher's face, or a badge. Every control is a control part, too. A part that only shows something is kept by its control and is not a target. It becomes a control when it has to react to events or keys (ADR 0055).
-_Avoid_: part (alone), sub-target, component
+_Avoid_: sub-target, component
 
 **Structural change**:
 A change that adds, removes, or moves a target or rearranges controls, such as moving a slot between projects or moving a view between panels. It updates domain state, the control tree, and the matching layout items together while the transaction applies its changes. Effects never make structural changes (ADR 0052).
 _Avoid_: sync, structural effect
 
 **Zoom level**:
-What the camera frames relative to the keyboard-focused target, within its zoom project: `Project`, `Row`, `Slot` or `Focus`. `Focus` frames the target itself — an instance's panel, or for any other target the same rect as its slot. Navigation keeps the zoom level. Zooming out of a nested project's outermost row focuses that project as a slot of its parent; zooming in on a project target opens its remembered child at `Row`. Clicking a target, starting an instance, and `Cmd+Enter` set `Focus`; `Cmd+Enter` or `Enter` on a project target first enters it down to its focused leaf. A target is fully in when its zoom level is `Focus`. The indicator shows what is framed — `Focus` reads `Instance` on an instance and `Slot` otherwise — with the zoom project's nesting depth, root = 0, e.g. `Row 1`.
+What the camera frames relative to the keyboard-focused target, within its zoom project: `Project`, `Row`, `Slot` or `Focus`. `Focus` frames the target itself — an instance's panel, or for any other target the same rect as its slot. Navigation keeps the zoom level. Zooming out of a nested project's outermost row focuses that project as a slot of its parent; zooming in on a project target goes to its remembered child at `Row`. Clicking a target, starting an instance, and `Cmd+Enter` set `Focus`; `Cmd+Enter` or `Enter` on a project target first enters it down to its focused leaf. A target is fully in when its zoom level is `Focus`. The indicator shows what is framed — `Focus` reads `Instance` on an instance and `Slot` otherwise — with the zoom project's nesting depth, root = 0, e.g. `Row 1`.
 _Avoid_: zoom depth, zoom-out steps, focus depth, framing level, innermost
 
 **Zoom project**:
@@ -391,6 +391,14 @@ _Avoid_: instance tool
 **Forwarded call**:
 A call of an application tool that the desktop passed on to the named instance, waiting for the instance's answer. It ends when the instance answers, when the instance ends, or when the tool connection that made the call closes (ADR 0036).
 _Avoid_: pending call, proxied call
+
+**Instance manager**:
+What starts, stops, and talks to the running instances of a desktop. It knows applications and instances, but no launchers or projects (ADR 0055).
+_Avoid_: instance host (the shell's), process manager
+
+**Hosted view**:
+The control that shows the view of an instance. It forwards every key and event it gets to the application, and shows only a background while the application shows no view (ADR 0052, ADR 0055).
+_Avoid_: view presenter, embedded view
 
 **Instance output**:
 What an instance sends to the desktop, in the order it sends it. It consists of the instance's submissions and its answers to forwarded calls (ADR 0036).
@@ -637,7 +645,7 @@ What combines parts, a behavior, and a layout into a control. It keeps nothing o
 _Avoid_: control builder, factory
 
 **Control behavior**:
-How a control reacts: to keys and events, to the focus arriving, to the camera asking what to show, and to inherited values. Where its parts and children go is not behavior but its control layout (ADR 0055).
+How a control reacts: to keys and events, to the focus arriving, and to the camera asking what to show. Where its parts and children go is not behavior but its control layout (ADR 0055).
 _Avoid_: control kind, controller, handler
 
 **Control layout**:
@@ -645,16 +653,16 @@ How the parts and the children of a control are arranged: a description that is 
 _Avoid_: template, control specification
 
 **Control domain**:
-The types that all controls of one control tree share: target, command, inherited values, key facts, and zoom level. The application defines it (ADR 0055).
+The types that all controls of one control tree share: target, command, key facts, and zoom level. The application defines it (ADR 0055).
 _Avoid_: tree types, control types
-
-**Inherited value**:
-A value that a control hands to everything inside it, such as the slot extent or the MCP activation. A control can change it for its children (ADR 0055).
-_Avoid_: context, environment value
 
 **Key facts**:
 What a control has to know for a key and cannot see from its place in the control tree, such as whether the selection is extended (ADR 0055).
 _Avoid_: key context
+
+**Key order**:
+Which control on the path to the keyboard-focused target is asked for a key first: the outermost one, for shortcuts that win over an application, or the focused one, for keys that an application may keep. The first control that consumes the key ends the key delivery (ADR 0055).
+_Avoid_: key priority, capture, bubbling
 
 **Focus reason**:
 Why the keyboard focus arrives at a control or goes on to a child: an arrow key, Zoom In, Enter, or taking the place of a target that had the focus. The control picks the child by it (ADR 0055).
@@ -664,7 +672,7 @@ _Avoid_: arrival, focus intention
 The dense ids of one kind of thing, such as one scene object kind. A released id is reused first, so the ids stay small enough to index plain vectors (ADR 0040).
 
 **Entry animation**:
-How a layout item appears each time a layout run shows it again, the first time included: at once, from a given transform, or out of another layout item (ADR 0050, ADR 0052, ADR 0055).
+How a layout item appears each time a layout run shows it again, the first time included: at once, or out of a given box, such as the place of another layout item (ADR 0050, ADR 0052, ADR 0055).
 _Avoid_: entry, arrival mode, spawn transform
 
 **Target box**:

@@ -36,7 +36,9 @@ replacing its root snap and `SnapPresentation` effect with snap scopes, and dele
 Amended by [ADR 0055](../0055-controls-are-assembled-from-parts-behavior-and-a-layout.md)
 (proposed). A generic `Control` wraps the struct with a control's parts and holds the child controls,
 boxed and found by their target. The control assembler creates the arrangements. The trait `Control`
-becomes `ControlPart`, and `Entry` becomes `EntryAnimation`.
+becomes `ControlPart`, and `Entry` becomes `EntryAnimation`. On ungrouping, the parent's header moves
+to its new place on the first moved slot, as in a grouping. `ProjectControl::take_over_header` and
+`TitleBar::fade_out_toward` go away.
 
 ## Problems this ADR should solve
 

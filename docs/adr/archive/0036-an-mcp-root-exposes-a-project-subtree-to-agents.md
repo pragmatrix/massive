@@ -12,9 +12,6 @@ desktop policy). The desktop socket is shared later with
 [the out-of-process applications plan](../../out-of-process-applications-plan.md).
 Security-relevant consequences are tracked in [the security document](../../security.md).
 
-Amended by [ADR 0055](../0055-controls-are-assembled-from-parts-behavior-and-a-layout.md)
-(proposed). Controls hand the MCP activation to the controls inside them.
-
 ## Problem
 
 Coding agents such as Claude Code run inside an instance on the desktop. They work on a project,

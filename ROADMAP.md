@@ -182,7 +182,7 @@ when.
 | [0052 Controls][adr-0052] | accepted, implemented | P6, P7, P8, P11, P12 (solved), P9, P10 (partly solved) | Three kinds of anchors, and hit testing of shapes other than boxes. |
 | None yet, see the [plan][out-of-process] | draft | P5 | |
 | [0055 Controls are assembled from parts, a behavior, and a layout][adr-0055] | proposed | P13 | All of it. Planning and applying commands stays in `DesktopSystem`. |
-| None yet | | P14 | Depends on P6. ADR 0055 offers every control keys and events, also after the controls inside it had their turn, so a text box ADR can build on it. |
+| None yet | | P14 | Depends on P6. ADR 0055 offers every control keys and events, and lets the focused control have a key before the ones around it, so a text box ADR can build on it. |
 
 P2, P3 and P6 to P11 depend on each other, so ADR 0046 and ADR 0052 solve them with one design.
 P13 and P14 build on P6, so that design keeps layout, controls and hit testing independent of the

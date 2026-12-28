@@ -46,6 +46,11 @@ tool host's connection. A check is a pure function that takes the facts it needs
 allowance or a refusal with a reason. A new check is added to the module and to this table in the
 same change.
 
+An application that builds a desktop of its own from `massive-controls` and `massive-instances`
+([ADR 0055](adr/0055-controls-are-assembled-from-parts-behavior-and-a-layout.md), proposed) gets
+none of these checks. It has to check the configuration requests and the tool calls of its instances
+itself.
+
 | Check | Enforces | Status |
 |---|---|---|
 | Tool protocol input | Every frame is decoded at the tool host's entry. A frame over 1 MiB is rejected before it is read, JSON keeps the decoder's default nesting limit, and malformed input returns an error, never a panic. A call's arguments are parsed into a JSON object there, so the desktop loop never parses text. | Implemented: the limit by `massive_protocol::frames`, the decoding in the tool host (`desktop/src/tools/tool_host/connection.rs`) |
