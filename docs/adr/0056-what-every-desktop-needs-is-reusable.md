@@ -29,19 +29,20 @@ although most of it does not depend on projects and launchers.
 
 The order of the focus steps is easy to get wrong, and the compiler does not check it:
 
-- The path to the focused target is remembered before the focus leaves it (ADR 0055).
-- The pointer focus and the keyboard focus leave a target before it is removed. So does the focus
+- The path to the focused control is remembered before the focus leaves it (ADR 0055).
+- The pointer focus and the keyboard focus leave a control before it is removed. So does the focus
   that the window restores later.
-- A press on a target focuses it before the event reaches it.
+- A press on a control focuses it before the event reaches it.
 - An input focus is only recorded for a typed key.
 
 ## Decided
 
-### The keyboard focus knows only targets
+### The keyboard focus knows no views
 
-`KeyboardFocus` moves to `massive-controls`, next to `EventRouter`, and takes the target as a type
-parameter. The input focus names the target that got the key instead of a view id. The hover outline
-is then hidden by comparing two targets, and the keyboard focus needs not know what a view is.
+`KeyboardFocus` moves to `massive-controls`, next to `EventRouter`, and takes its target as a type
+parameter, as the event router does. Both are used with `ControlId`. The input focus names the
+control that got the key instead of a view id. The hover outline is then hidden by comparing two
+ids, and the keyboard focus needs not know what a view is.
 
 ```rust
 /// Knows which target has the keyboard focus, and which one gets it back with the window's focus.
@@ -84,22 +85,20 @@ knowing it.
 ///
 /// It keeps the order in which a focus change reaches the controls, which no compiler checks.
 pub struct ControlInteraction<C: ControlBehavior<D>, D: ControlDomain> {
+    /// The outermost control. The pointer is on it over empty space.
     control: Control<C, D>,
-    /// The target of `control`, which does not know its own. The pointer has it over empty space.
-    outermost_target: D::Target,
-    event_router: EventRouter<D::Target>,
-    keyboard_focus: KeyboardFocus<D::Target>,
-    navigation_column: Option<NavigationColumn<D::Target>>,
+    event_router: EventRouter<ControlId>,
+    keyboard_focus: KeyboardFocus<ControlId>,
+    navigation_column: Option<NavigationColumn>,
 }
 
 /// What removing a control changed.
 #[must_use]
 pub struct RemovedControl<D: ControlDomain> {
-    pub control: AnyControl<D>,
-    pub focus_change: Option<KeyboardFocusChange<D::Target>>,
+    pub control: Box<dyn AnyControl<D>>,
+    pub focus_change: Option<KeyboardFocusChange<ControlId>>,
 }
 
-/// `parent` returns the target that holds another one, as for the walks of [`Control`].
 impl<C: ControlBehavior<D>, D: ControlDomain> ControlInteraction<C, D> {
     /// Finds out what an input event asks for, without changing a control.
     ///
@@ -109,8 +108,7 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlInteraction<C, D> {
         &mut self,
         event: &Event<ViewEvent>,
         ray_at: &impl Fn(Point) -> Option<CameraRay>,
-        parent: &impl Fn(D::Target) -> Option<D::Target>,
-    ) -> Vec<RouterStep<D::Target>>;
+    ) -> Vec<RouterStep<ControlId>>;
 
     /// Offers a key to the controls from the outermost to the focused one, in the given order.
     ///
@@ -120,62 +118,46 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlInteraction<C, D> {
         input: &KeyInput,
         order: KeyOrder,
         facts: &D::KeyFacts,
-        parent: &impl Fn(D::Target) -> Option<D::Target>,
-    ) -> KeyDelivery<D::Target, D::Command>;
+    ) -> KeyDelivery<D::Command>;
 
-    /// Sends an event to the control of `target`, and returns the command it stands for.
+    /// Sends an event to a control, and returns the command it stands for.
     ///
-    /// Drops the event when `target` has no control.
-    pub fn send_event(
-        &mut self,
-        target: D::Target,
-        event: ViewEvent,
-        parent: &impl Fn(D::Target) -> Option<D::Target>,
-    ) -> Option<D::Command>;
+    /// Drops the event when the control is no longer in the tree.
+    pub fn send_event(&mut self, control: ControlId, event: ViewEvent) -> Option<D::Command>;
 
     /// Tells the controls that the pointer leaves and enters about it.
-    pub fn change_pointer_focus(
-        &mut self,
-        change: PointerFocusChange<D::Target>,
-        parent: &impl Fn(D::Target) -> Option<D::Target>,
-    );
+    pub fn change_pointer_focus(&mut self, change: PointerFocusChange<ControlId>);
 
     /// Moves the keyboard focus, and tells the controls that lose and get it.
     ///
-    /// `column` is the navigation column from then on. Returns `None` when `target` had the focus
+    /// `column` is the navigation column from then on. Returns `None` when `control` had the focus
     /// already.
     #[must_use]
     pub fn focus(
         &mut self,
-        target: Option<D::Target>,
-        column: Option<NavigationColumn<D::Target>>,
-        parent: &impl Fn(D::Target) -> Option<D::Target>,
-    ) -> Option<KeyboardFocusChange<D::Target>>;
+        control: Option<ControlId>,
+        column: Option<NavigationColumn>,
+    ) -> Option<KeyboardFocusChange<ControlId>>;
 
     /// Clears the keyboard focus when the window loses its own, and restores it afterwards.
     #[must_use]
-    pub fn set_window_focus(
-        &mut self,
-        focused: bool,
-        parent: &impl Fn(D::Target) -> Option<D::Target>,
-    ) -> Option<KeyboardFocusChange<D::Target>>;
+    pub fn set_window_focus(&mut self, focused: bool) -> Option<KeyboardFocusChange<ControlId>>;
 
-    /// Takes the control of `target` out of the tree.
+    /// Takes a control out of the tree.
     ///
     /// When it or something inside it has the keyboard focus, `replacement_focus` gets it. The same
-    /// goes for the focus that the window restores later. Call it while `parent` still knows what
-    /// is inside `target`. Returns `None` when `target` has no control.
+    /// goes for the focus that the window restores later. Returns `None` when the control is not in
+    /// the tree.
     pub fn remove(
         &mut self,
-        target: D::Target,
-        replacement_focus: D::Target,
-        parent: &impl Fn(D::Target) -> Option<D::Target>,
+        control: ControlId,
+        replacement_focus: ControlId,
     ) -> Option<RemovedControl<D>>;
 
     pub fn control(&self) -> &Control<C, D>;
     pub fn control_mut(&mut self) -> &mut Control<C, D>;
-    pub fn keyboard_focus(&self) -> &KeyboardFocus<D::Target>;
-    pub fn pointer_focus(&self) -> Option<D::Target>;
+    pub fn keyboard_focus(&self) -> &KeyboardFocus<ControlId>;
+    pub fn pointer_focus(&self) -> Option<ControlId>;
 }
 ```
 
@@ -188,7 +170,9 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlInteraction<C, D> {
   moves to another parent keeps the focus, so `children.take` is still used for it. Using it to
   remove a control is a bug that nothing reports.
 - **Ungrouping** first moves the slots to the outer project, and then removes the empty one.
-- `hit_tester.rs` goes away, because `ControlInteraction` knows the outermost target.
+- **The configuration may change before or after a removal.** The layout items say what is inside
+  the removed control, so `remove` does not depend on the configuration.
+- `hit_tester.rs` goes away, because `ControlInteraction` holds the outermost control.
 
 ADR 0055 rejected a type that only wraps the control tree. This one has a state and rules of its
 own, and a walk can still start at any control.
@@ -249,7 +233,7 @@ used to decide whether the column is cleared.
 
 ## Consequences
 
-- A second desktop writes its targets, controls, commands, policy, and the text of its title.
+- A second desktop writes its controls, commands, policy, and the text of its title.
 - `massive-desktop` keeps no copy of what moves, and behaves as before.
 
 ## Verification
@@ -257,5 +241,5 @@ used to decide whether the column is cleared.
 - The tests of `keyboard_focus.rs`, `camera_presentation.rs`, and `effect_scheduler.rs` move along
   and keep what they expect.
 - All system tests of `massive-desktop` pass unchanged.
-- A small desktop with targets of its own, which knows no project and no launcher, moves the focus
+- A small desktop with controls of its own, which knows no project and no launcher, moves the focus
   with a click and an arrow key, removes a focused control, and gets the focus back with the window.

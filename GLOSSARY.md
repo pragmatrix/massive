@@ -125,11 +125,11 @@ The searchable views a query reaches: those at or below the keyboard-focused tar
 _Avoid_: search range, search area
 
 **Target**:
-Something on the desktop that focus, selection, or MCP can address: the desktop, a project, a launcher, an instance, or a view. Projects, launchers, and views are shown by controls, while an instance is shown by its panels on its launcher's visor (ADR 0046, ADR 0052).
+The name of something on the desktop that commands, selection, or MCP can address: the desktop, a project, a launcher, an instance, or a view. Projects, launchers, and views are shown by controls, while an instance is shown by its panels on its launcher's visor. A target can name something that does not exist yet, while a control id identifies a control that exists (ADR 0046, ADR 0052, ADR 0055).
 _Avoid_: node, element
 
 **Target tree**:
-The logical hierarchy of all addressable targets, which carries focus, navigation, the key path, and MCP scope. Under ADR 0046 and ADR 0052, it is derived on demand from the desktop configuration and running instances rather than stored in a separate hierarchy copy.
+The logical hierarchy of all addressable targets, which carries the selection and MCP scope. Focus, navigation, and the key path follow the control tree instead (ADR 0055). Under ADR 0046 and ADR 0052, it is derived on demand from the desktop configuration and running instances rather than stored in a separate hierarchy copy.
 _Avoid_: node tree, scene tree
 
 **Control tree**:
@@ -640,6 +640,10 @@ _Avoid_: scene depth, depth (which means distance along z), nesting level
 A reusable UI unit that is assembled from its parts, its behavior, and its layout, and holds its child controls, such as a desktop, a project, a launcher, an instance, or a hosted view. It answers for itself what happens to keys, events, the focus, and the camera (ADR 0052, ADR 0055).
 _Avoid_: widget, node, presenter
 
+**Control id**:
+What identifies a control for as long as it lives, wherever it moves: its outermost layout item. The keyboard focus, the pointer focus, and hits refer to controls by it (ADR 0055).
+_Avoid_: target (the name of a thing, which may not exist yet)
+
 **Control assembler**:
 What combines parts, a behavior, and a layout into a control. It keeps nothing once the control exists (ADR 0055).
 _Avoid_: control builder, factory
@@ -653,7 +657,7 @@ How the parts and the children of a control are arranged: a description that is 
 _Avoid_: template, control specification
 
 **Control domain**:
-The types that all controls of one control tree share: target, command, key facts, and zoom level. The application defines it (ADR 0055).
+The types that all controls of one control tree share: command, key facts, and zoom level. The application defines it (ADR 0055).
 _Avoid_: tree types, control types
 
 **Key facts**:
