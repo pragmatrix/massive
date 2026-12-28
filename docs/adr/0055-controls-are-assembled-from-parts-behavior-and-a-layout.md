@@ -63,14 +63,35 @@ forward `apply_layout`.
 
 ## Decision
 
-A control is put together from three things that do not know each other: its **parts**, its
-**behavior**, and its **layout**. `assemble_control` combines them. The result owns the child
-controls and does everything that is the same for all controls.
+A control is put together from three things: its **parts**, its **behavior**, and its **layout**.
+`assemble_control` combines them. The result owns the child controls and does everything that is the
+same for all controls.
 
 - `massive-controls` holds the assembler, the walks through the control tree, and the inheriting of
   values. It names no project, launcher, instance, or desktop command.
 - `massive-desktop` holds the parts and behaviors of its five kinds of controls (desktop, project,
   launcher, instance, view), its child layouters, and its commands.
+
+### Behavior is how a control reacts, layout is where its contents go
+
+Where a control puts its contents could be called behavior, too. Here, **behavior** only means how a
+control reacts. The **layout** is kept apart from it, because the two are used at different times
+and see different things:
+
+| | Behavior | Layout |
+| --- | --- | --- |
+| What it is | functions of the control (`ControlBehavior`) | a description that is handed over once, when the control is assembled (`ControlLayout`) |
+| Used when | a key, an event, the focus, or an inherited value arrives, or the camera asks what to show | a layout run places what changed |
+| Sees | the whole control, with its parts and children | sizes and layout inputs, never the control |
+| Lives in | the control | the arrangement tree |
+
+- A layout run never calls a control (ADR 0052). If a behavior placed the children, every run would
+  have to go through the controls.
+- The same parts and the same behavior can be assembled with another layout, so another application
+  can arrange a control differently.
+- They meet in two places. The behavior names the types of the layout inputs, because it changes
+  these inputs, such as the position of a slot. The child layouter answers which neighbor an arrow
+  key reaches, because only it knows where the children are.
 
 ### A control is a part, too
 
@@ -295,7 +316,10 @@ pub trait ControlDomain: Sized + 'static {
     type ZoomLevel: Copy;
 }
 
-/// Decides how a control reacts, while its parts only show something.
+/// Decides how a control reacts, such as to a key or to the focus.
+///
+/// Where its parts and children go is not decided here but by its [`ControlLayout`], because a
+/// layout run never calls a control.
 ///
 /// Every function has a default that changes nothing, so a control states only what it does.
 pub trait ControlBehavior<D: ControlDomain>: Sized + 'static {
@@ -909,8 +933,9 @@ In `massive-desktop`:
 - **The layout as a type parameter of the control.** It saves one dynamic call per arrangement in a
   layout run, but the type of a control would then name its layout, and every function that takes a
   control would have to repeat it. Rejected.
-- **The layout as part of the parts.** Rejected, because a control could then not be reused with
-  another arrangement.
+- **The layout as part of the parts, or as a function of the behavior that returns it.** Layout runs
+  would still not call controls, and everything about a control would be in one place. Rejected,
+  because a control could then not be reused with another arrangement.
 - **A stateful child layouter that keeps its inputs, as `Matrix` does today.** Rejected, because
   every layouter would repeat how inputs are inserted and removed, and exchanging a layouter would
   lose them.

@@ -637,11 +637,11 @@ What combines parts, a behavior, and a layout into a control. It keeps nothing o
 _Avoid_: control builder, factory
 
 **Control behavior**:
-How a control reacts: to keys and events, to the focus arriving, to the camera asking what to show, and to inherited values. Its parts only show something (ADR 0055).
+How a control reacts: to keys and events, to the focus arriving, to the camera asking what to show, and to inherited values. Where its parts and children go is not behavior but its control layout (ADR 0055).
 _Avoid_: control kind, controller, handler
 
 **Control layout**:
-How the parts and the children of a control are arranged, stated apart from the parts when the control is assembled (ADR 0055).
+How the parts and the children of a control are arranged: a description that is handed over when the control is assembled, and that layout runs use without calling the control (ADR 0055).
 _Avoid_: template, control specification
 
 **Control domain**:
