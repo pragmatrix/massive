@@ -77,7 +77,7 @@ The fixed size every slot's content fits into: one instance extent, a panel at i
 _Avoid_: cell, slot size, default size
 
 **Remembered child**:
-The child of a control that last had the keyboard focus, itself or through something inside it. Each control on the focus path remembers only its own child, and a child stays remembered when it moves within its control. Zooming in on a project goes to its remembered child, else to its first child. Entering a project follows the remembered children as far as possible, else it goes to the first launcher found depth-first in matrix order, or stays at the project when no launcher exists in its subtree (ADR 0018, ADR 0055).
+The child of a control that last had the keyboard focus, itself or through something inside it. Each control on the focus path remembers only its own child, and a child stays remembered when it moves within its control. Zooming in on a project goes to its remembered child, else to its first child in matrix order. Entering a project follows the remembered children as far as possible, else it goes to the first child in matrix order that is a launcher or holds one, or stays at the project when no launcher exists in its subtree (ADR 0018, ADR 0055).
 _Avoid_: project focus slot, recent instance per project, focus history path
 
 **Navigation column**:
@@ -397,7 +397,7 @@ What starts, stops, and talks to the running instances of a desktop. It knows ap
 _Avoid_: instance host (the shell's), process manager
 
 **Hosted view**:
-The control that shows the view of an instance. It forwards every key and event it gets to the application, and shows only a background while the application shows no view (ADR 0052, ADR 0055).
+The control that shows the view of an instance. It forwards every key and event it gets to the application, and shows nothing but keeps its space while the application shows no view (ADR 0052, ADR 0055).
 _Avoid_: view presenter, embedded view
 
 **Instance output**:

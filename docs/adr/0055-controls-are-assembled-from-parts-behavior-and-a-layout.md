@@ -5,8 +5,8 @@ system has to know every kind of target to deliver a key, move the focus, or poi
 
 ## Status: proposed
 
-Builds on [ADR 0052](archive/0052-controls.md). Its arrangement tree, layout run, owners, and hit
-testing stay as they are.
+Builds on [ADR 0052](archive/0052-controls.md). Its arrangement tree, layout run, and owners stay as
+they are. A hit test can now be limited to what is inside one control.
 
 Amends:
 
@@ -14,7 +14,8 @@ Amends:
   `Control` that holds its child controls, where ADR 0052 has one plain struct per control. Child
   controls are boxed and found by their target. The control assembler creates the arrangements. The
   trait `Control` becomes `ControlPart`, and `Entry` becomes `EntryAnimation`. On ungrouping, the
-  parent's header moves to its new place, where ADR 0052 fades it out and creates another one.
+  parent's header moves to its new place when the parent holds nothing else, where ADR 0052 fades it
+  out and creates another one.
 - [ADR 0018](archive/0018-zoom-is-a-level-relative-to-the-focused-target.md): each control answers
   what the camera frames and which child takes the focus. A project remembers the child that last
   had the focus, where ADR 0018 has it remember a slot.
@@ -68,7 +69,7 @@ same for all controls.
 
 | Crate | Holds |
 | --- | --- |
-| `massive-controls` | The assembler, the walks through the control tree, hit testing, and the child layouters `Matrix` and `Visor`. It names no project, launcher, instance, or desktop command. |
+| `massive-controls` | The assembler, the walks through the control tree, hit testing, camera framing, and the child layouters `Matrix` and `Visor`. It names no project, launcher, instance, or desktop command. |
 | `massive-instances` (new) | What runs applications and shows their views: the instance manager and the hosted view. |
 | `massive-input` | `Direction` and `HeldKeys`, which several of the other crates need. |
 | `massive-desktop` | The parts and behaviors of the desktop, projects, launchers, and instances, their commands, and the desktop policy. |
@@ -94,6 +95,16 @@ and see different things:
   these inputs, such as the position of a slot. The child layouter answers which neighbor an arrow
   key reaches, because only it knows where the children are.
 
+### Some behavior is standard, the rest is stated
+
+Everything mechanical is the same for every assembled control, and nothing has to be set up for it:
+passing on sizes, finding a control, offering keys along the path, remembering the focused child,
+and hit testing. How a control reacts is stated by its type, with the functions of
+`ControlBehavior`. Their defaults do nothing: keys pass through, events are ignored, the control
+around it decides the camera, and the focus stays. The focus is not passed on by default, because
+projects, launchers, and instances each choose another child, and the author of a new control should
+decide it.
+
 ### A control is a part, too
 
 - **Control part**: anything a layout can place. It has one outermost layout item and takes its new
@@ -108,8 +119,11 @@ and see different things:
   bar that needs it, not before.
 - A part is never replaced by another one, because the new one would not be in the layout. On
   ungrouping, for example, the header of the outer project moves to its new place instead of being
-  created again there (`ProjectParts::move_header_on`). The assembled control panics when it finds
-  another part where the layout named one.
+  created again there (`ProjectParts::move_header_on`). It does so only when the outer project holds
+  nothing else, because everything in it would be dragged along. The headers of the projects around
+  it move under the same condition, from the inside out, up to the first that holds something else.
+- The size walk panics when it finds another part where the layout named one, or another child than
+  the one that was inserted.
 - The operations of a control are functions on its parts struct that take the control, such as
   `ProjectParts::move_header_on(project, slot)`. Rust does not allow `massive-desktop` to add
   methods to `Control`, because `massive-controls` defines that type (error E0116).
@@ -141,10 +155,10 @@ facts, and zoom level. The application defines them.
   layout inputs in the arrangement tree and calls the child layouter. The inputs exist only there.
   The control reads and changes them through its `children`, so the child list and the inputs cannot
   diverge. Reading returns a copy, because nothing inside the arrangement tree can be borrowed from
-  outside.
+  outside. It needs no sizes, so it also works before the first layout run.
 - The arrangement tree does not know controls, and a layout run does not call them (ADR 0052).
 - A part that the layout does not name stays detached and is therefore not shown. No message reports
-  it.
+  it. Inserting a child panics when the layout does not name the children.
 - The layout of a living control cannot be exchanged. Nothing needs it yet.
 
 ### Children are boxed, and addressed by their index
@@ -176,15 +190,16 @@ and never a path.
   changes use it.
 - `offer_key`, `focus_after_arrow`, and `camera_for` ask the controls on the way to the
   keyboard-focused target. They share one private function that finds the way.
-- `hit_test` returns what a ray hits. While a target has captured the pointer, it returns where the
-  ray meets the plane of that target.
+- `hit_test` returns what a ray hits inside the control, and the control itself when the ray hits
+  nothing inside. While a target has captured the pointer, it returns where the ray meets the plane
+  of that target. The application only turns the window position into a ray, and names its outermost
+  control. The desktop's pointer focus is therefore not lost over empty space.
 - The application says which target holds another one, which the desktop derives from its
   configuration and instances (`DesktopTopology`). The controls store no parent links.
 - A target that no longer exists has no control, so an event for it is dropped.
 - A control does not know its own target, so it does not find itself. The application sends an event
-  for its outermost control directly to it. Where a walk takes the focused target, `ThisControl`
-  stands for the control the walk starts at. While nothing has the focus, the application starts no
-  walk.
+  for its outermost control directly to it. In a `WalkTarget`, `ThisControl` stands for the control
+  the walk starts at. While nothing has the focus, the application starts no walk for it.
 
 ### Controls are asked for a key one after the other
 
@@ -224,8 +239,9 @@ says who is asked first, and `when::offering_key` decides it for each shortcut (
 **Presses and releases are matched where events reach an application.** An application must see a
 release for every press it saw, and no other release, although a control may have consumed one of
 the two and the focus may move while a key is held. `HeldKeys` drops a release without its press,
-and releases the held keys before the focus is lost. A hosted view uses it for its application, and
-the shell for the instance it runs.
+and releases the held keys before the focus is lost. A hosted view uses it for its application. The
+shell uses it in `InstanceHost::forward`, for an instance that draws a view. An instance that draws
+its own windows, such as the desktop, gets the events of the window as they are.
 
 ### Events go to their target
 
@@ -247,8 +263,11 @@ Zoom In goes one step only. Every other reason stays the same on the way down.
 | Launcher | its center instance, else the one at the edge the focus comes from | none | its center instance, else its first | like `Entering` |
 | Instance | its shown view | none | its shown view | its shown view |
 
+- A project's "first" child is the first in matrix order, by the position of its slot and not by its
+  place in the list of children, which it keeps when it moves.
 - "Its first launcher" is the first child that is a launcher or a project with a launcher somewhere
-  inside. An empty project is passed over, as today.
+  inside. An empty project is passed over, as today. A project on the way there is asked in turn, so
+  its own remembered child counts.
 - `DesktopSystem` asks the focused control with `ZoomingIn` when it cannot zoom in any further, and
   a focused project with `Entering` on Enter and Cmd+Enter. While the desktop has the focus, it asks
   the root project, because the desktop stands for it. Cmd+Enter on a launcher or an instance
@@ -257,10 +276,12 @@ Zoom In goes one step only. Every other reason stays the same on the way down.
   path to the focused target when the focus leaves that target. It takes the path of that moment, so
   a slot that was grouped or moved to another project while it had the focus is remembered by its
   new project. A slot that moves keeps being remembered, and nothing has to be corrected when slots
-  are inserted before it. When the child is removed, nothing is remembered.
+  are inserted before it. When the child is removed, nothing is remembered. A focused target that is
+  no longer in the tree, such as a project that was ungrouped, changes nothing.
 - When the focused target is removed, the desktop policy still names the candidates. The first that
-  exists takes the focus with `Replacing`. A launcher whose last instance stops takes the focus
-  without being asked, because it would name that instance.
+  exists takes the focus with `Replacing`. A candidate that holds the removed target takes the focus
+  without being asked, because it could name that target. So the focus goes to the launcher whose
+  last instance stops, and to the instance whose view is hidden.
 - The launcher's function that removes an instance also clears the visor's center when it was that
   instance.
 
@@ -293,6 +314,9 @@ What Zoom In and Zoom Out do to the zoom level and across projects stays in `Des
 0018). So does the camera of an extended selection, in `desired_camera.rs`, because a selection
 spans several slots and no single control owns it.
 
+The calculations behind these cameras move to `massive-controls` as `OverviewBounds` and
+`pixel_perfect_camera`, because every control that answers `camera` needs them.
+
 ### The desktop tells its controls the slot extent and the MCP activation
 
 - A control gets both through its constructor, so it is never shown without them.
@@ -308,6 +332,11 @@ spans several slots and no single control owns it.
 before the layout run, because the run may move the item it belongs to. The run knows the size of
 the new item, and starts it in the middle of the box, as large as fits into it. `LauncherControl` no
 longer calculates this from sizes that no run has confirmed.
+
+The box counts from where the parent was before the run, because the parent is still shown there
+when the animation starts. `set_entry_animation` calculates this, so the item has to be inserted
+first. When no run has placed the parent yet, or the box is in another coordinate space, the item
+appears in its place.
 
 An entry animation runs when a layout run places an item that the run before it left unplaced, or
 that no run has placed yet. The item then also gets its size, even if the size is the same as
@@ -451,17 +480,19 @@ pub enum KeyOrder {
 }
 
 /// Where the delivery of a key ended.
+///
+/// The caller derives the input focus from it.
 pub enum KeyDelivery<T, C> {
     /// No control had a use for the key.
     Dropped,
     Consumed(C),
-    Forwarded { to: FocusedControl<T>, event: ViewEvent },
+    Forwarded { to: WalkTarget<T>, event: ViewEvent },
 }
 
-/// A control on the path to the focused one, as seen from the control where a walk starts.
+/// Names a control as seen from the one where a walk starts.
 ///
 /// The control a walk starts at does not know its own target, so it cannot be named by one.
-pub enum FocusedControl<T> {
+pub enum WalkTarget<T> {
     ThisControl,
     Inside(T),
 }
@@ -551,7 +582,8 @@ pub type ControlLayoutInput<C, D> =
 pub type ChildLayoutInput<C, D> =
     <<C as ControlBehavior<D>>::ChildLayouter as ChildLayouter>::ChildLayoutInput;
 
-// A child is also reached with `children[index]`, by `Index` and `IndexMut`.
+// A child is also reached with `children[index]`, by `Index` and `IndexMut`. Assigning another
+// control there is a bug, and the next size walk that reaches the child panics.
 impl<C: ControlBehavior<D>, D: ControlDomain> ControlChildren<C, D> {
     /// Returns the index of the child with `target`, or `None` when no child has it.
     pub fn index_of(&self, target: D::Target) -> Option<ChildIndex>;
@@ -560,9 +592,10 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlChildren<C, D> {
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &AnyControl<D>>;
     pub fn iter_mut(&mut self) -> impl ExactSizeIterator<Item = &mut AnyControl<D>>;
 
-    /// Inserts a child before the one at `index`, or behind all others.
+    /// Inserts a child before the one at `index`, or behind all others when `index` is `len()`.
     ///
-    /// Panics if another child has the same target.
+    /// Panics if `index` is larger, if another child has the same target, or if the layout does not
+    /// name the children.
     pub fn insert_at(
         &mut self,
         index: ChildIndex,
@@ -575,6 +608,8 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlChildren<C, D> {
     pub fn take(&mut self, index: ChildIndex) -> AnyControl<D>;
 
     /// Finds the child next to `child`, or returns `None` when there is none in that direction.
+    ///
+    /// Up and down keep to the column of `child`.
     pub fn neighbor(&self, child: ChildIndex, direction: Direction) -> Option<ChildIndex>;
 
     /// Returns the child that last had the focus, itself or through something inside it.
@@ -629,7 +664,7 @@ impl<C: ControlBehavior<D>, D: ControlDomain> Control<C, D> {
     /// Ends at the first control that does not pass it on.
     pub fn offer_key(
         &self,
-        focused: FocusedControl<D::Target>,
+        focused: WalkTarget<D::Target>,
         input: &KeyInput,
         order: KeyOrder,
         facts: &D::KeyFacts,
@@ -654,7 +689,8 @@ impl<C: ControlBehavior<D>, D: ControlDomain> Control<C, D> {
 
     /// Lets every control on the way to `focused` remember the child that leads there.
     ///
-    /// Call it when the focus is about to leave `focused`, before any control is moved or removed.
+    /// Call it when the focus is about to leave `focused`. Changes nothing when `focused` is no
+    /// longer inside this control.
     pub fn remember_focus(
         &mut self,
         focused: D::Target,
@@ -664,21 +700,22 @@ impl<C: ControlBehavior<D>, D: ControlDomain> Control<C, D> {
     /// Computes the camera for the focused control, or returns `None` when no control knows one.
     pub fn camera_for(
         &self,
-        focused: FocusedControl<D::Target>,
+        focused: WalkTarget<D::Target>,
         context: &CameraContext<D>,
         parent: &impl Fn(D::Target) -> Option<D::Target>,
     ) -> Option<PixelCamera>;
 
-    /// Finds what `ray` hits, and where it hits it.
+    /// Finds what `ray` hits in this control, and where it hits it.
     ///
-    /// While a target has `captured` the pointer, only the plane of that target is tested. Returns
-    /// `None` when nothing is hit.
+    /// Returns `ThisControl` when the ray hits nothing inside, and `None` when it also misses the
+    /// plane of this control. While a target has `captured` the pointer, only the plane of that
+    /// target is tested.
     pub fn hit_test(
         &self,
         ray: &CameraRay,
-        captured: Option<D::Target>,
+        captured: Option<WalkTarget<D::Target>>,
         parent: &impl Fn(D::Target) -> Option<D::Target>,
-    ) -> Option<(D::Target, Vector3)>;
+    ) -> Option<(WalkTarget<D::Target>, Vector3)>;
 }
 ```
 
@@ -848,7 +885,8 @@ impl ChildLayouter for Matrix {
 impl Matrix {
     /// Computes the box that the columns and rows of `rect` cover, such as for a selection.
     ///
-    /// Returns `None` before the first layout run, or when `rect` reaches beyond the matrix.
+    /// Returns `None` before the first layout run, when `rect` reaches beyond the matrix, or when
+    /// another child layouter arranges the children.
     pub fn area_box<C, D>(
         children: &ControlChildren<C, D>,
         rect: MatrixRect,
@@ -861,7 +899,9 @@ impl Matrix {
 /// What the matrix needs to know about its control.
 #[derive(Clone, Copy)]
 pub struct SlotsInput {
+    /// The number of columns to lay out, also those without a slot.
     pub column_count: u32,
+    /// The width of every slot, and the height of those whose content is not higher.
     pub slot_extent: SizePx,
 }
 
@@ -895,6 +935,40 @@ pub struct Visor<T> {
 The visor's inputs are the child at the center and whether the visor is expanded, and the `T` of
 each child. `SlotPosition` and `MatrixRect` move to `massive-controls` together with the matrix.
 
+### Camera framing (`massive-controls`)
+
+```rust
+/// The extent of one or more boxes that a camera shows together.
+///
+/// Boxes on a visor are turned, so a camera has to fit their corners and not only a rectangle.
+pub struct OverviewBounds {
+    // Private: the rectangle around all boxes, and their corners.
+}
+
+impl OverviewBounds {
+    /// Computes the bounds of `target`, grown by `margin` on every side.
+    ///
+    /// `margin` is in the coordinates of the box, so it scales with the box.
+    pub fn of(target: &TransformedBox, margin: Size) -> Self;
+
+    /// Joins two bounds, so that one camera shows both.
+    pub fn joined(self, other: Self) -> Self;
+
+    /// Computes the camera that fits the rectangle around all boxes into the window.
+    ///
+    /// Returns `None` when the rectangle is empty.
+    pub fn camera(&self, window_size: SizePx) -> Option<PixelCamera>;
+
+    /// Computes the camera that is turned by `yaw` and fits the corners of all boxes.
+    ///
+    /// Returns `None` when no distance fits them.
+    pub fn camera_turned_by(&self, yaw: f64, window_size: SizePx) -> Option<PixelCamera>;
+}
+
+/// Computes the camera that shows what `transform` places pixel by pixel.
+pub fn pixel_perfect_camera(transform: Transform) -> PixelCamera;
+```
+
 ### Changes to the arrangement tree and the title bar (`massive-controls`)
 
 ```rust
@@ -927,7 +1001,7 @@ pub struct Resizes {
 impl LayoutItem {
     /// Sets how the item appears.
     ///
-    /// Call it before the layout run that places the item.
+    /// Call it after the item was inserted and before the layout run that places it.
     pub fn set_entry_animation(&mut self, entry_animation: EntryAnimation);
 
     /// Makes a hit test pass through the item again.
@@ -944,6 +1018,19 @@ impl LayoutItem {
         owner: LayoutItemRef,
     );
 }
+
+impl<L: ArrangementRule> Arrangement<L> {
+    /// Calls `read` with the rule, also before a layout run has measured the children.
+    ///
+    /// `read` must not touch any layout item, which panics.
+    pub(crate) fn read_rule<R>(&self, read: impl FnOnce(&L) -> R) -> R;
+}
+
+/// Finds the frontmost item under `ray` that is visible, has a hit target, and is `item` or inside
+/// it. What an item owns counts as inside.
+///
+/// Panics when the hit target is not a `T`.
+pub fn hit_test_inside<T: Any + Clone>(ray: &CameraRay, item: LayoutItemRef) -> Option<Hit<T>>;
 
 impl LayoutItemRef {
     /// Returns the scene location that the item is placed with.
@@ -996,13 +1083,14 @@ pub struct HostedViewStyle {
 }
 
 impl HostedView {
-    /// Creates a hosted view that shows only its background, until the first [`Self::show`].
+    /// Creates a hosted view that shows nothing and keeps its space, until the first
+    /// [`Self::show`].
     pub fn new(view_size: SizePx, root: InstanceRoot, style: HostedViewStyle) -> Self;
 
     /// Shows `view` and sends its events to `instance` from now on.
     pub fn show(&mut self, view: &ViewCreationInfo, instance: UnboundedSender<InstanceMessage>);
 
-    /// Shows only the background again.
+    /// Shows nothing again, and keeps the space.
     pub fn hide(&mut self);
 
     /// Applies what the application changed about its view, such as its title.
@@ -1027,7 +1115,13 @@ impl<D: ControlDomain> ControlBehavior<D> for HostedView {
 }
 ```
 
-`InstanceManager`, `InstanceEnd`, `InstanceRoot`, and `ViewWindowState` move there as they are.
+`InstanceManager`, `InstanceEnd`, `InstanceRoot`, and `ViewWindowState` move there as they are,
+except that `InstanceManager` returns `anyhow::Result` instead of its alias in `massive-shell`.
+
+The hosted view is the only place that knows which view is shown, and the visor's layout input the
+only one that knows the center instance. `InstanceState::view` and the center instance of the
+instance store go away. The desktop's `parent` function returns the instance for each of its views,
+and a view that is not shown has no control.
 
 ### The desktop's controls (`massive-desktop`)
 
@@ -1051,7 +1145,7 @@ pub struct DesktopKeyFacts {
     pub selection_is_extended: bool,
 }
 
-/// What a new instance is started from, which gives it its parameters.
+/// Where a new instance takes its parameters from.
 pub enum InstanceOrigin {
     Launcher(LaunchProfileId),
     Instance(InstanceId),
@@ -1131,8 +1225,8 @@ pub fn offering_key(shortcut: Option<Shortcut>) -> KeyOrder;
 | `key_delivery.rs`: `KeyHandler`, `KeyLevel`, `KeyContext`, `KeyFocus` | `ControlBehavior`, `Control::offer_key`, `DesktopKeyFacts` |
 | `matrix_navigation.rs`, `NavigationState` | `Control::focus_after_arrow`, `ChildLayouter::neighbor`, `NavigationColumn`, `ControlChildren::last_focused` |
 | `focus_targets.rs` | `child_taking_focus` |
-| `zoom_geometry.rs` | `camera`, and `desired_camera.rs` for selections |
-| `hit_tester.rs` | `Control::hit_test` |
+| `zoom_geometry.rs` | `camera`, `OverviewBounds`, and `desired_camera.rs` for selections |
+| `hit_tester.rs` | `Control::hit_test`, and an adapter that calculates the ray |
 | `Matrix`, `Visor` as arrangement rules | child layouters in `massive-controls` |
 | `instance_manager.rs`, `hosted_view.rs`, `view_state.rs` | `massive-instances`, with `HeldKeys` in `massive-input` |
 | `LauncherControl::entry_from`, `InstanceControl::size` | `EntryAnimation::FromBox` |
@@ -1143,16 +1237,21 @@ animated camera, and planning and applying commands. It also keeps the functions
 control tree for it: `refresh_project_indicators`, `set_slot_extent`, and `sync_layout_focus`, which
 expands the visor with the focused instance.
 
-Two dependencies are new. `massive-controls` uses `rustc-hash` for the map of the children, because
-the default hasher takes four times as long. `massive-input` uses `serde`, because `Direction` moves
-there from `massive-applications`, on which `massive-controls` must not depend, and configuration
-requests carry a direction.
+These dependencies are new. An application that builds massive's crates in a workspace of its own
+adds the new entries of `[workspace.dependencies]` there, too.
+
+- `massive-controls` uses `rustc-hash` for the map of the children, because the default hasher takes
+  four times as long, and `euclid` for `MatrixRect`.
+- `massive-input` uses `serde`, because `Direction` moves there from `massive-applications`, on
+  which `massive-controls` must not depend, and configuration requests carry a direction.
+- `massive-shell` uses `massive-input` for `HeldKeys`.
 
 ## Performance
 
 The figures are from throwaway models of the control tree with 200 launchers (2026-12-28). They
 compare designs and do not predict the time of the real desktop. In the models, a child was found by
 a search and a key was offered inwards and then outwards. Both are slower than what is decided here.
+The models were not kept. The benchmark of the first step replaces all figures of this table.
 
 | Operation | Today | This design |
 | --- | --- | --- |
@@ -1187,19 +1286,23 @@ controls that are not migrated yet hold the migrated ones as fields.
 
 Three commits come first, because they do not need the assembler:
 
-- **The moving header.** On ungrouping, the parent calls `move_header_on` with the first moved slot.
+- **The moving header.** On ungrouping, a parent that holds nothing else calls `move_header_on` with
+  the first moved slot, and so do the projects around it, as far out as each holds nothing else.
   `ProjectControl::take_over_header`, `TitleBar::fade_out_toward`, and `TitleBar::style` are
   deleted.
-- **`HeldKeys`** moves to `massive-input`, and the shell uses it for the instance it runs.
-- **`massive-instances`** takes the instance manager and the hosted view out of the desktop.
+- **`HeldKeys`** moves to `massive-input`, and the shell uses it for an instance that draws a view.
+- **`massive-instances`** takes the instance manager and the hosted view out of the desktop. The
+  instance control sets the hit targets of its view until the instance is migrated in step 3.
 
 Then:
 
 1. **`massive-controls`.** Rename `Control` to `ControlPart` and `Entry` to `EntryAnimation`. Add
    `EntryAnimation::FromBox` and the other changes to the arrangement tree. Add the control
-   assembler, the walks, the child layouters, and the benchmark, with test controls that are not the
-   desktop's.
+   assembler, the walks, the child layouters, camera framing, and the benchmark, with test controls
+   that are not the desktop's.
 2. **View**, 3. **instance**, 4. **launcher**, 5. **project**, each from the inside out.
+   `DesktopDomain`, `DesktopKeyFacts`, and `InstanceOrigin` come with the instance. A migrated
+   control keeps its old `KeyHandler` next to its behavior until step 6.
 6. **Desktop.** `DesktopSystem` holds the assembled `DesktopControl`. Keys, focus, arrow keys, and
    cameras switch to it, and the modules under "What moves where" are deleted.
 
@@ -1209,10 +1312,12 @@ In `massive-controls`, with test controls:
 
 - A key is offered in both key orders, and ends at the first control that does not pass it on.
 - A target that no longer exists has no control, also when its parent still exists.
-- A walk that starts at an inner control finds what is inside it and nothing else.
+- A walk that starts at an inner control finds what is inside it and nothing else. A hit test does
+  so, too, when an item outside covers the one inside.
+- A ray that hits nothing inside a control hits the control itself.
 - A child inserted between two others is placed between them, and all three are still found by their
   targets.
-- A child that moved in the list is still the remembered one, and a removed child is not.
+- A child whose index changed is still the remembered one, and a removed child is not.
 - A child inserted, taken, and inserted again keeps its layout input in step with the child list.
 - `EntryAnimation::FromBox` starts inside the box for both a larger and a smaller item.
 - An item that is placed invisibly and then turns visible has no entry animation again and gets no
@@ -1220,24 +1325,26 @@ In `massive-controls`, with test controls:
 - A title bar in a collapsed visor gets a new width and turns visible before an animation of that
   width would have ended. It is drawn at the new width at once, and its instance still fans out from
   the front. This test fails today.
-- `Matrix::neighbor` takes over the 10 unit tests of `matrix_navigation.rs`.
+- `Matrix::neighbor` takes over the six unit tests of `matrix_navigation.rs` that stay in one
+  matrix. The four that cover several matrices become tests of `focus_after_arrow`.
 
 In `massive-input`:
 
 - The two tests of `view_state.rs` move along with `HeldKeys`.
-
-In `massive-shell`:
-
-- The instance gets a release for every press it saw, also when the window loses the focus while a
-  key is held, and no other release. This test fails before the shell uses `HeldKeys`.
 
 In `massive-desktop`:
 
 - The existing system tests of keys, focus, navigation, and zoom keep what they expect, except for
   the changed behaviors under Consequences. Those that build a `KeyContext`, such as in `focus.rs`,
   build `DesktopKeyFacts` instead. The 7 unit tests of `navigation.rs` and `zoom_geometry.rs` become
-  system tests or tests of the control that answers now. Any other test that has to change shows a
-  gap in this ADR.
+  system tests or tests of the control that answers now. Those that build a `StartInstance` name an
+  `InstanceOrigin` instead of parameters. Any other test that has to change shows a gap in this ADR.
+- `the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one` describes a header that
+  moves and starts enlarged, and checks what is drawn.
+- The pointer over empty space hits the desktop, also while a button that was pressed there is held.
+- After two slots were swapped, Zoom In on a project without a remembered child goes to the one that
+  is first now.
+- Hiding a focused view moves the focus to its instance.
 - After a click on an instance's title bar, plain Esc and Cmd+A do nothing.
 - A slot that is grouped while it has the focus is the remembered child of its new project.
 - An instance started from another one comes out of the place where that one was before the layout
@@ -1255,6 +1362,9 @@ In `massive-desktop`:
   controls such as `TitleBar` for its own desktop. It brings its domain, its controls, and its
   commands. It also has to check what its instances ask for, because those checks stay in
   `massive-desktop` ([security](../security.md)).
+- The keyboard focus, the focus events and their order, the animated camera, and what the window
+  shows of the focused view stay in `massive-desktop` and work as before. Another desktop cannot
+  reuse them yet (see Follow-ups).
 - A new kind of control is added in one place. The desktop system changes for new commands, and for
   a control that shows the MCP activation or depends on the slot extent.
 - What a control does is found in one file, next to what it shows.
@@ -1264,7 +1374,7 @@ In `massive-desktop`:
   `project.move_header_on(slot)`.
 - An index of a child must not be kept, because the next insert or take can make it name another
   child.
-- Five behaviors change:
+- Six behaviors change:
   - The remembered child follows a slot that moves. Today, the focus returns to whatever is at the
     old position.
   - When the remembered child is removed, Zoom In goes to the first child. Today, it goes to
@@ -1272,7 +1382,11 @@ In `massive-desktop`:
   - The navigation column counts only in the matrix it was set in. Today, a nested matrix uses the
     column of the one around it, and leaving the nested one sets the column anew.
   - On ungrouping, the parent's header moves to its new place. Today, it fades out on the way there
-    while another one appears.
+    while another one appears. After several ungroupings in quick succession, the moving header
+    starts at about twice its size (measured 2026-12-28), and it stays opaque. The project owner
+    tried it and accepted it.
+  - Enter follows the remembered child of a nested project also when the project around it remembers
+    none. Today, it goes to the first launcher of the nested project then.
   - An invisible item takes a new size at once. Today, it animates the size.
 
 ## Considered options
@@ -1343,6 +1457,7 @@ In `massive-desktop`:
 ## Follow-ups
 
 - `reachable_as` for a control that is held in a field, with the first title bar that reacts.
+- The rest of what every desktop needs, such as the keyboard focus.
 - Text input and the IME for controls
   ([P14](../../ROADMAP.md#p14-controls-take-text-input-keys-and-the-ime)).
 - Sizes that depend on the available width (ADR 0052).

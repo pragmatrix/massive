@@ -7,6 +7,16 @@ when.
 
 ## Problem statements
 
+### P16: A user sees where Enter and Zoom In go
+
+- **Wanted:** A project shows which of its children is the remembered one, for example with an
+  indicator on the child that was focused before. A user can tell where Enter and Zoom In go before
+  pressing a key.
+- **Today:** Nothing on screen shows the remembered child. With
+  [ADR 0055][adr-0055], Enter follows the remembered child at every depth, so it can go to a
+  launcher the user no longer has in mind.
+- **Source:** 2026-12-28, review of ADR 0055.
+
 ### P15: The text instances show can be searched
 
 - **Wanted:** A user can search the text a view shows, including content scrolled out of sight,
@@ -182,7 +192,8 @@ when.
 | [0052 Controls][adr-0052] | accepted, implemented | P6, P7, P8, P11, P12 (solved), P9, P10 (partly solved) | Three kinds of anchors, and hit testing of shapes other than boxes. |
 | None yet, see the [plan][out-of-process] | draft | P5 | |
 | [0055 Controls are assembled from parts, a behavior, and a layout][adr-0055] | proposed | P13 | All of it. Planning and applying commands stays in `DesktopSystem`. |
-| None yet | | P14 | Depends on P6. ADR 0055 offers every control keys and events, and lets the focused control have a key before the ones around it, so a text box ADR can build on it. |
+| None yet | | P16 | Depends on ADR 0055, whose controls keep the remembered child. |
+| None yet | | P14 | Depends on P6. ADR 0055 offers every control keys and events. Only Enter, Esc, `Cmd+A`, and keys that are no shortcut reach the focused control first, so a text box ADR also has to decide about navigating and extending the selection. |
 
 P2, P3 and P6 to P11 depend on each other, so ADR 0046 and ADR 0052 solve them with one design.
 P13 and P14 build on P6, so that design keeps layout, controls and hit testing independent of the
