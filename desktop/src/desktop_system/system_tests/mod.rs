@@ -38,6 +38,7 @@ use crate::window_state::WindowState;
 mod application_tools;
 mod camera;
 mod configuration;
+mod continuity;
 mod focus;
 mod fullscreen;
 mod layout;
