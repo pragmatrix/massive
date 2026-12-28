@@ -7,6 +7,15 @@ when.
 
 ## Problem statements
 
+### P17: Another application can build a desktop of its own
+
+- **Wanted:** An application builds a desktop with its own kinds of things in it from massive's
+  reusable parts. It writes only what is special about them: its controls, commands, and policy.
+- **Today:** Drawing and layout are reusable ([ADR 0052][adr-0052]). Key delivery, focus,
+  navigation, cameras, and what the window shows know projects and launchers, so another desktop has
+  to copy them.
+- **Source:** 2026-12-28, design session on ADR 0055.
+
 ### P16: A user sees where Enter and Zoom In go
 
 - **Wanted:** A project shows which of its children is the remembered one, for example with an
@@ -191,7 +200,8 @@ when.
 | [0054 The desktop finder searches what views show][adr-0054] | proposed | P15 | All of it. Phase 1 waits for the ADR that solves P14. |
 | [0052 Controls][adr-0052] | accepted, implemented | P6, P7, P8, P11, P12 (solved), P9, P10 (partly solved) | Three kinds of anchors, and hit testing of shapes other than boxes. |
 | None yet, see the [plan][out-of-process] | draft | P5 | |
-| [0055 Controls are assembled from parts, a behavior, and a layout][adr-0055] | proposed | P13 | All of it. Planning and applying commands stays in `DesktopSystem`. |
+| [0055 Controls are assembled from parts, a behavior, and a layout][adr-0055] | proposed | P13, P17 | All of it. Planning and applying commands stays in `DesktopSystem`. P17 only partly, the rest is in ADR 0056. |
+| [0056 What every desktop needs is reusable][adr-0056] | proposed | P17 | All of it. It is implemented after ADR 0055. |
 | None yet | | P16 | Depends on ADR 0055, whose controls keep the remembered child. |
 | None yet | | P14 | Depends on P6. ADR 0055 offers every control keys and events. Only Enter, Esc, `Cmd+A`, and keys that are no shortcut reach the focused control first, so a text box ADR also has to decide about navigating and extending the selection. |
 
@@ -211,3 +221,4 @@ because the desktop finder's query field is the first control that takes text in
 [adr-0052]: docs/adr/archive/0052-controls.md
 [adr-0054]: docs/adr/0054-the-desktop-finder-searches-what-views-show.md
 [adr-0055]: docs/adr/0055-controls-are-assembled-from-parts-behavior-and-a-layout.md
+[adr-0056]: docs/adr/0056-what-every-desktop-needs-is-reusable.md

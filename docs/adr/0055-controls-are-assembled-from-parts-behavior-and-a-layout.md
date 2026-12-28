@@ -30,6 +30,9 @@ Amends:
 - [P13](../../ROADMAP.md#p13-the-desktop-is-a-control): mostly. The desktop becomes a control like
   the projects it holds, and focus, arrow keys, and cameras are answered by controls. Planning and
   applying commands stays in `DesktopSystem`.
+- [P17](../../ROADMAP.md#p17-another-application-can-build-a-desktop-of-its-own): partly. The
+  controls, the walks, and camera framing become reusable. The keyboard focus, the animated camera,
+  and what the window shows follow in [ADR 0056](0056-what-every-desktop-needs-is-reusable.md).
 - [P14](../../ROADMAP.md#p14-controls-take-text-input-keys-and-the-ime): prepared, not solved. Every
   control can take keys and events, and a part such as a title bar can become a control later. Text
   editing and the IME need an ADR of their own.
@@ -1457,7 +1460,7 @@ In `massive-desktop`:
 ## Follow-ups
 
 - `reachable_as` for a control that is held in a field, with the first title bar that reacts.
-- The rest of what every desktop needs, such as the keyboard focus.
+- The rest of what every desktop needs, in [ADR 0056](0056-what-every-desktop-needs-is-reusable.md).
 - Text input and the IME for controls
   ([P14](../../ROADMAP.md#p14-controls-take-text-input-keys-and-the-ime)).
 - Sizes that depend on the available width (ADR 0052).
