@@ -13,6 +13,10 @@ examples from massive itself, such as the desktop or the examples.
 `GLOSSARY.md` defines the desktop's terms. Check it, including its `_Avoid_` lists, before naming a
 type, function or concept in code or an ADR, and add the term there when you introduce one.
 
+`CONCEPTS.md` describes the mechanisms that combine several of these terms, with their rules and
+their counterparts elsewhere. Read the concept before changing how keys, the focus, navigation, the
+camera, hits, or entry animations work, and update it in the same change.
+
 ## ADRs
 
 `docs/adr/` holds the decisions still being built. ADRs that are fully implemented or superseded
