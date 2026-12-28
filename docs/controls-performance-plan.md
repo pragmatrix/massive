@@ -32,8 +32,10 @@ All times are for 200 instances, in release, without the renderer.
 | 4 | [Keep the size in `Resizes`](#4-keep-the-size-in-resizes) (a simplification) | All panels resized, layout run and size walk | 36.2 µs | 36.4 µs |
 | 5 | [Skip regular instances](#5-skip-regular-instances-in-a-window-resize-optional) (optional) | Window resize, all instances regular | 32 µs | 11 µs |
 
-No change depends on another one, so each can be a commit of its own. They come after the branch
-`massive-controls`, which only moves code.
+No change depends on another one, so each can be a commit of its own. Changes 1 and 4 are part of
+[ADR 0055](adr/0055-controls-are-assembled-from-parts-behavior-and-a-layout.md): change 1 is one of
+the commits that come before its first step, and change 4 comes with that step. The others are not
+scheduled.
 
 ## Open decision
 

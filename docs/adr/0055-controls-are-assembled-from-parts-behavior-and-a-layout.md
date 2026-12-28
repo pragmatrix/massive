@@ -1287,7 +1287,7 @@ In the models, a control took 144 bytes besides its parts, without the map of it
 Each step is one commit that keeps the desktop working. Until the desktop itself is migrated, the
 controls that are not migrated yet hold the migrated ones as fields.
 
-Three commits come first, because they do not need the assembler:
+Four commits come first, because they do not need the assembler:
 
 - **The moving header.** On ungrouping, a parent that holds nothing else calls `move_header_on` with
   the first moved slot, and so do the projects around it, as far out as each holds nothing else.
@@ -1296,6 +1296,13 @@ Three commits come first, because they do not need the assembler:
 - **`HeldKeys`** moves to `massive-input`, and the shell uses it for an instance that draws a view.
 - **`massive-instances`** takes the instance manager and the hosted view out of the desktop. The
   instance control sets the hit targets of its view until the instance is migrated in step 3.
+- **Titles are measured once.** A title bar keeps its shaped text and, once that did not fit, the
+  width of each end of the text. Today, it shapes the text again for every new width, and once more
+  for every character it cuts. Resizing 200 panels with titles of 169 characters takes 166 ms today
+  and 0.2 ms then (measured with a prototype). The first resize that cuts these titles also measures
+  their ends, which takes at most 7 ms (estimated). The change stays inside `title_bar.rs`, and no
+  later step touches that code. The design, the measurements, and the bound to meet are change 1 of
+  the [performance plan](../controls-performance-plan.md#1-measure-a-title-once).
 
 Then:
 
@@ -1328,6 +1335,8 @@ In `massive-controls`, with test controls:
 - A title bar in a collapsed visor gets a new width and turns visible before an animation of that
   width would have ended. It is drawn at the new width at once, and its instance still fans out from
   the front. This test fails today.
+- A resize that shows the same part of a title shapes nothing, and the cost of a resize does not
+  grow with the hidden part of the title. Both tests count allocations, and both fail today.
 - `Matrix::neighbor` takes over the six unit tests of `matrix_navigation.rs` that stay in one
   matrix. The four that cover several matrices become tests of `focus_after_arrow`.
 
@@ -1377,7 +1386,7 @@ In `massive-desktop`:
   `project.move_header_on(slot)`.
 - An index of a child must not be kept, because the next insert or take can make it name another
   child.
-- Six behaviors change:
+- Seven behaviors change:
   - The remembered child follows a slot that moves. Today, the focus returns to whatever is at the
     old position.
   - When the remembered child is removed, Zoom In goes to the first child. Today, it goes to
@@ -1391,6 +1400,8 @@ In `massive-desktop`:
   - Enter follows the remembered child of a nested project also when the project around it remembers
     none. Today, it goes to the first launcher of the nested project then.
   - An invisible item takes a new size at once. Today, it animates the size.
+  - A title that is cut never starts inside an emoji, a combined character, or a ligature. It can
+    show up to two characters less than today.
 
 ## Considered options
 
