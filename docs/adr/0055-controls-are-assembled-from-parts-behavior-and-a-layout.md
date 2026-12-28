@@ -321,6 +321,23 @@ before, and its control shows it without animating.
   before the next run moves on from its old place. A run that finds the item detached leaves it and
   everything inside it unplaced.
 
+### An invisible item takes its new size without animating
+
+A control animates a new size only when its layout item is visible after the layout run that gives
+the size. `LayoutItem::animation_mode` already decides so for setters such as the one of a color.
+Without the same rule for sizes, the title bars in a collapsed visor would animate when all panels
+are resized, although nobody sees them, and one that turns visible meanwhile would appear at a width
+in between.
+
+- The layout run decides it when it places the item, because it knows the size, whether the item was
+  placed before, and whether the item and those around it are visible now. It stores the whole
+  `Resize`, so `Resizes::take` does not read the arrangement tree.
+- An item that gets a new size in the run that makes it visible animates it.
+- An item that gets a new size in the run that makes it invisible takes it at once, while it fades
+  out.
+- Whether an item was visible before the run does not count. The run places from the outside in, so
+  when it reaches an item, it has already overwritten whether those around it were visible.
+
 ## Structures and API
 
 ### Parts and behaviors (`massive-controls`)
@@ -891,6 +908,22 @@ pub enum EntryAnimation {
     FromBox(Box<TargetBox>),
 }
 
+/// A new size of a layout item, for its control to apply.
+pub struct Resize {
+    size: Size<3>,
+    /// Whether the size shows at once, because the item was not placed before or is not visible.
+    snaps: bool,
+}
+
+/// The layout items that a layout run resized.
+pub struct Resizes {
+    /// The resized items and all their owners. `None` when only an item it owns was resized, or
+    /// when the control took the size already.
+    entries: SecondaryMap<LayoutItemKey, Option<Resize>>,
+    /// The keys of `entries`, because iterating over that would visit every item of the tree.
+    keys: Vec<LayoutItemKey>,
+}
+
 impl LayoutItem {
     /// Sets how the item appears.
     ///
@@ -928,7 +961,8 @@ impl TitleBar {
 }
 ```
 
-`TitleBar::fade_out_toward` and `TitleBar::style` go away with `take_over_header`.
+`TitleBar::fade_out_toward` and `TitleBar::style` go away with `take_over_header`. `NewSize` and
+`ArrangementTree::placed_size` go away, because `Resizes` holds the sizes.
 
 ### Held keys (`massive-input`)
 
@@ -1139,6 +1173,10 @@ In the models, a control took 144 bytes besides its parts, without the map of it
 - The outline of an extended selection reads the input and the size of each slot with a lookup of
   its own, where today one lookup reads all. A lookup takes about 1 ns, so 200 slots take about
   0.4 µs (estimated). It runs only while a selection is extended.
+- Snapping the sizes of invisible items makes the layout run about 2 µs slower when it resizes 200
+  panels with two items each, 37 µs instead of 35 µs. Storing the whole `Resize` changes the time of
+  run and size walk together by less than 1 %. Both were measured with prototypes on the real
+  arrangement tree (2026-12-28, Apple Silicon, release build).
 - Before the first control is migrated, a benchmark of `massive-controls` measures these operations
   on the real types, and its results replace the third column. Each migration step runs it again.
 
@@ -1179,6 +1217,9 @@ In `massive-controls`, with test controls:
 - `EntryAnimation::FromBox` starts inside the box for both a larger and a smaller item.
 - An item that is placed invisibly and then turns visible has no entry animation again and gets no
   size again.
+- A title bar in a collapsed visor gets a new width and turns visible before an animation of that
+  width would have ended. It is drawn at the new width at once, and its instance still fans out from
+  the front. This test fails today.
 - `Matrix::neighbor` takes over the 10 unit tests of `matrix_navigation.rs`.
 
 In `massive-input`:
@@ -1223,7 +1264,7 @@ In `massive-desktop`:
   `project.move_header_on(slot)`.
 - An index of a child must not be kept, because the next insert or take can make it name another
   child.
-- Four behaviors change:
+- Five behaviors change:
   - The remembered child follows a slot that moves. Today, the focus returns to whatever is at the
     old position.
   - When the remembered child is removed, Zoom In goes to the first child. Today, it goes to
@@ -1232,6 +1273,7 @@ In `massive-desktop`:
     column of the one around it, and leaving the nested one sets the column anew.
   - On ungrouping, the parent's header moves to its new place. Today, it fades out on the way there
     while another one appears.
+  - An invisible item takes a new size at once. Today, it animates the size.
 
 ## Considered options
 

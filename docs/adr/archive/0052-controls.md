@@ -38,7 +38,8 @@ Amended by [ADR 0055](../0055-controls-are-assembled-from-parts-behavior-and-a-l
 boxed and found by their target. The control assembler creates the arrangements. The trait `Control`
 becomes `ControlPart`, and `Entry` becomes `EntryAnimation`. On ungrouping, the parent's header moves
 to its new place on the first moved slot, as in a grouping. `ProjectControl::take_over_header` and
-`TitleBar::fade_out_toward` go away.
+`TitleBar::fade_out_toward` go away. An item that is not visible takes a new size without
+animating it.
 
 ## Problems this ADR should solve
 

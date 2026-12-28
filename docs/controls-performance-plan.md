@@ -29,7 +29,7 @@ All times are for 200 instances, in release, without the renderer.
 | 2 | [Remember target boxes](#2-remember-target-boxes-until-the-tree-changes) | Hit test, on each pointer move | 73 µs | 14.5 µs |
 | | | The same, first one after a layout run | 73 µs | 45 µs |
 | 3 | [Read each box once for the camera](#3-read-each-box-once-for-the-camera) | Camera on the root project, together with 2 | 93 µs | 12 µs |
-| 4 | [Keep the size in `Resizes`](#4-keep-the-size-in-resizes) | Taking new sizes, height only | 7.2 µs | 5.9 µs |
+| 4 | [Keep the size in `Resizes`](#4-keep-the-size-in-resizes) (a simplification) | All panels resized, layout run and size walk | 36.2 µs | 36.4 µs |
 | 5 | [Skip regular instances](#5-skip-regular-instances-in-a-window-resize-optional) (optional) | Window resize, all instances regular | 32 µs | 11 µs |
 
 No change depends on another one, so each can be a commit of its own. They come after the branch
@@ -167,20 +167,26 @@ lines.
 **Today:** the layout run marks in [`Resizes`](../controls/src/arrangement_tree/tree.rs) which items
 got a new size. `Resizes::take` then asks the tree for each size, although the run just computed it.
 
-**Change:** the mark holds the size, so `take` needs no access to the tree and has no case that can
-fail.
+**Change:** the run stores the whole `Resize`, so `take` needs no access to the tree and has no case
+that can fail. `NewSize` and `ArrangementTree::placed_size` go away.
 
 ```rust
-enum NewSize {
-    None,
-    Changed(Size<3>),
-    /// The item just appeared.
-    First(Size<3>),
-}
+entries: SecondaryMap<LayoutItemKey, Option<Resize>>,
 ```
 
-This saves 2.0 to 2.6 ns per resized item, about 17 % when no title is shaped. It removes 8 lines,
-among them `ArrangementTree::placed_size`.
+**This is a simplification, not a speedup.** Taking the sizes gets faster, but the layout run gets
+slower by as much, because it writes larger entries. The first series of measurements timed only the
+taking. Measured again on 2026-12-28 with both parts, resizing 200 panels with two items each:
+
+| | Layout run | Size walk | Together |
+|---|---:|---:|---:|
+| Today | 33.8 µs | 2.3 µs | 36.2 µs |
+| Size in `NewSize` | 35.0 µs | 1.3 µs | 36.4 µs |
+| `Option<Resize>` | 35.0 µs | 1.4 µs | 36.4 µs |
+
+It comes with the first step of
+[ADR 0055](adr/0055-controls-are-assembled-from-parts-behavior-and-a-layout.md), where the run also
+decides whether a size animates.
 
 ### 5. Skip regular instances in a window resize (optional)
 
