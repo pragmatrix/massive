@@ -9,14 +9,15 @@ matrix or a visor arranges its children, and an instance can start nested instan
 Steps 1 and 2 are implemented ([ADR 0052](archive/0052-controls.md), Phases 3 and 4). Steps 3 to 5
 are open.
 
-[ADR 0052](archive/0052-controls.md) replaces this ADR's layout mechanism. Where this ADR names a layout
-processor, layout changes, layout events, `LayoutItemHandle`, `Direct` placement, `HitResult`,
-`item_path`, `target_at`, or `hit_testable`, ADR 0052's arrangement tree, anchoring, and hit
-targets apply instead. Its arrangement rules keep their per-child inputs themselves, where this ADR
-hands stateless layouters per-child metadata, and its `Layouter` signature with `LayoutScratch`
-holds. `HostedView` sends `ViewEvent::Resized` itself, where this ADR has the `Layout` effect send
-recorded resizes. The shared UI crate that this ADR plans is `massive-controls`. It holds the
-arrangement tree. The arrangements, layouters, controls, and steps of this ADR still hold.
+[ADR 0052](archive/0052-controls.md) replaces this ADR's layout mechanism. Where this ADR names a
+layout processor, layout changes, layout events, `LayoutItemHandle`, `Direct` placement,
+`HitResult`, `item_path`, `target_at`, or `hit_testable`, ADR 0052's arrangement tree, anchoring,
+and hit targets apply instead. Its arrangement layouters keep their per-child inputs themselves,
+where this ADR hands stateless layouters per-child metadata, and its `Layouter` signature with
+`LayoutScratch` holds. `HostedView` sends `ViewEvent::Resized` itself, where this ADR has the
+`Layout` effect send recorded resizes. The shared UI crate that this ADR plans is
+`massive-controls`. It holds the arrangement tree. The arrangements, layouters, controls, and steps
+of this ADR still hold.
 
 Amended by [ADR 0055](0055-controls-are-assembled-from-parts-behavior-and-a-layout.md)
 (proposed). The matrix and the visor become child layouters without state, which also decide where an
@@ -115,7 +116,7 @@ directly.
 ### Terms
 
 The [glossary](../../GLOSSARY.md) defines **target**, **target tree**, **control tree**,
-**arrangement**, **arrangement tree**, **layouter**, **arrangement rule**, **layout item**,
+**arrangement**, **arrangement tree**, **layouter**, **arrangement layouter**, **layout item**,
 **layout run**, **settled transform**, **change processor**, **control**, **structural change**,
 and **structural location**. This ADR also uses the terms below.
 
@@ -629,7 +630,7 @@ pub trait Layouter: fmt::Debug + Send {
   instance inherits its parent's MCP root.
 - `desktop_describe` lists nested instances under their parent instance.
 - The glossary defines **control tree**, **arrangement**, **arrangement tree**, **layouter**,
-  **arrangement rule**, **layout item**, **layout run**, **settled transform**, and **control**,
+  **arrangement layouter**, **layout item**, **layout run**, **settled transform**, and **control**,
   and gains the panel, connector, and nested-instance terms as those
   steps land. Layout focus is redefined to name a view in Step 3.
 

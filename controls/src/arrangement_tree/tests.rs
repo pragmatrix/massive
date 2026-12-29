@@ -10,8 +10,8 @@ use massive_geometry::{
     Bounds3, PixelCamera, Point, Quaternion, Size3, SizePx, Transform, Vector3,
 };
 use massive_layout::{
-    ArrangementRule, ChildIndex, ChildPlacement, LayoutScratch, Layouter, MeasuredLayout, Offset,
-    Placement, Rect, Size,
+    ArrangementLayouter, ChildIndex, ChildPlacement, LayoutScratch, Layouter, MeasuredLayout,
+    Offset, Placement, Rect, Size,
 };
 use massive_renderer::RenderGeometry;
 use massive_scene::{
@@ -1700,7 +1700,7 @@ impl Layouter for Probe {
     }
 }
 
-impl ArrangementRule for Probe {
+impl ArrangementLayouter for Probe {
     type ChildInput = i32;
 
     fn child_inserted(&mut self, index: ChildIndex, offset: i32) {

@@ -580,9 +580,9 @@ _Avoid_: stage, layout stage, level, container, node
 The pure computation of an arrangement, such as matrix, visor, or stack. It turns the children's sizes and the arrangement's inputs into the children's placements and the arrangement's own size (ADR 0046, ADR 0052).
 _Avoid_: layout manager, arranger
 
-**Arrangement rule**:
+**Arrangement layouter**:
 A layouter as one arrangement uses it, together with the input it keeps for each child, such as a slot position (ADR 0052).
-_Avoid_: stage, rule set
+_Avoid_: arrangement rule, stage, rule set
 
 **Child layouter**:
 The layouter of a control's children, such as a matrix or a visor. It also finds the neighbor of a child for an arrow key, and it keeps nothing itself (ADR 0055).

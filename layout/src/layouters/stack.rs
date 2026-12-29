@@ -2,7 +2,7 @@ use std::cmp::max;
 
 use massive_geometry::Transform;
 
-use super::{ArrangementRule, ChildIndex, LayoutScratch, Layouter, placement_at};
+use super::{ArrangementLayouter, ChildIndex, LayoutScratch, Layouter, placement_at};
 use crate::{ChildPlacement, LayoutAxis, MeasuredLayout, Offset, Rect, Size, Thickness};
 
 /// Puts its children one after the other along `AXIS`, such as a project's header above its matrix
@@ -98,7 +98,7 @@ fn gain_share(gain: u32, expandable_children: u32, expandable_index: u32) -> u32
     gain / expandable_children + u32::from(expandable_index < gain % expandable_children)
 }
 
-impl<const AXIS: usize> ArrangementRule for Stack<AXIS> {
+impl<const AXIS: usize> ArrangementLayouter for Stack<AXIS> {
     type ChildInput = ();
 
     fn child_inserted(&mut self, _index: ChildIndex, _input: ()) {}

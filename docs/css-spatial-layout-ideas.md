@@ -112,9 +112,9 @@ applies to the fitted result.
 project's intrinsic project scene into one slot extent, and it never enlarges. It is computed for
 all siblings together.
 
-**Take.** A reusable fit rule, an arrangement rule that scales its content to its box. It would take
-a "never enlarge" option and a transform that takes part in the fit. The shared project scale is
-shared across siblings, so a fit rule per child does not replace it as is. Phase 4, which moves
+**Take.** A reusable fit rule, an arrangement layouter that scales its content to its box. It would
+take a "never enlarge" option and a transform that takes part in the fit. The shared project scale
+is shared across siblings, so a fit rule per child does not replace it as is. Phase 4, which moves
 projects into arrangements, is the moment to check whether one rule can express both.
 
 ## 6. A limit toward the camera

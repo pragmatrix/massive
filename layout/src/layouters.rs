@@ -35,8 +35,8 @@ pub trait Layouter: fmt::Debug + Send {
 ///
 /// The arrangement calls it whenever a child enters or leaves, so its list of inputs always matches
 /// the children.
-pub trait ArrangementRule: Layouter + Any {
-    /// What the rule knows about each child. `()` when it treats all children alike.
+pub trait ArrangementLayouter: Layouter + Any {
+    /// What the layouter knows about each child. `()` when it treats all children alike.
     type ChildInput
     where
         Self: Sized;

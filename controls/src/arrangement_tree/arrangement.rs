@@ -1,7 +1,7 @@
 use std::marker::PhantomData;
 use std::ops::{Deref, DerefMut};
 
-use massive_layout::{ArrangementRule, ChildIndex, MeasuredLayout};
+use massive_layout::{ArrangementLayouter, ChildIndex, MeasuredLayout};
 
 use super::LayoutItem;
 use super::tree::with_tree;
@@ -14,7 +14,7 @@ pub struct Arrangement<L> {
     rule: PhantomData<fn(L)>,
 }
 
-impl<L: ArrangementRule> Arrangement<L> {
+impl<L: ArrangementLayouter> Arrangement<L> {
     pub fn new(rule: L) -> Self {
         Self {
             item: with_tree(|tree| tree.create_arrangement(Box::new(rule))),

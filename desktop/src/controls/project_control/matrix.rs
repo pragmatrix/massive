@@ -4,8 +4,8 @@ use euclid::vec2;
 
 use massive_geometry::{Quaternion, Size3, SizePx, Transform, TransformedBox, Vector3};
 use massive_layout::{
-    ArrangementRule, ChildIndex, ChildPlacement, LayoutScratch, Layouter, MeasuredLayout, Offset,
-    Placement, Rect, Size,
+    ArrangementLayouter, ChildIndex, ChildPlacement, LayoutScratch, Layouter, MeasuredLayout,
+    Offset, Placement, Rect, Size,
 };
 
 use crate::controls::scale_to_fit;
@@ -198,7 +198,7 @@ impl Layouter for Matrix {
     }
 }
 
-impl ArrangementRule for Matrix {
+impl ArrangementLayouter for Matrix {
     type ChildInput = (SlotPosition, SlotContent);
 
     fn child_inserted(&mut self, index: ChildIndex, slot: (SlotPosition, SlotContent)) {

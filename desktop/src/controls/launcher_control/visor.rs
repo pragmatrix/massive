@@ -1,7 +1,7 @@
 use massive_applications::InstanceId;
 use massive_geometry::{Quaternion, Transform, Vector3};
 use massive_layout::{
-    ArrangementRule, ChildIndex, ChildPlacement, LayoutScratch, Layouter, MeasuredLayout,
+    ArrangementLayouter, ChildIndex, ChildPlacement, LayoutScratch, Layouter, MeasuredLayout,
     Placement, Rect, Size,
 };
 
@@ -105,7 +105,7 @@ impl Layouter for Visor {
     }
 }
 
-impl ArrangementRule for Visor {
+impl ArrangementLayouter for Visor {
     type ChildInput = InstanceId;
 
     fn child_inserted(&mut self, index: ChildIndex, instance: InstanceId) {

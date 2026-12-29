@@ -2,7 +2,9 @@ use std::cmp::max;
 
 use massive_geometry::Transform;
 
-use super::{ArrangementRule, ChildIndex, LayoutScratch, Layouter, centered_offset, placement_at};
+use super::{
+    ArrangementLayouter, ChildIndex, LayoutScratch, Layouter, centered_offset, placement_at,
+};
 use crate::{ChildPlacement, MeasuredLayout, Offset, Rect, Size};
 
 /// Lays its children over each other in one box, such as a launcher's tile under its visor (ADR
@@ -88,7 +90,7 @@ impl Layouter for Layered {
 }
 
 /// Keeps `primary` at the same child when another one enters or leaves before it.
-impl ArrangementRule for Layered {
+impl ArrangementLayouter for Layered {
     type ChildInput = LayerRole;
 
     /// Panics when there is a primary child already.

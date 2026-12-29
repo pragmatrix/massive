@@ -15,7 +15,7 @@ use std::thread;
 
 use massive_context as task_context;
 use massive_geometry::{Size3, Transform, Vector3};
-use massive_layout::{ArrangementRule, ChildIndex, MeasuredLayout, Size};
+use massive_layout::{ArrangementLayouter, ChildIndex, MeasuredLayout, Size};
 use massive_motion::MotionProfile;
 use massive_scene::prelude::*;
 use massive_scene::{LocationParent, LocationSpace, Presence, TransitionKind};
@@ -299,7 +299,7 @@ enum LayoutItemKind {
     Arrangement {
         /// `None` until the first run.
         measured: Option<MeasuredLayout<3>>,
-        rule: Box<dyn ArrangementRule>,
+        rule: Box<dyn ArrangementLayouter>,
         /// The items inside the arrangement, in order.
         children: Vec<LayoutItemKey>,
         /// Whether the rule or the children changed since the children were placed.
@@ -369,7 +369,7 @@ impl ArrangementTree {
     }
 
     /// Creates an arrangement that is not attached yet.
-    pub fn create_arrangement(&mut self, rule: Box<dyn ArrangementRule>) -> LayoutItem {
+    pub fn create_arrangement(&mut self, rule: Box<dyn ArrangementLayouter>) -> LayoutItem {
         let kind = LayoutItemKind::Arrangement {
             measured: None,
             rule,
@@ -395,7 +395,7 @@ impl ArrangementTree {
     /// `index` counts the children without `child`.
     ///
     /// Panics if that would close a cycle.
-    pub fn insert_at<L: ArrangementRule>(
+    pub fn insert_at<L: ArrangementLayouter>(
         &mut self,
         arrangement: LayoutItemRef,
         index: ChildIndex,
@@ -482,7 +482,7 @@ impl ArrangementTree {
     }
 
     /// Replaces the input that the rule of `arrangement` keeps for `child`.
-    pub fn set_child_input<L: ArrangementRule>(
+    pub fn set_child_input<L: ArrangementLayouter>(
         &mut self,
         arrangement: LayoutItemRef,
         child: LayoutItemRef,
@@ -760,7 +760,7 @@ fn children_and_rule(
     record: &mut LayoutItemRecord,
 ) -> (
     &mut Vec<LayoutItemKey>,
-    &mut (dyn ArrangementRule + 'static),
+    &mut (dyn ArrangementLayouter + 'static),
 ) {
     match &mut record.kind {
         LayoutItemKind::Arrangement { rule, children, .. } => (children, rule.as_mut()),
@@ -771,7 +771,7 @@ fn children_and_rule(
 }
 
 /// Returns `rule` as its concrete type.
-fn rule_as<'a, L: Any>(rule: &'a mut (dyn ArrangementRule + 'static)) -> &'a mut L {
+fn rule_as<'a, L: Any>(rule: &'a mut (dyn ArrangementLayouter + 'static)) -> &'a mut L {
     let rule: &mut dyn Any = rule;
     rule.downcast_mut()
         .expect("An arrangement's rule has the type its handle names")
