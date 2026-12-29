@@ -5,7 +5,7 @@ use massive_geometry::TransformedBox;
 use massive_layout::VStack;
 use massive_scene::LocationSpace;
 
-use super::{InstanceControl, InstanceParts, LauncherControl, ProjectControl, SlotControl};
+use super::{InstanceControl, InstanceOperations, LauncherControl, ProjectControl, SlotControl};
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
     DesktopCommand, DesktopTarget, DesktopTopology, KeyContext, KeyHandler, KeyInput, KeyOutcome,
@@ -176,7 +176,7 @@ impl DesktopControl {
                 .layout_item(),
             DesktopTarget::View(instance, _) => {
                 let instance = self.instance(instance, configuration, instances)?;
-                InstanceParts::view(instance).layout_item()
+                instance.view().layout_item()
             }
         };
         Some(item)

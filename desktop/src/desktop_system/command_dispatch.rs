@@ -15,7 +15,7 @@ use super::{
     InstanceOrigin, KeyboardFocusReason, McpActivation, Planned, RunningInstances,
     SelectionOperation, StartInstance, ZoomLevel, view_size,
 };
-use crate::controls::{InstanceParts, LauncherControl, SlotControl};
+use crate::controls::{InstanceOperations, LauncherControl, SlotControl};
 use crate::instance_store::InstanceKind;
 use crate::policy::when::{self, ResizingWindow, TogglingFullScreen, Ungrouping};
 use crate::projects::{
@@ -799,7 +799,8 @@ impl DesktopSystem {
         if state.view != Some(view) {
             bail!("The instance does not show this view");
         }
-        InstanceParts::apply_view_change(self.instance_control_mut(instance), change);
+        self.instance_control_mut(instance)
+            .apply_view_change(change);
         Ok(())
     }
 

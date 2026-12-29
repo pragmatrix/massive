@@ -124,14 +124,17 @@ decide it.
   title bar that needs it, not before.
 - A part is never replaced by another one, because the new one would not be in the layout. On
   ungrouping, for example, the header of the outer project moves to its new place instead of being
-  created again there (`ProjectParts::move_header_on`). It does so only when the outer project holds
+  created again there (`ProjectOperations::move_header_on`). It does so only when the outer project holds
   nothing else, because everything in it would be dragged along. The headers of the projects around
   it move under the same condition, from the inside out, up to the first that holds something else.
 - The size walk panics when it finds another part where the layout named one, or another child than
   the one that was inserted.
-- The operations of a control are functions on its parts struct that take the control, such as
-  `ProjectParts::move_header_on(project, slot)`. Rust does not allow `massive-desktop` to add
-  methods to `Control`, because `massive-controls` defines that type (error E0116).
+- An operation that touches only the parts is a method of the parts struct. One that also needs the
+  children or the control's own layout item is a method of a trait, such as
+  `project.move_header_on(slot)` of `ProjectOperations`. Rust allows only `massive-controls` to add
+  methods to `Control` directly (error E0116). The bodies are the defaults of the trait, which
+  requires `BorrowMut` of the control, so that each signature is written once and the
+  implementation is empty.
 
 ### A control tree has one control domain
 
@@ -1585,8 +1588,8 @@ In `massive-desktop`:
 - What a control does is found in one file, next to what it shows.
 - A control inside a box is no longer checked at compile time. Asking for the wrong type of a child
   returns `None`, where the enum `SlotControl` made the compiler find every case.
-- A control's operations are written `ProjectParts::move_header_on(project, slot)` instead of
-  `project.move_header_on(slot)`.
+- Each control with operations that need more than its parts has a trait for them, which every caller
+  has to import.
 - An index of a child must not be kept, because the next insert or take can make it name another
   child.
 - Eight behaviors change:
@@ -1615,6 +1618,15 @@ In `massive-desktop`:
   nothing would say which functions belong together.
 - **Macros that generate the forwarding.** Rejected, because the generic `Control` does it without
   them, and generated code cannot be read or stepped through.
+- **Operations as functions on the parts struct that take the control.** A call such as
+  `InstanceParts::view(instance).layout_item()` needs no trait, but it reads from the inside out.
+  Rejected.
+- **The parts own the children.** Every operation would be a plain method of the parts. Rejected,
+  because one that also needs the control's own layout item, such as moving a header, would have to
+  be split in two. A prototype of the instance also needed `.content` twice to send its view an
+  event.
+- **`Deref` from a control to its parts.** Rejected, because it only saves `.content`, and
+  `Control::id` would hide a function of the same name on the parts.
 - **An enum of all child controls instead of boxes.** It keeps static dispatch as in ADR 0052, but
   the enum has to name every kind of control, so a control from a library could not be a child.
   Rejected.
@@ -1682,6 +1694,9 @@ In `massive-desktop`:
 
 ## Follow-ups
 
+- Operations as methods of the parts struct with `self: &mut Control<Self, D>`, instead of a trait
+  for each control. Stable Rust does not allow it yet (E0658, 2026-12-29). The calls would stay the
+  same.
 - Walks that find a control that is held in a field, with the first title bar that reacts.
 - Hit targets without a value, because after step 6 no control uses the value any more.
 - The rest of what every desktop needs, in [ADR 0056](0056-what-every-desktop-needs-is-reusable.md).

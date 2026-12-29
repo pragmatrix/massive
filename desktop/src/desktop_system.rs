@@ -71,7 +71,7 @@ pub use target::DesktopTarget;
 
 use crate::DesktopEnvironment;
 use crate::controls::{
-    DesktopControl, InstanceControl, InstanceParts, InstanceTitleBarMetrics, LauncherControl,
+    DesktopControl, InstanceControl, InstanceOperations, InstanceTitleBarMetrics, LauncherControl,
     ProjectControl, instance_extent,
 };
 use crate::instance_store::{InstanceKind, InstanceStore};
@@ -454,7 +454,8 @@ impl DesktopSystem {
     /// The title of the running `instance`'s primary view, empty while its application has set
     /// none.
     pub fn instance_title(&self, instance: InstanceId) -> String {
-        InstanceParts::view(self.instance_control(instance))
+        self.instance_control(instance)
+            .view()
             .content
             .window_state()
             .map(|window_state| window_state.title.clone())
@@ -536,7 +537,7 @@ impl DesktopSystem {
     /// The focused view and what the window shows for it. `None` while no view has the focus.
     pub fn focused_view_window_state(&self) -> Option<(ViewPath, ViewWindowState)> {
         let instance = self.keyboard_focus.focused()?.instance()?;
-        let hosted_view = &InstanceParts::view(self.instance_control(instance)).content;
+        let hosted_view = &self.instance_control(instance).view().content;
         let view = hosted_view.application_view_id()?;
         Some(((instance, view).into(), hosted_view.window_state()?.clone()))
     }
@@ -571,7 +572,8 @@ impl DesktopSystem {
     /// Gives the view of `instance` the size it presents at.
     fn update_view_size(&mut self, instance: InstanceId) {
         let view_size = self.view_size_of(instance);
-        InstanceParts::view_mut(self.instance_control_mut(instance))
+        self.instance_control_mut(instance)
+            .view_mut()
             .content
             .set_view_size(view_size);
     }

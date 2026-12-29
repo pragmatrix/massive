@@ -5,7 +5,7 @@ use massive_controls::{EventTransitions, TargetedEvent, convert_to_targeted_even
 use massive_instances::ViewPath;
 
 use super::{Commands, DesktopSystem, DesktopTarget};
-use crate::controls::InstanceParts;
+use crate::controls::InstanceOperations;
 use crate::projects::SlotContent;
 
 impl DesktopSystem {
@@ -87,7 +87,8 @@ impl DesktopSystem {
             return;
         }
         // Hit testing already returned view-local coordinates.
-        InstanceParts::view_mut(self.instance_control_mut(instance))
+        self.instance_control_mut(instance)
+            .view_mut()
             .content
             .send_event(event);
     }

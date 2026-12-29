@@ -10,7 +10,7 @@ use massive_applications::InstanceId;
 use massive_controls::PathResolver;
 
 use crate::controls::{
-    DesktopControl, InstanceParts, LauncherControl, ProjectControl, SlotControl,
+    DesktopControl, InstanceOperations, LauncherControl, ProjectControl, SlotControl,
 };
 use crate::desktop_system::DesktopTarget;
 use crate::instance_store::InstanceStore;
@@ -250,7 +250,7 @@ impl<'a> DesktopTopology<'a> {
         for &instance in running {
             let shown = control
                 .instance(instance)
-                .and_then(|control| InstanceParts::view(control).content.application_view_id());
+                .and_then(|control| control.view().content.application_view_id());
             let created = self.instances[instance].view;
             assert_eq!(shown, created, "{instance:?} shows the wrong view");
         }

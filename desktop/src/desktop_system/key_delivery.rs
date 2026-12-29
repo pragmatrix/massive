@@ -11,7 +11,7 @@ use massive_controls::EventTransition;
 use super::change::{Changes, DesktopChange};
 use super::topology::DesktopTopology;
 use super::{Commands, DesktopSystem, DesktopTarget, InputFocus, KeyInput};
-use crate::controls::InstanceParts;
+use crate::controls::InstanceOperations;
 use crate::projects::ProjectId;
 
 /// A level of the keyboard focus path that may consume a key.
@@ -124,7 +124,7 @@ impl DesktopSystem {
                     DesktopTarget::View(instance, _) => self
                         .control
                         .instance(instance, configuration, instances)
-                        .map(|instance| &InstanceParts::view(instance).content as _),
+                        .map(|instance| &instance.view().content as _),
                 };
                 let handler = handler.expect("everything on the focus path has a control");
                 KeyLevel { target, handler }
