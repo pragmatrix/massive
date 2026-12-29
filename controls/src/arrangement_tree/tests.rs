@@ -1,7 +1,5 @@
 //! Tests of the arrangement tree through the handles controls use (ADR 0052, Phase 3).
 
-mod counting_allocator;
-
 use std::cell::Cell;
 use std::fmt;
 use std::panic::{self, AssertUnwindSafe};
@@ -26,7 +24,7 @@ use super::current_layout::{hit_test, hit_test_plane, lay_out, needs_layout};
 use super::tree::{Resize, with_tree};
 use super::{Anchor, Anchoring, Arrangement, Entry, LayoutItem, LayoutItemRef, Leaf, Resizes};
 use crate::Control;
-use counting_allocator::allocations_of;
+use crate::counting_allocator::allocations_of;
 
 #[tokio::test]
 async fn a_run_lays_out_only_what_its_changes_reach_and_stops_at_an_unchanged_size() {

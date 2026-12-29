@@ -8,8 +8,8 @@ use crate::projects::SlotContent;
 /// Shows what a slot holds.
 #[derive(Debug, From)]
 pub enum SlotControl {
-    Project(ProjectControl),
-    Launcher(LauncherControl),
+    Project(Box<ProjectControl>),
+    Launcher(Box<LauncherControl>),
 }
 
 impl SlotControl {

@@ -1,4 +1,3 @@
-use std::iter;
 use std::slice;
 use std::sync::Arc;
 
@@ -8,9 +7,8 @@ use massive_motion::MotionProfile;
 
 use crate::animated_box::AnimatedBox;
 use crate::decal_orders;
+use crate::fitted_text::FittedText;
 use crate::prelude::*;
-
-const ELLIPSIS: char = '…';
 
 /// How a title bar looks, and how its color changes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -40,7 +38,7 @@ pub enum TitleBarHeight {
 pub struct TitleBar {
     item: Leaf,
     style: TitleBarStyle,
-    text: String,
+    text: FittedText,
     /// The size the text is fitted to. `None` until the first layout.
     size: Option<Size>,
     movement: Movement<TitleBarMovement>,
@@ -50,8 +48,8 @@ pub struct TitleBar {
 
 impl TitleBar {
     pub fn new(style: TitleBarStyle, text: &str) -> Self {
-        let fitted = fitted_text(text, None, style.font_size, style.text_color);
-        let item = Leaf::new(measured(&style, &fitted));
+        let text = FittedText::new(text, style.font_size);
+        let item = Leaf::new(measured(&style, &text));
         let animated_box = AnimatedBox::new(&item);
         let (text_transform, text_location) = identity_location()
             .relative_to(animated_box.location())
@@ -73,7 +71,7 @@ impl TitleBar {
         Self {
             item,
             style,
-            text: text.to_string(),
+            text,
             size: None,
             movement,
             text_transform,
@@ -87,7 +85,7 @@ impl TitleBar {
 
     /// Returns the whole text, also where the bar shows it elided.
     pub fn text(&self) -> &str {
-        &self.text
+        self.text.text()
     }
 
     /// Returns the shapes of the text, which a bar that fades out still shows.
@@ -96,12 +94,14 @@ impl TitleBar {
     }
 
     pub fn set_text(&mut self, text: &str) {
-        if self.text == text {
+        if self.text.text() == text {
             return;
         }
-        self.text = text.to_string();
-        let fitted = self.show_text();
-        self.item.set_measured(measured(&self.style, &fitted));
+        self.text = FittedText::new(text, self.style.font_size);
+        // The old text goes away, also when the new one cannot be shaped.
+        self.text_visual.set_shapes([].into());
+        self.show_text();
+        self.item.set_measured(measured(&self.style, &self.text));
     }
 
     /// Fades the background to `color`.
@@ -188,31 +188,29 @@ impl TitleBar {
         self.show_text();
     }
 
-    /// Shows as much of the text as fits.
-    fn show_text(&mut self) -> FittedText {
-        let available_width = self
-            .size
-            .map(|size| (size.width - 2.0 * self.style.indent).max(0.0) as u32);
-        let TitleBarStyle {
-            font_size,
-            text_color,
-            ..
-        } = self.style;
-        let mut fitted = fitted_text(&self.text, available_width, font_size, text_color);
-        if let Some(size) = self.size {
-            let (shape, text_height) = fitted.shown.take().unzip();
-            self.text_visual.set_shapes(shape.into_iter().collect());
-
-            // Centered on the shaped line height, not on glyph bounds, and snapped to whole pixels.
-            let top = ((size.height - text_height.unwrap_or_default()) * 0.5).round();
-            self.text_transform
-                .update_if_changed(Transform::from_translation(Vector3::new(
-                    self.style.indent,
-                    top,
-                    0.0,
-                )));
+    /// Shows as much of the text as fits into the size, once a layout run has set it.
+    fn show_text(&mut self) {
+        let Some(size) = self.size else {
+            return;
+        };
+        let available_width = (size.width - 2.0 * self.style.indent).max(0.0) as u32;
+        if let Some(run) = self.text.fit(available_width) {
+            let shape = run.with_color(self.style.text_color).into_shape();
+            self.text_visual.set_shapes([shape].into());
         }
-        fitted
+        let text_height = match &*self.text_visual.value().shapes {
+            [Shape::GlyphRun(run)] => run.metrics.size().height,
+            _ => 0,
+        };
+
+        // Centered on the shaped line height, not on glyph bounds, and snapped to whole pixels.
+        let top = ((size.height - f64::from(text_height)) * 0.5).round();
+        self.text_transform
+            .update_if_changed(Transform::from_translation(Vector3::new(
+                self.style.indent,
+                top,
+                0.0,
+            )));
     }
 }
 
@@ -264,56 +262,128 @@ fn place_on(bar: LayoutItemRef, other: LayoutItemRef) -> Option<Transform> {
 fn measured(style: &TitleBarStyle, text: &FittedText) -> MeasuredLayout<3> {
     let height = match style.height {
         TitleBarHeight::Fixed(height) => height,
-        TitleBarHeight::AtLeast(height) => height.max(text.full_height),
+        TitleBarHeight::AtLeast(height) => height.max(text.full_height()),
     };
     MeasuredLayout::new([0, height, 0].into(), [true, false, false])
 }
 
-struct FittedText {
-    /// The shaped text that fits and its line height.
-    shown: Option<(Shape, f64)>,
-    /// The line height of the whole text.
-    full_height: u32,
-}
-
-/// Elides the start of `text` character by character until it fits. If even a single character
-/// does not fit, that is shown anyway.
-fn fitted_text(
-    text: &str,
-    available_width: Option<u32>,
-    font_size: f32,
-    color: Color,
-) -> FittedText {
-    let elided = text
-        .char_indices()
-        .skip(1)
-        .map(|(start, _)| format!("{ELLIPSIS}{}", &text[start..]));
-    let candidates = iter::once(text.to_string()).chain(elided);
-
-    let mut shaped = None;
-    let mut full_height = None;
-    for candidate in candidates {
-        let run = candidate.size(font_size).shape();
-        full_height.get_or_insert_with(|| run.as_ref().map_or(0, |run| run.metrics.size().height));
-        let fits = available_width.is_none_or(|width| {
-            run.as_ref()
-                .is_none_or(|run| run.metrics.size().width <= width)
-        });
-        shaped = run;
-        if fits {
-            break;
-        }
-    }
-
-    FittedText {
-        shown: shaped.map(|run| {
-            let height = run.metrics.size().height as f64;
-            (run.with_color(color).into_shape(), height)
-        }),
-        full_height: full_height.unwrap_or_default(),
-    }
-}
-
 fn background_shape(size: Size, color: Color) -> Shape {
     shapes::Rect::new(size.to_rect(), color).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use massive_context::{self as task_context, FrameCycle};
+    use massive_layout::VStack;
+    use massive_motion::Interpolation;
+    use massive_scene::LocationSpace;
+
+    use super::*;
+    use crate::counting_allocator::allocations_of;
+    use crate::current_layout::{lay_out, test_task::with_layout_task};
+
+    const FONT: &[u8] = include_bytes!(
+        "../../assets/fonts/JetBrainsMono-2.304/fonts/variable/JetBrainsMono[wght].ttf"
+    );
+    /// The end of the titles, longer than the bars show of it.
+    const TITLE_END: &str = "massive/controls/src/arrangement_tree/layout_item.rs";
+
+    #[tokio::test]
+    async fn a_resize_that_shows_the_same_part_of_the_title_shapes_nothing() {
+        let titled = last_resize_to(&[300, 301], TITLE_END).await;
+        let untitled = last_resize_to(&[300, 301], "").await;
+
+        assert!(titled.glyphs_before < TITLE_END.len());
+        assert_eq!(titled.glyphs_after, titled.glyphs_before);
+        assert_eq!(titled.allocations, untitled.allocations);
+    }
+
+    #[tokio::test]
+    async fn the_cost_of_a_resize_does_not_grow_with_the_hidden_part_of_the_title() {
+        // The first cut may cost more, and the shaper has a cache for what it shaped before.
+        let widths = [300, 200, 300, 200];
+        let long_title = "directory/".repeat(20) + TITLE_END;
+
+        let short = last_resize_to(&widths, TITLE_END).await;
+        let long = last_resize_to(&widths, &long_title).await;
+
+        assert!(short.glyphs_after < short.glyphs_before);
+        assert_eq!(long.glyphs_after, short.glyphs_after);
+        assert_eq!(long.allocations, short.allocations);
+    }
+
+    /// What the last resize of a title bar did.
+    struct LastResize {
+        allocations: u64,
+        glyphs_before: usize,
+        glyphs_after: usize,
+    }
+
+    /// Resizes a new title bar with `title` to each of `widths`, in a task of its own, so that
+    /// nothing allocates differently because of another bar.
+    async fn last_resize_to(widths: &[u32], title: &str) -> LastResize {
+        with_layout_task(async {
+            task_context::fonts()
+                .load_font(FONT)
+                .expect("the bundled font is valid");
+            let style = TitleBarStyle {
+                background_color: Color::BLACK,
+                text_color: Color::WHITE,
+                font_size: 16.0,
+                indent: 0.0,
+                height: TitleBarHeight::Fixed(20),
+                color_motion_profile: MotionProfile::new(
+                    Duration::from_millis(250),
+                    Interpolation::CubicOut,
+                ),
+            };
+            let mut bar = TitleBar::new(style, title);
+            // The bar stretches to the width of the item below it.
+            let mut content = Leaf::new(LayoutSize::from([0, 0, 0]));
+            let mut panel = Arrangement::new(VStack::default());
+            let anchoring = Anchoring {
+                anchor_point: Vector3::ZERO,
+                item_point: Vector3::ZERO,
+                transform: Transform::IDENTITY,
+                visible: true,
+            };
+            panel.anchor_to(LocationSpace::World, anchoring);
+            panel.insert_at(0.into(), bar.layout_item_mut(), ());
+            panel.insert_at(1.into(), &mut content, ());
+
+            let mut last = LastResize {
+                allocations: 0,
+                glyphs_before: 0,
+                glyphs_after: 0,
+            };
+            for &width in widths {
+                content.set_measured(LayoutSize::from([width, 0, 0]));
+                let frame = FrameCycle::begin();
+                let mut resizes = Resizes::default();
+                let (allocations, ()) = allocations_of(|| {
+                    lay_out(&mut resizes, |resizes| {
+                        bar.apply_layout(resizes);
+                        let _size = resizes.take(&content);
+                    });
+                });
+                frame.end();
+                last = LastResize {
+                    allocations,
+                    glyphs_before: last.glyphs_after,
+                    glyphs_after: glyph_count(&bar.text_shapes()),
+                };
+            }
+            last
+        })
+        .await
+    }
+
+    fn glyph_count(shapes: &[Shape]) -> usize {
+        let [Shape::GlyphRun(run)] = shapes else {
+            panic!("a title bar shows its text as one glyph run: {shapes:?}");
+        };
+        run.glyphs.len()
+    }
 }

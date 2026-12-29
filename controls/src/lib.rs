@@ -23,6 +23,7 @@
 //!
 //! [`TitleBar`], [`Badge`], and [`HoverOutline`] take their colors, sizes, and motions as a style
 //! when they are created. [`AnimatedBox`] moves, resizes, and fades what a control draws.
+//! [`FittedText`] shortens a line of text to the width that a control has for it.
 //!
 //! To write a control, import the [`prelude`]. The task has to run with a context from
 //! `massive-context`.
@@ -31,8 +32,11 @@ mod animated_box;
 mod arrangement_tree;
 mod badge;
 mod control;
+#[cfg(test)]
+mod counting_allocator;
 mod decal_orders;
 mod event_router;
+mod fitted_text;
 mod focus_path;
 mod hover_outline;
 mod key_input;
@@ -45,6 +49,7 @@ pub use arrangement_tree::*;
 pub use badge::{Badge, BadgeStyle};
 pub use control::Control;
 pub use event_router::*;
+pub use fitted_text::FittedText;
 pub use focus_path::*;
 pub use hover_outline::{HoverOutline, HoverOutlineStyle};
 pub use key_input::KeyInput;

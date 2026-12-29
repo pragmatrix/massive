@@ -606,7 +606,7 @@ impl DesktopSystem {
                     group.insert_slot(position, parent.take_slot(content));
                 }
                 group.animate_in_with(first_content);
-                parent.insert_slot(position_of(project, configuration), group.into());
+                parent.insert_slot(position_of(project, configuration), Box::new(group).into());
             }
             ConfigurationChange::Ungroup { slot } => {
                 let project = self
@@ -713,17 +713,16 @@ impl DesktopSystem {
             .slot_of_content(content)
             .expect("added content sits in a slot");
         let control = match content {
-            SlotContent::Launcher(launcher) => LauncherControl::new(
+            SlotContent::Launcher(launcher) => Box::new(LauncherControl::new(
                 launcher,
                 &configuration[launcher].name,
                 McpActivation::of(slot.project, configuration),
                 slot_extent,
-            )
+            ))
             .into(),
-            SlotContent::Project(project) => self
-                .aggregates
-                .new_project_control(project, slot_extent)
-                .into(),
+            SlotContent::Project(project) => {
+                Box::new(self.aggregates.new_project_control(project, slot_extent)).into()
+            }
         };
         self.project_control_mut(slot.project)
             .insert_slot(slot.position, control);

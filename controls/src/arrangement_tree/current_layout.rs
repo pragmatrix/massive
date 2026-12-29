@@ -111,7 +111,7 @@ pub mod test_task {
             AnyCollector::for_type::<C>(),
             AnimationCoordinator::new(),
             MovementRuntime::default(),
-            // Any engine compiled into this build works, because the tests never shape.
+            // Any engine compiled into this build works. A test that shapes text loads its font.
             FontManager::bare(ShapingEngineKind::available()[0]).new_shaping_context(),
         );
         let layout = install(MOTION_PROFILE, future);
