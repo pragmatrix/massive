@@ -7,8 +7,11 @@ use massive_motion::MotionProfile;
 
 use crate::animated_box::AnimatedBox;
 use crate::decal_orders;
-use crate::fitted_text::FittedText;
+use crate::elided_text::{ElidedPart, ElidedText};
 use crate::prelude::*;
+
+/// The part of a title that is hidden first when it does not fit (ADR 0034).
+const ELIDED_PART: ElidedPart = ElidedPart::Start;
 
 /// How a title bar looks, and how its color changes.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,7 +41,7 @@ pub enum TitleBarHeight {
 pub struct TitleBar {
     item: Leaf,
     style: TitleBarStyle,
-    text: FittedText,
+    text: ElidedText,
     /// The size the text is fitted to. `None` until the first layout.
     size: Option<Size>,
     movement: Movement<TitleBarMovement>,
@@ -48,7 +51,7 @@ pub struct TitleBar {
 
 impl TitleBar {
     pub fn new(style: TitleBarStyle, text: &str) -> Self {
-        let text = FittedText::new(text, style.font_size);
+        let text = ElidedText::new(text, style.font_size, ELIDED_PART);
         let item = Leaf::new(measured(&style, &text));
         let animated_box = AnimatedBox::new(&item);
         let (text_transform, text_location) = identity_location()
@@ -97,7 +100,7 @@ impl TitleBar {
         if self.text.text() == text {
             return;
         }
-        self.text = FittedText::new(text, self.style.font_size);
+        self.text = ElidedText::new(text, self.style.font_size, ELIDED_PART);
         // The old text goes away, also when the new one cannot be shaped.
         self.text_visual.set_shapes([].into());
         self.show_text();
@@ -259,7 +262,7 @@ fn place_on(bar: LayoutItemRef, other: LayoutItemRef) -> Option<Transform> {
 }
 
 /// Returns the size a bar of `style` asks for to show `text`.
-fn measured(style: &TitleBarStyle, text: &FittedText) -> MeasuredLayout<3> {
+fn measured(style: &TitleBarStyle, text: &ElidedText) -> MeasuredLayout<3> {
     let height = match style.height {
         TitleBarHeight::Fixed(height) => height,
         TitleBarHeight::AtLeast(height) => height.max(text.full_height()),
