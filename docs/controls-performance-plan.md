@@ -1,7 +1,8 @@
 # Controls performance plan
 
 Status: **draft, not approved**. Written 2026-12-24 against `05815abb` on the branch
-`massive-controls`. Each change below was built as a prototype and measured. None is merged.
+`massive-controls`. Each change below was built as a prototype and measured. Change 1 is
+implemented on that branch, the others are not.
 
 ## Goal
 
@@ -58,26 +59,27 @@ The names of new types and functions are proposals.
 
 ### 1. Measure a title once
 
-**Today:** [`fitted_text`](../controls/src/title_bar.rs) drops one character at a time from the
-start and shapes the whole rest each time. The cost grows with the number of hidden characters times
-the length of the title. A title that fits is shaped again for every new width.
+**Before:** the title bar dropped one character at a time from the start and shaped the whole rest
+each time. The cost grew with the number of hidden characters times the length of the title. A title
+that fits was shaped again for every new width.
 
-**Change:** the title bar keeps its shaped text, and the width of each end of the text once it did
-not fit. A new width is then looked up with a binary search. Only when another end is shown is that
-end shaped.
+**Change (implemented):** the title bar keeps its text as an
+[`ElidedText`](../controls/src/elided_text.rs). It holds the shaped text, and the width of each way
+to shorten the text once it did not fit. A new width is then looked up with a binary search. Only
+when another part is shown is that part shaped.
 
 ```rust
-/// A line of text that is cut at its start until it fits.
-struct FittedText {
+/// A line of text that is shortened with an ellipsis until it fits.
+struct ElidedText {
     text: String,
     font_size: f32,
+    elided_part: ElidedPart,
     /// The shaped whole text, or `None` when it cannot be shaped.
     whole: Option<GlyphRun>,
-    /// Every end of the text that may be shown, the longest first. `None` until the whole text does
-    /// not fit.
-    ends: Option<Vec<TextEnd>>,
+    /// Every way to shorten the text, the widest first. `None` until the whole text does not fit.
+    cuts: Option<Vec<TextCut>>,
     /// What is shown. `None` until the text is fitted to a width.
-    shown: Option<ShownEnd>,
+    shown: Option<ShownPart>,
 }
 ```
 
@@ -97,7 +99,7 @@ struct FittedText {
   characters less can be shown. For file paths in a monospaced font there is no difference at any
   width. In a proportional font, kerning after the ellipsis hides one more character at less than
   1 % of the widths.
-- **Size:** about 90 lines more. `FittedText` is a module of its own, so that other controls can use
+- **Size:** about 90 lines more. `ElidedText` is a module of its own, so that other controls can use
   it. The public API of the title bar stays the same.
 
 ### 2. Remember target boxes until the tree changes
@@ -218,7 +220,7 @@ Each change is merged when it meets its bound:
    another part of its title (2 ms).
 
 Tests count allocations instead of time, so they do not depend on the machine. Change 1 brings two,
-and both fail today:
+and both failed before it:
 
 - `a_resize_that_shows_the_same_part_of_the_title_shapes_nothing`
 - `the_cost_of_a_resize_does_not_grow_with_the_hidden_part_of_the_title`
@@ -248,8 +250,8 @@ and both fail today:
 
 ## How it was measured
 
-- Apple M4, release build, one thread, with CosmicText. With Parley the slowest title case takes 368
-  ms today and 0.17 ms after change 1.
+- Apple M4, release build, one thread, with CosmicText. With Parley the slowest title case took 368
+  ms before change 1 and takes 0.17 ms after it.
 - The bounds of 2 ms and 7 ms for titles hold with CosmicText only. With Parley and 200 titles of
   169 characters, a step in which each bar shows another part takes 4.2 ms, and the first cut 13 ms
   (measured 2026-12-29).
