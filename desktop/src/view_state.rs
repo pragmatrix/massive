@@ -1,11 +1,9 @@
 //! What the desktop knows about the view an instance shows. It is dropped with the view, so nothing
 //! kept about a view outlives it.
 
-use winit::window::CursorIcon;
-
 use massive_applications::ViewId;
-use massive_geometry::Rect;
 use massive_input::HeldKeys;
+use massive_instances::ViewWindowState;
 
 /// The view an instance shows, as far as the desktop has to know it.
 #[derive(Debug)]
@@ -28,12 +26,4 @@ impl ViewState {
     pub fn id(&self) -> ViewId {
         self.id
     }
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct ViewWindowState {
-    pub title: String,
-    pub cursor: CursorIcon,
-    /// View-local text input area; `Some` enables the IME while the view is focused.
-    pub ime_area: Option<Rect>,
 }

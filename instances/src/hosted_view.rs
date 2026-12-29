@@ -2,21 +2,17 @@ use std::sync::Arc;
 
 use tokio::sync::mpsc::UnboundedSender;
 
-use massive_applications::{InstanceId, InstanceMessage, ViewEvent, ViewId};
+use massive_applications::{InstanceMessage, ViewEvent, ViewId};
 use massive_controls::AnimatedBox;
 use massive_controls::prelude::*;
-use massive_geometry::Quaternion;
+use massive_geometry::{Color, Quaternion};
 use massive_scene::LocationSpace;
-
-use crate::desktop_system::{DesktopTarget, KeyContext, KeyHandler, KeyInput, KeyOutcome};
-use crate::policy::colors;
 
 /// Shows the view of an application and tells the application its size.
 ///
 /// It keeps the space free while the application shows no view.
 #[derive(Debug)]
 pub struct HostedView {
-    instance: InstanceId,
     item: Leaf,
     view_parent_location: Handle<Location>,
     movement: Movement<HostedViewMovement>,
@@ -24,10 +20,15 @@ pub struct HostedView {
     application_view: Option<ApplicationView>,
 }
 
+/// How a hosted view looks where the application draws nothing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct HostedViewStyle {
+    pub background_color: Color,
+}
+
 impl HostedView {
-    pub fn new(instance: InstanceId, view_size: SizePx, root: InstanceRoot) -> Self {
-        let mut item = Leaf::new(LayoutSize::from(view_size));
-        item.set_hit_target(DesktopTarget::Instance(instance));
+    pub fn new(view_size: SizePx, root: InstanceRoot, style: HostedViewStyle) -> Self {
+        let item = Leaf::new(LayoutSize::from(view_size));
         let mut animated_box = AnimatedBox::new(&item);
         animated_box.hide();
         let InstanceRoot {
@@ -41,12 +42,12 @@ impl HostedView {
             animated_box,
             extent: Size::default(),
             view_transform,
+            background_color: style.background_color,
             background: Visual::new(&background_location, []).submit(),
         };
         let movement = movement(initial, HostedViewMovement::apply).mount();
 
         Self {
-            instance,
             item,
             view_parent_location,
             movement,
@@ -88,8 +89,6 @@ impl HostedView {
         // The view may have another size than the space kept free for it, and that space does not
         // get a new size in the next layout.
         application_view.resize(self.view_size());
-        self.item
-            .set_hit_target(DesktopTarget::View(self.instance, application_view.id));
         self.application_view = Some(application_view);
         self.movement
             .modify(|movement, context| movement.animated_box.fade_in(context));
@@ -98,8 +97,6 @@ impl HostedView {
     /// Hides the view the application destroyed.
     pub fn hide(&mut self) {
         self.application_view = None;
-        self.item
-            .set_hit_target(DesktopTarget::Instance(self.instance));
         self.movement
             .modify(|movement, _| movement.animated_box.hide());
     }
@@ -125,13 +122,6 @@ impl Control for HostedView {
     }
 }
 
-/// The last level of the focus path: the application receives every key that reaches it.
-impl KeyHandler for HostedView {
-    fn handle_key(&self, input: &KeyInput, _context: &KeyContext<'_>) -> KeyOutcome {
-        KeyOutcome::Forward(input.view_event().clone())
-    }
-}
-
 impl Drop for HostedView {
     /// Takes the application's view out of the desktop. The application still owns it, and it would
     /// keep the locations above it alive.
@@ -154,6 +144,10 @@ impl ApplicationView {
     /// `size` is the size the application created the view with.
     pub fn new(id: ViewId, instance: UnboundedSender<InstanceMessage>, size: SizePx) -> Self {
         Self { id, instance, size }
+    }
+
+    pub fn id(&self) -> ViewId {
+        self.id
     }
 
     fn resize(&mut self, size: SizePx) {
@@ -214,6 +208,7 @@ struct HostedViewMovement {
     /// until a view is shown.
     extent: Size,
     view_transform: Handle<Transform>,
+    background_color: Color,
     background: Handle<Visual>,
 }
 
@@ -232,13 +227,14 @@ impl HostedViewMovement {
         }
         self.view_transform.update(transform);
         // The background is drawn at the view's scale, but it covers the whole size.
-        self.background.set_shapes(background_shapes(size / scale));
+        self.background
+            .set_shapes(background_shapes(size / scale, self.background_color));
     }
 }
 
-/// Returns a rectangle of `size` around the origin.
-fn background_shapes(size: Size) -> Arc<[Shape]> {
+/// Returns a rectangle of `size` and `color` around the origin.
+fn background_shapes(size: Size, color: Color) -> Arc<[Shape]> {
     let rect = size.to_rect();
     let rect = rect - rect.center();
-    [shapes::Rect::new(rect, colors::instance::BACKGROUND).into()].into()
+    [shapes::Rect::new(rect, color).into()].into()
 }

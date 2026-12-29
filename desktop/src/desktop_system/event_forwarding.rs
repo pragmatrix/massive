@@ -3,9 +3,9 @@ use log::warn;
 
 use massive_applications::ViewEvent;
 use massive_controls::{EventTransitions, TargetedEvent, convert_to_targeted_events};
+use massive_instances::{InstanceManager, ViewPath};
 
 use super::{Commands, DesktopSystem, DesktopTarget};
-use crate::instance_manager::{InstanceManager, ViewPath};
 use crate::projects::SlotContent;
 
 impl DesktopSystem {

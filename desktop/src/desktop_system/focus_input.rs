@@ -3,6 +3,7 @@ use anyhow::Result;
 use massive_applications::ViewEvent;
 use massive_controls::{EventTransition, RouterStep};
 use massive_input::Event;
+use massive_instances::InstanceManager;
 use massive_renderer::RenderGeometry;
 
 use super::change::{Changes, DesktopChange, set_focus};
@@ -11,7 +12,6 @@ use super::keyboard_focus::WindowFocusRequest;
 use super::selection::Selection;
 use super::{DesktopSystem, DesktopTarget, KeyInput, KeyboardFocusReason, ZoomLevel};
 use crate::hit_tester::HitTester;
-use crate::instance_manager::InstanceManager;
 
 impl DesktopSystem {
     // This processes input events and converts it to a set of commands.

@@ -2,11 +2,11 @@
 
 use massive_applications::ViewId;
 use massive_geometry::{BoxPx, Point, Rect, SizePx, Vector3};
+use massive_instances::ViewPath;
 use massive_renderer::RenderGeometry;
 
 use super::{DesktopSystem, DesktopTarget};
 use crate::controls::TITLE_SEPARATOR;
-use crate::instance_manager::ViewPath;
 use crate::window_state::WindowPresentationState;
 
 impl DesktopSystem {

@@ -15,17 +15,17 @@ use massive_applications::{
     InstanceMessage, InstanceOutput, InstanceSubmission, ViewEvent, begin_frame,
 };
 use massive_input::EventManager;
+use massive_instances::{InstanceEnd, InstanceManager, InstanceRoot};
 use massive_protocol::desktop_socket_path;
 use massive_renderer::RenderPacing;
 use massive_shell::{AsyncWindowRenderer, InstanceWindows, ShellWindow};
 
 use crate::DesktopEnvironment;
-use crate::controls::{InstanceRoot, InstanceTitleBarMetrics, instance_extent};
+use crate::controls::{InstanceTitleBarMetrics, instance_extent};
 use crate::desktop_system::change::{Changes, DesktopChange, DesktopSystemEffect};
 use crate::desktop_system::{
     DesktopCommand, DesktopSystem, FocusIntent, Planned, StartInstance, TransactionEffectsMode,
 };
-use crate::instance_manager::{InstanceEnd, InstanceManager};
 use crate::instance_store::InstanceKind;
 use crate::policy::colors;
 use crate::policy::constants::lifecycle;

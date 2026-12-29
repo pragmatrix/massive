@@ -1,0 +1,28 @@
+[package]
+name = "massive-instances"
+version = "0.1.0"
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+massive-animation.workspace = true
+massive-applications.workspace = true
+massive-controls.workspace = true
+massive-geometry.workspace = true
+massive-scene.workspace = true
+massive-util.workspace = true
+
+anyhow.workspace = true
+derive_more.workspace = true
+futures.workspace = true
+log.workspace = true
+panic-message.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "sync"] }
+winit.workspace = true
+
+[dev-dependencies]
+massive-renderer.workspace = true
+tokio = { workspace = true, features = ["macros"] }
+uuid.workspace = true

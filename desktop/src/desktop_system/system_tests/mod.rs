@@ -10,6 +10,7 @@ use massive_applications::{
     ViewEvent, ViewRole,
 };
 use massive_geometry::SizePx;
+use massive_instances::{InstanceManager, InstanceRoot};
 use massive_renderer::{FontManager, ShapingEngineKind};
 use massive_scene::{AnyCollector, SceneChange};
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
@@ -22,9 +23,8 @@ use super::change::{
 use super::focus_input::pointer_press_focus;
 use super::*;
 use crate::application_registry::ApplicationRegistry;
-use crate::controls::{InstanceRoot, InstanceTitleBarMetrics};
+use crate::controls::InstanceTitleBarMetrics;
 use crate::desktop_environment::DesktopEnvironment;
-use crate::instance_manager::InstanceManager;
 use crate::instance_store::InstanceKind;
 use crate::policy::constants::structural_animation;
 use crate::projects::persistence::parse_configuration;

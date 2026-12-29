@@ -1,10 +1,10 @@
 use derive_more::Debug;
 
 use massive_applications::{InstanceId, InstanceParameters, McpConfiguration, SlotShift};
+use massive_instances::InstanceRoot;
 
 use super::Direction;
 use super::change::Zoom;
-use crate::controls::InstanceRoot;
 use crate::instance_store::InstanceKind;
 use crate::projects::{
     LaunchProfileId, MatrixRect, NamedProject, ProjectId, ProjectSlot, ProjectSlots,

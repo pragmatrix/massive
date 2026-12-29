@@ -1,11 +1,10 @@
-mod hosted_view;
-
 use uuid::Uuid;
 
 use massive_applications::{InstanceId, InstanceParameters};
 use massive_controls::prelude::*;
 use massive_controls::{TitleBar, TitleBarHeight, TitleBarStyle};
 use massive_geometry::Size3;
+use massive_instances::{ApplicationView, HostedView, HostedViewStyle, InstanceRoot};
 use massive_layout::VStack;
 
 use crate::desktop_system::change::Zoom;
@@ -17,8 +16,6 @@ use crate::instance_store::InstanceKind;
 use crate::policy::colors;
 use crate::policy::constants::{instance_title_bar, mcp_indicator};
 use crate::policy::when::{self, PressingCommandEnter};
-
-pub use hosted_view::{ApplicationView, HostedView, InstanceRoot};
 
 /// Separates the parts of a title, in the title bar as well as in the window title.
 pub const TITLE_SEPARATOR: &str = "  ·  ";
@@ -59,7 +56,12 @@ impl InstanceControl {
         title_bar
             .layout_item_mut()
             .set_hit_target(DesktopTarget::Instance(id));
-        let mut view = HostedView::new(id, view_size, root);
+        let view_style = HostedViewStyle {
+            background_color: colors::instance::BACKGROUND,
+        };
+        let mut view = HostedView::new(view_size, root, view_style);
+        view.layout_item_mut()
+            .set_hit_target(DesktopTarget::Instance(id));
 
         let mut item = Arrangement::new(VStack::default());
         item.insert_at(0.into(), title_bar.layout_item_mut(), ());
@@ -102,11 +104,16 @@ impl InstanceControl {
 
     /// Fades in the view the application created.
     pub fn show_view(&mut self, view: ApplicationView) {
+        let target = DesktopTarget::View(self.id, view.id());
+        self.view.layout_item_mut().set_hit_target(target);
         self.view.show(view);
     }
 
     /// Hides the view the application destroyed, and its title.
     pub fn remove_view(&mut self) {
+        self.view
+            .layout_item_mut()
+            .set_hit_target(DesktopTarget::Instance(self.id));
         self.view.hide();
         self.set_view_title("");
     }
@@ -198,6 +205,13 @@ impl KeyHandler for InstanceControl {
         }
 
         KeyOutcome::Pass
+    }
+}
+
+/// The last level of the focus path: the application receives every key that reaches it.
+impl KeyHandler for HostedView {
+    fn handle_key(&self, input: &KeyInput, _context: &KeyContext<'_>) -> KeyOutcome {
+        KeyOutcome::Forward(input.view_event().clone())
     }
 }
 

@@ -3,7 +3,7 @@ use std::io;
 use std::panic::AssertUnwindSafe;
 use std::thread;
 
-use anyhow::{Context, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use derive_more::{Debug, From, Into};
 use futures::FutureExt;
 use log::warn;
@@ -19,7 +19,6 @@ use massive_applications::{
 };
 use massive_scene::AnyCollector;
 use massive_scene::{Handle, Location};
-use massive_shell::Result;
 use massive_util::ChangeSet;
 
 /// Prefix for the OS thread name of each instance thread; the [`InstanceId`] follows

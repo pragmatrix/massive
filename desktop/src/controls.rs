@@ -5,7 +5,7 @@
 //! its running instances, and an [`InstanceControl`] shows the view of the application.
 //!
 //! Their building blocks that know nothing of the desktop, such as the title bar, are in
-//! `massive-controls`.
+//! `massive-controls`. What shows the view of an application is in `massive-instances`.
 //!
 //! Which slots, launchers, and instances exist is decided elsewhere, in the desktop configuration
 //! and the instance store. Every change of those is followed by the same change here.
@@ -20,8 +20,7 @@ mod slot_control;
 
 pub use desktop_control::DesktopControl;
 pub use instance_control::{
-    ApplicationView, InstanceControl, InstanceRoot, InstanceTitleBarMetrics, TITLE_SEPARATOR,
-    instance_extent,
+    InstanceControl, InstanceTitleBarMetrics, TITLE_SEPARATOR, instance_extent,
 };
 pub use launcher_control::LauncherControl;
 pub use project_control::ProjectControl;

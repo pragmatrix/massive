@@ -15,8 +15,7 @@ use super::{
     KeyboardFocusReason, McpActivation, Planned, RunningInstances, SelectionOperation,
     StartInstance, ZoomLevel, view_size,
 };
-use crate::controls::{InstanceRoot, LauncherControl, SlotControl};
-use crate::instance_manager::{InstanceManager, ViewPath};
+use crate::controls::{LauncherControl, SlotControl};
 use crate::instance_store::InstanceKind;
 use crate::policy::when::{self, ResizingWindow, TogglingFullScreen, Ungrouping};
 use crate::projects::{
@@ -33,6 +32,7 @@ use massive_applications::{
 };
 use massive_controls::Control;
 use massive_geometry::SizePx;
+use massive_instances::{InstanceManager, InstanceRoot, ViewPath};
 
 /// The outcome of applying a change: its follow-up changes. The effects a change makes necessary
 /// are marked while it is applied (ADR 0043).

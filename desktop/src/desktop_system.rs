@@ -41,6 +41,7 @@ use massive_applications::InstanceId;
 use massive_applications::task_context::{self, SnapScope};
 use massive_controls::{EventRouter, Resizes, current_layout};
 use massive_geometry::{PixelCamera, SizePx};
+use massive_instances::{InstanceManager, ViewPath, ViewWindowState};
 use massive_renderer::RenderPacing;
 use massive_util::CollectingVec;
 
@@ -72,11 +73,9 @@ use crate::controls::{
     DesktopControl, InstanceControl, InstanceTitleBarMetrics, LauncherControl, ProjectControl,
     instance_extent,
 };
-use crate::instance_manager::{InstanceManager, ViewPath};
 use crate::instance_store::{InstanceKind, InstanceStore};
 use crate::policy::constants::pointer_feedback;
 use crate::projects::{LaunchProfileId, ProjectId, RuntimeConfiguration, SharedColumnCounts};
-use crate::view_state::ViewWindowState;
 use crate::window_state::WindowState;
 
 pub type Commands = CollectingVec<DesktopCommand>;

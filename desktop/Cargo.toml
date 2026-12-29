@@ -15,12 +15,12 @@ path = "examples/desktop.rs"
 interactive-thread-priority = ["massive-shell/interactive-thread-priority"]
 
 [dependencies]
-massive-animation.workspace = true
 massive-motion.workspace = true
 massive-applications.workspace = true
 massive-controls.workspace = true
 massive-geometry.workspace = true
 massive-input.workspace = true
+massive-instances.workspace = true
 massive-util.workspace = true
 massive-layout.workspace = true
 massive-protocol.workspace = true
@@ -38,7 +38,6 @@ tokio = { workspace = true, features = ["time", "sync", "net", "fs"] }
 tokio-util = { workspace = true, features = ["codec"] }
 kdl.workspace = true
 log.workspace = true
-panic-message.workspace = true
 schemars.workspace = true
 serde_json.workspace = true
 serde.workspace = true
@@ -47,3 +46,6 @@ uuid.workspace = true
 winit.workspace = true
 
 indexmap = { version = "2.13.0", features = ["serde"] }
+
+[dev-dependencies]
+massive-animation.workspace = true

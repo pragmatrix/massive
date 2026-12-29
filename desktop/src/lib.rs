@@ -5,7 +5,6 @@ mod desktop_environment;
 mod desktop_system;
 mod effect_scheduler;
 mod hit_tester;
-mod instance_manager;
 mod instance_store;
 mod policy;
 mod projects;

@@ -32,13 +32,13 @@ use tokio::task::JoinHandle;
 use massive_applications::{
     InstanceId, InstanceMessage, ToolArguments, ToolCall, ToolCallId, ToolError, ToolEvent,
 };
+use massive_instances::InstanceManager;
 use massive_protocol::Target;
 use massive_protocol::tools::v1::ToolDescription;
 use massive_util::CollectingSet;
 
 use super::{DesktopTools, InstanceCall, ToolCallPlan, error_code};
 use crate::desktop_system::{DesktopCommand, DesktopSystem, Refusal};
-use crate::instance_manager::InstanceManager;
 use crate::projects::ProjectId;
 use crate::security::{self, AnsweringCall};
 

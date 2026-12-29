@@ -4,11 +4,11 @@ use log::warn;
 use massive_applications::{InstanceId, ViewCreationInfo, ViewRole};
 use massive_controls::Control;
 use massive_geometry::TransformedBox;
+use massive_instances::{ApplicationView, InstanceManager, ViewPath};
 
 use super::change::InstancePresentation;
 use super::{DesktopSystem, DesktopTarget, McpActivation};
-use crate::controls::{ApplicationView, InstanceControl};
-use crate::instance_manager::{InstanceManager, ViewPath};
+use crate::controls::InstanceControl;
 use crate::instance_store::InstanceState;
 use crate::view_state::ViewState;
 

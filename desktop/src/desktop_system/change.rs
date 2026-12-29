@@ -1,12 +1,12 @@
 use massive_applications::{InstanceId, InstanceParameters, InstanceSubmission, McpConfiguration};
 use massive_controls::EventTransitions;
 use massive_geometry::SizePx;
+use massive_instances::InstanceRoot;
 use massive_scene::{Handle, Location};
 use massive_util::{CollectingSet, CollectingVec};
 
 use super::selection::Selection;
 use super::{DesktopTarget, InputFocus, KeyboardFocusReason};
-use crate::controls::InstanceRoot;
 use crate::desktop_system::ZoomLevel;
 use crate::instance_store::InstanceKind;
 use crate::projects::{

@@ -9,6 +9,7 @@ members = [
     "desktop",
     "geometry",
     "input",
+    "instances",
     "layout",
     "mcp",
     "motion",
@@ -59,6 +60,7 @@ massive-context = { path = "context" }
 massive-controls = { path = "controls" }
 massive-geometry = { path = "geometry" }
 massive-input = { path = "input" }
+massive-instances = { path = "instances" }
 massive-layout = { path = "layout" }
 massive-mcp = { path = "mcp" }
 massive-motion = { path = "motion" }
