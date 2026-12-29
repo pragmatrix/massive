@@ -11,6 +11,6 @@ pub use massive_scene::prelude::*;
 pub use massive_shapes::{self as shapes, IntoShape, Shape, Size as SizeExt};
 
 pub use crate::arrangement_tree::{
-    Anchoring, Arrangement, Entry, LayoutItem, LayoutItemRef, Leaf, Resizes,
+    Anchoring, Arrangement, LayoutItem, LayoutItemEntrance, LayoutItemRef, Leaf, Resizes,
 };
-pub use crate::control::Control;
+pub use crate::control_part::ControlPart;

@@ -39,7 +39,7 @@ pub fn needs_layout() -> bool {
 /// Lays out what changed since the last run.
 ///
 /// When that resized items, calls `walk` once, which passes `resizes` to
-/// [`Control::apply_layout`](crate::Control::apply_layout) of the outermost control.
+/// [`ControlPart::apply_layout`](crate::ControlPart::apply_layout) of the outermost control.
 ///
 /// Items animate to their new places when the calling transaction animates.
 ///
@@ -68,6 +68,24 @@ pub fn hit_test<T: Any + Clone>(camera_ray: &CameraRay) -> Option<Hit<T>> {
     tree::with_tree(|tree| tree.hit_test(camera_ray))
 }
 
+/// Finds what `ray` hits first of `item` and everything inside it.
+///
+/// [`hit_test`] would return an item outside instead when that covers them. Only visible items with
+/// a hit target are hit, and what an item owns counts as inside. The ray passes through the items
+/// that `is_hittable` refuses.
+///
+/// Panics when the hit target is not a `T`.
+pub fn hit_test_inside<T: Any + Clone>(
+    ray: &CameraRay,
+    item: LayoutItemRef,
+    is_hittable: impl Fn(LayoutItemRef) -> bool,
+) -> Option<Hit<T>> {
+    let mut hits = tree::with_tree(|tree| tree.hits_inside(ray, item));
+    // Asked while the tree is not borrowed, so that the answer may depend on a layout item.
+    hits.retain(|hit| is_hittable(hit.item));
+    tree::with_tree(|tree| tree.frontmost_target(hits))
+}
+
 /// Returns where `camera_ray` meets the plane of `item`, in the item's coordinates, or `None` when
 /// it does not, or when the item is not visible.
 ///
@@ -92,7 +110,8 @@ pub mod test_task {
 
     use super::install;
 
-    const MOTION_PROFILE: MotionProfile =
+    /// How the layout runs of the task move and resize what they place.
+    pub const MOTION_PROFILE: MotionProfile =
         MotionProfile::new(Duration::from_millis(250), Interpolation::CubicOut);
 
     /// Runs `future` with a task context and an arrangement tree installed, as a UI task runs.

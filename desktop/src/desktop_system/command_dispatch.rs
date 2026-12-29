@@ -30,7 +30,7 @@ use massive_applications::{
     ConfigurationRequest, ConfigurationTarget, CreationMode, InstanceChange, InstanceId,
     InstanceSubmission, SlotShift, ViewChange, ViewRole,
 };
-use massive_controls::Control;
+use massive_controls::ControlPart;
 use massive_geometry::SizePx;
 use massive_instances::{InstanceManager, InstanceRoot, ViewPath};
 
@@ -594,8 +594,7 @@ impl DesktopSystem {
                     .project(slots.project, configuration)
                     .and_then(|parent| parent.slot(first_content))
                     .expect("the parent still shows the grouped slots")
-                    .layout_item()
-                    .to_ref();
+                    .layout_item();
                 self.control
                     .move_headers_on(slots.project, first_slot, configuration);
                 let parent = self
@@ -624,8 +623,7 @@ impl DesktopSystem {
                     .project(project, &self.aggregates.configuration)
                     .and_then(|ungrouped| ungrouped.slot(first_content))
                     .expect("the ungrouped project still shows its slots")
-                    .layout_item()
-                    .to_ref();
+                    .layout_item();
                 // Before the configuration changes, because the ungrouped slots would then count as
                 // other content of the parent, and its header would not move.
                 self.control.move_headers_on(

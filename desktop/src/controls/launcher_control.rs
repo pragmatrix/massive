@@ -6,7 +6,6 @@ use uuid::Uuid;
 
 use massive_applications::{InstanceId, InstanceParameters, ViewEvent};
 use massive_controls::prelude::*;
-use massive_geometry::TransformedBox;
 use massive_layout::{LayerRole, LayerSizing, Layered};
 
 use launcher_face::LauncherFace;
@@ -65,10 +64,6 @@ impl LauncherControl {
         self.id
     }
 
-    pub fn layout_item_mut(&mut self) -> &mut LayoutItem {
-        &mut self.item
-    }
-
     pub fn instance(&self, instance: InstanceId) -> Option<&InstanceControl> {
         self.instances.get(&instance)
     }
@@ -97,12 +92,13 @@ impl LauncherControl {
         mut control: InstanceControl,
         originator: Option<LayoutItemRef>,
     ) {
-        if let Some(entry) = originator.and_then(|originator| self.entry_from(originator, &control))
-        {
-            control.layout_item_mut().set_entry(entry);
-        }
         self.visor
             .insert_at(position.into(), control.layout_item_mut(), instance);
+        if let Some(originator_box) = originator.and_then(LayoutItemRef::target_box) {
+            control
+                .layout_item_mut()
+                .set_entrance(LayoutItemEntrance::FromBox(Box::new(originator_box)));
+        }
         if self.instances.is_empty() {
             self.face.fade_out();
         }
@@ -169,28 +165,6 @@ impl LauncherControl {
         }
     }
 
-    /// Returns the entry that lets `new_instance` animate in from the box of `originator`.
-    ///
-    /// Returns `None` when no layout run has placed `originator` or this visor yet.
-    fn entry_from(
-        &self,
-        originator: LayoutItemRef,
-        new_instance: &InstanceControl,
-    ) -> Option<Entry> {
-        let visor = self.visor.to_ref().target_box()?.bounds;
-        let originator = originator.target_box()?.bounds;
-
-        // The two sizes differ when only one of them is in Full Screen Mode, so the new instance
-        // starts as large as fits into the originator.
-        let size = new_instance.size();
-        let (new, old) = (Vector3::from(size), Vector3::from(originator.size));
-        let fit = Transform::from_scale((old.x / new.x).min(old.y / new.y));
-        let on_visor = visor.pivoted_at_origin().inverse() * originator.transform * fit;
-        Some(Entry::From(Box::new(
-            TransformedBox::new(on_visor, size).pivoted_at_origin(),
-        )))
-    }
-
     /// An assistant starts plain, without the launcher's configured parameters (ADR 0014).
     fn start_instance(&self, kind: InstanceKind, params: &Params) -> DesktopCommand {
         let parameters = match kind {
@@ -210,9 +184,13 @@ impl LauncherControl {
     }
 }
 
-impl Control for LauncherControl {
-    fn layout_item(&self) -> &LayoutItem {
-        &self.item
+impl ControlPart for LauncherControl {
+    fn layout_item(&self) -> LayoutItemRef {
+        self.item.to_ref()
+    }
+
+    fn layout_item_mut(&mut self) -> &mut LayoutItem {
+        &mut self.item
     }
 
     fn apply_layout(&mut self, resizes: &mut Resizes) {

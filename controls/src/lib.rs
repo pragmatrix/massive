@@ -31,7 +31,7 @@
 mod animated_box;
 mod arrangement_tree;
 mod badge;
-mod control;
+mod control_part;
 #[cfg(test)]
 mod counting_allocator;
 mod decal_orders;
@@ -47,7 +47,7 @@ mod title_bar;
 pub use animated_box::AnimatedBox;
 pub use arrangement_tree::*;
 pub use badge::{Badge, BadgeStyle};
-pub use control::Control;
+pub use control_part::ControlPart;
 pub use elided_text::{ElidedPart, ElidedText};
 pub use event_router::*;
 pub use focus_path::*;

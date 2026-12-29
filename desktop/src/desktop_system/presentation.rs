@@ -2,7 +2,7 @@ use anyhow::{Result, bail};
 use log::warn;
 
 use massive_applications::{InstanceId, ViewCreationInfo, ViewRole};
-use massive_controls::Control;
+use massive_controls::ControlPart;
 use massive_geometry::TransformedBox;
 use massive_instances::{ApplicationView, InstanceManager, ViewPath};
 
@@ -49,7 +49,7 @@ impl DesktopSystem {
                 self.control
                     .instance(originator, configuration, &self.aggregates.instances)
             })
-            .map(|originator| originator.layout_item().to_ref());
+            .map(|originator| originator.layout_item());
         self.launcher_control_mut(launcher)
             .insert_instance(position, instance, control, originator);
     }

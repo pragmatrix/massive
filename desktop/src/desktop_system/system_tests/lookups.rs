@@ -2,7 +2,7 @@
 //! the answer (ADR 0052).
 
 use massive_applications::ViewId;
-use massive_controls::{Control, LayoutItem, LayoutItemRef, TargetBox};
+use massive_controls::{ControlPart, LayoutItemRef, TargetBox};
 use massive_geometry::TransformedBox;
 use massive_scene::{Id, Location};
 
@@ -20,7 +20,7 @@ impl DesktopSystem {
     /// Returns where layout last placed the title bar of `instance`, a part that no
     /// [`DesktopTarget`] names.
     pub fn title_bar_box(&self, instance: InstanceId) -> TargetBox {
-        target_box(self.instance_control(instance).title_bar_item().to_ref())
+        target_box(self.instance_control(instance).title_bar_item())
     }
 
     /// Returns the box of `launcher` relative to the project that contains it, which stays the same
@@ -50,7 +50,7 @@ impl DesktopSystem {
     /// Returns the scene location that shows `target`.
     pub fn location_of(&self, target: DesktopTarget) -> Id<Location> {
         let configuration = &self.aggregates.configuration;
-        let item: &LayoutItem = match target {
+        let item = match target {
             DesktopTarget::Project(project) => self
                 .control
                 .project(project, configuration)

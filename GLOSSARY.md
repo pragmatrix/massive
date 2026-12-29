@@ -628,12 +628,8 @@ _Avoid_: portal, overlay item, floating item
 The value a hit on a layout item returns, which names what the item stands for, such as a desktop target. A layout item without one is not hit (ADR 0052).
 _Avoid_: hit tag, mark
 
-**Hit layer**:
-A layout item's precedence among hits at the same distance from the camera, where the higher layer wins (ADR 0052).
-_Avoid_: z-index, z-order, rank (an effect's term)
-
 **Link count**:
-The number of parent and anchor links between a layout item and its coordinate space, 0 for an item anchored to the space. A layout run places items with a lower link count first. Among coplanar hits on the same hit layer, the higher link count wins, so an item wins over what it covers (ADR 0052).
+The number of parent and anchor links between a layout item and its coordinate space, 0 for an item anchored to the space. A layout run places items with a lower link count first. Among coplanar hits, the higher link count wins, so an item wins over what it covers (ADR 0052).
 _Avoid_: scene depth, depth (which means distance along z), nesting level
 
 **Control**:

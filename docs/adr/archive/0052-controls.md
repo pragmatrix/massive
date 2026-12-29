@@ -43,6 +43,15 @@ it follow under the same condition. `ProjectControl::take_over_header` and
 `TitleBar::fade_out_toward` go away. An item that is not visible takes a new size without animating
 it.
 
+`LayoutItem::owned_by`, `set_hit_layer`, and `set_clips_contained_hits` were removed on 2026-12-29,
+because no control used them. An outpost names its owner only in `anchor_outpost`, coplanar hits are
+decided by the link count, and nothing clips hits.
+
+Since 2026-12-29, dropping a layout item in a task without an arrangement tree panics. It was
+ignored before, for controls that the animation runtime would still hold after the desktop's task
+had ended. No control is handed to the runtime. Dropping one while a panic unwinds is no longer a
+special case either.
+
 ## Problems this ADR should solve
 
 P6 to P12 of the [roadmap](../../../ROADMAP.md), together with

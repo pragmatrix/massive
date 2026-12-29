@@ -44,6 +44,15 @@ impl Default for BadgeStyle {
 }
 
 impl BadgeStyle {
+    /// Returns where the layout anchors a badge of this style in its viewport, the top-right corner.
+    pub fn anchoring(&self) -> Anchoring {
+        Anchoring {
+            anchor_point: Vector3::new(1.0, 0.0, 0.0),
+            transform: Transform::from_xy(-self.margin, self.margin),
+            ..Anchoring::default()
+        }
+    }
+
     /// Returns how long the badge is shown, including its fades.
     fn duration(&self) -> Duration {
         self.fade_in + self.hold + self.fade_out
@@ -80,19 +89,11 @@ pub struct Badge {
 }
 
 impl Badge {
-    /// Creates a badge in the top-right corner of `viewport`. It shows nothing yet.
-    pub fn new(viewport: LayoutItemRef, style: BadgeStyle) -> Self {
-        let mut corner = Leaf::new(LayoutSize::default());
-        let margin = style.margin;
-        corner.anchor_to(
-            viewport,
-            Anchoring {
-                anchor_point: Vector3::new(1.0, 0.0, 0.0),
-                item_point: Vector3::ZERO,
-                transform: Transform::from_xy(-margin, margin),
-                visible: true,
-            },
-        );
+    /// Creates a badge that shows nothing yet.
+    ///
+    /// The layout has to anchor it with [`BadgeStyle::anchoring`].
+    pub fn new(style: BadgeStyle) -> Self {
+        let corner = Leaf::new(LayoutSize::default());
         let mut visual = Arc::<[Shape]>::default()
             .into_visual()
             .at(corner.location())
@@ -119,9 +120,13 @@ impl Badge {
     }
 }
 
-impl Control for Badge {
-    fn layout_item(&self) -> &LayoutItem {
-        &self.corner
+impl ControlPart for Badge {
+    fn layout_item(&self) -> LayoutItemRef {
+        self.corner.to_ref()
+    }
+
+    fn layout_item_mut(&mut self) -> &mut LayoutItem {
+        &mut self.corner
     }
 
     fn apply_layout(&mut self, resizes: &mut Resizes) {

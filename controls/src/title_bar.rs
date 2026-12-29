@@ -82,10 +82,6 @@ impl TitleBar {
         }
     }
 
-    pub fn layout_item_mut(&mut self) -> &mut LayoutItem {
-        &mut self.item
-    }
-
     /// Returns the whole text, also where the bar shows it elided.
     pub fn text(&self) -> &str {
         self.text.text()
@@ -160,8 +156,8 @@ impl TitleBar {
     ///
     /// It is dropped at once when it or `parent` is not visible, when one of them got a new parent
     /// or anchor since the last layout run, or when the transaction snaps.
-    pub fn fade_out_on(mut self, parent: &LayoutItem, nesting_depth: usize) {
-        let Some(place) = place_on(self.item.to_ref(), parent.to_ref()) else {
+    pub fn fade_out_on(mut self, parent: LayoutItemRef, nesting_depth: usize) {
+        let Some(place) = place_on(self.item.to_ref(), parent) else {
             return;
         };
         let place_location = place
@@ -217,9 +213,13 @@ impl TitleBar {
     }
 }
 
-impl Control for TitleBar {
-    fn layout_item(&self) -> &LayoutItem {
-        &self.item
+impl ControlPart for TitleBar {
+    fn layout_item(&self) -> LayoutItemRef {
+        self.item.to_ref()
+    }
+
+    fn layout_item_mut(&mut self) -> &mut LayoutItem {
+        &mut self.item
     }
 
     fn apply_layout(&mut self, resizes: &mut Resizes) {
@@ -346,13 +346,7 @@ mod tests {
             // The bar stretches to the width of the item below it.
             let mut content = Leaf::new(LayoutSize::from([0, 0, 0]));
             let mut panel = Arrangement::new(VStack::default());
-            let anchoring = Anchoring {
-                anchor_point: Vector3::ZERO,
-                item_point: Vector3::ZERO,
-                transform: Transform::IDENTITY,
-                visible: true,
-            };
-            panel.anchor_to(LocationSpace::World, anchoring);
+            panel.anchor_to(LocationSpace::World, Anchoring::default());
             panel.insert_at(0.into(), bar.layout_item_mut(), ());
             panel.insert_at(1.into(), &mut content, ());
 

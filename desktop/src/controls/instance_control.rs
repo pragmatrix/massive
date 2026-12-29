@@ -3,7 +3,6 @@ use uuid::Uuid;
 use massive_applications::{InstanceId, InstanceParameters};
 use massive_controls::prelude::*;
 use massive_controls::{TitleBar, TitleBarHeight, TitleBarStyle};
-use massive_geometry::Size3;
 use massive_instances::{ApplicationView, HostedView, HostedViewStyle, InstanceRoot};
 use massive_layout::VStack;
 
@@ -28,7 +27,6 @@ pub struct InstanceControl {
     item: Arrangement<VStack>,
     title_bar: TitleBar,
     view: HostedView,
-    title_bar_height: u32,
     /// The launcher's name, marked for an assistant, shown after the view's title.
     launcher_title: String,
 }
@@ -72,24 +70,13 @@ impl InstanceControl {
             item,
             title_bar,
             view,
-            title_bar_height: title_bar_metrics.height,
             launcher_title,
         }
-    }
-
-    pub fn layout_item_mut(&mut self) -> &mut LayoutItem {
-        &mut self.item
     }
 
     /// Returns what shows the application's view.
     pub fn view(&self) -> &HostedView {
         &self.view
-    }
-
-    /// Returns the size of the title bar and the view together.
-    pub fn size(&self) -> Size3 {
-        let view_size = self.view.view_size();
-        LayoutSize::from(instance_extent(view_size, self.title_bar_height)).into()
     }
 
     /// Sets the size the view gets.
@@ -132,7 +119,7 @@ impl InstanceControl {
 
     /// Returns the layout item of the title bar.
     #[cfg(test)]
-    pub fn title_bar_item(&self) -> &LayoutItem {
+    pub fn title_bar_item(&self) -> LayoutItemRef {
         self.title_bar.layout_item()
     }
 
@@ -168,9 +155,13 @@ impl InstanceControl {
     }
 }
 
-impl Control for InstanceControl {
-    fn layout_item(&self) -> &LayoutItem {
-        &self.item
+impl ControlPart for InstanceControl {
+    fn layout_item(&self) -> LayoutItemRef {
+        self.item.to_ref()
+    }
+
+    fn layout_item_mut(&mut self) -> &mut LayoutItem {
+        &mut self.item
     }
 
     fn apply_layout(&mut self, resizes: &mut Resizes) {

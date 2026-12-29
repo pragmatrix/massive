@@ -20,13 +20,6 @@ impl SlotControl {
         }
     }
 
-    pub fn layout_item_mut(&mut self) -> &mut LayoutItem {
-        match self {
-            Self::Project(project) => project.layout_item_mut(),
-            Self::Launcher(launcher) => launcher.layout_item_mut(),
-        }
-    }
-
     pub fn set_slot_extent(&mut self, slot_extent: SizePx) {
         match self {
             Self::Project(project) => project.set_slot_extent(slot_extent),
@@ -35,11 +28,18 @@ impl SlotControl {
     }
 }
 
-impl Control for SlotControl {
-    fn layout_item(&self) -> &LayoutItem {
+impl ControlPart for SlotControl {
+    fn layout_item(&self) -> LayoutItemRef {
         match self {
             Self::Project(project) => project.layout_item(),
             Self::Launcher(launcher) => launcher.layout_item(),
+        }
+    }
+
+    fn layout_item_mut(&mut self) -> &mut LayoutItem {
+        match self {
+            Self::Project(project) => project.layout_item_mut(),
+            Self::Launcher(launcher) => launcher.layout_item_mut(),
         }
     }
 

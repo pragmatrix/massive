@@ -55,10 +55,6 @@ impl HostedView {
         }
     }
 
-    pub fn layout_item_mut(&mut self) -> &mut LayoutItem {
-        &mut self.item
-    }
-
     /// Returns the id of the application's view, or `None` while none is shown.
     pub fn application_view_id(&self) -> Option<ViewId> {
         self.application_view.as_ref().map(|view| view.id)
@@ -110,9 +106,13 @@ impl HostedView {
     }
 }
 
-impl Control for HostedView {
-    fn layout_item(&self) -> &LayoutItem {
-        &self.item
+impl ControlPart for HostedView {
+    fn layout_item(&self) -> LayoutItemRef {
+        self.item.to_ref()
+    }
+
+    fn layout_item_mut(&mut self) -> &mut LayoutItem {
+        &mut self.item
     }
 
     fn apply_layout(&mut self, resizes: &mut Resizes) {

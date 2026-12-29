@@ -69,10 +69,6 @@ impl LauncherFace {
         }
     }
 
-    pub fn layout_item_mut(&mut self) -> &mut LayoutItem {
-        &mut self.item
-    }
-
     pub fn set_slot_extent(&mut self, slot_extent: SizePx) {
         self.item.set_measured(LayoutSize::from(slot_extent));
     }
@@ -115,9 +111,13 @@ impl LauncherFace {
     }
 }
 
-impl Control for LauncherFace {
-    fn layout_item(&self) -> &LayoutItem {
-        &self.item
+impl ControlPart for LauncherFace {
+    fn layout_item(&self) -> LayoutItemRef {
+        self.item.to_ref()
+    }
+
+    fn layout_item_mut(&mut self) -> &mut LayoutItem {
+        &mut self.item
     }
 
     fn apply_layout(&mut self, resizes: &mut Resizes) {

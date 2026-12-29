@@ -2,12 +2,11 @@
 
 use std::cell::Cell;
 use std::fmt;
-use std::panic::{self, AssertUnwindSafe};
 
 use massive_animation::AnimationMode;
 use massive_context::{self as task_context, FrameCycle};
 use massive_geometry::{
-    Bounds3, PixelCamera, Point, Quaternion, Size3, SizePx, Transform, Vector3,
+    Bounds3, PixelCamera, Point, Quaternion, Size3, SizePx, Transform, TransformedBox, Vector3,
 };
 use massive_layout::{
     ArrangementLayouter, ChildIndex, ChildPlacement, LayoutScratch, Layouter, MeasuredLayout,
@@ -22,8 +21,11 @@ use massive_scene::{
 use super::current_layout::test_task::{with_layout_task, with_layout_task_collecting};
 use super::current_layout::{hit_test, hit_test_plane, lay_out, needs_layout};
 use super::tree::{Resize, with_tree};
-use super::{Anchor, Anchoring, Arrangement, Entry, LayoutItem, LayoutItemRef, Leaf, Resizes};
-use crate::Control;
+use super::{
+    Anchor, Anchoring, Arrangement, LayoutItem, LayoutItemEntrance, LayoutItemRef, Leaf, Resizes,
+    TargetBox,
+};
+use crate::ControlPart;
 use crate::counting_allocator::allocations_of;
 
 #[tokio::test]
@@ -81,13 +83,13 @@ async fn a_move_only_run_changes_one_location_and_resizes_nothing() {
 }
 
 #[tokio::test]
-async fn an_entry_from_shows_the_location_at_its_origin_and_animates_it_in() {
+async fn an_entrance_from_a_box_shows_the_location_there_and_animates_it_in() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
         let mut entering = leaf(10);
         lay_out_animating();
-        entering.set_entry(Entry::From(Box::new(translation(-500))));
         root.insert_at(0.into(), &mut entering, 40);
+        entering.set_entrance(from_box_at(-500, [10, 10]));
 
         let changes = lay_out_animating();
 
@@ -102,6 +104,64 @@ async fn an_entry_from_shows_the_location_at_its_origin_and_animates_it_in() {
             transitions_of(&changes, entering.location()),
             [(translation(40), Kind::Animate)]
         );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_entrance_starts_in_the_middle_of_its_box_as_large_as_fits() {
+    with_layout_task(async {
+        for (size, start) in [
+            // Larger than the box, so it is scaled down to its width.
+            ([200, 20], [(-500.0, 15.0), (-400.0, 25.0)]),
+            // Smaller than the box, so it is scaled up to its height.
+            ([10, 10], [(-470.0, 0.0), (-430.0, 40.0)]),
+        ] {
+            let mut root = root(Probe::extent());
+            lay_out_animating();
+            let mut item = Leaf::new(Size([size[0], size[1], 0]));
+            root.insert_at(0.into(), &mut item, 0);
+            item.set_entrance(from_box_at(-500, [100, 40]));
+
+            let changes = lay_out_animating();
+
+            let shown = shown_at_once(&changes, item.location()).expect("is shown");
+            let transform = transform_value(&changes, shown.transform).expect("is set");
+            let corners = [
+                Vector3::ZERO,
+                Size3::from(Size([size[0], size[1], 0])).into(),
+            ];
+            for (corner, (x, y)) in corners.into_iter().zip(start) {
+                let distance = transform.transform_point(corner) - Vector3::new(x, y, 0.0);
+                assert!(distance.length() < 1e-6, "{size:?} is off by {distance:?}");
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_invisibly_placed_item_that_turns_visible_gets_no_entrance_and_no_size_again() {
+    with_layout_task(async {
+        let mut item = leaf(10);
+        let visible = pinned(Vector3::ZERO, Vector3::ZERO);
+        let invisible = Anchoring {
+            visible: false,
+            ..visible
+        };
+        item.anchor_to(LocationSpace::World, invisible);
+        item.set_entrance(from_box_at(-500, [10, 10]));
+        lay_out_animating();
+
+        item.anchor_to(LocationSpace::World, visible);
+        let (mut resizes, changes) = lay_out_resizing();
+
+        assert!(shown_at_once(&changes, item.location()).is_none());
+        assert_eq!(
+            transitions_of(&changes, item.location()),
+            [(Transform::IDENTITY, Kind::Animate)]
+        );
+        assert!(resizes.take(&item).is_none());
     })
     .await;
 }
@@ -459,12 +519,13 @@ async fn an_item_attached_again_at_a_new_size_snaps_to_it() {
 }
 
 #[tokio::test]
-async fn an_entry_applies_again_when_a_detached_item_is_attached_again() {
+async fn an_entrance_applies_again_when_a_detached_item_is_attached_again() {
     with_layout_task(async {
         let mut root = root(Probe::fixed([1000, 100, 0]));
         let mut item = leaf(10);
-        item.set_entry(Entry::From(Box::new(translation(-500))));
+        lay_out_animating();
         root.insert_at(0.into(), &mut item, 40);
+        item.set_entrance(from_box_at(-500, [10, 10]));
         lay_out_animating();
         item.detach();
         lay_out_animating();
@@ -486,9 +547,10 @@ async fn a_descendant_of_an_item_attached_again_enters_again_and_snaps_to_its_fi
         let mut root = root(Probe::fixed([1000, 100, 0]));
         let mut panel = Arrangement::new(Probe::extent());
         let mut item = leaf(10);
-        item.set_entry(Entry::From(Box::new(translation(-500))));
-        panel.insert_at(0.into(), &mut item, 40);
         root.insert_at(0.into(), &mut panel, 0);
+        lay_out_animating();
+        panel.insert_at(0.into(), &mut item, 40);
+        item.set_entrance(from_box_at(-500, [20, 10]));
         let first_changes = lay_out_animating();
         let transform = shown_at_once(&first_changes, item.location())
             .expect("is shown")
@@ -669,9 +731,10 @@ async fn an_item_moved_out_from_below_a_hidden_arrangement_enters() {
         let mut root = root(Probe::fixed([1000, 100, 0]));
         let mut panel = Arrangement::new(Probe::extent());
         let mut item = leaf(10);
-        item.set_entry(Entry::From(Box::new(translation(-500))));
-        panel.insert_at(0.into(), &mut item, 40);
         root.insert_at(0.into(), &mut panel, 0);
+        lay_out_animating();
+        panel.insert_at(0.into(), &mut item, 40);
+        item.set_entrance(from_box_at(-500, [10, 10]));
         let first_changes = lay_out_animating();
         let transform = shown_at_once(&first_changes, item.location())
             .expect("is shown")
@@ -722,29 +785,11 @@ async fn arrangement_update_panics_naming_the_cause_when_its_closure_drops_a_lay
 }
 
 #[tokio::test]
-async fn a_handle_dropped_after_its_tree_does_nothing() {
+#[should_panic(expected = "No arrangement tree is installed")]
+async fn a_handle_dropped_after_its_tree_panics() {
     let item = with_layout_task(async { leaf(10) }).await;
 
     drop(item);
-}
-
-#[tokio::test]
-async fn a_handle_dropped_while_a_panic_unwinds_does_nothing() {
-    with_layout_task(async {
-        let mut arrangement = Arrangement::new(Probe::extent());
-        let mut item = leaf(10);
-        arrangement.insert_at(0.into(), &mut item, 0);
-
-        // The item drops while the panic unwinds, so its drop must leave the tree alone.
-        let unwound = panic::catch_unwind(AssertUnwindSafe(move || {
-            let _dropped_while_unwinding = item;
-            panic!("the control failed");
-        }));
-
-        assert!(unwound.is_err());
-        assert_eq!(arrangement.child_count(), 1);
-    })
-    .await;
 }
 
 #[tokio::test]
@@ -1140,10 +1185,11 @@ async fn an_item_anchored_to_a_hidden_item_is_hidden_and_enters_with_it() {
         let mut panel = Arrangement::new(Probe::extent());
         let mut anchor = leaf(10);
         let mut anchored = leaf(20);
-        anchored.set_entry(Entry::From(Box::new(translation(-500))));
         panel.insert_at(0.into(), &mut anchor, 0);
         root.insert_at(0.into(), &mut panel, 0);
+        lay_out_animating();
         anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
+        anchored.set_entrance(from_box_at(-500, [20, 10]));
         lay_out_animating();
 
         panel.detach();
@@ -1240,7 +1286,7 @@ async fn an_outposts_resize_reaches_its_owners_size_walk() {
         outpost.anchor_outpost(
             LocationSpace::World,
             pinned(Vector3::ZERO, Vector3::ZERO),
-            &owner,
+            owner.to_ref(),
         );
         lay_out_animating();
 
@@ -1249,18 +1295,6 @@ async fn an_outposts_resize_reaches_its_owners_size_walk() {
 
         assert!(resizes.affects(&owner));
         assert!(resizes.affects(&root));
-    })
-    .await;
-}
-
-#[tokio::test]
-#[should_panic(expected = "A detached layout item has no owner")]
-async fn owned_by_panics_on_a_detached_item() {
-    with_layout_task(async {
-        let mut outpost = leaf(10);
-        let owner = leaf(10);
-
-        outpost.owned_by(&owner);
     })
     .await;
 }
@@ -1276,7 +1310,7 @@ async fn a_resize_that_follows_a_dropped_owner_panics() {
         outpost.anchor_outpost(
             LocationSpace::World,
             pinned(Vector3::ZERO, Vector3::ZERO),
-            &owner,
+            owner.to_ref(),
         );
         lay_out_animating();
 
@@ -1298,7 +1332,7 @@ async fn a_resize_of_an_outpost_whose_owner_hangs_from_a_detached_item_panics() 
         outpost.anchor_outpost(
             LocationSpace::World,
             pinned(Vector3::ZERO, Vector3::ZERO),
-            &owner,
+            owner.to_ref(),
         );
 
         lay_out_animating();
@@ -1321,15 +1355,14 @@ async fn anchor_to_panics_when_it_would_close_a_cycle() {
 
 #[tokio::test]
 #[should_panic(expected = "would close a cycle")]
-async fn owned_by_panics_when_it_would_close_a_cycle_of_owners() {
+async fn anchor_outpost_panics_when_it_would_close_a_cycle_of_owners() {
     with_layout_task(async {
         let mut first = leaf(10);
         let mut second = leaf(10);
-        first.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
-        second.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
-        first.owned_by(&second);
+        let anchoring = pinned(Vector3::ZERO, Vector3::ZERO);
+        first.anchor_outpost(LocationSpace::World, anchoring, second.to_ref());
 
-        second.owned_by(&first);
+        second.anchor_outpost(LocationSpace::World, anchoring, first.to_ref());
     })
     .await;
 }
@@ -1340,8 +1373,8 @@ async fn insert_at_panics_when_its_owner_chain_would_close_a_cycle() {
     with_layout_task(async {
         let mut arrangement = Arrangement::new(Probe::extent());
         let mut owner = leaf(10);
-        arrangement.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
-        arrangement.owned_by(&owner);
+        let anchoring = pinned(Vector3::ZERO, Vector3::ZERO);
+        arrangement.anchor_outpost(LocationSpace::World, anchoring, owner.to_ref());
 
         arrangement.insert_at(0.into(), &mut owner, 0);
     })
@@ -1403,24 +1436,15 @@ async fn the_nearer_item_is_hit() {
     .await;
 }
 
-/// The winners lie behind the others by half the epsilon, as rounding may place them.
+/// The winner lies behind the other by half the epsilon, as rounding may place it.
 #[tokio::test]
-async fn of_coplanar_items_the_higher_hit_layer_wins_and_then_the_higher_link_count() {
+async fn of_coplanar_items_the_higher_link_count_wins() {
     with_layout_task(async {
-        let mut covered = target_at_depth(LocationSpace::World, 0.0);
+        let covered = target_at_depth(LocationSpace::World, 0.0);
         let covering = target_at_depth(covered.to_ref(), z_behind(0.5 * COPLANAR_T_EPSILON));
         lay_out_animating();
+
         assert_eq!(item_hit_at(5.0), Some(covering.to_ref()));
-
-        covered.set_hit_layer(1);
-
-        assert_eq!(item_hit_at(5.0), Some(covered.to_ref()));
-
-        let mut behind = target_at_depth(LocationSpace::World, z_behind(COPLANAR_T_EPSILON / 2.0));
-        behind.set_hit_layer(2);
-        lay_out_animating();
-
-        assert_eq!(item_hit_at(5.0), Some(behind.to_ref()));
     })
     .await;
 }
@@ -1428,12 +1452,11 @@ async fn of_coplanar_items_the_higher_hit_layer_wins_and_then_the_higher_link_co
 #[tokio::test]
 async fn a_hit_coplanar_only_with_one_behind_the_nearest_never_wins() {
     with_layout_task(async {
-        let depths = [0.0, 0.8, 1.6].map(|epsilons| z_behind(epsilons * COPLANAR_T_EPSILON));
-        let [_nearest, coplanar, _behind] = [0, 1, 2].map(|index| {
-            let mut item = target_at_depth(LocationSpace::World, depths[index]);
-            item.set_hit_layer(index as i16);
-            item
-        });
+        // Each lies behind the one it is anchored to, and has the higher link count.
+        let step = z_behind(0.8 * COPLANAR_T_EPSILON);
+        let nearest = target_at_depth(LocationSpace::World, 0.0);
+        let coplanar = target_at_depth(nearest.to_ref(), step);
+        let _behind = target_at_depth(coplanar.to_ref(), step);
         lay_out_animating();
 
         assert_eq!(item_hit_at(5.0), Some(coplanar.to_ref()));
@@ -1451,11 +1474,10 @@ async fn items_in_one_plane_stay_coplanar_at_deep_nesting() {
             Quaternion::from_rotation_y(0.7),
             DEEP,
         );
-        let mut covered = coplanar_target(LocationSpace::World, plane);
-        covered.set_hit_layer(1);
-        // At this inset, rounding puts the covering item about 1e-9 in front of `covered`.
-        let inset = Transform::new((-23.1, -23.1, 0.0), Quaternion::IDENTITY, 0.37);
-        let _covering = coplanar_target(covered.to_ref(), inset);
+        let covered = coplanar_target(LocationSpace::World, plane);
+        // At this inset, rounding puts the covering item slightly behind `covered`.
+        let inset = Transform::new((-26.8, -23.1, 0.0), Quaternion::IDENTITY, 0.37);
+        let covering = coplanar_target(covered.to_ref(), inset);
         lay_out_animating();
 
         let look_at = Transform {
@@ -1468,7 +1490,7 @@ async fn items_in_one_plane_stay_coplanar_at_deep_nesting() {
         let geometry = RenderGeometry::new(SizePx::new(1000, 700), camera);
         let ray = geometry.camera_ray(Point::new(530.0, 370.0));
         let hit = hit_test::<()>(&ray.expect("The surface is not empty"));
-        assert_eq!(hit.map(|hit| hit.item), Some(covered.to_ref()));
+        assert_eq!(hit.map(|hit| hit.item), Some(covering.to_ref()));
     })
     .await;
 }
@@ -1537,7 +1559,7 @@ async fn a_visible_outpost_of_an_invisible_owner_is_hit() {
                 ..anchoring
             },
         );
-        outpost.anchor_outpost(LocationSpace::World, anchoring, &owner);
+        outpost.anchor_outpost(LocationSpace::World, anchoring, owner.to_ref());
         owner.set_hit_target("owner");
         outpost.set_hit_target("outpost");
         lay_out_animating();
@@ -1545,30 +1567,6 @@ async fn a_visible_outpost_of_an_invisible_owner_is_hit() {
         let hit = hit_test(&camera_ray_at(5.0)).expect("The outpost is hit");
 
         assert_eq!((hit.item, hit.target), (outpost.to_ref(), "outpost"));
-    })
-    .await;
-}
-
-#[tokio::test]
-async fn a_clipping_item_limits_hits_on_what_it_contains_but_not_on_what_is_anchored_inside() {
-    with_layout_task(async {
-        let mut list = root(Probe::fixed([20, 10, 0]));
-        let mut group = Arrangement::new(Probe::extent());
-        let mut row = leaf(40);
-        let mut popover = leaf(10);
-        list.insert_at(0.into(), &mut group, 0);
-        group.insert_at(0.into(), &mut row, 0);
-        popover.anchor_to(row.to_ref(), pinned(Vector3::X, Vector3::X));
-        row.set_hit_target(());
-        lay_out_animating();
-        assert_eq!(item_hit_at(35.0), Some(row.to_ref()));
-
-        list.set_clips_contained_hits(true);
-
-        assert_eq!(item_hit_at(15.0), Some(row.to_ref()));
-        assert_eq!(item_hit_at(35.0), None);
-        popover.set_hit_target(());
-        assert_eq!(item_hit_at(35.0), Some(popover.to_ref()));
     })
     .await;
 }
@@ -1639,8 +1637,8 @@ async fn a_hit_test_allocates_nothing_once_warm() {
 /// The tolerance ADR 0052 sets for coplanar hits.
 const COPLANAR_T_EPSILON: f64 = 1e-7;
 
-/// A rule that places each child at the x offset its input names and counts its calls, so a test
-/// sees which arrangements a run measured and placed.
+/// A layouter that places each child at the x offset its input names and counts its calls, so a
+/// test sees which arrangements a run measured and placed.
 #[derive(Debug, Default)]
 struct Probe {
     /// The size it measures whatever its children measure, so a change below it ends there.
@@ -1728,9 +1726,13 @@ impl SizeRecorder {
     }
 }
 
-impl Control for SizeRecorder {
-    fn layout_item(&self) -> &LayoutItem {
-        &self.item
+impl ControlPart for SizeRecorder {
+    fn layout_item(&self) -> LayoutItemRef {
+        self.item.to_ref()
+    }
+
+    fn layout_item_mut(&mut self) -> &mut LayoutItem {
+        &mut self.item
     }
 
     fn apply_layout(&mut self, resizes: &mut Resizes) {
@@ -1748,9 +1750,13 @@ struct Panel {
     child: SizeRecorder,
 }
 
-impl Control for Panel {
-    fn layout_item(&self) -> &LayoutItem {
-        &self.item
+impl ControlPart for Panel {
+    fn layout_item(&self) -> LayoutItemRef {
+        self.item.to_ref()
+    }
+
+    fn layout_item_mut(&mut self) -> &mut LayoutItem {
+        &mut self.item
     }
 
     fn apply_layout(&mut self, resizes: &mut Resizes) {
@@ -1785,10 +1791,20 @@ fn leaf(width: u32) -> Leaf {
 }
 
 /// Creates an arrangement anchored to the world's origin, from which a run places its children.
-fn root(rule: Probe) -> Arrangement<Probe> {
-    let mut root = Arrangement::new(rule);
+fn root(layouter: Probe) -> Arrangement<Probe> {
+    let mut root = Arrangement::new(layouter);
     root.anchor_to(LocationSpace::World, pinned(Vector3::ZERO, Vector3::ZERO));
     root
+}
+
+/// Returns the entrance out of a box of `size` whose origin is at `x` in the world.
+fn from_box_at(x: i32, size: [u32; 2]) -> LayoutItemEntrance {
+    let size = Size3::from(Size([size[0], size[1], 0]));
+    LayoutItemEntrance::FromBox(Box::new(TargetBox {
+        bounds: TransformedBox::new(translation(x).pivoted_at(size.center()), size),
+        space: LocationSpace::World,
+        visible: true,
+    }))
 }
 
 /// Creates a leaf like `leaf_at_depth` with a hit target.
@@ -1857,12 +1873,11 @@ fn pinned(anchor_point: Vector3, item_point: Vector3) -> Anchoring {
     Anchoring {
         anchor_point,
         item_point,
-        transform: Transform::IDENTITY,
-        visible: true,
+        ..Anchoring::default()
     }
 }
 
-/// Creates a root with leaves whose widths are their offsets, so the rule's inputs and the
+/// Creates a root with leaves whose widths are their offsets, so the layouter's inputs and the
 /// children's sizes show the same order.
 fn root_with_children_at(offsets: [i32; 3]) -> (Arrangement<Probe>, [Leaf; 3]) {
     let mut root = root(Probe::extent());
@@ -1875,17 +1890,17 @@ fn root_with_children_at(offsets: [i32; 3]) -> (Arrangement<Probe>, [Leaf; 3]) {
 
 fn inputs_and_widths(arrangement: &Arrangement<Probe>) -> (Vec<i32>, Vec<i32>) {
     arrangement
-        .read(|rule, children| {
+        .read(|layouter, children| {
             let widths = children.iter().map(|child| child.size[0] as i32).collect();
-            (rule.offsets.clone(), widths)
+            (layouter.offsets.clone(), widths)
         })
         .expect("Every child is a leaf")
 }
 
-/// Returns how often the arrangement's rule measured and placed.
+/// Returns how often the arrangement's layouter measured and placed.
 fn calls_of(arrangement: &Arrangement<Probe>) -> (u32, u32) {
     arrangement
-        .read(|rule, _| (rule.measures.get(), rule.places.get()))
+        .read(|layouter, _| (layouter.measures.get(), layouter.places.get()))
         .expect("Every child arrangement was measured")
 }
 

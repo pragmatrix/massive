@@ -80,7 +80,10 @@ impl LayoutItemRecords {
         self.anchored.of(key)
     }
 
-    /// See [`ArrangementTree::is_shown`](super::ArrangementTree::is_shown).
+    /// Returns whether the last run placed the item `key` and everything above it visibly.
+    ///
+    /// An item that got a new parent or anchor since then counts as shown when it was visible
+    /// itself.
     pub fn is_shown(&self, key: LayoutItemKey) -> bool {
         let Some(mut record) = self.get(key) else {
             return false;
@@ -124,6 +127,41 @@ impl LayoutItemRecords {
         })
     }
 
+    /// Returns `target` relative to where the last run placed the parent of the item `key`.
+    ///
+    /// Without it, an entrance would start in the wrong place as soon as the parent is not at the
+    /// origin of its coordinate space.
+    ///
+    /// Returns `None` when no run has placed the parent there yet, or when `target` is in another
+    /// coordinate space.
+    ///
+    /// Panics when the item is not attached.
+    pub fn relative_to_parent(
+        &self,
+        key: LayoutItemKey,
+        target: &TargetBox,
+    ) -> Option<TransformedBox> {
+        let parent = match &self[key].link {
+            Link::Detached => panic!(
+                "A detached layout item has no parent that an entrance can start from: insert or \
+                 anchor it first (ADR 0055)"
+            ),
+            Link::Contained { parent } => *parent,
+            Link::Anchored { to, .. } => match to.0 {
+                Anchor::Space(space) => return (space == target.space).then_some(target.bounds),
+                Anchor::LayoutItem(anchor) => anchor.key(),
+            },
+        };
+        let parent = self.target_box(parent)?;
+        if parent.space != target.space {
+            return None;
+        }
+        Some(TransformedBox::new(
+            parent.bounds.pivoted_at_origin().inverse() * target.bounds.transform,
+            target.bounds.size,
+        ))
+    }
+
     /// Returns whether the item's location is below the parent or anchor that its link names.
     ///
     /// It is not from the moment the item got a new link until a run places it there.
@@ -131,7 +169,7 @@ impl LayoutItemRecords {
         let location_of = |key: LayoutItemKey| LocationParent::from(self[key].location.id());
         let linked_to = match &record.link {
             Link::Detached => return false,
-            Link::Contained { parent, .. } => location_of(*parent),
+            Link::Contained { parent } => location_of(*parent),
             Link::Anchored { to, .. } => match to.0 {
                 Anchor::Space(space) => space.into(),
                 Anchor::LayoutItem(anchor) => location_of(anchor.key()),
@@ -192,8 +230,18 @@ impl LayoutItemRecords {
     }
 
     /// Returns whether `to` is `from` or one of its direct or indirect owners.
-    fn leads_to(&self, from: LayoutItemKey, to: LayoutItemKey) -> bool {
-        iter::successors(Some(from), |&key| self.get(key)?.link.next_owner()).any(|key| key == to)
+    pub fn leads_to(&self, from: LayoutItemKey, to: LayoutItemKey) -> bool {
+        self.outward(from).any(|key| key == to)
+    }
+
+    /// Returns the item `key` and its direct and indirect owners, from the inside out.
+    ///
+    /// Following the parents and anchors instead would miss what an item is inside of when it is
+    /// anchored elsewhere.
+    ///
+    /// Ends with the first that was dropped.
+    pub fn outward(&self, key: LayoutItemKey) -> impl Iterator<Item = LayoutItemKey> {
+        iter::successors(Some(key), |&key| self.get(key)?.link.next_owner())
     }
 
     /// Panics if attaching the item `key` to `above`, with `owner` as its owner, would put it below

@@ -9,15 +9,15 @@ use std::collections::BinaryHeap;
 
 use massive_animation::AnimationMode;
 use massive_context as task_context;
-use massive_geometry::{Size3, Transform};
+use massive_geometry::{Size3, Transform, TransformedBox, Vector3};
 use massive_layout::{ChildPlacement, LayoutScratch, MeasuredLayout, Placement, Rect, Size};
 use massive_motion::{AnimationAllocation, MotionProfile};
 use massive_scene::{LocationParent, Presence, TransitionKind, TransitionTiming};
 
 use super::layout_item_records::{LayoutItemRecords, LinkCount};
 use super::{
-    Anchor, ArrangementTree, Entry, Hit, LayoutItemKey, LayoutItemKind, LayoutItemRecord,
-    LayoutItemRef, Link, MEASURED, NewSize, Resizes, anchored_presence,
+    Anchor, ArrangementTree, Hit, LayoutItemKey, LayoutItemKind, LayoutItemRecord, LayoutItemRef,
+    Link, MEASURED, Resize, Resizes, anchored_presence,
 };
 
 /// Buffers that layout runs and hit tests reuse, so they do not allocate.
@@ -102,7 +102,7 @@ impl ArrangementTree {
             let size_changed = scratch.measure(records, key);
             match records[key].link {
                 Link::Detached => {}
-                Link::Contained { parent, .. } if size_changed => {
+                Link::Contained { parent } if size_changed => {
                     scratch
                         .measure_order
                         .push((LinkCount(link_count.0 - 1), parent));
@@ -137,7 +137,8 @@ impl ArrangementTree {
         }
     }
 
-    /// Lets the placed items that were passed to [`Self::follow`] follow their leaders.
+    /// Lets the placed items follow the leaders that they got with
+    /// [`LayoutItem::follow`](super::LayoutItem::follow).
     fn start_following(&mut self) {
         let Self {
             records, next_run, ..
@@ -196,12 +197,12 @@ impl Scratch {
             LayoutItemKind::Leaf { .. } => true,
             LayoutItemKind::Arrangement {
                 measured,
-                rule,
+                layouter,
                 needs_place,
                 ..
             } => {
                 *needs_place = true;
-                let new = rule.measure(&self.measurements, &mut self.layout);
+                let new = layouter.measure(&self.measurements, &mut self.layout);
                 measured.replace(new) != Some(new)
             }
         }
@@ -279,7 +280,7 @@ impl LayoutRun<'_> {
         let (
             LayoutItemKind::Arrangement {
                 measured,
-                rule,
+                layouter,
                 needs_place,
                 ..
             },
@@ -294,7 +295,7 @@ impl LayoutRun<'_> {
             scratch.measurements.len(),
             Placement::new(Transform::IDENTITY, Rect::EMPTY),
         );
-        rule.place(
+        layouter.place(
             ChildPlacement::new(
                 parent_size,
                 measured.expect(MEASURED).size,
@@ -340,12 +341,8 @@ impl LayoutRun<'_> {
         }
 
         if resized {
-            let new_size = if entering {
-                NewSize::First
-            } else {
-                NewSize::Changed
-            };
-            self.report_resize(key, new_size);
+            let snaps = entering || !self.records.is_shown(key);
+            self.report_resize(key, Resize { size, snaps });
             // Items anchored to it depend on its size. If it only moves, they move along, because
             // their locations are below its location.
             for &item in self.records.anchored_to(key) {
@@ -362,7 +359,7 @@ impl LayoutRun<'_> {
         }
     }
 
-    /// Makes an item appear that was not placed, in the way its `Entry` says.
+    /// Makes an item appear that was not placed, in its place or out of its `entrance_box`.
     fn enter(
         &mut self,
         key: LayoutItemKey,
@@ -372,12 +369,12 @@ impl LayoutRun<'_> {
     ) {
         let record = &self.records[key];
         // The location appears at `shown_at`, and `transition` then moves it.
-        let (shown_at, transition) = match &record.entry {
-            Entry::AtOnce => (presence, None),
-            Entry::From(origin) => match transition_timing(self.motion_profile) {
+        let (shown_at, transition) = match &record.entrance_box {
+            None => (presence, None),
+            Some(origin) => match transition_timing(self.motion_profile) {
                 Some(timing) => {
                     let shown_at = Presence {
-                        transform: **origin,
+                        transform: entrance_transform(origin, size),
                         ..presence
                     };
                     (shown_at, Some(TransitionKind::Animate(timing)))
@@ -431,9 +428,9 @@ impl LayoutRun<'_> {
 
     /// Lists the item `key` in `resizes`, and its owners, so the size walk leads from the outermost
     /// control to the item's control.
-    fn report_resize(&mut self, key: LayoutItemKey, new_size: NewSize) {
+    fn report_resize(&mut self, key: LayoutItemKey, resize: Resize) {
         let mut current = key;
-        let mut is_new = self.resizes.insert(key, new_size);
+        let mut is_new = self.resizes.insert(key, Some(resize));
         while is_new {
             let link = &self.records[current].link;
             assert!(
@@ -505,4 +502,21 @@ fn transition_timing(motion_profile: MotionProfile) -> Option<TransitionTiming> 
             motion_profile,
         }),
     }
+}
+
+/// Returns where an item of `size` starts in the middle of `origin`, as large as fits into it.
+///
+/// Without it, an item with other proportions than `origin` would start larger than the box it
+/// comes out of.
+fn entrance_transform(origin: &TransformedBox, size: Size<3>) -> Transform {
+    let size = Size3::from(size);
+    let (available, needed) = (Vector3::from(origin.size), Vector3::from(size));
+    let fit = [(available.x, needed.x), (available.y, needed.y)]
+        .into_iter()
+        // An item fits along an axis it has no extent along, whatever its scale is.
+        .filter(|&(_, needed)| needed > 0.0)
+        .map(|(available, needed)| available / needed)
+        .reduce(f64::min)
+        .unwrap_or(1.0);
+    TransformedBox::new(origin.transform * Transform::from_scale(fit), size).pivoted_at_origin()
 }

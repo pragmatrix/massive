@@ -31,29 +31,23 @@ impl DesktopControl {
     pub fn new(mut root: ProjectControl, window_size: SizePx) -> Self {
         assert_eq!(root.id(), ProjectId::ROOT);
         let mut item = Arrangement::new(VStack::default());
-        item.anchor_to(
-            LocationSpace::World,
-            Anchoring {
-                anchor_point: Vector3::ZERO,
-                item_point: Vector3::ZERO,
-                transform: Transform::IDENTITY,
-                visible: true,
-            },
-        );
+        item.anchor_to(LocationSpace::World, Anchoring::default());
         item.insert_at(0.into(), root.layout_item_mut(), ());
 
         let mut viewport = Leaf::new(LayoutSize::from(window_size));
         viewport.anchor_outpost(
             LocationSpace::Camera,
             Anchoring {
-                anchor_point: Vector3::ZERO,
                 item_point: Vector3::new(0.5, 0.5, 0.0),
-                transform: Transform::IDENTITY,
-                visible: true,
+                ..Anchoring::default()
             },
-            &item,
+            item.to_ref(),
         );
-        let badge = Badge::new(viewport.to_ref(), BadgeStyle::default());
+        let badge_style = BadgeStyle::default();
+        let mut badge = Badge::new(badge_style);
+        badge
+            .layout_item_mut()
+            .anchor_to(viewport.to_ref(), badge_style.anchoring());
 
         Self {
             item,
@@ -185,7 +179,7 @@ impl DesktopControl {
                 .view()
                 .layout_item(),
         };
-        Some(item.to_ref())
+        Some(item)
     }
 
     /// Finds the control of `content` by following the configuration from the root project.
@@ -231,9 +225,13 @@ impl DesktopControl {
     }
 }
 
-impl Control for DesktopControl {
-    fn layout_item(&self) -> &LayoutItem {
-        &self.item
+impl ControlPart for DesktopControl {
+    fn layout_item(&self) -> LayoutItemRef {
+        self.item.to_ref()
+    }
+
+    fn layout_item_mut(&mut self) -> &mut LayoutItem {
+        &mut self.item
     }
 
     fn apply_layout(&mut self, resizes: &mut Resizes) {

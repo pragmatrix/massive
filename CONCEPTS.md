@@ -214,7 +214,7 @@ the zoom level. The first that knows answers with a camera.
 **Solves:** A click reaches the control the user sees at that place, also in 3D and while dragging
 beyond its edge.
 
-**Terms:** hit target, hit layer, link count, control id
+**Terms:** hit target, link count, control id
 
 **How it works:** The window position becomes a ray. It hits a control at its outermost layout item,
 and the nearest hit wins. The answer is a control id.
@@ -222,8 +222,7 @@ and the nearest hit wins. The answer is a control id.
 **Rules:**
 
 - Parts are not hit themselves, so a click on a title bar goes to the control that holds it.
-- At the same distance, the higher hit layer wins, then the higher link count, so an item wins over
-  what it covers.
+- At the same distance, the higher link count wins, so an item wins over what it covers.
 - A control decides whether a ray can hit it, those inside it, both, or neither. The ray passes
   through the others, and no control inside can undo what an outer one excludes.
 - While a control has captured the pointer, the ray meets the plane of that control, also outside
@@ -241,8 +240,7 @@ and the nearest hit wins. The answer is a control id.
   meets the plane of a rectangle also outside its bounds, as here.
 - Bevy's [`PointerHits`](https://docs.rs/bevy_picking/latest/bevy_picking/backend/struct.PointerHits.html)
   are sorted by layer first and by distance second. **Difference:** here the distance comes first,
-  because controls stand in one 3D space, where the nearer one covers the other. A hit layer decides
-  only between controls in the same plane.
+  because controls stand in one 3D space, where the nearer one covers the other.
 - React Native's [`pointerEvents`](https://reactnative.dev/docs/view#pointerevents) has the same
   four cases: `auto`, `box-only`, `box-none`, and `none`.
 

@@ -1,60 +1,65 @@
 //! Hit testing: finding the layout item under a ray from the camera (ADR 0052).
 
 use std::any::Any;
+use std::mem;
 
 use massive_geometry::RayHit;
 use massive_scene::{CameraRay, LocationSpace};
 
 use super::layout_item_records::LayoutItemRecords;
-use super::{ArrangementTree, Hit, LayoutItemKey, LayoutItemRef, Link, TargetBox};
+use super::{ArrangementTree, Hit, LayoutItem, LayoutItemKey, LayoutItemRef, TargetBox, with_tree};
 
 /// Hits whose `t` differs by less count as coplanar, because rounding separates hits in one plane.
 ///
 /// It is about 0.005 px of depth in a window 1000 px high.
 const COPLANAR_T_EPSILON: f64 = 1e-7;
 
+impl LayoutItem {
+    /// Makes the item hittable.
+    ///
+    /// A hit test returns `target`, which says what the item stands for.
+    pub fn set_hit_target(&mut self, target: impl Any + Send + Sync) {
+        with_tree(|tree| {
+            let key = tree.live_key(self.item);
+            tree.hit_targets.insert(key, Box::new(target));
+        });
+    }
+
+    /// Makes a hit test pass through the item again.
+    pub fn clear_hit_target(&mut self) {
+        with_tree(|tree| {
+            let key = tree.live_key(self.item);
+            tree.hit_targets.remove(key);
+        });
+    }
+}
+
 impl ArrangementTree {
-    /// See [`LayoutItem::set_hit_target`](super::LayoutItem::set_hit_target).
-    pub fn set_hit_target(&mut self, item: LayoutItemRef, target: impl Any + Send + Sync) {
-        let key = self.live_key(item);
-        self.hit_targets.insert(key, Box::new(target));
-    }
-
-    /// See [`LayoutItem::set_hit_layer`](super::LayoutItem::set_hit_layer).
-    pub fn set_hit_layer(&mut self, item: LayoutItemRef, layer: i16) {
-        let key = self.live_key(item);
-        self.records[key].hit_layer = layer;
-    }
-
-    /// See [`LayoutItem::set_clips_contained_hits`](super::LayoutItem::set_clips_contained_hits).
-    pub fn set_clips_contained_hits(&mut self, item: LayoutItemRef, clips: bool) {
-        let key = self.live_key(item);
-        self.records[key].clips_contained_hits = clips;
-    }
-
     /// See [`current_layout::hit_test`](crate::arrangement_tree::current_layout::hit_test).
     pub fn hit_test<T: Any + Clone>(&mut self, camera_ray: &CameraRay) -> Option<Hit<T>> {
-        let Self {
-            records,
-            hit_targets,
-            scratch,
-            ..
-        } = self;
-        scratch.hits.clear();
-        scratch.hits.extend(
-            hit_targets
-                .keys()
-                .filter_map(|key| records.hit_item(camera_ray, key)),
-        );
+        let hits = self.collect_hits(camera_ray, |_, _| true);
+        self.frontmost_target(hits)
+    }
 
+    /// Returns all hits on `item` and what is inside it, for [`Self::frontmost_target`].
+    pub fn hits_inside(&mut self, camera_ray: &CameraRay, item: LayoutItemRef) -> Vec<Hit<()>> {
+        self.collect_hits(camera_ray, |records, hit| records.leads_to(hit, item.key()))
+    }
+
+    /// Returns the frontmost of `hits` with its target.
+    ///
+    /// Keeps the memory of `hits` for the next hit test, which would otherwise allocate.
+    pub fn frontmost_target<T: Any + Clone>(&mut self, hits: Vec<Hit<()>>) -> Option<Hit<T>> {
+        let frontmost = self.records.frontmost_hit(&hits);
+        self.scratch.hits = hits;
         let Hit {
             item,
             target: (),
             local_pos,
             t,
             space,
-        } = records.frontmost_hit(&scratch.hits)?;
-        let target: &T = hit_targets[item.key()]
+        } = frontmost?;
+        let target: &T = self.hit_targets[item.key()]
             .downcast_ref()
             .expect("A hit target is read as the type it was set with");
         Some(Hit {
@@ -65,6 +70,26 @@ impl ArrangementTree {
             space,
         })
     }
+
+    /// Returns the hits under `camera_ray` on the items that `is_candidate` accepts.
+    ///
+    /// `is_candidate` is asked only about items that the ray hits.
+    fn collect_hits(
+        &mut self,
+        camera_ray: &CameraRay,
+        is_candidate: impl Fn(&LayoutItemRecords, LayoutItemKey) -> bool,
+    ) -> Vec<Hit<()>> {
+        let mut hits = mem::take(&mut self.scratch.hits);
+        hits.clear();
+        let records = &self.records;
+        hits.extend(
+            self.hit_targets
+                .keys()
+                .filter_map(|key| records.hit_item(camera_ray, key))
+                .filter(|hit| is_candidate(records, hit.item.key())),
+        );
+        hits
+    }
 }
 
 impl LayoutItemRecords {
@@ -73,10 +98,6 @@ impl LayoutItemRecords {
         let item = LayoutItemRef::new(key);
         let target = self.target_box(key).filter(|target| target.visible)?;
         let RayHit { t, local_pos } = intersect(camera_ray, &target)?;
-        // Checked last, because it walks up the tree and few items get here.
-        if self.is_hit_clipped_by_container(camera_ray, key) {
-            return None;
-        }
         Some(Hit {
             item,
             target: (),
@@ -86,29 +107,9 @@ impl LayoutItemRecords {
         })
     }
 
-    /// Returns whether `camera_ray` misses the box of a clipping container of the item `key`.
-    ///
-    /// An anchor is not a container.
-    fn is_hit_clipped_by_container(&self, camera_ray: &CameraRay, key: LayoutItemKey) -> bool {
-        let mut current = key;
-        while let Link::Contained { parent, .. } = self[current].link {
-            if self[parent].clips_contained_hits {
-                let clip = self
-                    .target_box(parent)
-                    .expect("An item with a target box has one for every item above it");
-                if intersect(camera_ray, &clip).is_none() {
-                    return true;
-                }
-            }
-            current = parent;
-        }
-        false
-    }
-
     /// Returns the frontmost hit.
     ///
-    /// Of several in one plane, the one on the highest hit layer wins, and then the one with the
-    /// most parents and anchors above it.
+    /// Of several in one plane, the one with the most parents and anchors above it wins.
     fn frontmost_hit(&self, hits: &[Hit<()>]) -> Option<Hit<()>> {
         let in_world_space = |hit: &Hit<()>| match hit.space {
             LocationSpace::Camera => false,
@@ -126,7 +127,7 @@ impl LayoutItemRecords {
             .max_by_key(|hit| {
                 let key = hit.item.key();
                 // The key keeps the result stable when everything else is equal.
-                (self[key].hit_layer, self.link_count_of(key), key)
+                (self.link_count_of(key), key)
             })
             .copied()
     }

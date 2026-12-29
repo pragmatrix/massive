@@ -2,7 +2,7 @@
 
 use anyhow::Result;
 
-use massive_controls::{Control, current_layout};
+use massive_controls::{ControlPart, current_layout};
 
 use super::change::DesktopSystemEffect;
 use super::effects::DesktopEffect;

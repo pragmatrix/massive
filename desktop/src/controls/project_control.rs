@@ -76,10 +76,6 @@ impl ProjectControl {
         self.id
     }
 
-    pub fn layout_item_mut(&mut self) -> &mut LayoutItem {
-        &mut self.item
-    }
-
     /// See [`TitleBar::text_shapes`].
     #[cfg(test)]
     pub fn header_text_shapes(&self) -> Arc<[Shape]> {
@@ -148,9 +144,9 @@ impl ProjectControl {
 
     /// Moves the slot with `content` to `position`.
     pub fn set_slot_position(&mut self, content: SlotContent, position: SlotPosition) {
-        let slot = &self.slots[&content];
+        let slot = &mut self.slots[&content];
         self.matrix
-            .set_child_input(slot.layout_item(), (position, content));
+            .set_child_input(slot.layout_item_mut(), (position, content));
     }
 
     /// Sets the number of columns the matrix lays out (ADR 0035).
@@ -178,7 +174,7 @@ impl ProjectControl {
     /// Lets a new group appear around its slots, while the slot with `content` moves into it
     /// (ADR 0026).
     pub fn animate_in_with(&mut self, content: SlotContent) {
-        let leader = self.slots[&content].layout_item().to_ref();
+        let leader = self.slots[&content].layout_item();
         self.item.follow(leader);
         self.header.fade_in();
     }
@@ -203,9 +199,13 @@ impl ProjectControl {
     }
 }
 
-impl Control for ProjectControl {
-    fn layout_item(&self) -> &LayoutItem {
-        &self.item
+impl ControlPart for ProjectControl {
+    fn layout_item(&self) -> LayoutItemRef {
+        self.item.to_ref()
+    }
+
+    fn layout_item_mut(&mut self) -> &mut LayoutItem {
+        &mut self.item
     }
 
     fn apply_layout(&mut self, resizes: &mut Resizes) {

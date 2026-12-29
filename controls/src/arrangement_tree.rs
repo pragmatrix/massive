@@ -7,20 +7,19 @@
 //!
 //! A change of a layout item does not move anything yet. [`current_layout::lay_out`] runs layout
 //! once per transaction for everything that changed. When items got a new size, their controls then
-//! apply it in [`Control::apply_layout`](crate::Control::apply_layout).
+//! apply it in [`ControlPart::apply_layout`](crate::ControlPart::apply_layout).
 //!
 //! Layout finds the control of a resized item by walking up from the item. That fails for an item
 //! that is placed away from its control, such as a menu in an overlay. Such an item is called an
 //! outpost, and it names its owner, an item of the control it belongs to.
 
-mod arrangement;
 pub mod current_layout;
-mod layout_item;
 #[cfg(test)]
 mod tests;
 mod tree;
 
-pub use arrangement::*;
 pub use current_layout::Hit;
-pub use layout_item::*;
-pub use tree::{LayoutItem, LayoutItemRef, Resize, Resizes};
+pub use tree::{
+    Anchor, Anchoring, Arrangement, LayoutItem, LayoutItemEntrance, LayoutItemRef, Leaf, Resize,
+    Resizes, TargetBox,
+};
