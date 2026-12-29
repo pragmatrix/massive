@@ -1,4 +1,4 @@
-//! What a control needs to lay itself out and to draw itself.
+//! What a control part needs to lay itself out and to draw itself.
 //!
 //! Import with `use massive_controls::prelude::*;`.
 
@@ -11,6 +11,6 @@ pub use massive_scene::prelude::*;
 pub use massive_shapes::{self as shapes, IntoShape, Shape, Size as SizeExt};
 
 pub use crate::arrangement_tree::{
-    Anchoring, Arrangement, LayoutItem, LayoutItemEntrance, LayoutItemRef, Leaf, Resizes,
+    Anchoring, Arrangement, LayoutItem, LayoutItemRef, Leaf, Resizes,
 };
 pub use crate::control_part::ControlPart;

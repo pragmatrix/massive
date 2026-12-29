@@ -132,20 +132,15 @@ impl LayoutItemRecords {
     /// Without it, an entrance would start in the wrong place as soon as the parent is not at the
     /// origin of its coordinate space.
     ///
-    /// Returns `None` when no run has placed the parent there yet, or when `target` is in another
-    /// coordinate space.
-    ///
-    /// Panics when the item is not attached.
+    /// Returns `None` when the item is not attached, when no run has placed the parent there yet,
+    /// or when `target` is in another coordinate space.
     pub fn relative_to_parent(
         &self,
         key: LayoutItemKey,
         target: &TargetBox,
     ) -> Option<TransformedBox> {
         let parent = match &self[key].link {
-            Link::Detached => panic!(
-                "A detached layout item has no parent that an entrance can start from: insert or \
-                 anchor it first (ADR 0055)"
-            ),
+            Link::Detached => return None,
             Link::Contained { parent } => *parent,
             Link::Anchored { to, .. } => match to.0 {
                 Anchor::Space(space) => return (space == target.space).then_some(target.bounds),

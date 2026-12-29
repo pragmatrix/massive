@@ -16,9 +16,9 @@ use super::{AnyControl, Control, ControlId};
 use crate::arrangement_tree::{LayoutItemRef, current_layout};
 use crate::control_behavior::{
     CameraContext, ControlBehavior, ControlDomain, FocusReason, Hittability, KeyDelivery, KeyOrder,
-    KeyOutcome, NavigationColumn, OfferedKey,
+    KeyOutcome, NavigationColumn, OfferedKeyInput,
 };
-use crate::focus_path::PathResolver;
+use crate::focus_path::{FocusPath, PathResolver};
 use crate::key_input::KeyInput;
 
 /// The number of controls that a [`ControlPath`] holds without allocating.
@@ -81,6 +81,9 @@ impl<C: ControlBehavior<D>, D: ControlDomain> Control<C, D> {
 
     /// Returns the controls from this one to `control`.
     ///
+    /// Without it, every walk would have to find its own way from the owners of a layout item to
+    /// the controls.
+    ///
     /// Returns `None` when [`Self::find_control`] does not find `control`.
     pub fn path_to(&self, control: ControlId) -> Option<ControlPath<'_, D>> {
         let owners = control
@@ -102,7 +105,7 @@ impl<C: ControlBehavior<D>, D: ControlDomain> Control<C, D> {
     /// Offers a key to the controls from this one to the focused one, in the given order.
     ///
     /// Ends at the first control that does not pass it on.
-    pub fn offer_key(
+    pub fn offer_key_input(
         &self,
         focused: ControlId,
         input: &KeyInput,
@@ -118,12 +121,12 @@ impl<C: ControlBehavior<D>, D: ControlDomain> Control<C, D> {
             KeyOrder::FocusedFirst => unasked.next_back(),
         });
         for control in asked {
-            let key = OfferedKey {
+            let key = OfferedKeyInput {
                 input,
                 is_focused: control.id() == focused,
                 facts,
             };
-            match control.handle_key(&key) {
+            match control.handle_key_input(&key) {
                 KeyOutcome::Pass => {}
                 KeyOutcome::Consumed(command) => return KeyDelivery::Consumed(command),
                 KeyOutcome::Forward(event) => {
@@ -223,9 +226,12 @@ impl<C: ControlBehavior<D>, D: ControlDomain> Control<C, D> {
 
     /// Finds what `ray` hits in this control, and where it hits it.
     ///
-    /// Returns this control when the ray hits nothing inside, and `None` when it also misses the
-    /// plane of this control. While a control has `captured` the pointer, only the plane of that
-    /// control is tested.
+    /// Returns this control when the ray hits nothing inside, even when its
+    /// [hittability](ControlBehavior::hittability) is [`Hittability::AllButItself`]. While a
+    /// control has `captured` the pointer, only the plane of that control is tested.
+    ///
+    /// Returns `None` when the ray also misses the plane, when the control is not visible, or when
+    /// the captured one is no longer inside.
     pub fn hit_test(
         &self,
         ray: &CameraRay,
@@ -265,5 +271,18 @@ impl<C: ControlBehavior<D>, D: ControlDomain> PathResolver<ControlId> for Contro
     fn parent(&self, control: &ControlId) -> Option<ControlId> {
         let path = self.path_to(*control)?;
         path.iter().rev().nth(1).map(|parent| parent.id())
+    }
+
+    // Not the default, which asks for one parent after the other and walks down to each again.
+    fn resolve_path(&self, control: Option<&ControlId>) -> FocusPath<ControlId> {
+        let Some(&control) = control else {
+            return Vec::new().into();
+        };
+        let ids: Vec<_> = match self.path_to(control) {
+            Some(path) => path.iter().map(|control| control.id()).collect(),
+            // The router still has to tell a control that was dropped or taken that it is left.
+            None => vec![control],
+        };
+        ids.into()
     }
 }

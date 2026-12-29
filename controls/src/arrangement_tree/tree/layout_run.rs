@@ -13,6 +13,7 @@ use massive_geometry::{Size3, Transform, TransformedBox, Vector3};
 use massive_layout::{ChildPlacement, LayoutScratch, MeasuredLayout, Placement, Rect, Size};
 use massive_motion::{AnimationAllocation, MotionProfile};
 use massive_scene::{LocationParent, Presence, TransitionKind, TransitionTiming};
+use slotmap::SparseSecondaryMap;
 
 use super::layout_item_records::{LayoutItemRecords, LinkCount};
 use super::{
@@ -30,6 +31,8 @@ pub struct Scratch {
     place_order: BinaryHeap<Reverse<(LinkCount, LayoutItemKey)>>,
     /// The placed arrangements whose children still have to be placed.
     arrangements_to_place: Vec<LayoutItemKey>,
+    /// The boxes that items come out of in this run, relative to their parents.
+    entrance_boxes: SparseSecondaryMap<LayoutItemKey, TransformedBox>,
     measurements: Vec<MeasuredLayout<3>>,
     placements: Vec<Placement<Transform, 3>>,
     layout: LayoutScratch,
@@ -53,6 +56,7 @@ impl ArrangementTree {
         if !self.needs_layout() {
             return;
         }
+        self.collect_entrance_boxes();
         self.measure_changed();
         let mut run = LayoutRun {
             records: &mut self.records,
@@ -64,6 +68,28 @@ impl ArrangementTree {
         self.hide_unplaced();
         // Last, because an item that appears later in the run would stop following.
         self.start_following();
+    }
+
+    /// Fills `entrance_boxes` with the boxes that items come out of.
+    ///
+    /// Call it before anything is placed, because an entrance starts from where the parent was
+    /// before the run.
+    fn collect_entrance_boxes(&mut self) {
+        let Self {
+            records,
+            next_run,
+            scratch,
+            ..
+        } = self;
+        scratch.entrance_boxes.clear();
+        for (key, origin) in next_run.entrances.drain(..) {
+            if !records.contains(key) {
+                continue;
+            }
+            if let Some(origin) = records.relative_to_parent(key, &origin) {
+                scratch.entrance_boxes.insert(key, origin);
+            }
+        }
     }
 
     /// Measures the changed items, and the arrangements above them as long as sizes change.
@@ -359,7 +385,8 @@ impl LayoutRun<'_> {
         }
     }
 
-    /// Makes an item appear that was not placed, in its place or out of its `entrance_box`.
+    /// Makes an item appear that was not placed, in its place or out of its box in
+    /// `entrance_boxes`.
     fn enter(
         &mut self,
         key: LayoutItemKey,
@@ -367,9 +394,8 @@ impl LayoutRun<'_> {
         presence: Presence,
         size: Size<3>,
     ) {
-        let record = &self.records[key];
         // The location appears at `shown_at`, and `transition` then moves it.
-        let (shown_at, transition) = match &record.entrance_box {
+        let (shown_at, transition) = match self.scratch.entrance_boxes.get(key) {
             None => (presence, None),
             Some(origin) => match transition_timing(self.motion_profile) {
                 Some(timing) => {

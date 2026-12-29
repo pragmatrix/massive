@@ -94,8 +94,13 @@ impl<C: ControlBehavior<D>, D: ControlDomain> fmt::Debug for ControlLayout<C, D>
 }
 
 /// One member of a control's layout: a part, or all children together.
+///
+/// Without it, a layout could not place the children between two parts.
 pub struct ControlLayoutMember<C: ControlBehavior<D>, D: ControlDomain>(LayoutMemberKind<C, D>);
 
+/// Which member of the layout a [`ControlLayoutMember`] stands for.
+///
+/// Without it, the variants would be public, and with them how a member is stored.
 enum LayoutMemberKind<C: ControlBehavior<D>, D: ControlDomain> {
     Part(PartAccess<C>),
     Children(Box<AnyChildLayouter<C, D>>),
@@ -141,15 +146,17 @@ struct ControlAssembly<'a, C: ControlBehavior<D>, D: ControlDomain> {
 impl<C: ControlBehavior<D>, D: ControlDomain> ControlAssembly<'_, C, D> {
     /// Returns the layout item of `member`, and records the member as placed.
     ///
-    /// Panics if `member` is the children and they were placed already.
+    /// Panics if `member` was placed already.
     fn place(&mut self, member: ControlLayoutMember<C, D>) -> &mut LayoutItem {
         match member.0 {
             LayoutMemberKind::Part(part) => {
                 let placed = part(self.content);
-                self.placed_parts.push(PlacedPart {
-                    part,
-                    item: placed.layout_item(),
-                });
+                let item = placed.layout_item();
+                assert!(
+                    self.placed_parts.iter().all(|placed| placed.item != item),
+                    "The layout of a control names a part more than once (ADR 0055)"
+                );
+                self.placed_parts.push(PlacedPart { part, item });
                 placed.layout_item_mut()
             }
             LayoutMemberKind::Children(layouter) => {
@@ -162,7 +169,7 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlAssembly<'_, C, D> {
 /// Creates a control from its parts.
 ///
 /// `input` is what the child layouter needs to know about the control. Panics if `layout` names the
-/// children more than once.
+/// children or a part more than once.
 pub fn assemble_control<C: ControlBehavior<D>, D: ControlDomain>(
     mut content: C,
     input: ControlLayoutInput<C, D>,

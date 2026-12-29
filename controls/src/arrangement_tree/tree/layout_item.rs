@@ -58,21 +58,19 @@ impl LayoutItem {
         });
     }
 
-    /// Sets how the item appears.
+    /// Lets the item come out of `origin` if the next layout run makes it appear.
     ///
-    /// Call it after the item was inserted and before the layout run that places it.
+    /// Without it, a new item appears in its place and does not show where it comes from, such as
+    /// the item that it was started from.
     ///
-    /// Panics if the item comes out of a box and is not attached.
-    pub fn set_entrance(&mut self, entrance: LayoutItemEntrance) {
+    /// The item starts in the middle of `origin`, as large as fits into it. It appears in its place
+    /// when no run has placed its parent yet, or when `origin` is in another coordinate space.
+    ///
+    /// An item that only turns visible again was placed all along, so it moves on from its place.
+    pub fn enter_from(&mut self, origin: TargetBox) {
         with_tree(|tree| {
             let key = tree.live_key(self.item);
-            tree.records[key].entrance_box = match entrance {
-                LayoutItemEntrance::AtOnce => None,
-                LayoutItemEntrance::FromBox(origin) => {
-                    let relative = tree.records.relative_to_parent(key, &origin);
-                    relative.map(Box::new)
-                }
-            };
+            tree.next_run.entrances.push((key, origin));
         });
     }
 
@@ -210,21 +208,6 @@ impl Default for Anchoring {
             visible: true,
         }
     }
-}
-
-/// Where a layout item's animation starts when a run places it and the run before did not.
-///
-/// It lets a new item show where it comes from, such as the item that it was started from.
-///
-/// An item that only turns visible again was placed all along, so it moves on from its place.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub enum LayoutItemEntrance {
-    /// The item appears in its place.
-    #[default]
-    AtOnce,
-    /// The item starts in the middle of this box, as large as fits into it.
-    // Boxed, because every item stores an entrance and few use this one.
-    FromBox(Box<TargetBox>),
 }
 
 /// Where a layout item is once its animations have ended, as of the last layout run.

@@ -1,6 +1,7 @@
 mod matrix;
 
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 #[cfg(test)]
 use std::sync::Arc;
 
@@ -40,7 +41,7 @@ impl ProjectControl {
         id: ProjectId,
         header_text: &str,
         mcp_activation: McpActivation,
-        column_count: u32,
+        column_count: NonZeroU32,
         slot_extent: SizePx,
     ) -> Self {
         let style = TitleBarStyle {
@@ -150,7 +151,7 @@ impl ProjectControl {
     }
 
     /// Sets the number of columns the matrix lays out (ADR 0035).
-    pub fn set_column_count(&mut self, column_count: u32) {
+    pub fn set_column_count(&mut self, column_count: NonZeroU32) {
         self.matrix
             .update(|matrix| matrix.set_column_count(column_count));
     }

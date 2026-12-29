@@ -2,11 +2,8 @@
 //! from where layout put it, plus the project and slot lookups that decide what is framed.
 
 use massive_applications::InstanceId;
-use massive_controls::pixel_perfect_camera;
-use massive_geometry::{
-    Centroid, PixelCamera, Quaternion, Rect, Size, SizePx, Transform, TransformedBox, Vector3,
-};
-use massive_scene::prelude::*;
+use massive_controls::{OverviewBounds, pixel_perfect_camera};
+use massive_geometry::{PixelCamera, Size, SizePx, Transform, TransformedBox};
 
 use crate::controls::DesktopControl;
 use crate::desktop_system::topology::DesktopTopology;
@@ -79,10 +76,11 @@ impl<'a> ZoomGeometry<'a> {
                 .camera_for_slot(content)
                 .expect("a configured project slot must have a camera"),
             ZoomLevel::Row => {
-                let rect = self
-                    .matrix_row_rect_for_project(slot.project, slot.position.row)
+                let bounds = self
+                    .matrix_row_bounds_for_project(slot.project, slot.position.row)
                     .expect("a row containing the focused target must have bounds");
-                self.camera_for_rect(rect)
+                bounds
+                    .camera(self.window_size)
                     .expect("a row containing the focused target must have a camera")
             }
             ZoomLevel::Project => self.camera_for_project(slot.project),
@@ -98,8 +96,8 @@ impl<'a> ZoomGeometry<'a> {
         slot_extent: SizePx,
     ) -> PixelCamera {
         let margin = Size::from(slot_extent) * camera::SELECTION_MARGIN_FRACTION;
-        let points = Self::box_bounds(outline, margin).points;
-        PixelCamera::framing(&points, outline.transform.rotate, self.window_size)
+        let bounds = OverviewBounds::of(outline, margin);
+        PixelCamera::framing(bounds.corners(), outline.transform.rotate, self.window_size)
             .expect("a rect has corners")
     }
 
@@ -109,7 +107,8 @@ impl<'a> ZoomGeometry<'a> {
     }
 
     fn camera_for_project(&self, project: ProjectId) -> PixelCamera {
-        self.camera_for_rect(self.project_rect(project))
+        self.project_bounds(project)
+            .camera(self.window_size)
             .expect("a live project must have camera bounds")
     }
 
@@ -129,7 +128,7 @@ impl<'a> ZoomGeometry<'a> {
             SlotContent::Launcher(launcher) => self.camera_for_launcher_focus(launcher),
             SlotContent::Project(nested) => {
                 // Parent slots contain the project's full presented subtree.
-                self.camera_for_rect(self.project_rect(nested))
+                self.project_bounds(nested).camera(self.window_size)
             }
         }
     }
@@ -161,142 +160,59 @@ impl<'a> ZoomGeometry<'a> {
             .sum::<f64>()
             / transforms.len() as f64;
 
-        let bounds = self.fold_instance_bounds(instances);
-        self.camera_for_bounds(bounds, mean_yaw)
-    }
-
-    fn camera_for_bounds(&self, bounds: OverviewBounds, mean_yaw: f64) -> Option<PixelCamera> {
-        // Point the camera at the 3D centroid of the visor corners (which carries the arc's z
-        // offset, not the flat z=0 plane), rotated by the panels' mean yaw so it looks toward the
-        // arc's bulk. The whole-set fit then measures projected extent around that center. An
-        // empty point set yields None, letting the depth resolver fall back to an ancestor.
-        let centroid = bounds.points.centroid()?;
-        let look_at = Transform::new(centroid, Quaternion::from_rotation_y(mean_yaw), 1.0);
-        let camera = look_at.to_camera();
-        let distance = camera.fit_distance_for_points(&bounds.points, self.window_size)?;
-        Some(camera.with_distance(distance))
+        self.fold_instance_bounds(instances)
+            .camera_turned_by(mean_yaw, self.window_size)
     }
 
     // Frame only the instance panels, excluding the launcher's own background rect so the
     // overview doesn't span further left/right than the visible panels.
     fn fold_instance_bounds(&self, instances: &[InstanceId]) -> OverviewBounds {
-        let mut bounds: Option<OverviewBounds> = None;
-        for &instance in instances {
-            let instance_bounds = Self::box_bounds(&self.target_box(instance), Size::default());
-            bounds = Some(match bounds {
-                Some(existing) => existing.joined(instance_bounds),
-                None => instance_bounds,
-            });
-        }
+        let bounds = instances
+            .iter()
+            .map(|&instance| self.target_bounds(instance))
+            .reduce(OverviewBounds::joined);
         bounds.expect("Internal error: a launcher with visors must yield bounds")
     }
 
     /// The bounds of the matrix row, every assigned slot of that row included — a project-assigned
     /// slot widens it like a launcher does.
-    fn matrix_row_rect_for_project(&self, project_id: ProjectId, row: u32) -> Option<Rect> {
-        let mut rect: Option<Rect> = None;
-
-        for (position, content) in self.topology.configuration.ordered_slots_of(project_id) {
-            if position.row != row {
-                continue;
-            }
-
-            let slot_rect = self.target_rect(content.target());
-
-            rect = Some(match rect {
-                Some(existing) => existing.joined(slot_rect),
-                None => slot_rect,
-            });
-        }
-
-        rect
-    }
-
-    fn camera_for_rect(&self, rect: Rect) -> Option<PixelCamera> {
-        if rect.is_empty() {
-            return None;
-        }
-
-        let center = rect.center();
-        let center: Transform = (center.x, center.y, 0.0).into();
-        let distance = Self::fit_letterbox_distance(rect.size(), self.window_size);
-        Some(center.to_camera().with_distance(distance))
-    }
-
-    /// The letterboxing camera distance that fits `size` within the window.
-    fn fit_letterbox_distance(size: Size, window_size: SizePx) -> f64 {
-        let (surface_width, surface_height) = window_size.into();
-        let scale_x = surface_width as f64 / size.width;
-        let scale_y = surface_height as f64 / size.height;
-        let fit_scale = scale_x.min(scale_y).max(f64::MIN_POSITIVE);
-        PixelCamera::pixel_perfect_distance(PixelCamera::DEFAULT_FOVY) / fit_scale
+    fn matrix_row_bounds_for_project(
+        &self,
+        project_id: ProjectId,
+        row: u32,
+    ) -> Option<OverviewBounds> {
+        self.topology
+            .configuration
+            .ordered_slots_of(project_id)
+            .filter(|(position, _)| position.row == row)
+            .map(|(_, content)| self.target_bounds(content.target()))
+            .reduce(OverviewBounds::joined)
     }
 
     /// Returns the bounds of a project with everything in it. Instances on an expanded visor reach
     /// beyond it.
-    fn project_rect(&self, project: ProjectId) -> Rect {
+    fn project_bounds(&self, project: ProjectId) -> OverviewBounds {
         self.topology
             .configuration
             .ordered_slots_of(project)
             .map(|(_, content)| match content {
-                SlotContent::Project(nested) => self.project_rect(nested),
-                SlotContent::Launcher(launcher) => self.launcher_rect(launcher),
+                SlotContent::Project(nested) => self.project_bounds(nested),
+                SlotContent::Launcher(launcher) => self.launcher_bounds(launcher),
             })
-            .fold(self.target_rect(project), |joined, rect| {
-                joined.joined(rect)
-            })
+            .fold(self.target_bounds(project), OverviewBounds::joined)
     }
 
-    fn launcher_rect(&self, launcher: LaunchProfileId) -> Rect {
+    fn launcher_bounds(&self, launcher: LaunchProfileId) -> OverviewBounds {
         self.topology
             .instances
             .of_launcher(launcher)
             .iter()
-            .map(|&instance| self.target_rect(instance))
-            .fold(self.target_rect(launcher), |joined, rect| {
-                joined.joined(rect)
-            })
+            .map(|&instance| self.target_bounds(instance))
+            .fold(self.target_bounds(launcher), OverviewBounds::joined)
     }
 
-    fn target_rect(&self, target: impl Into<DesktopTarget>) -> Rect {
-        Self::box_bounds(&self.target_box(target), Size::default()).rect
-    }
-
-    /// Returns the bounds of a box without depth, grown by `margin` on every side. `margin` is in
-    /// the box's own coordinates, so it scales with the box.
-    fn box_bounds(target: &TransformedBox, margin: Size) -> OverviewBounds {
-        let local_rect = target.size.xy().to_rect();
-        let grown = Rect {
-            left: local_rect.left - margin.width,
-            top: local_rect.top - margin.height,
-            right: local_rect.right + margin.width,
-            bottom: local_rect.bottom + margin.height,
-        };
-        Self::transform_rect(grown, target.pivoted_at_origin())
-    }
-
-    fn transform_rect(rect: Rect, transform: Transform) -> OverviewBounds {
-        let quad = rect.to_quad();
-
-        let mut min_x = f64::INFINITY;
-        let mut min_y = f64::INFINITY;
-        let mut max_x = f64::NEG_INFINITY;
-        let mut max_y = f64::NEG_INFINITY;
-        let mut points = Vec::with_capacity(4);
-
-        for point in quad {
-            let transformed = transform.transform_point((point.x, point.y, 0.0).into());
-            min_x = min_x.min(transformed.x);
-            min_y = min_y.min(transformed.y);
-            max_x = max_x.max(transformed.x);
-            max_y = max_y.max(transformed.y);
-            points.push(transformed);
-        }
-
-        OverviewBounds {
-            rect: (min_x, min_y, max_x, max_y).into(),
-            points,
-        }
+    fn target_bounds(&self, target: impl Into<DesktopTarget>) -> OverviewBounds {
+        OverviewBounds::of(&self.target_box(target), Size::default())
     }
 
     /// Returns where `target` is once its animations have ended.
@@ -306,21 +222,5 @@ impl<'a> ZoomGeometry<'a> {
             .and_then(|item| item.target_box())
             .expect("the camera frames only what has been laid out")
             .bounds
-    }
-}
-
-/// The extent of one or more placed targets: the axis-aligned `rect`, and the transformed corner
-/// `points` the visor arc camera needs to fit rotated panels.
-#[derive(Debug, Clone)]
-struct OverviewBounds {
-    rect: Rect,
-    points: Vec<Vector3>,
-}
-
-impl OverviewBounds {
-    fn joined(mut self, mut other: Self) -> Self {
-        self.rect = self.rect.joined(other.rect);
-        self.points.append(&mut other.points);
-        self
     }
 }

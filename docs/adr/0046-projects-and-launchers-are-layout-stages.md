@@ -377,7 +377,7 @@ pub trait Layouter: fmt::Debug + Send {
   and panel 0 of another are different panels.
 - `StartInstance` immediately creates the `InstanceControl` on the launcher's visor before
   `CreateView` arrives, reserving the space of its view with its `TitleBar` visible showing the
-  launcher's title and with `Entry::From(origin)` when started from another instance.
+  launcher's title, and coming out of the instance it was started from (`LayoutItem::enter_from`).
   `StartInstance` passes no instance scale, because the `Visor` layouter computes each instance's
   scale at place time. Focus camera framing and title bar metrics (`instance_camera` in
   [zoom_geometry.rs](../../desktop/src/desktop_system/navigation/zoom_geometry.rs)) therefore exist

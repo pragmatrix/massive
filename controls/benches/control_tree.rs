@@ -18,6 +18,7 @@
 mod counting_allocator;
 
 use std::hint::black_box;
+use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use criterion::{Criterion, criterion_group, criterion_main};
@@ -102,7 +103,9 @@ fn bench_walks(criterion: &mut Criterion) {
         group.bench_function(format!("offer a key to a view: {name}"), |bencher| {
             bencher.iter(|| {
                 let order = KeyOrder::OutermostFirst;
-                desktop.root.offer_key(black_box(view), &key, order, &())
+                desktop
+                    .root
+                    .offer_key_input(black_box(view), &key, order, &())
             });
         });
     }
@@ -364,7 +367,7 @@ impl ControlPart for Plate {
 
 fn project() -> Control<ProjectParts, BenchDomain> {
     let input = SlotsInput {
-        column_count: 20,
+        column_count: NonZeroU32::new(20).expect("20 is not zero"),
         slot_extent: SizePx::new(SLOT, SLOT),
     };
     let matrix = Matrix {

@@ -3,8 +3,8 @@
 //! as the configuration changes, so that layout and planning read them in constant time and only
 //! the projects whose count changed have to be measured again.
 
-use std::cmp::max;
 use std::collections::HashMap;
+use std::num::NonZeroU32;
 
 use super::{MatrixPoint, MatrixRect, Project, ProjectId, RuntimeConfiguration};
 
@@ -17,9 +17,9 @@ use super::{MatrixPoint, MatrixRect, Project, ProjectId, RuntimeConfiguration};
 #[derive(Debug, PartialEq)]
 pub struct SharedColumnCounts {
     /// Each project's own column count: the columns up to its highest assigned one.
-    own: HashMap<ProjectId, u32>,
+    own: HashMap<ProjectId, NonZeroU32>,
     /// The number of columns each project's matrix lays out, its shared column count.
-    shared: HashMap<ProjectId, u32>,
+    shared: HashMap<ProjectId, NonZeroU32>,
 }
 
 impl SharedColumnCounts {
@@ -47,7 +47,7 @@ impl SharedColumnCounts {
 
     /// The number of columns `project`'s matrix lays out: the largest own column count among the
     /// projects in its parent's matrix. The root has no siblings, so it lays out its own columns.
-    pub fn shared_column_count(&self, project: ProjectId) -> u32 {
+    pub fn shared_column_count(&self, project: ProjectId) -> NonZeroU32 {
         *self
             .shared
             .get(&project)
@@ -58,7 +58,7 @@ impl SharedColumnCounts {
     ///
     /// A project that is new in the configuration too has no shared column count yet, so it starts
     /// with its own columns. The refresh at the end of the transaction shares them.
-    pub fn initial_column_count(&self, project: &Project) -> u32 {
+    pub fn initial_column_count(&self, project: &Project) -> NonZeroU32 {
         self.shared
             .get(&project.id)
             .copied()
@@ -71,7 +71,7 @@ impl SharedColumnCounts {
         let own = project.matrix_bounds();
         MatrixRect::new(
             own.min,
-            MatrixPoint::new(self.shared_column_count(project.id), own.max.y),
+            MatrixPoint::new(self.shared_column_count(project.id).get(), own.max.y),
         )
     }
 
@@ -115,9 +115,12 @@ impl SharedColumnCounts {
         changed: &mut Vec<ProjectId>,
     ) {
         let children = configuration[parent].nested_projects();
-        let largest = children.iter().fold(0, |largest, &child| {
-            max(largest, self.own_column_count_of(child, configuration))
-        });
+        let own_counts = children
+            .iter()
+            .map(|&child| self.own_column_count_of(child, configuration));
+        let Some(largest) = own_counts.max() else {
+            return;
+        };
         for child in children {
             self.set_shared(child, largest, changed);
         }
@@ -130,14 +133,14 @@ impl SharedColumnCounts {
         &mut self,
         project: ProjectId,
         configuration: &RuntimeConfiguration,
-    ) -> u32 {
+    ) -> NonZeroU32 {
         *self
             .own
             .entry(project)
             .or_insert_with(|| own_column_count(&configuration[project]))
     }
 
-    fn set_shared(&mut self, project: ProjectId, count: u32, changed: &mut Vec<ProjectId>) {
+    fn set_shared(&mut self, project: ProjectId, count: NonZeroU32, changed: &mut Vec<ProjectId>) {
         if self.shared.insert(project, count) != Some(count) {
             changed.push(project);
         }
@@ -146,12 +149,12 @@ impl SharedColumnCounts {
 
 /// The columns `project` holds itself: up to its highest assigned column. An empty project holds
 /// one column, because it measures one slot extent, like an empty launcher (ADR 0023).
-fn own_column_count(project: &Project) -> u32 {
+fn own_column_count(project: &Project) -> NonZeroU32 {
     project
         .slot_contents()
-        .map(|(position, _)| position.column + 1)
+        .map(|(position, _)| NonZeroU32::MIN.saturating_add(position.column))
         .max()
-        .unwrap_or(1)
+        .unwrap_or(NonZeroU32::MIN)
 }
 
 #[cfg(test)]

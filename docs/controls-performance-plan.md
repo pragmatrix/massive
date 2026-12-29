@@ -1,8 +1,8 @@
 # Controls performance plan
 
 Status: **draft, not approved**. Written 2026-12-24 against `05815abb` on the branch
-`massive-controls`. Each change below was built as a prototype and measured. Change 1 is
-implemented on that branch, the others are not.
+`massive-controls`. Each change below was built as a prototype and measured. Changes 1
+and 4 are implemented on that branch, the others are not.
 
 ## Goal
 
@@ -171,11 +171,15 @@ lines.
 
 ### 4. Keep the size in `Resizes`
 
-**Today:** the layout run marks in [`Resizes`](../controls/src/arrangement_tree/tree.rs) which items
-got a new size. `Resizes::take` then asks the tree for each size, although the run just computed it.
+Implemented with the first step of
+[ADR 0055](adr/0055-controls-are-assembled-from-parts-behavior-and-a-layout.md).
+
+**Before:** the layout run marked in [`Resizes`](../controls/src/arrangement_tree/tree.rs) which
+items got a new size. `Resizes::take` then asked the tree for each size, although the run had just
+computed it.
 
 **Change:** the run stores the whole `Resize`, so `take` needs no access to the tree and has no case
-that can fail. `NewSize` and `ArrangementTree::placed_size` go away.
+that can fail. `NewSize` and `ArrangementTree::placed_size` are gone.
 
 ```rust
 entries: SecondaryMap<LayoutItemKey, Option<Resize>>,
@@ -187,13 +191,11 @@ taking. Measured again on 2026-12-28 with both parts, resizing 200 panels with t
 
 | | Layout run | Size walk | Together |
 |---|---:|---:|---:|
-| Today | 33.8 µs | 2.3 µs | 36.2 µs |
+| Before | 33.8 µs | 2.3 µs | 36.2 µs |
 | Size in `NewSize` | 35.0 µs | 1.3 µs | 36.4 µs |
 | `Option<Resize>` | 35.0 µs | 1.4 µs | 36.4 µs |
 
-It comes with the first step of
-[ADR 0055](adr/0055-controls-are-assembled-from-parts-behavior-and-a-layout.md), where the run also
-decides whether a size animates.
+The run also decides whether a size animates.
 
 ### 5. Skip regular instances in a window resize (optional)
 

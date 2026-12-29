@@ -20,6 +20,5 @@ mod tree;
 
 pub use current_layout::Hit;
 pub use tree::{
-    Anchor, Anchoring, Arrangement, LayoutItem, LayoutItemEntrance, LayoutItemRef, Leaf, Resize,
-    Resizes, TargetBox,
+    Anchor, Anchoring, Arrangement, LayoutItem, LayoutItemRef, Leaf, Resize, Resizes, TargetBox,
 };

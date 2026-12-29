@@ -44,6 +44,11 @@ impl OverviewBounds {
         self
     }
 
+    /// Returns the four corners of every box, for a camera that this type does not compute.
+    pub fn corners(&self) -> &[Vector3] {
+        &self.corners
+    }
+
     /// Computes the camera that fits the rectangle around all boxes into the window.
     ///
     /// Returns `None` when the rectangle is empty.

@@ -1,5 +1,6 @@
 use std::any::Any;
 use std::cmp::{Ordering, max};
+use std::num::NonZeroU32;
 
 use derive_more::{Constructor, From};
 use euclid::vec2;
@@ -23,6 +24,7 @@ pub struct Matrix {
     pub style: MatrixStyle,
 }
 
+/// How a [`Matrix`] looks, whatever is in it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MatrixStyle {
     /// The gap in pixels between two columns, and the one between two rows.
@@ -32,8 +34,9 @@ pub struct MatrixStyle {
 impl Matrix {
     /// Computes the box that the columns and rows of `rect` cover, such as for a selection.
     ///
-    /// Returns `None` before the first layout run, when `rect` reaches beyond the matrix, or when
-    /// another child layouter arranges the children.
+    /// Returns `None` before the first layout run or while a child was not measured yet, when
+    /// `rect` is empty or reaches beyond the matrix, or when another child layouter arranges the
+    /// children.
     pub fn area_box<C, D>(
         children: &ControlChildren<C, D>,
         rect: MatrixRect,
@@ -58,7 +61,8 @@ impl Matrix {
     /// needs.
     ///
     /// `measured_size` is the size that the matrix asked for, and `children` are the sizes of its
-    /// children. Returns `None` when `rect` reaches beyond the columns and rows.
+    /// children. Returns `None` when `rect` is empty or reaches beyond the columns and rows.
+    // TODO: Merge it into `area_box` once the desktop's project is a `Control` (ADR 0055, step 5).
     pub fn area_box_in(
         &self,
         matrix_box: TransformedBox,
@@ -67,12 +71,15 @@ impl Matrix {
         children: &[MeasuredLayout<3>],
         rect: MatrixRect,
     ) -> Option<TransformedBox> {
+        if rect.is_empty() {
+            return None;
+        }
         let mut rows = LayoutScratch::default();
         self.lay_out_rows(inputs, children, shared_scale(inputs, children), &mut rows);
 
         let first = SlotPosition::from(rect.min).indices();
         let last = SlotPosition::from(rect.max - vec2(1, 1)).indices();
-        if last[0] >= inputs.control.column_count as usize || last[1] >= rows.extents.len() {
+        if last[0] >= inputs.control.column_count.get() as usize || last[1] >= rows.extents.len() {
             return None;
         }
         let first_slot = self.slot_rect(&inputs.control, first, &rows);
@@ -119,7 +126,7 @@ impl Matrix {
         for (slot, child) in inputs.children.iter().zip(children) {
             let [column, row] = slot.position.indices();
             assert!(
-                column < column_count as usize,
+                column < column_count.get() as usize,
                 "a slot sits inside the columns of its matrix"
             );
             if rows.extents.len() <= row {
@@ -152,7 +159,7 @@ impl Matrix {
 #[derive(Debug, Clone, Copy)]
 pub struct SlotsInput {
     /// The number of columns to lay out, also those without a slot.
-    pub column_count: u32,
+    pub column_count: NonZeroU32,
     /// The width of every slot, and the height of those whose content is not higher.
     pub slot_extent: SizePx,
 }
@@ -165,6 +172,8 @@ pub struct SlotInput {
 }
 
 /// How large the content of a slot is shown.
+///
+/// Without it, launchers would shrink together with the nested projects that have to fit a slot.
 #[derive(Debug, Clone, Copy)]
 pub enum SlotScale {
     /// The content keeps its size, such as a launcher.
@@ -205,13 +214,13 @@ impl PartialOrd for SlotPosition {
 }
 
 impl SlotPosition {
-    /// The column and the row, indexed by axis: the column along the horizontal axis 0, the row
-    /// along the vertical axis 1.
+    /// Returns the column and the row, indexed by axis: the column along the horizontal axis 0, the
+    /// row along the vertical axis 1.
     pub fn indices(self) -> [usize; 2] {
         [self.column as usize, self.row as usize]
     }
 
-    /// The neighboring slot one `direction` step away, `None` past the matrix edge.
+    /// Returns the position one step in `direction`, or `None` past the edge of the matrix.
     pub fn neighbor(self, direction: Direction) -> Option<SlotPosition> {
         match direction {
             Direction::Left => self
@@ -275,7 +284,7 @@ impl ChildLayouter for Matrix {
     ) -> MeasuredLayout<3> {
         self.lay_out_rows(inputs, children, shared_scale(inputs, children), scratch);
         let last_slot = [
-            inputs.control.column_count as usize - 1,
+            inputs.control.column_count.get() as usize - 1,
             scratch.extents.len() - 1,
         ];
         let last_slot = self.slot_rect(&inputs.control, last_slot, scratch);
@@ -598,7 +607,7 @@ mod tests {
     ) -> ControlLayoutInputs<SlotsInput, SlotInput> {
         ControlLayoutInputs {
             control: SlotsInput {
-                column_count,
+                column_count: NonZeroU32::new(column_count).expect("a matrix has a column"),
                 slot_extent: SLOT_EXTENT,
             },
             children: slots.into_iter().collect(),

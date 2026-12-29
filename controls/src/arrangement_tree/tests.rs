@@ -21,10 +21,7 @@ use massive_scene::{
 use super::current_layout::test_task::{with_layout_task, with_layout_task_collecting};
 use super::current_layout::{hit_test, hit_test_plane, lay_out, needs_layout};
 use super::tree::{Resize, with_tree};
-use super::{
-    Anchor, Anchoring, Arrangement, LayoutItem, LayoutItemEntrance, LayoutItemRef, Leaf, Resizes,
-    TargetBox,
-};
+use super::{Anchor, Anchoring, Arrangement, LayoutItem, LayoutItemRef, Leaf, Resizes, TargetBox};
 use crate::ControlPart;
 use crate::counting_allocator::allocations_of;
 
@@ -89,7 +86,7 @@ async fn an_entrance_from_a_box_shows_the_location_there_and_animates_it_in() {
         let mut entering = leaf(10);
         lay_out_animating();
         root.insert_at(0.into(), &mut entering, 40);
-        entering.set_entrance(from_box_at(-500, [10, 10]));
+        entering.enter_from(box_at(-500, [10, 10]));
 
         let changes = lay_out_animating();
 
@@ -121,7 +118,7 @@ async fn an_entrance_starts_in_the_middle_of_its_box_as_large_as_fits() {
             lay_out_animating();
             let mut item = Leaf::new(Size([size[0], size[1], 0]));
             root.insert_at(0.into(), &mut item, 0);
-            item.set_entrance(from_box_at(-500, [100, 40]));
+            item.enter_from(box_at(-500, [100, 40]));
 
             let changes = lay_out_animating();
 
@@ -150,7 +147,7 @@ async fn an_invisibly_placed_item_that_turns_visible_gets_no_entrance_and_no_siz
             ..visible
         };
         item.anchor_to(LocationSpace::World, invisible);
-        item.set_entrance(from_box_at(-500, [10, 10]));
+        item.enter_from(box_at(-500, [10, 10]));
         lay_out_animating();
 
         item.anchor_to(LocationSpace::World, visible);
@@ -519,42 +516,39 @@ async fn an_item_attached_again_at_a_new_size_snaps_to_it() {
 }
 
 #[tokio::test]
-async fn an_entrance_applies_again_when_a_detached_item_is_attached_again() {
+async fn an_entrance_starts_in_its_box_also_when_the_item_moves_to_another_parent_first() {
     with_layout_task(async {
         let mut root = root(Probe::fixed([1000, 100, 0]));
+        let mut first = Arrangement::new(Probe::extent());
+        let mut second = Arrangement::new(Probe::extent());
         let mut item = leaf(10);
+        root.insert_at(0.into(), &mut first, 0);
+        root.insert_at(1.into(), &mut second, 100);
         lay_out_animating();
-        root.insert_at(0.into(), &mut item, 40);
-        item.set_entrance(from_box_at(-500, [10, 10]));
-        lay_out_animating();
-        item.detach();
-        lay_out_animating();
+        first.insert_at(0.into(), &mut item, 40);
+        item.enter_from(box_at(-500, [10, 10]));
 
-        root.insert_at(0.into(), &mut item, 40);
+        second.insert_at(0.into(), &mut item, 40);
         let changes = lay_out_animating();
 
+        let shown = shown_at_once(&changes, item.location()).expect("is shown");
         assert_eq!(
-            transitions_of(&changes, item.location()),
-            [(translation(40), Kind::Animate)]
+            transform_value(&changes, shown.transform),
+            Some(translation(-600))
         );
     })
     .await;
 }
 
 #[tokio::test]
-async fn a_descendant_of_an_item_attached_again_enters_again_and_snaps_to_its_first_size() {
+async fn a_descendant_of_an_item_attached_again_appears_again_and_snaps_to_its_first_size() {
     with_layout_task(async {
         let mut root = root(Probe::fixed([1000, 100, 0]));
         let mut panel = Arrangement::new(Probe::extent());
         let mut item = leaf(10);
         root.insert_at(0.into(), &mut panel, 0);
-        lay_out_animating();
         panel.insert_at(0.into(), &mut item, 40);
-        item.set_entrance(from_box_at(-500, [20, 10]));
-        let first_changes = lay_out_animating();
-        let transform = shown_at_once(&first_changes, item.location())
-            .expect("is shown")
-            .transform;
+        lay_out_animating();
         panel.detach();
         lay_out_animating();
 
@@ -566,14 +560,7 @@ async fn a_descendant_of_an_item_attached_again_enters_again_and_snaps_to_its_fi
             .expect("the new size")
             .apply(|_| current_mode());
 
-        assert_eq!(
-            transform_value(&changes, transform),
-            Some(translation(-500))
-        );
-        assert_eq!(
-            transitions_of(&changes, item.location()),
-            [(translation(40), Kind::Animate)]
-        );
+        assert!(shown_at_once(&changes, item.location()).is_some());
         assert_eq!(applied_in, AnimationMode::Snap);
     })
     .await;
@@ -734,19 +721,17 @@ async fn an_item_moved_out_from_below_a_hidden_arrangement_enters() {
         root.insert_at(0.into(), &mut panel, 0);
         lay_out_animating();
         panel.insert_at(0.into(), &mut item, 40);
-        item.set_entrance(from_box_at(-500, [10, 10]));
-        let first_changes = lay_out_animating();
-        let transform = shown_at_once(&first_changes, item.location())
-            .expect("is shown")
-            .transform;
+        lay_out_animating();
         panel.detach();
         lay_out_animating();
 
         root.insert_at(0.into(), &mut item, 40);
+        item.enter_from(box_at(-500, [10, 10]));
         let changes = lay_out_animating();
 
+        let shown = shown_at_once(&changes, item.location()).expect("is shown");
         assert_eq!(
-            transform_value(&changes, transform),
+            transform_value(&changes, shown.transform),
             Some(translation(-500))
         );
     })
@@ -755,8 +740,8 @@ async fn an_item_moved_out_from_below_a_hidden_arrangement_enters() {
 
 #[tokio::test]
 #[should_panic(
-    expected = "a closure passed to `Arrangement::update` or `Arrangement::read` \
-                           touched, created, or dropped a layout item"
+    expected = "a closure passed to `Arrangement::update`, `Arrangement::read`, or \
+                `ControlChildren::update_input` touched, created, or dropped a layout item"
 )]
 async fn arrangement_update_panics_naming_the_cause_when_its_closure_touches_a_layout_item() {
     with_layout_task(async {
@@ -770,8 +755,8 @@ async fn arrangement_update_panics_naming_the_cause_when_its_closure_touches_a_l
 
 #[tokio::test]
 #[should_panic(
-    expected = "a closure passed to `Arrangement::update` or `Arrangement::read` \
-                           touched, created, or dropped a layout item"
+    expected = "a closure passed to `Arrangement::update`, `Arrangement::read`, or \
+                `ControlChildren::update_input` touched, created, or dropped a layout item"
 )]
 async fn arrangement_update_panics_naming_the_cause_when_its_closure_drops_a_layout_item() {
     with_layout_task(async {
@@ -1179,7 +1164,7 @@ async fn an_arrangement_below_an_item_anchored_arrangement_is_placed_once_when_b
 }
 
 #[tokio::test]
-async fn an_item_anchored_to_a_hidden_item_is_hidden_and_enters_with_it() {
+async fn an_item_anchored_to_a_hidden_item_is_hidden_and_appears_with_it() {
     with_layout_task(async {
         let mut root = root(Probe::extent());
         let mut panel = Arrangement::new(Probe::extent());
@@ -1189,7 +1174,6 @@ async fn an_item_anchored_to_a_hidden_item_is_hidden_and_enters_with_it() {
         root.insert_at(0.into(), &mut panel, 0);
         lay_out_animating();
         anchored.anchor_to(anchor.to_ref(), pinned(Vector3::X, Vector3::ZERO));
-        anchored.set_entrance(from_box_at(-500, [20, 10]));
         lay_out_animating();
 
         panel.detach();
@@ -1200,10 +1184,8 @@ async fn an_item_anchored_to_a_hidden_item_is_hidden_and_enters_with_it() {
         assert!(shown_at_once(&hiding_changes, anchored.location()).is_some());
         root.insert_at(0.into(), &mut panel, 0);
         let changes = lay_out_animating();
-        assert_eq!(
-            transitions_of(&changes, anchored.location()),
-            [(translation(10), Kind::Animate)]
-        );
+        let shown = shown_at_once(&changes, anchored.location()).expect("is shown");
+        assert_eq!(shown.parent, LocationParent::Location(anchor.location()));
     })
     .await;
 }
@@ -1797,14 +1779,14 @@ fn root(layouter: Probe) -> Arrangement<Probe> {
     root
 }
 
-/// Returns the entrance out of a box of `size` whose origin is at `x` in the world.
-fn from_box_at(x: i32, size: [u32; 2]) -> LayoutItemEntrance {
+/// Returns the box of `size` whose origin is at `x` in the world.
+fn box_at(x: i32, size: [u32; 2]) -> TargetBox {
     let size = Size3::from(Size([size[0], size[1], 0]));
-    LayoutItemEntrance::FromBox(Box::new(TargetBox {
+    TargetBox {
         bounds: TransformedBox::new(translation(x).pivoted_at(size.center()), size),
         space: LocationSpace::World,
         visible: true,
-    }))
+    }
 }
 
 /// Creates a leaf like `leaf_at_depth` with a hit target.

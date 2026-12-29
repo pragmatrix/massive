@@ -1,3 +1,5 @@
+use std::num::NonZeroU32;
+
 use massive_controls::{
     ChildLayouter, ControlLayoutInputs, MatrixStyle, SlotInput, SlotScale, SlotsInput,
 };
@@ -23,7 +25,7 @@ pub struct Matrix {
 }
 
 impl Matrix {
-    pub fn new(column_count: u32, slot_extent: SizePx) -> Self {
+    pub fn new(column_count: NonZeroU32, slot_extent: SizePx) -> Self {
         Self {
             layouter: massive_controls::Matrix {
                 style: MatrixStyle {
@@ -41,7 +43,7 @@ impl Matrix {
         }
     }
 
-    pub fn set_column_count(&mut self, column_count: u32) {
+    pub fn set_column_count(&mut self, column_count: NonZeroU32) {
         self.inputs.control.column_count = column_count;
     }
 

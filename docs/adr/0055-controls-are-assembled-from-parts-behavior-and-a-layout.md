@@ -14,10 +14,10 @@ Amends:
   `Control` that holds its child controls, where ADR 0052 has one plain struct per control. Child
   controls are boxed. A control is identified by its outermost layout item, so the event router
   works with ids of controls, which ADR 0052 rejected until it is needed. The control assembler
-  creates the arrangements. The trait `Control` becomes `ControlPart`, and `Entry` becomes
-  `LayoutItemEntrance`. On ungrouping, the
-  parent's header moves to its new place when the parent holds nothing else, where ADR 0052 fades it
-  out and creates another one.
+  creates the arrangements. The trait `Control` becomes `ControlPart`. `LayoutItem::enter_from`
+  replaces `Entry` and counts for one run, where an `Entry` applies again each time the item
+  appears. On ungrouping, the parent's header moves to its new place when the parent holds nothing
+  else, where ADR 0052 fades it out and creates another one.
 - [ADR 0018](archive/0018-zoom-is-a-level-relative-to-the-focused-target.md): each control answers
   what the camera frames and which child takes the focus. A project remembers the child that last
   had the focus, where ADR 0018 has it remember a slot.
@@ -230,8 +230,8 @@ and never a path.
 
 - `find_control_mut` returns the control of an id for changing it. Events, commands, and changes
   use it.
-- `offer_key`, `find_focus_after_arrow`, and `compute_camera_for` ask the controls on the way to the
-  focused one, which `path_to` returns.
+- `offer_key_input`, `find_focus_after_arrow`, and `compute_camera_for` ask the controls on the way
+  to the focused one, which `path_to` returns.
 - `hit_test` returns what a ray hits inside the control, and the control itself when the ray hits
   nothing inside. While a control has captured the pointer, it returns where the ray meets the plane
   of that control. The application only turns the window position into a ray. The desktop's pointer
@@ -269,7 +269,7 @@ says who is asked first, and `when::offering_key` decides it for each shortcut (
   would escape the instance, and Cmd+A would select all slots.
 - An application keeps plain Esc and Cmd+A because its view is asked first.
   `when::pressing_escape` no longer has to be told that an instance has the focus.
-- `OfferedKey` carries **key facts**, which are what a control cannot see from its place: which
+- `OfferedKeyInput` carries **key facts**, which are what a control cannot see from its place: which
   shortcut the key is, whether the focused control is fully zoomed in, and whether the selection is
   extended.
 - A control does not look up parameters. `StartInstance` names an `InstanceOrigin`, the launcher or
@@ -368,15 +368,19 @@ The calculations behind these cameras move to `massive-controls` as `OverviewBou
 
 ### Where an entrance starts is calculated by the layout run
 
-`LayoutItemEntrance::FromBox` holds the target box that a new item comes out of. The caller reads
-it before the layout run, because the run may move the item it belongs to. The run knows the size of
+`LayoutItem::enter_from` takes the target box that a new item comes out of. The caller reads it
+before the layout run, because the run may move the item it belongs to. The run knows the size of
 the new item, and starts it in the middle of the box, as large as fits into it. `LauncherControl` no
 longer calculates this from sizes that no run has confirmed.
 
 The box counts from where the parent was before the run, because the parent is still shown there
-when the animation starts. `set_entrance` calculates this, so the item has to be inserted first.
-When no run has placed the parent yet, or the box is in another coordinate space, the item appears
-in its place.
+when the animation starts. The run calculates this before it places anything, so it does not matter
+whether the item was inserted before the call or moves to another parent after it. When no run has
+placed the parent yet, or the box is in another coordinate space, the item appears in its place.
+
+The box counts only in the next run. An item that disappears and appears again later does so in its
+place, unless it gets a box again. The box belongs to that run and not to the item, so items without
+one store nothing for it.
 
 An entrance runs when a layout run places an item that the run before it left unplaced, or
 that no run has placed yet. The item then also gets its size, even if the size is the same as
@@ -455,7 +459,10 @@ pub trait ControlBehavior<D: ControlDomain>: Debug + Send + Sized + 'static {
     type ChildLayouter: ChildLayouter + ?Sized;
 
     /// Decides what a key does while this control or something inside it has the focus.
-    fn handle_key(_control: &Control<Self, D>, _key: &OfferedKey<D>) -> KeyOutcome<D::Command> {
+    fn handle_key_input(
+        _control: &Control<Self, D>,
+        _key: &OfferedKeyInput<D>,
+    ) -> KeyOutcome<D::Command> {
         KeyOutcome::Pass
     }
 
@@ -508,7 +515,7 @@ pub enum Hittability {
 }
 
 /// A key that a control may consume.
-pub struct OfferedKey<'a, D: ControlDomain> {
+pub struct OfferedKeyInput<'a, D: ControlDomain> {
     pub input: &'a KeyInput,
     /// Whether the control that is asked has the keyboard focus itself.
     pub is_focused: bool,
@@ -601,8 +608,8 @@ pub struct Control<C: ControlBehavior<D>, D: ControlDomain> {
 
 /// A control whose type is not known, so that controls of different kinds can be kept in one list.
 ///
-/// Only [`Control`] implements it.
-pub trait AnyControl<D: ControlDomain>: Any + Debug + Send {
+/// Only [`Control`] implements it. A walk reaches the controls inside a control through it.
+pub trait AnyControl<D: ControlDomain>: ControlPart + Any + Debug + Send {
     fn id(&self) -> ControlId;
 
     /// See [`ControlBehavior::handle_event`].
@@ -611,7 +618,39 @@ pub trait AnyControl<D: ControlDomain>: Any + Debug + Send {
     /// See [`Control::find_control_to_focus`].
     fn find_control_to_focus(&self, reason: FocusReason) -> Option<ControlId>;
 
-    // Private: what the walks and the size walk need.
+    /// See [`ControlBehavior::handle_key_input`].
+    fn handle_key_input(&self, key: &OfferedKeyInput<D>) -> KeyOutcome<D::Command>;
+
+    /// See [`ControlBehavior::camera`].
+    fn camera(
+        &self,
+        focused_child: Option<ChildIndex>,
+        context: &CameraContext<D>,
+    ) -> Option<PixelCamera>;
+
+    /// See [`ControlBehavior::hittability`].
+    fn hittability(&self) -> Hittability;
+
+    /// See [`ControlChildren::index_of`](super::ControlChildren::index_of).
+    fn index_of_child(&self, control: ControlId) -> Option<ChildIndex>;
+
+    fn child(&self, index: ChildIndex) -> &dyn AnyControl<D>;
+
+    fn child_mut(&mut self, index: ChildIndex) -> &mut dyn AnyControl<D>;
+
+    /// See [`ChildLayouter::neighbor`](crate::ChildLayouter::neighbor).
+    fn neighbor_of_child(
+        &self,
+        child: ChildIndex,
+        direction: Direction,
+        column: Option<u32>,
+    ) -> Option<ChildIndex>;
+
+    /// See [`ChildLayouter::column_of`](crate::ChildLayouter::column_of).
+    fn column_of_child(&self, child: ChildIndex) -> Option<u32>;
+
+    /// Remembers `child` as the one that last had the focus.
+    fn remember_focused_child(&mut self, child: ChildIndex);
 }
 
 impl<D: ControlDomain> dyn AnyControl<D> {
@@ -641,7 +680,9 @@ pub type ChildLayoutInput<C, D> =
     <<C as ControlBehavior<D>>::ChildLayouter as ChildLayouter>::ChildLayoutInput;
 
 // A child is also reached with `children[index]`, by `Index` and `IndexMut`. Assigning another
-// control to a child is a bug, and the next size walk that reaches the child panics.
+// control to a child is a bug, and the next size walk that reaches the child panics. Detaching or
+// anchoring the layout item of a child is a bug, too, because the child stays in the list and loses
+// its layout input.
 impl<C: ControlBehavior<D>, D: ControlDomain> ControlChildren<C, D> {
     /// Returns the index of a child, or `None` when the control is not one of the children.
     pub fn index_of(&self, control: ControlId) -> Option<ChildIndex>;
@@ -716,7 +757,7 @@ impl<C: ControlBehavior<D>, D: ControlDomain> Control<C, D> {
     /// Offers a key to the controls from this one to the focused one, in the given order.
     ///
     /// Ends at the first control that does not pass it on.
-    pub fn offer_key(
+    pub fn offer_key_input(
         &self,
         focused: ControlId,
         input: &KeyInput,
@@ -958,7 +999,7 @@ impl Matrix {
 #[derive(Clone, Copy)]
 pub struct SlotsInput {
     /// The number of columns to lay out, also those without a slot.
-    pub column_count: u32,
+    pub column_count: NonZeroU32,
     /// The width of every slot, and the height of those whose content is not higher.
     pub slot_extent: SizePx,
 }
@@ -1014,6 +1055,9 @@ impl OverviewBounds {
     /// Joins two bounds, so that one camera shows both.
     pub fn joined(self, other: Self) -> Self;
 
+    /// Returns the four corners of every box, for a camera that this type does not compute.
+    pub fn corners(&self) -> &[Vector3];
+
     /// Computes the camera that fits the rectangle around all boxes into the window.
     ///
     /// Returns `None` when the rectangle is empty.
@@ -1032,16 +1076,6 @@ pub fn pixel_perfect_camera(transform: Transform) -> PixelCamera;
 ### Changes to the arrangement tree and the title bar (`massive-controls`)
 
 ```rust
-/// Where a layout item's animation starts when a run places it and the run before did not.
-///
-/// An item that only turns visible again was placed all along, so it moves on from its place.
-pub enum LayoutItemEntrance {
-    /// The item appears in its place.
-    AtOnce,
-    /// The item starts in the middle of this box, as large as fits into it.
-    FromBox(Box<TargetBox>),
-}
-
 /// A new size of a layout item, for its control to apply.
 pub struct Resize {
     size: Size<3>,
@@ -1059,10 +1093,11 @@ pub struct Resizes {
 }
 
 impl LayoutItem {
-    /// Sets how the item appears.
+    /// Lets the item come out of `origin` if the next layout run makes it appear.
     ///
-    /// Call it after the item was inserted and before the layout run that places it.
-    pub fn set_entrance(&mut self, entrance: LayoutItemEntrance);
+    /// The item starts in the middle of `origin`, as large as fits into it. It appears in its place
+    /// when no run has placed its parent yet, or when `origin` is in another coordinate space.
+    pub fn enter_from(&mut self, origin: TargetBox);
 
     /// Makes a hit test pass through the item again.
     pub fn clear_hit_target(&mut self);
@@ -1317,14 +1352,14 @@ pub fn offering_key(shortcut: Option<Shortcut>) -> KeyOrder;
 
 | Today | Then |
 | --- | --- |
-| `key_delivery.rs`: `KeyHandler`, `KeyLevel`, `KeyContext`, `KeyFocus` | `ControlBehavior`, `Control::offer_key`, `DesktopKeyFacts` |
+| `key_delivery.rs`: `KeyHandler`, `KeyLevel`, `KeyContext`, `KeyFocus` | `ControlBehavior`, `Control::offer_key_input`, `DesktopKeyFacts` |
 | `matrix_navigation.rs`, `NavigationState` | `Control::find_focus_after_arrow`, `ChildLayouter::neighbor`, `NavigationColumn`, `ControlChildren::last_focused` |
 | `focus_targets.rs` | `find_child_to_focus` |
 | `zoom_geometry.rs` | `camera`, `OverviewBounds`, and `desired_camera.rs` for selections |
 | `hit_tester.rs` | `Control::hit_test`, and an adapter that calculates the ray |
 | `Matrix`, `Visor` as arrangement layouters | child layouters in `massive-controls` |
 | `instance_manager.rs`, `hosted_view.rs`, `view_state.rs` | `massive-instances`, with `HeldKeys` in `massive-input` |
-| `LauncherControl::entry_from`, `InstanceControl::size` | `LayoutItemEntrance::FromBox` |
+| `LauncherControl::entry_from`, `InstanceControl::size` | `LayoutItem::enter_from` |
 | `SlotControl` | `AnyControl` |
 | The finders of `DesktopControl` | `control_of`, `Control::find_control` |
 | `DesktopTopology` as `PathResolver` | the outermost `Control` as `PathResolver` |
@@ -1437,18 +1472,21 @@ Four commits come first, because they do not need the assembler:
 
 Then:
 
-1. **`massive-controls`.** Rename `Control` to `ControlPart` and `Entry` to `LayoutItemEntrance`.
-   Add `LayoutItemEntrance::FromBox` and the other changes to the arrangement tree. Add the control
+1. **`massive-controls`.** Rename `Control` to `ControlPart`. Replace `Entry` with
+   `LayoutItem::enter_from`, and make the other changes to the arrangement tree. Add the control
    assembler, the walks, the child layouters, camera framing, and the benchmark, with test controls
    that are not the desktop's.
 2. **View**, 3. **instance**, 4. **launcher**, 5. **project**, each from the inside out.
    `DesktopDomain`, `DesktopKeyFacts`, and `InstanceOrigin` come with the instance. A migrated
    control keeps its old `KeyHandler` next to its behavior until step 6. The desktop also keeps
    setting a `DesktopTarget` as the hit target of each migrated control's layout item until then,
-   because the old hit test expects one, and does so again after a view was shown.
+   because the old hit test expects one, and does so again after a view was shown. A slot that moves
+   within its project gets another layout input with `set_input`, because `take` forgets that the
+   child had the focus.
 6. **Desktop.** `DesktopSystem` holds the assembled `DesktopControl`. Keys, focus, arrow keys, hits,
    and cameras switch to it and to control ids. `control_of`, `target_of`, and `focused_target` are
-   added, and the modules under "What moves where" are deleted.
+   added, and the modules under "What moves where" are deleted. `ControlPart::layout_item` is
+   removed, because `layout_item_mut` and `ControlId` serve every caller then.
 
 ### Tests
 
@@ -1460,6 +1498,7 @@ In `massive-controls`, with test controls:
 - A control that moved to another parent is found there before the next layout run.
 - For each `Hittability`, a ray hits exactly the controls that it names, and otherwise
   the one behind.
+- Zoom In goes one step only, also when the control it arrives at would follow it further.
 - A control whose only member is another control has an id of its own.
 - A walk that starts at an inner control finds what is inside it and nothing else. A hit test does
   so, too, when an item outside covers the one inside.
@@ -1468,7 +1507,8 @@ In `massive-controls`, with test controls:
   ids.
 - A child whose index changed is still the remembered one, and a removed child is not.
 - A child inserted, taken, and inserted again keeps its layout input in step with the child list.
-- `LayoutItemEntrance::FromBox` starts inside the box for both a larger and a smaller item.
+- An item that got a box with `enter_from` starts inside the box, whether it is larger or smaller.
+- An item that moves to another parent after `enter_from` still starts at the box.
 - An item that is placed invisibly and then turns visible has no entrance again and gets no
   size again.
 - A title bar in a collapsed visor gets a new width and turns visible before an animation of that

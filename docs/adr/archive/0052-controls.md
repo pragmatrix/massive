@@ -36,12 +36,12 @@ replacing its root snap and `SnapPresentation` effect with snap scopes, and dele
 Amended by [ADR 0055](../0055-controls-are-assembled-from-parts-behavior-and-a-layout.md)
 (proposed). A generic `Control` wraps the struct with a control's parts and holds the child
 controls, boxed and identified by their outermost layout item, which the event router uses, too. The
-control assembler creates the arrangements. The trait `Control` becomes `ControlPart`, and `Entry`
-becomes `EntryAnimation`. On ungrouping, the parent's header moves to its new place on the first
-moved slot, as in a grouping, when the parent holds nothing else. The headers of the projects around
-it follow under the same condition. `ProjectControl::take_over_header` and
-`TitleBar::fade_out_toward` go away. An item that is not visible takes a new size without animating
-it.
+control assembler creates the arrangements. The trait `Control` becomes `ControlPart`.
+`LayoutItem::enter_from` replaces `Entry`, and counts for one layout run only. On ungrouping, the
+parent's header moves to its new place on the first moved slot, as in a grouping, when the parent
+holds nothing else. The headers of the projects around it follow under the same condition.
+`ProjectControl::take_over_header` and `TitleBar::fade_out_toward` go away. An item that is not
+visible takes a new size without animating it.
 
 `LayoutItem::owned_by`, `set_hit_layer`, and `set_clips_contained_hits` were removed on 2026-12-29,
 because no control used them. An outpost names its owner only in `anchor_outpost`, coplanar hits are

@@ -80,6 +80,8 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlPart for Control<C, D> {
         &mut self.outer_item
     }
 
+    /// Passes the new sizes on to the parts and the children.
+    ///
     /// Panics when it finds another part or child than the one that was placed.
     fn apply_layout(&mut self, resizes: &mut Resizes) {
         if !resizes.affects(&self.outer_item) {
@@ -106,13 +108,16 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlPart for Control<C, D> {
 ///
 /// A child is also reached with `children[index]`. Assigning another control to it is a bug, and
 /// the next size walk that reaches the child panics.
+///
+/// Detaching or anchoring the layout item of a child is a bug, too: the child stays in the list and
+/// loses its layout input. Use [`Self::take`] instead.
 #[derive(Debug)]
 pub struct ControlChildren<C: ControlBehavior<D>, D: ControlDomain> {
     children: Vec<Box<dyn AnyControl<D>>>,
     indices: FxHashMap<ControlId, ChildIndex>,
     /// `None` when the layout does not name the children.
     arrangement: Option<ChildArrangement<C, D>>,
-    /// The child that last had the focus. It can have been taken since.
+    /// The child that last had the focus.
     last_focused: Option<ControlId>,
 }
 
@@ -206,6 +211,9 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlChildren<C, D> {
         let mut control = self.children.remove(*index);
         control.layout_item_mut().detach();
         self.indices.remove(&control.id());
+        // Otherwise, the child would be remembered again once it comes back.
+        self.last_focused
+            .take_if(|focused| *focused == control.id());
         self.number_children_from(index);
         control
     }
@@ -260,6 +268,9 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlChildren<C, D> {
     }
 
     /// Returns the layout item that holds all children.
+    ///
+    /// Without it, nothing could be placed relative to the children as a whole, such as a
+    /// selection.
     pub fn layout_item(&self) -> LayoutItemRef {
         self.arrangement().to_ref()
     }
@@ -366,8 +377,10 @@ impl<C: ControlBehavior<D>, D: ControlDomain> IndexMut<ChildIndex> for ControlCh
     }
 }
 
+/// What the child layouter of `C` needs to know about the control.
 pub type ControlLayoutInput<C, D> =
     <<C as ControlBehavior<D>>::ChildLayouter as ChildLayouter>::ControlLayoutInput;
+/// What the child layouter of `C` needs to know about each child.
 pub type ChildLayoutInput<C, D> =
     <<C as ControlBehavior<D>>::ChildLayouter as ChildLayouter>::ChildLayoutInput;
 

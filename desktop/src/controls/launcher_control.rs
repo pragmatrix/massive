@@ -95,9 +95,7 @@ impl LauncherControl {
         self.visor
             .insert_at(position.into(), control.layout_item_mut(), instance);
         if let Some(originator_box) = originator.and_then(LayoutItemRef::target_box) {
-            control
-                .layout_item_mut()
-                .set_entrance(LayoutItemEntrance::FromBox(Box::new(originator_box)));
+            control.layout_item_mut().enter_from(originator_box);
         }
         if self.instances.is_empty() {
             self.face.fade_out();

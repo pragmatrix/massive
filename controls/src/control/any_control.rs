@@ -7,14 +7,15 @@ use massive_layout::ChildIndex;
 
 use super::{Control, ControlId};
 use crate::control_behavior::{
-    CameraContext, ControlBehavior, ControlDomain, FocusReason, Hittability, KeyOutcome, OfferedKey,
+    CameraContext, ControlBehavior, ControlDomain, FocusReason, Hittability, KeyOutcome,
+    OfferedKeyInput,
 };
 use crate::control_part::ControlPart;
 
 /// A control whose type is not known, so that controls of different kinds can be kept in one list.
 ///
-/// Only [`Control`] implements it.
-pub trait AnyControl<D: ControlDomain>: ControlTreeAccess<D> + Any + Debug + Send {
+/// Only [`Control`] implements it. A walk reaches the controls inside a control through it.
+pub trait AnyControl<D: ControlDomain>: ControlPart + Any + Debug + Send {
     fn id(&self) -> ControlId;
 
     /// See [`ControlBehavior::handle_event`].
@@ -22,38 +23,9 @@ pub trait AnyControl<D: ControlDomain>: ControlTreeAccess<D> + Any + Debug + Sen
 
     /// See [`Control::find_control_to_focus`].
     fn find_control_to_focus(&self, reason: FocusReason) -> Option<ControlId>;
-}
 
-impl<D: ControlDomain> dyn AnyControl<D> {
-    /// Returns the control if its parts are a `C`.
-    pub fn get<C: ControlBehavior<D>>(&self) -> Option<&Control<C, D>> {
-        (self as &dyn Any).downcast_ref()
-    }
-
-    /// Returns the control for changing it if its parts are a `C`.
-    pub fn get_mut<C: ControlBehavior<D>>(&mut self) -> Option<&mut Control<C, D>> {
-        (self as &mut dyn Any).downcast_mut()
-    }
-
-    /// Takes the control out of its box if its parts are a `C`, or returns it unchanged.
-    pub fn downcast<C: ControlBehavior<D>>(self: Box<Self>) -> Result<Control<C, D>, Box<Self>> {
-        if self.get::<C>().is_none() {
-            return Err(self);
-        }
-        let control: Box<dyn Any> = self;
-        Ok(*control
-            .downcast()
-            .expect("the type was checked just before"))
-    }
-}
-
-/// Gives a walk access to the children of a control whose type it does not know, and to its answers.
-///
-/// It is apart from [`AnyControl`], because no application calls it. The module does not export it,
-/// so nothing else can implement [`AnyControl`].
-pub trait ControlTreeAccess<D: ControlDomain>: ControlPart {
-    /// See [`ControlBehavior::handle_key`].
-    fn handle_key(&self, key: &OfferedKey<D>) -> KeyOutcome<D::Command>;
+    /// See [`ControlBehavior::handle_key_input`].
+    fn handle_key_input(&self, key: &OfferedKeyInput<D>) -> KeyOutcome<D::Command>;
 
     /// See [`ControlBehavior::camera`].
     fn camera(
@@ -87,6 +59,29 @@ pub trait ControlTreeAccess<D: ControlDomain>: ControlPart {
     fn remember_focused_child(&mut self, child: ChildIndex);
 }
 
+impl<D: ControlDomain> dyn AnyControl<D> {
+    /// Returns the control if its parts are a `C`.
+    pub fn get<C: ControlBehavior<D>>(&self) -> Option<&Control<C, D>> {
+        (self as &dyn Any).downcast_ref()
+    }
+
+    /// Returns the control for changing it if its parts are a `C`.
+    pub fn get_mut<C: ControlBehavior<D>>(&mut self) -> Option<&mut Control<C, D>> {
+        (self as &mut dyn Any).downcast_mut()
+    }
+
+    /// Takes the control out of its box if its parts are a `C`, or returns it unchanged.
+    pub fn downcast<C: ControlBehavior<D>>(self: Box<Self>) -> Result<Control<C, D>, Box<Self>> {
+        if self.get::<C>().is_none() {
+            return Err(self);
+        }
+        let control: Box<dyn Any> = self;
+        Ok(*control
+            .downcast()
+            .expect("the type was checked just before"))
+    }
+}
+
 impl<C: ControlBehavior<D>, D: ControlDomain> AnyControl<D> for Control<C, D> {
     fn id(&self) -> ControlId {
         self.id()
@@ -99,11 +94,9 @@ impl<C: ControlBehavior<D>, D: ControlDomain> AnyControl<D> for Control<C, D> {
     fn find_control_to_focus(&self, reason: FocusReason) -> Option<ControlId> {
         self.find_control_to_focus(reason)
     }
-}
 
-impl<C: ControlBehavior<D>, D: ControlDomain> ControlTreeAccess<D> for Control<C, D> {
-    fn handle_key(&self, key: &OfferedKey<D>) -> KeyOutcome<D::Command> {
-        C::handle_key(self, key)
+    fn handle_key_input(&self, key: &OfferedKeyInput<D>) -> KeyOutcome<D::Command> {
+        C::handle_key_input(self, key)
     }
 
     fn camera(

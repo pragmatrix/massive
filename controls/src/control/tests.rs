@@ -2,6 +2,7 @@
 
 use std::cell::RefCell;
 use std::marker::PhantomData;
+use std::num::NonZeroU32;
 
 use winit::event::ElementState;
 use winit::keyboard::{Key, ModifiersState};
@@ -26,7 +27,7 @@ use crate::child_layouter::{
 };
 use crate::control_behavior::{
     ControlBehavior, ControlDomain, FocusReason, Hittability, KeyDelivery, KeyOrder, KeyOutcome,
-    NavigationColumn, OfferedKey,
+    NavigationColumn, OfferedKeyInput,
 };
 use crate::control_part::ControlPart;
 use crate::key_input::KeyInput;
@@ -43,9 +44,9 @@ async fn a_key_ends_at_the_first_control_that_does_not_pass_it_on() {
         project.children.insert_at(0.into(), slot(0, 0), launcher);
         let mut desktop = matrix("desktop", 1);
         desktop.children.insert_at(0.into(), slot(0, 0), project);
-        let offer_key = |desktop: &TestControl<Matrix>, order| {
+        let offer = |desktop: &TestControl<Matrix>, order| {
             let asked = Asked::default();
-            let delivery = desktop.offer_key(view, &key(), order, &asked);
+            let delivery = desktop.offer_key_input(view, &key(), order, &asked);
             let consumer = match delivery {
                 KeyDelivery::Consumed(consumer) => Some(consumer),
                 KeyDelivery::Dropped => None,
@@ -55,7 +56,7 @@ async fn a_key_ends_at_the_first_control_that_does_not_pass_it_on() {
         };
 
         assert_eq!(
-            offer_key(&desktop, KeyOrder::OutermostFirst),
+            offer(&desktop, KeyOrder::OutermostFirst),
             (vec!["desktop", "project", "launcher", "view"], None)
         );
 
@@ -65,11 +66,11 @@ async fn a_key_ends_at_the_first_control_that_does_not_pass_it_on() {
         project.content.consumes_keys = true;
 
         assert_eq!(
-            offer_key(&desktop, KeyOrder::OutermostFirst),
+            offer(&desktop, KeyOrder::OutermostFirst),
             (vec!["desktop", "project"], Some("project"))
         );
         assert_eq!(
-            offer_key(&desktop, KeyOrder::FocusedFirst),
+            offer(&desktop, KeyOrder::FocusedFirst),
             (vec!["view", "launcher", "project"], Some("project"))
         );
     })
@@ -307,8 +308,10 @@ async fn a_child_is_remembered_at_another_index_and_forgotten_once_it_is_taken()
         let group = group_mut(&mut root, 1);
         assert_eq!(group.children.last_focused(), Some(0.into()));
 
-        root.children.take(1.into());
+        let group = root.children.take(1.into());
+        assert_eq!(root.children.last_focused(), None);
 
+        root.children.insert_at(1.into(), slot(1, 0), group);
         assert_eq!(root.children.last_focused(), None);
     })
     .await;
@@ -343,8 +346,8 @@ async fn a_layout_input_stays_with_its_child_when_children_move() {
     .await;
 }
 
-/// With many children, only those on the way to what changed are visited. When a size does not
-/// arrive, the layout panics.
+/// When fewer items were resized than there are children, the sizes take another way through the
+/// children.
 #[tokio::test]
 async fn a_new_size_reaches_one_of_many_children() {
     with_layout_task(async {
@@ -428,43 +431,21 @@ async fn a_title_bar_resized_in_a_collapsed_visor_shows_its_new_width_when_the_v
     .await;
 }
 
-/// The tree of the navigation tests. `inner` is in a matrix of its own, and that in another one.
-///
-/// ```text
-/// root:   a  .  .  d       labs:  b  .      inner:  c
-///         .  .  .  labs           .  inner
-/// ```
-struct NestedMatrices {
-    root: TestControl<Matrix>,
-    a: ControlId,
-    d: ControlId,
-    labs: ControlId,
-    b: ControlId,
-    inner: ControlId,
-    c: ControlId,
-}
+#[tokio::test]
+async fn zoom_in_goes_one_step_only() {
+    with_layout_task(async {
+        let mut group = matrix("group", 1);
+        group
+            .children
+            .insert_at(0.into(), slot(0, 0), tile("inside"));
+        let mut root = matrix("root", 1);
+        let group = root.children.insert_at(0.into(), slot(0, 0), group);
 
-impl NestedMatrices {
-    fn new() -> Self {
-        let mut inner = matrix("inner", 1);
-        let c = inner.children.insert_at(0.into(), slot(0, 0), tile("c"));
-        let mut labs = matrix("labs", 2);
-        let b = labs.children.insert_at(0.into(), slot(0, 0), tile("b"));
-        let inner = labs.children.insert_at(1.into(), slot(1, 1), inner);
-        let mut root = matrix("root", 4);
-        let a = root.children.insert_at(0.into(), slot(0, 0), tile("a"));
-        let d = root.children.insert_at(1.into(), slot(3, 0), tile("d"));
-        let labs = root.children.insert_at(2.into(), slot(3, 1), labs);
-        Self {
-            root,
-            a,
-            d,
-            labs,
-            b,
-            inner,
-            c,
-        }
-    }
+        let focused = root.find_control_to_focus(FocusReason::ZoomingIn);
+
+        assert_eq!(focused, Some(group));
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -547,6 +528,45 @@ async fn an_arrow_key_stays_in_the_matrix_that_has_a_neighbor() {
     .await;
 }
 
+/// The tree of the navigation tests. `inner` is in a matrix of its own, and that in another one.
+///
+/// ```text
+/// root:   a  .  .  d       labs:  b  .      inner:  c
+///         .  .  .  labs           .  inner
+/// ```
+struct NestedMatrices {
+    root: TestControl<Matrix>,
+    a: ControlId,
+    d: ControlId,
+    labs: ControlId,
+    b: ControlId,
+    inner: ControlId,
+    c: ControlId,
+}
+
+impl NestedMatrices {
+    fn new() -> Self {
+        let mut inner = matrix("inner", 1);
+        let c = inner.children.insert_at(0.into(), slot(0, 0), tile("c"));
+        let mut labs = matrix("labs", 2);
+        let b = labs.children.insert_at(0.into(), slot(0, 0), tile("b"));
+        let inner = labs.children.insert_at(1.into(), slot(1, 1), inner);
+        let mut root = matrix("root", 4);
+        let a = root.children.insert_at(0.into(), slot(0, 0), tile("a"));
+        let d = root.children.insert_at(1.into(), slot(3, 0), tile("d"));
+        let labs = root.children.insert_at(2.into(), slot(3, 1), labs);
+        Self {
+            root,
+            a,
+            d,
+            labs,
+            b,
+            inner,
+            c,
+        }
+    }
+}
+
 /// The types of the control trees in these tests.
 #[derive(Debug)]
 struct TestDomain;
@@ -577,9 +597,9 @@ struct TestParts<L> {
 impl<L: ChildLayouter> ControlBehavior<TestDomain> for TestParts<L> {
     type ChildLayouter = L;
 
-    fn handle_key(
+    fn handle_key_input(
         control: &Control<Self, TestDomain>,
-        key: &OfferedKey<TestDomain>,
+        key: &OfferedKeyInput<TestDomain>,
     ) -> KeyOutcome<&'static str> {
         let name = control.content.name;
         key.facts.borrow_mut().push(name);
@@ -592,9 +612,14 @@ impl<L: ChildLayouter> ControlBehavior<TestDomain> for TestParts<L> {
 
     fn find_child_to_focus(
         control: &Control<Self, TestDomain>,
-        _reason: FocusReason,
+        reason: FocusReason,
     ) -> Option<ChildIndex> {
-        control.children.last_focused()
+        match reason {
+            FocusReason::ZoomingIn => (!control.children.is_empty()).then(|| 0.into()),
+            FocusReason::Moving(_) | FocusReason::Entering | FocusReason::Replacing => {
+                control.children.last_focused()
+            }
+        }
     }
 
     fn hittability(control: &Control<Self, TestDomain>) -> Hittability {
@@ -692,7 +717,7 @@ fn tile(name: &'static str) -> TestControl<NoChildren> {
 fn matrix(name: &'static str, column_count: u32) -> TestControl<Matrix> {
     let style = MatrixStyle { spacing: [0, 0] };
     let input = SlotsInput {
-        column_count,
+        column_count: NonZeroU32::new(column_count).expect("a matrix has a column"),
         slot_extent: SizePx::new(SLOT, SLOT),
     };
     children_on_plate(

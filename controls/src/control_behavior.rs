@@ -36,7 +36,10 @@ pub trait ControlBehavior<D: ControlDomain>: Debug + Send + Sized + 'static {
     type ChildLayouter: ChildLayouter + ?Sized;
 
     /// Decides what a key does while this control or something inside it has the focus.
-    fn handle_key(_control: &Control<Self, D>, _key: &OfferedKey<D>) -> KeyOutcome<D::Command> {
+    fn handle_key_input(
+        _control: &Control<Self, D>,
+        _key: &OfferedKeyInput<D>,
+    ) -> KeyOutcome<D::Command> {
         KeyOutcome::Pass
     }
 
@@ -77,7 +80,8 @@ pub trait ControlBehavior<D: ControlDomain>: Debug + Send + Sized + 'static {
 
 /// Which controls a ray can hit, of a control and those inside it.
 ///
-/// The ray passes through a control that it cannot hit to what is behind it.
+/// The ray passes through a control that it cannot hit to what is behind it. Without it, a view
+/// that shows nothing yet would take the clicks that should select its instance.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hittability {
     All,
@@ -85,8 +89,11 @@ pub enum Hittability {
 }
 
 /// A key that a control may consume.
+///
+/// Without it, a control could not tell a key that is meant for itself from one that is meant for a
+/// control inside it.
 #[derive(Debug)]
-pub struct OfferedKey<'a, D: ControlDomain> {
+pub struct OfferedKeyInput<'a, D: ControlDomain> {
     pub input: &'a KeyInput,
     /// Whether the control that is asked has the keyboard focus itself.
     pub is_focused: bool,
@@ -118,7 +125,7 @@ pub enum KeyOrder {
 /// The caller derives the input focus from it.
 #[derive(Debug)]
 pub enum KeyDelivery<C> {
-    /// No control had a use for the key.
+    /// No control had a use for the key, or the focused control is not inside.
     Dropped,
     Consumed(C),
     Forwarded {
@@ -153,6 +160,8 @@ pub struct NavigationColumn {
 }
 
 /// What a control needs to know to compute a camera, besides what it holds itself.
+///
+/// Without it, every control would have to keep the size of the window and the zoom level.
 #[derive(Debug)]
 pub struct CameraContext<D: ControlDomain> {
     pub zoom_level: D::ZoomLevel,

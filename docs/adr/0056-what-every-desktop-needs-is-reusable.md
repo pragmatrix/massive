@@ -113,7 +113,7 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlInteraction<C, D> {
     /// Offers a key to the controls from the outermost to the focused one, in the given order.
     ///
     /// Returns `Dropped` when nothing has the focus.
-    pub fn offer_key(
+    pub fn offer_key_input(
         &self,
         input: &KeyInput,
         order: KeyOrder,
@@ -163,9 +163,9 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlInteraction<C, D> {
 
 - **A function returns what it changed, and the application reacts.** The desktop resets its
   selection, shows the zoom level, and marks its effects where it called the function.
-- **Finding out and applying stay apart.** `route_input` and `offer_key` change no control. The
-  desktop plans changes from their results, and applies them in one transaction
-  ([ADR 0002](archive/0002-keyboard-focus-changes-are-command-mediated.md)).
+- **Finding out and applying stay apart.** `route_input` and `offer_key_input` change no control.
+  The desktop plans changes from their results, and applies them in one transaction ([ADR
+  0002](archive/0002-keyboard-focus-changes-are-command-mediated.md)).
 - **`remove` is the only way to remove a control.** It moves both focuses first. A control that
   moves to another parent keeps the focus, so `children.take` is still used for it. Using it to
   remove a control is a bug that nothing reports.

@@ -262,6 +262,8 @@ the item.
   before the run.
 - When no run has placed the parent yet, or the box is in another coordinate space, the item appears
   in its place.
+- The box counts only in the next layout run. An item that disappears and appears again later does
+  so in its place.
 - An invisible placement is a placement. An item that turns visible later moves on from its place
   and has no entrance.
 - An item that is invisible after the run takes its new size without animating.

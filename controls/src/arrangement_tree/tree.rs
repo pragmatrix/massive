@@ -15,7 +15,7 @@ use std::cell::{RefCell, RefMut};
 use std::mem;
 
 use massive_context as task_context;
-use massive_geometry::{Size3, Transform, TransformedBox, Vector3};
+use massive_geometry::{Size3, Transform, Vector3};
 use massive_layout::{ArrangementLayouter, ChildIndex, MeasuredLayout, Size};
 use massive_motion::MotionProfile;
 use massive_scene::prelude::*;
@@ -29,11 +29,12 @@ use layout_item_records::LayoutItemRecords;
 use layout_run::Scratch;
 
 pub use arrangement::Arrangement;
-pub use layout_item::{Anchor, Anchoring, LayoutItemEntrance, Leaf, TargetBox};
+pub use layout_item::{Anchor, Anchoring, Leaf, TargetBox};
 
 task_local! {
     // Every call borrows the tree only while it runs. It is borrowed already when a closure passed
-    // to `Arrangement::update` or `Arrangement::read` touches a layout item.
+    // to `Arrangement::update`, `Arrangement::read`, or `ControlChildren::update_input` touches a
+    // layout item.
     static TREE: RefCell<ArrangementTree>;
 }
 
@@ -64,12 +65,15 @@ struct NextRun {
     ///
     /// They start at the end of the run, because a new item has no place in the scene before it.
     followers: Vec<(LayoutItemKey, LayoutItemRef)>,
+    /// Items that come out of a box if the run makes them appear.
+    entrances: Vec<(LayoutItemKey, TargetBox)>,
 }
 
 impl NextRun {
     /// Returns whether nothing has to be laid out.
     ///
-    /// Dropped items do not count.
+    /// Dropped items do not count, and neither do entrances, because they only change how a run
+    /// makes an item appear.
     fn is_empty(&self, records: &LayoutItemRecords) -> bool {
         self.changed
             .iter()
@@ -81,8 +85,8 @@ impl NextRun {
 
 /// Runs `f` with the arrangement tree of the current task.
 ///
-/// Panics when the task has none, or inside a closure passed to `Arrangement::update` or
-/// `Arrangement::read`.
+/// Panics when the task has none, or inside a closure passed to `Arrangement::update`,
+/// `Arrangement::read`, or `ControlChildren::update_input`.
 pub fn with_tree<R>(f: impl FnOnce(&mut ArrangementTree) -> R) -> R {
     TREE.try_with(|tree| f(&mut borrow_tree(tree)))
         .unwrap_or_else(|_| {
@@ -97,8 +101,8 @@ fn borrow_tree(tree: &RefCell<ArrangementTree>) -> RefMut<'_, ArrangementTree> {
     tree.try_borrow_mut().unwrap_or_else(|_| {
         panic!(
             "The arrangement tree is borrowed already: a closure passed to \
-             `Arrangement::update` or `Arrangement::read` touched, created, or dropped a layout \
-             item (ADR 0052)"
+             `Arrangement::update`, `Arrangement::read`, or `ControlChildren::update_input` \
+             touched, created, or dropped a layout item (ADR 0052)"
         )
     })
 }
@@ -202,10 +206,10 @@ impl LayoutItemRef {
 
 /// The number of layout items that an [`ItemChain`] holds without allocating.
 ///
-/// A view in the root project has 9 items from its own up to the outermost one: its own, and two for
-/// each control around it (instance, launcher, project, desktop). Each nested project adds two, so
-/// this is enough for three of them. An estimate, bounded below by the 9 and above by the 8 bytes
-/// that each item takes on the stack.
+/// A view in the root project has 8 items below the outermost one: its own, two for each of the
+/// three controls around it (instance, launcher, project), and the arrangement that holds the root
+/// project. Each nested project adds two, so this is enough for four of them. An estimate, bounded
+/// below by the 8 and above by the 8 bytes that each item takes on the stack.
 const INLINE_CHAIN_LENGTH: usize = 16;
 
 /// A layout item and its owners, from the inside out.
@@ -325,9 +329,6 @@ pub struct LayoutItemRecord {
     /// The size the last run gave the item. `None` while the item is not placed, and then nothing
     /// below it is placed either.
     placed: Option<Size<3>>,
-    /// The box that the item comes out of when a run places it after it was not placed, relative to
-    /// the parent. `None` when it appears in its place.
-    entrance_box: Option<Box<TransformedBox>>,
 }
 
 // Every layout item has a record, so records stay within four cache lines of 64 bytes. Box a large
@@ -437,7 +438,6 @@ impl ArrangementTree {
             kind,
             location: ItemLocation::hidden(),
             placed: None,
-            entrance_box: None,
         };
         LayoutItem {
             item: LayoutItemRef::new(self.records.insert(record)),
