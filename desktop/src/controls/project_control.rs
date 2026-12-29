@@ -1,7 +1,6 @@
 mod matrix;
 
 use std::collections::HashMap;
-use std::mem;
 #[cfg(test)]
 use std::sync::Arc;
 
@@ -79,12 +78,6 @@ impl ProjectControl {
 
     pub fn layout_item_mut(&mut self) -> &mut LayoutItem {
         &mut self.item
-    }
-
-    /// Returns the layout item of the header.
-    #[cfg(test)]
-    pub fn header_item(&self) -> &LayoutItem {
-        self.header.layout_item()
     }
 
     /// See [`TitleBar::text_shapes`].
@@ -198,32 +191,6 @@ impl ProjectControl {
     pub fn move_header_on(&mut self, slot: LayoutItemRef) {
         self.header.move_on(slot);
         self.item.follow(slot);
-    }
-
-    /// Shows the header in place of the header of `ungrouped`, a nested project that gets
-    /// ungrouped, while the header at the old place moves there and fades out (ADR 0052).
-    ///
-    /// `ungrouped` must be the only content. `first_content` is in one of its slots, and all of
-    /// them must move into this project before the next layout run. See [`Self::fade_out_header_on`]
-    /// for `nesting_depth`.
-    pub fn take_over_header(
-        &mut self,
-        ungrouped: &ProjectControl,
-        first_content: SlotContent,
-        nesting_depth: usize,
-    ) {
-        let first_slot = ungrouped.slots[&first_content].layout_item();
-        let header = TitleBar::new(self.header.style(), self.header.text());
-        mem::replace(&mut self.header, header).fade_out_toward(
-            &ungrouped.header,
-            first_slot,
-            nesting_depth,
-        );
-        self.item
-            .insert_at(0.into(), self.header.layout_item_mut(), ());
-        // When projects are ungrouped in quick succession, the old place is far outside the window.
-        // A header that is not fading would sweep through the window from there, enlarged.
-        self.item.follow(first_slot.to_ref());
     }
 
     /// Returns the box that the columns and rows of `rect` cover, or `None` when `rect` reaches

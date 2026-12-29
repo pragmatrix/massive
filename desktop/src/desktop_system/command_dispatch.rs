@@ -619,6 +619,20 @@ impl DesktopSystem {
                     .configuration
                     .first_slot(project)
                     .expect("an ungrouped project holds slots");
+                let first_slot = self
+                    .control
+                    .project(project, &self.aggregates.configuration)
+                    .and_then(|ungrouped| ungrouped.slot(first_content))
+                    .expect("the ungrouped project still shows its slots")
+                    .layout_item()
+                    .to_ref();
+                // Before the configuration changes, because the ungrouped slots would then count as
+                // other content of the parent, and its header would not move.
+                self.control.move_headers_on(
+                    slot.project,
+                    first_slot,
+                    &self.aggregates.configuration,
+                );
                 self.aggregates.configuration.ungroup_slot(slot);
                 let configuration = &self.aggregates.configuration;
                 let parent = self
@@ -628,29 +642,10 @@ impl DesktopSystem {
                 let SlotControl::Project(ungrouped) = parent.take_slot(project.into()) else {
                     unreachable!("an ungrouped slot holds a project");
                 };
-                let first_slot = ungrouped
-                    .slot(first_content)
-                    .expect("the ungrouped project still shows its slots")
-                    .layout_item()
-                    .to_ref();
                 // Ungrouping runs from the inside out. The header of a deeper project then covers
                 // those of the projects around it, so each fade goes on when the next one starts.
-                let parent_depth = configuration.project_depth(slot.project);
-                if parent.slots().next().is_none() {
-                    parent.take_over_header(&ungrouped, first_content, parent_depth);
-                    if let Some(slot_of_parent) = configuration.slot_of_content(slot.project) {
-                        self.control.move_headers_on(
-                            slot_of_parent.project,
-                            first_slot,
-                            configuration,
-                        );
-                    }
-                }
-                let parent = self
-                    .control
-                    .project_mut(slot.project, configuration)
-                    .expect("the project of an ungrouped slot has a control");
-                for slot in ungrouped.fade_out_header_on(first_content, parent_depth + 1) {
+                let nesting_depth = configuration.project_depth(slot.project) + 1;
+                for slot in ungrouped.fade_out_header_on(first_content, nesting_depth) {
                     parent.insert_slot(position_of(slot.content(), configuration), slot);
                 }
                 self.move_focus_out_of(project.into(), slot.project.into(), instance_manager)?;

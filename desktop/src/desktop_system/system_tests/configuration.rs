@@ -311,13 +311,10 @@ async fn ungroup_reverses_group() -> Result<()> {
     .await
 }
 
-/// The header of the next outer project appears right above the ungrouped slots at its normal size,
-/// also while the ungrouping before still animates. The header of the ungrouped project fades out
-/// over it, below those that fade out there already. The outer project's earlier header shrinks to
-/// that place while it fades out, and goes on from where the ungrouping before had moved it.
-///
-/// Left to themselves, both would sweep through the window at up to several times that size,
-/// because the camera follows the slots.
+/// The header of the next outer project moves to the place of the ungrouped one, right above the
+/// slots. It starts where it was shown, enlarged, and shrinks on its way, also when the next
+/// ungrouping comes before the last one has ended. It stays opaque, because it is the same header.
+/// The header of the ungrouped project fades out over it, below those that fade out there already.
 #[tokio::test]
 async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() -> Result<()> {
     const NESTED: &str = r#"
@@ -369,32 +366,19 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
         let projects = [inner, middle, project_around(middle), ProjectId::ROOT];
         let header_texts =
             projects.map(|project| project_control(&system, project).header_text_shapes());
-        // The header right above the slots. Each ungrouping puts another one there.
-        let header_location = |system: &DesktopSystem| {
-            let project = system
-                .project_hosting(launcher)
-                .expect("a project hosts the launcher");
-            project_control(system, project).header_item().location()
-        };
         // Later than now, because a frame in which nothing animates yet starts no earlier than now.
         let start_time = task_context::animation_time() + structural_animation::PROFILE.duration;
         scene.submit(&mut system, frame);
-        // The camera keeps the slots where they are in the window, and so the header above them.
-        let [inner_text, middle_text, outer_text, root_text] = scene
+        let header_texts = scene
             .visuals_showing(&header_texts)
             .map(|text| text.location);
-        let [at_rest, texts_at_rest @ ..] = scene.screens([
-            header_location(&system),
-            inner_text,
-            middle_text,
-            outer_text,
-            root_text,
-        ]);
-        let [inner_at_rest, middle_at_rest, ..] = texts_at_rest;
+        let inner_text = header_texts[0];
+        // The camera keeps the slots where they are in the window. The place above them is the one
+        // of the inner header.
+        let mut texts_before = scene.screens(header_texts);
+        let place_above_slots = texts_before[0];
         let mut fading_alpha = 1.0;
         let mut fading_order = None;
-        // Where the headers the test began with were shown in the previous frame.
-        let mut texts_before = texts_at_rest;
 
         for frame_index in 0..3 * FRAMES_PER_UNGROUPING {
             let time = start_time
@@ -430,43 +414,36 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
                 );
                 fading_order = ungrouped.decal_order;
             }
-            let [shown, texts_shown @ ..] = scene.screens([
-                header_location(&system),
-                inner_text,
-                middle_text,
-                outer_text,
-                root_text,
-            ]);
-            let [inner_shown, ..] = texts_shown;
+            let texts_shown = scene.screens(header_texts);
+            assert!(
+                texts_shown[0].abs_diff_eq(place_above_slots, 1e-6),
+                "frame {frame_index}: the header that fades out left its place"
+            );
             // The header of the project that the latest ungrouping moved the slots into.
             let outer = (frame_index / FRAMES_PER_UNGROUPING + 1) as usize;
             let [outer_before, outer_shown] = [texts_before, texts_shown].map(|texts| texts[outer]);
+            let outer_alpha = scene.alpha(header_texts[outer]);
             assert!(
-                shown.abs_diff_eq(at_rest, 1e-6),
-                "frame {frame_index}: the header is {:.2} times as large as at rest and {:.0} \
-                 pixels away",
-                shown.y_axis.length() / at_rest.y_axis.length(),
-                (shown.w_axis - at_rest.w_axis).length()
-            );
-            assert!(
-                inner_shown.abs_diff_eq(inner_at_rest, 1e-6),
-                "frame {frame_index}: the header that fades out left its place"
+                outer_alpha == 1.0,
+                "frame {frame_index}: the outer header has an alpha of {outer_alpha}"
             );
             if frame_index == 0 {
-                assert!(outer_shown.abs_diff_eq(outer_before, 1e-6));
-            } else if frame_index % FRAMES_PER_UNGROUPING == 0 {
-                // The ungrouping before moves it to the place of the middle header.
-                let left = (middle_at_rest.w_axis - outer_before.w_axis).length();
+                assert!(
+                    outer_shown.abs_diff_eq(outer_before, 1e-6),
+                    "the outer header does not start where it was shown"
+                );
+            } else {
+                // An animation starts slowly, so a header that covers half its way jumps.
+                let left = (place_above_slots.w_axis - outer_before.w_axis).length();
                 let moved = (outer_shown.w_axis - outer_before.w_axis).length();
                 assert!(
                     moved < 0.5 * left,
                     "frame {frame_index}: the outer header jumps {moved:.0} of {left:.0} pixels"
                 );
-            } else {
                 let [before, scale] =
                     [outer_before, outer_shown].map(|shown| shown.y_axis.length());
                 assert!(
-                    inner_at_rest.y_axis.length() < scale && scale < before,
+                    place_above_slots.y_axis.length() < scale && scale < before,
                     "frame {frame_index}: the outer header goes from {before} to {scale}"
                 );
             }
@@ -479,6 +456,20 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
             fading_alpha = inner_alpha;
         }
         assert_eq!(system.project_hosting(launcher), Some(ProjectId::ROOT));
+
+        task_context::with_animation_and_movement(|animation, movements| {
+            animation
+                .upgrade_to_refresh_cycle(start_time + 2 * structural_animation::PROFILE.duration);
+            movements.apply_animations(animation.animation_time());
+        });
+        let frame = massive_applications::begin_frame();
+        scene.submit(&mut system, frame);
+        let [root_shown] = scene.screens([header_texts[3]]);
+        assert!(
+            root_shown.abs_diff_eq(place_above_slots, 1e-6),
+            "the outermost header ends {:.0} pixels away from the slots",
+            (root_shown.w_axis - place_above_slots.w_axis).length()
+        );
         Ok(())
     })
     .await

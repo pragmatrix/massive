@@ -52,8 +52,7 @@
 //!    The control then moves on from where it was shown.
 //!
 //! A control that is removed has no new place. It goes below the other item's location with
-//! [`AnimatedBox::set_parent`] instead, and moves there with [`AnimatedBox::move_to`] while it
-//! fades out.
+//! [`AnimatedBox::set_parent`] instead, and fades out there.
 //!
 //! [`current_layout::install`]: crate::current_layout::install
 
@@ -99,7 +98,7 @@ impl AnimatedBox {
 
     /// Changes the size to `size`.
     ///
-    /// Use [`Self::move_from`] or [`Self::move_to`] when the place changes, too.
+    /// Use [`Self::move_from`] when the place changes, too.
     pub fn resize(&mut self, context: &mut dyn AnimationAllocator, size: Size) {
         self.size
             .animate_with(context, RatioSize(size), self.motion_profile);
@@ -116,19 +115,13 @@ impl AnimatedBox {
         old_place: Transform,
         size: Size,
     ) {
-        self.place = (old_place * *self.place.latest()).into();
-        self.move_to(context, Transform::IDENTITY, size);
-    }
-
-    /// Moves the box from where it is shown to `place`, relative to its parent, while it takes
-    /// `size`.
-    pub fn move_to(&mut self, context: &mut dyn AnimationAllocator, place: Transform, size: Size) {
         // On screen, the box is as large as its size times its scale. Both start anew together,
         // because an interrupted animation eases differently from a new one, and the box would
         // swell or shrink on its way.
-        self.place = (*self.place.latest()).into();
+        self.place = (old_place * *self.place.latest()).into();
         self.size = (*self.size.latest()).into();
-        self.place.animate_with(context, place, self.motion_profile);
+        self.place
+            .animate_with(context, Transform::IDENTITY, self.motion_profile);
         self.resize(context, size);
     }
 

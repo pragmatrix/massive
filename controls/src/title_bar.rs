@@ -85,10 +85,6 @@ impl TitleBar {
         &mut self.item
     }
 
-    pub fn style(&self) -> TitleBarStyle {
-        self.style
-    }
-
     /// Returns the whole text, also where the bar shows it elided.
     pub fn text(&self) -> &str {
         &self.text
@@ -161,51 +157,10 @@ impl TitleBar {
     ///
     /// It is dropped at once when it or `parent` is not visible, when one of them got a new parent
     /// or anchor since the last layout run, or when the transaction snaps.
-    pub fn fade_out_on(self, parent: &LayoutItem, nesting_depth: usize) {
+    pub fn fade_out_on(mut self, parent: &LayoutItem, nesting_depth: usize) {
         let Some(place) = place_on(self.item.to_ref(), parent.to_ref()) else {
             return;
         };
-        let size = self.placed_size();
-        self.fade_out(parent, place, place, size, nesting_depth);
-    }
-
-    /// Fades the bar out while it moves from its place on `parent` to that of `destination`, and
-    /// drops it when the fade ends.
-    ///
-    /// It also takes the size of `destination`. Everything else is as for [`Self::fade_out_on`].
-    pub fn fade_out_toward(
-        self,
-        destination: &TitleBar,
-        parent: &LayoutItem,
-        nesting_depth: usize,
-    ) {
-        let place_of = |bar: &TitleBar| place_on(bar.item.to_ref(), parent.to_ref());
-        let (Some(place), Some(destination_place)) = (place_of(&self), place_of(destination))
-        else {
-            return;
-        };
-        let final_size = destination.placed_size();
-        self.fade_out(parent, place, destination_place, final_size, nesting_depth);
-    }
-
-    /// Returns the size of a bar that a layout run placed.
-    fn placed_size(&self) -> Size {
-        self.size
-            .expect("a placed bar took its size in the transaction that placed it")
-    }
-
-    /// Fades the bar out, while it moves from `place` on `parent` to `final_place` and takes
-    /// `final_size`.
-    ///
-    /// Its layout item ends at once.
-    fn fade_out(
-        mut self,
-        parent: &LayoutItem,
-        place: Transform,
-        final_place: Transform,
-        final_size: Size,
-        nesting_depth: usize,
-    ) {
         let place_location = place
             .submit()
             .to_location()
@@ -219,9 +174,6 @@ impl TitleBar {
             movement
                 .background
                 .update_with(|background| background.decal_order = Some(background_order));
-            movement
-                .animated_box
-                .move_to(context, place.inverse() * final_place, final_size);
             movement.animated_box.fade_out(context);
         });
         self.movement
