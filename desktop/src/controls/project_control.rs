@@ -226,7 +226,7 @@ impl ControlPart for ProjectControl {
 /// keyboard focus (ADR 0018). Cmd+A selects all slots of the project whose matrix holds the focused
 /// slot, unless an instance has the focus, whose application keeps Cmd+A (ADR 0030).
 impl KeyHandler for ProjectControl {
-    fn handle_key(&self, input: &KeyInput, context: &KeyContext<'_>) -> KeyOutcome {
+    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome {
         let selects_all =
             context.focused_slot_project == Some(self.id) && context.focus != KeyFocus::Instance;
         let command = match Shortcut::from_input(input) {

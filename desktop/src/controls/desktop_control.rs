@@ -5,7 +5,7 @@ use massive_geometry::TransformedBox;
 use massive_layout::VStack;
 use massive_scene::LocationSpace;
 
-use super::{InstanceControl, LauncherControl, ProjectControl, SlotControl};
+use super::{InstanceControl, InstanceParts, LauncherControl, ProjectControl, SlotControl};
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
     DesktopCommand, DesktopTarget, DesktopTopology, KeyContext, KeyHandler, KeyInput, KeyOutcome,
@@ -174,10 +174,10 @@ impl DesktopControl {
             DesktopTarget::Instance(instance) => self
                 .instance(instance, configuration, instances)?
                 .layout_item(),
-            DesktopTarget::View(instance, _) => self
-                .instance(instance, configuration, instances)?
-                .view()
-                .layout_item(),
+            DesktopTarget::View(instance, _) => {
+                let instance = self.instance(instance, configuration, instances)?;
+                InstanceParts::view(instance).layout_item()
+            }
         };
         Some(item)
     }
@@ -247,7 +247,7 @@ impl ControlPart for DesktopControl {
 /// The desktop is the outermost level of key delivery: it owns the shortcuts that act on the
 /// desktop as a whole.
 impl KeyHandler for DesktopControl {
-    fn handle_key(&self, input: &KeyInput, context: &KeyContext<'_>) -> KeyOutcome {
+    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome {
         let command = match Shortcut::from_input(input) {
             // Projects, launchers, and instances enter themselves; the desktop stands for the
             // root project.

@@ -18,9 +18,9 @@ mod project_control;
 mod slot_control;
 
 pub use desktop_control::DesktopControl;
-pub use desktop_domain::DesktopDomain;
+pub use desktop_domain::{DesktopDomain, DesktopKeyFacts};
 pub use instance_control::{
-    InstanceControl, InstanceTitleBarMetrics, TITLE_SEPARATOR, instance_extent,
+    InstanceControl, InstanceParts, InstanceTitleBarMetrics, TITLE_SEPARATOR, instance_extent,
 };
 pub use launcher_control::LauncherControl;
 pub use project_control::ProjectControl;

@@ -12,10 +12,10 @@ use super::effects::DesktopEffect;
 use super::selection::Selection;
 use super::{
     ConfigurationCommand, DesktopCommand, DesktopSystem, DesktopTarget, FocusIntent,
-    KeyboardFocusReason, McpActivation, Planned, RunningInstances, SelectionOperation,
-    StartInstance, ZoomLevel, view_size,
+    InstanceOrigin, KeyboardFocusReason, McpActivation, Planned, RunningInstances,
+    SelectionOperation, StartInstance, ZoomLevel, view_size,
 };
-use crate::controls::{LauncherControl, SlotControl};
+use crate::controls::{InstanceParts, LauncherControl, SlotControl};
 use crate::instance_store::InstanceKind;
 use crate::policy::when::{self, ResizingWindow, TogglingFullScreen, Ungrouping};
 use crate::projects::{
@@ -28,7 +28,7 @@ use crate::security::{self, ConfiguringMcp, ResizingPanels};
 use massive_applications::prelude::*;
 use massive_applications::{
     ConfigurationRequest, ConfigurationTarget, CreationMode, InstanceChange, InstanceId,
-    InstanceSubmission, SlotShift, ViewChange, ViewRole,
+    InstanceParameters, InstanceSubmission, SlotShift, ViewChange, ViewRole,
 };
 use massive_controls::ControlPart;
 use massive_geometry::SizePx;
@@ -77,13 +77,25 @@ impl DesktopSystem {
             }
             DesktopCommand::StartInstance(start) => {
                 let StartInstance {
-                    launcher,
+                    origin,
                     instance,
                     root,
-                    parameters,
                     kind,
                     focus,
                 } = *start;
+                let (launcher, parameters) = match origin {
+                    InstanceOrigin::Launcher(launcher) => {
+                        (launcher, &self.aggregates.configuration[launcher].params)
+                    }
+                    InstanceOrigin::Instance(origin) => {
+                        let origin = &self.aggregates.instances[origin];
+                        (origin.launcher(), &origin.parameters)
+                    }
+                };
+                let parameters = match kind {
+                    InstanceKind::Primary => parameters.clone(),
+                    InstanceKind::Assistant => InstanceParameters::default(),
+                };
                 // An instance an agent starts does not appear next to, or animate out of, the
                 // instance the user works in, which may lie outside the agent's MCP root.
                 let originator = match focus {
@@ -787,8 +799,7 @@ impl DesktopSystem {
         if state.view != Some(view) {
             bail!("The instance does not show this view");
         }
-        self.instance_control_mut(instance)
-            .apply_view_change(change);
+        InstanceParts::apply_view_change(self.instance_control_mut(instance), change);
         Ok(())
     }
 

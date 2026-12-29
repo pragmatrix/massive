@@ -62,7 +62,9 @@ fn refresh_project_indicators(
             SlotControl::Launcher(launcher) => {
                 launcher.set_mcp_activation(mcp_activation);
                 for (instance, control) in launcher.instances_mut() {
-                    control.set_mcp_activation(mcp_activation, instances[instance].kind());
+                    control
+                        .content
+                        .set_mcp_activation(mcp_activation, instances[instance].kind());
                 }
             }
         }

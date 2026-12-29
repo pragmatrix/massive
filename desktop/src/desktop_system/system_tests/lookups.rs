@@ -20,7 +20,7 @@ impl DesktopSystem {
     /// Returns where layout last placed the title bar of `instance`, a part that no
     /// [`DesktopTarget`] names.
     pub fn title_bar_box(&self, instance: InstanceId) -> TargetBox {
-        target_box(self.instance_control(instance).title_bar_item())
+        target_box(self.instance_control(instance).content.title_bar_item())
     }
 
     /// Returns the box of `launcher` relative to the project that contains it, which stays the same
@@ -44,7 +44,7 @@ impl DesktopSystem {
 
     /// Returns the text in the title bar of `instance`.
     pub fn title_of(&self, instance: InstanceId) -> &str {
-        self.instance_control(instance).title()
+        self.instance_control(instance).content.title()
     }
 
     /// Returns the scene location that shows `target`.

@@ -37,10 +37,9 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
             .expect("the test configuration has a startup launcher");
         let instance = uuid::Uuid::new_v4().into();
         let start = system.plan(StartInstance {
-            launcher,
+            origin: InstanceOrigin::Launcher(launcher),
             instance,
             root: Some(InstanceRoot::new().0),
-            parameters: Default::default(),
             kind: InstanceKind::Primary,
             focus: FocusIntent::Follow,
         }.into())?;
@@ -105,10 +104,9 @@ async fn toggling_full_screen_mode_rescales_the_focused_view_in_place() -> Resul
         // focus change or arc rotation (regression: stale view measurement).
         let instance_b = uuid::Uuid::new_v4().into();
         let start_b = system.plan(StartInstance {
-            launcher,
+            origin: InstanceOrigin::Launcher(launcher),
             instance: instance_b,
             root: Some(InstanceRoot::new().0),
-            parameters: Default::default(),
             kind: InstanceKind::Primary,
             focus: FocusIntent::Follow,
         }.into())?;
@@ -386,10 +384,9 @@ async fn a_new_base_instance_in_a_fullscreen_launcher_frames_fullscreen_from_its
         // A real spawn: root None, so plan emits SpawnInstance with the
         // seed parameters whose `size_px` this test pins.
         let start = system.plan(StartInstance {
-            launcher,
+            origin: InstanceOrigin::Launcher(launcher),
             instance: uuid::Uuid::new_v4().into(),
             root: None,
-            parameters: Default::default(),
             kind: InstanceKind::Primary,
             focus: FocusIntent::Follow,
         }.into())?;
@@ -487,10 +484,9 @@ async fn a_full_screen_mode_toggle_keeps_a_view_where_it_is_shown() -> Result<()
         let instance = uuid::Uuid::new_v4().into();
         let start = system.plan(
             StartInstance {
-                launcher,
+                origin: InstanceOrigin::Launcher(launcher),
                 instance,
                 root: Some(root),
-                parameters: Default::default(),
                 kind: InstanceKind::Primary,
                 focus: FocusIntent::Follow,
             }
@@ -594,10 +590,9 @@ fn start_assistant(
     let instance = uuid::Uuid::new_v4().into();
     let start = system.plan(
         StartInstance {
-            launcher,
+            origin: InstanceOrigin::Launcher(launcher),
             instance,
             root: Some(InstanceRoot::new().0),
-            parameters: Default::default(),
             kind: InstanceKind::Assistant,
             focus: FocusIntent::Follow,
         }

@@ -4,7 +4,7 @@ mod visor;
 use indexmap::IndexMap;
 use uuid::Uuid;
 
-use massive_applications::{InstanceId, InstanceParameters, ViewEvent};
+use massive_applications::{InstanceId, ViewEvent};
 use massive_controls::prelude::*;
 use massive_layout::{LayerRole, LayerSizing, Layered};
 
@@ -14,12 +14,12 @@ use visor::Visor;
 use super::InstanceControl;
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
-    Commands, DesktopCommand, DesktopTarget, FocusIntent, KeyContext, KeyHandler, KeyInput,
-    KeyOutcome, McpActivation, SelectionOperation, Shortcut, StartInstance,
+    Commands, DesktopCommand, DesktopTarget, FocusIntent, InstanceOrigin, KeyContext, KeyHandler,
+    KeyInput, KeyOutcome, McpActivation, SelectionOperation, Shortcut, StartInstance,
 };
 use crate::instance_store::InstanceKind;
 use crate::policy::when::{self, PressingCommandEnter};
-use crate::projects::{LaunchProfileId, Params};
+use crate::projects::LaunchProfileId;
 
 /// Shows a launcher and its running instances.
 ///
@@ -151,30 +151,23 @@ impl LauncherControl {
     }
 
     /// Processes an event on the launcher's face. A click there starts an instance.
-    pub fn process(&mut self, event: ViewEvent, params: &Params) -> Commands {
+    pub fn process(&mut self, event: ViewEvent) -> Commands {
         // The face detects a click from the events before it, so it gets every event, also while
         // instances cover it.
         match self.face.detect_click(event) {
             Some(modifiers) if self.instances.is_empty() => {
                 let kind = InstanceKind::from_modifiers(modifiers);
-                self.start_instance(kind, params).into()
+                self.start_instance(kind).into()
             }
             _ => Commands::Empty,
         }
     }
 
-    /// An assistant starts plain, without the launcher's configured parameters (ADR 0014).
-    fn start_instance(&self, kind: InstanceKind, params: &Params) -> DesktopCommand {
-        let parameters = match kind {
-            InstanceKind::Primary => params.clone(),
-            InstanceKind::Assistant => InstanceParameters::new(),
-        };
-
+    fn start_instance(&self, kind: InstanceKind) -> DesktopCommand {
         StartInstance {
-            launcher: self.id,
+            origin: InstanceOrigin::Launcher(self.id),
             instance: Uuid::new_v4().into(),
             root: None,
-            parameters,
             kind,
             focus: FocusIntent::Follow,
         }
@@ -209,7 +202,7 @@ impl ControlPart for LauncherControl {
 ///
 /// Cmd+Enter zooms to the launcher first and starts only once the camera is there.
 impl KeyHandler for LauncherControl {
-    fn handle_key(&self, input: &KeyInput, context: &KeyContext<'_>) -> KeyOutcome {
+    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome {
         if !context.is_focused {
             return KeyOutcome::Pass;
         }
@@ -232,7 +225,6 @@ impl KeyHandler for LauncherControl {
         }
 
         let kind = InstanceKind::from_modifiers(input.modifiers);
-        let params = &context.topology.configuration[self.id].params;
-        KeyOutcome::Consumed(self.start_instance(kind, params).into())
+        KeyOutcome::Consumed(self.start_instance(kind).into())
     }
 }

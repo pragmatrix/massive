@@ -21,8 +21,8 @@ use massive_protocol::tools::v1::ToolDescription;
 use self::schema::*;
 use super::{ApplicationTool, error_code};
 use crate::desktop_system::{
-    ConfigurationCommand, DesktopCommand, DesktopSystem, FocusIntent, RunningInstances,
-    StartInstance,
+    ConfigurationCommand, DesktopCommand, DesktopSystem, FocusIntent, InstanceOrigin,
+    RunningInstances, StartInstance,
 };
 use crate::instance_store::InstanceKind;
 use crate::projects::{
@@ -278,10 +278,9 @@ impl<'a> DesktopTools<'a> {
         let launcher = self.covered_launcher(root, &params.launcher_id)?;
         let instance: InstanceId = uuid::Uuid::new_v4().into();
         let command: DesktopCommand = StartInstance {
-            launcher,
+            origin: InstanceOrigin::Launcher(launcher),
             instance,
             root: None,
-            parameters: self.system.configuration()[launcher].params.clone(),
             kind: InstanceKind::Primary,
             focus: FocusIntent::Keep,
         }

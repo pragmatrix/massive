@@ -41,7 +41,6 @@ async fn cmd_enter_on_a_launcher_zooms_first_and_starts_once_fully_in() -> Resul
                 fully_zoomed_in,
                 focused_slot_project: None,
                 focus: KeyFocus::Desktop,
-                topology: system.aggregates.topology(),
             };
             let handler = system.launcher_control(launcher);
             match handler.handle_key(&cmd_enter, &context) {

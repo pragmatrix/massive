@@ -315,10 +315,9 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
         let (root, _view_location) = InstanceRoot::new();
         let start = system.plan(
             StartInstance {
-                launcher: launcher_a,
+                origin: InstanceOrigin::Launcher(launcher_a),
                 instance,
                 root: Some(root),
-                parameters: Default::default(),
                 kind: InstanceKind::Primary,
                 focus: FocusIntent::Follow,
             }

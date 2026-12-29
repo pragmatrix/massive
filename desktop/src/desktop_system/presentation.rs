@@ -8,7 +8,7 @@ use massive_instances::{InstanceManager, ViewPath};
 
 use super::change::InstancePresentation;
 use super::{DesktopSystem, DesktopTarget, McpActivation};
-use crate::controls::InstanceControl;
+use crate::controls::InstanceParts;
 use crate::instance_store::InstanceState;
 
 impl DesktopSystem {
@@ -34,7 +34,7 @@ impl DesktopSystem {
             .aggregates
             .topology()
             .project_of_target(launcher.into());
-        let control = InstanceControl::new(
+        let control = InstanceParts::assemble(
             instance,
             root,
             kind,
@@ -92,8 +92,11 @@ impl DesktopSystem {
 
         state.view = Some(view_creation_info.id);
         let events = instance_manager.event_sender(instance);
-        self.instance_control_mut(instance)
-            .show_view(view_creation_info, events);
+        InstanceParts::show_view(
+            self.instance_control_mut(instance),
+            view_creation_info,
+            events,
+        );
         Ok(())
     }
 
@@ -118,7 +121,7 @@ impl DesktopSystem {
             .get_mut(instance)
             .expect("the instance was found above")
             .view = None;
-        self.instance_control_mut(instance).remove_view();
+        InstanceParts::remove_view(self.instance_control_mut(instance));
         Ok(())
     }
 

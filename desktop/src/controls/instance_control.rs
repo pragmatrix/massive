@@ -1,19 +1,23 @@
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
-use massive_applications::{
-    InstanceId, InstanceMessage, InstanceParameters, ViewChange, ViewCreationInfo, ViewEvent,
-};
+use massive_applications::{InstanceId, InstanceMessage, ViewChange, ViewCreationInfo};
+use massive_controls::layouter::SingleChild;
 use massive_controls::prelude::*;
-use massive_controls::{Control, TitleBar, TitleBarHeight, TitleBarStyle};
+use massive_controls::{
+    CameraContext, Control, ControlBehavior, ControlLayout, ControlLayoutMember, FocusReason,
+    KeyOutcome, OfferedKeyInput, TitleBar, TitleBarHeight, TitleBarStyle, assemble_control,
+    pixel_perfect_camera,
+};
+use massive_geometry::PixelCamera;
 use massive_instances::{HostedView, HostedViewStyle, InstanceRoot};
-use massive_layout::VStack;
+use massive_layout::{ChildIndex, VStack};
 
-use super::DesktopDomain;
+use super::{DesktopDomain, DesktopKeyFacts};
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
-    DesktopCommand, DesktopTarget, FocusIntent, KeyContext, KeyHandler, KeyInput, KeyOutcome,
-    McpActivation, Shortcut, StartInstance,
+    self, DesktopCommand, DesktopTarget, FocusIntent, InstanceOrigin, KeyContext, KeyHandler,
+    KeyInput, McpActivation, Shortcut, StartInstance, ZoomLevel,
 };
 use crate::instance_store::InstanceKind;
 use crate::policy::colors;
@@ -23,20 +27,23 @@ use crate::policy::when::{self, PressingCommandEnter};
 /// Separates the parts of a title, in the title bar as well as in the window title.
 pub const TITLE_SEPARATOR: &str = "  ·  ";
 
-/// Shows a running instance: its title bar above its view (ADR 0019).
+/// A running instance: its title bar above its view (ADR 0019).
+///
+/// The hosted view is its only child, so that the walks through the control tree reach it.
+pub type InstanceControl = Control<InstanceParts, DesktopDomain>;
+
+/// What an instance shows besides its view.
 #[derive(Debug)]
-pub struct InstanceControl {
+pub struct InstanceParts {
     id: InstanceId,
-    /// The title bar above the view.
-    item: Arrangement<VStack>,
     title_bar: TitleBar,
-    view: Control<HostedView, DesktopDomain>,
     /// The launcher's name, marked for an assistant, shown after the view's title.
     launcher_title: String,
 }
 
-impl InstanceControl {
-    pub fn new(
+impl InstanceParts {
+    /// Creates the control of an instance that shows no view yet.
+    pub fn assemble(
         id: InstanceId,
         root: InstanceRoot,
         kind: InstanceKind,
@@ -44,7 +51,7 @@ impl InstanceControl {
         mcp_activation: McpActivation,
         title_bar_metrics: InstanceTitleBarMetrics,
         view_size: SizePx,
-    ) -> Self {
+    ) -> InstanceControl {
         let launcher_title = launcher_title(launcher_name, kind);
         let style = TitleBarStyle {
             background_color: mcp_activation.instance_title_bar_background(kind),
@@ -54,73 +61,76 @@ impl InstanceControl {
             height: TitleBarHeight::Fixed(title_bar_metrics.height),
             color_motion_profile: mcp_indicator::COLOR_PROFILE,
         };
-        let mut title_bar = TitleBar::new(style, &title_bar_text("", &launcher_title));
-        title_bar
+        let parts = Self {
+            id,
+            title_bar: TitleBar::new(style, &title_bar_text("", &launcher_title)),
+            launcher_title,
+        };
+        let layout = ControlLayout::stacked(
+            VStack::default(),
+            [
+                ControlLayoutMember::part(Self::title_bar),
+                ControlLayoutMember::children(SingleChild),
+            ],
+        );
+        let mut instance = assemble_control(parts, (), layout);
+        instance
             .layout_item_mut()
             .set_hit_target(DesktopTarget::Instance(id));
+
         let view_style = HostedViewStyle {
             background_color: colors::instance::BACKGROUND,
         };
         let mut view = HostedView::assemble(view_size, root, view_style);
-        view.layout_item_mut()
-            .set_hit_target(DesktopTarget::Instance(id));
-
-        let mut item = Arrangement::new(VStack::default());
-        item.insert_at(0.into(), title_bar.layout_item_mut(), ());
-        item.insert_at(1.into(), view.layout_item_mut(), ());
-
-        Self {
-            id,
-            item,
-            title_bar,
-            view,
-            launcher_title,
-        }
+        view.layout_item_mut().clear_hit_target();
+        instance.children.insert_at(0.into(), (), view);
+        instance
     }
 
     /// Returns the control that shows the application's view.
-    pub fn view(&self) -> &Control<HostedView, DesktopDomain> {
-        &self.view
+    pub fn view(instance: &InstanceControl) -> &Control<HostedView, DesktopDomain> {
+        instance.children[0.into()]
+            .get()
+            .expect("the child of an instance is its hosted view")
     }
 
-    /// Sets the size the view gets.
-    pub fn set_view_size(&mut self, view_size: SizePx) {
-        self.view.content.set_view_size(view_size);
+    /// Returns the control that shows the application's view, for changing its size or sending it an
+    /// event.
+    ///
+    /// What also changes the title bar or the hit target goes through [`Self::show_view`],
+    /// [`Self::remove_view`], and [`Self::apply_view_change`].
+    pub fn view_mut(instance: &mut InstanceControl) -> &mut Control<HostedView, DesktopDomain> {
+        instance.children[0.into()]
+            .get_mut()
+            .expect("the child of an instance is its hosted view")
     }
 
     /// Fades in the view the application created, and sends its events to `events`.
-    pub fn show_view(&mut self, view: &ViewCreationInfo, events: UnboundedSender<InstanceMessage>) {
-        let target = DesktopTarget::View(self.id, view.id);
-        self.view.layout_item_mut().set_hit_target(target);
-        self.view.content.show(view, events);
+    pub fn show_view(
+        instance: &mut InstanceControl,
+        view: &ViewCreationInfo,
+        events: UnboundedSender<InstanceMessage>,
+    ) {
+        let target = DesktopTarget::View(instance.content.id, view.id);
+        let hosted_view = Self::view_mut(instance);
+        hosted_view.layout_item_mut().set_hit_target(target);
+        hosted_view.content.show(view, events);
     }
 
     /// Hides the view the application destroyed, and its title.
-    pub fn remove_view(&mut self) {
-        self.view
-            .layout_item_mut()
-            .set_hit_target(DesktopTarget::Instance(self.id));
-        self.view.content.hide();
-        self.set_view_title("");
+    pub fn remove_view(instance: &mut InstanceControl) {
+        let hosted_view = Self::view_mut(instance);
+        hosted_view.layout_item_mut().clear_hit_target();
+        hosted_view.content.hide();
+        instance.content.set_view_title("");
     }
 
     /// Applies what the application changed about the shown view, also to the title bar.
-    pub fn apply_view_change(&mut self, change: ViewChange) {
+    pub fn apply_view_change(instance: &mut InstanceControl, change: ViewChange) {
         if let ViewChange::SetTitle(title) = &change {
-            self.set_view_title(title);
+            instance.content.set_view_title(title);
         }
-        self.view.content.apply_change(change);
-    }
-
-    /// Sends an event to the shown view, or drops it while no view is shown.
-    pub fn send_view_event(&mut self, event: ViewEvent) {
-        self.view.content.send_event(event);
-    }
-
-    /// Shows the title of the instance's view in the title bar.
-    fn set_view_title(&mut self, title: &str) {
-        self.title_bar
-            .set_text(&title_bar_text(title, &self.launcher_title));
+        Self::view_mut(instance).content.apply_change(change);
     }
 
     /// Shows a changed MCP activation of an instance of this `kind` (ADR 0036).
@@ -141,80 +151,124 @@ impl InstanceControl {
         self.title_bar.text()
     }
 
-    fn start_instance(&self, input: &KeyInput, context: &KeyContext<'_>) -> DesktopCommand {
-        let instance = &context.topology.instances[self.id];
-        let kind = InstanceKind::from_modifiers(input.modifiers);
-        let parameters = match kind {
-            InstanceKind::Primary => instance.parameters.clone(),
-            InstanceKind::Assistant => InstanceParameters::default(),
-        };
+    /// Returns the title bar for the layout to place.
+    fn title_bar(&mut self) -> &mut dyn ControlPart {
+        &mut self.title_bar
+    }
 
+    /// Shows the title of the instance's view in the title bar.
+    fn set_view_title(&mut self, title: &str) {
+        self.title_bar
+            .set_text(&title_bar_text(title, &self.launcher_title));
+    }
+
+    /// Returns the command that starts another instance from this one.
+    fn start_instance(&self, kind: InstanceKind) -> DesktopCommand {
         StartInstance {
-            launcher: instance.launcher(),
+            origin: InstanceOrigin::Instance(self.id),
             instance: Uuid::new_v4().into(),
             root: None,
-            parameters,
             kind,
             focus: FocusIntent::Follow,
         }
         .into()
     }
-
-    fn stop_instance(&self) -> DesktopCommand {
-        // Architecture: Shouldn't this just end the current view, and let the
-        // instance decide then?
-        DesktopCommand::StopInstance(self.id)
-    }
 }
 
-impl ControlPart for InstanceControl {
-    fn layout_item(&self) -> LayoutItemRef {
-        self.item.to_ref()
-    }
+impl ControlBehavior<DesktopDomain> for InstanceParts {
+    type ChildLayouter = SingleChild;
 
-    fn layout_item_mut(&mut self) -> &mut LayoutItem {
-        &mut self.item
-    }
-
-    fn apply_layout(&mut self, resizes: &mut Resizes) {
-        if !resizes.affects(&self.item) {
-            return;
-        }
-        self.title_bar.apply_layout(resizes);
-        self.view.apply_layout(resizes);
-    }
-}
-
-/// The level above the application: instance shortcuts stop here, every other key reaches the
-/// application.
-impl KeyHandler for InstanceControl {
-    fn handle_key(&self, input: &KeyInput, context: &KeyContext<'_>) -> KeyOutcome {
-        match Shortcut::from_input(input) {
+    /// Takes the shortcuts of an instance, and every other key while it has the focus itself.
+    ///
+    /// It forwards those other keys to itself, where they are dropped. Otherwise, Esc would leave an
+    /// instance whose title bar was clicked, and Cmd+A would select all slots.
+    fn handle_key_input(
+        instance: &InstanceControl,
+        key: &OfferedKeyInput<DesktopDomain>,
+    ) -> KeyOutcome<DesktopCommand> {
+        match key.facts.shortcut {
             Some(Shortcut::CommandEnter) => {
-                match when::pressing_command_enter(context.fully_zoomed_in) {
+                match when::pressing_command_enter(key.facts.fully_zoomed_in) {
                     PressingCommandEnter::Act => {}
                     PressingCommandEnter::ZoomFirst => {
-                        return KeyOutcome::Consumed(DesktopCommand::Zoom(Zoom::Enter).into());
+                        return KeyOutcome::Consumed(DesktopCommand::Zoom(Zoom::Enter));
                     }
                 }
             }
             Some(Shortcut::StartInstance) => {
-                return KeyOutcome::Consumed(self.start_instance(input, context).into());
+                let kind = InstanceKind::from_modifiers(key.input.modifiers);
+                return KeyOutcome::Consumed(instance.content.start_instance(kind));
             }
             Some(Shortcut::CloseInstance) => {
-                return KeyOutcome::Consumed(self.stop_instance().into());
+                // Architecture: Shouldn't this just end the current view, and let the
+                // instance decide then?
+                return KeyOutcome::Consumed(DesktopCommand::StopInstance(instance.content.id));
             }
             _ => {}
         }
 
-        KeyOutcome::Pass
+        if key.is_focused {
+            KeyOutcome::Forward(key.input.view_event().clone())
+        } else {
+            KeyOutcome::Pass
+        }
+    }
+
+    /// Shows the instance pixel by pixel when fully zoomed in, also while its view has the focus.
+    fn camera(
+        instance: &InstanceControl,
+        _focused_child: Option<ChildIndex>,
+        context: &CameraContext<DesktopDomain>,
+    ) -> Option<PixelCamera> {
+        if context.zoom_level != ZoomLevel::Focus {
+            return None;
+        }
+        // In Full Screen Mode (ADR 0014), an instance is as large as the window and scaled down to
+        // fit its slot. The camera comes closer by the same scale, so the instance fills the window
+        // pixel by pixel.
+        let target = instance.layout_item().target_box()?;
+        Some(pixel_perfect_camera(target.bounds.transform))
+    }
+
+    /// Passes the focus on to the view, unless none is shown. Zoom In ends at the instance.
+    fn find_child_to_focus(instance: &InstanceControl, reason: FocusReason) -> Option<ChildIndex> {
+        match reason {
+            FocusReason::ZoomingIn => None,
+            FocusReason::Moving(_) | FocusReason::Entering | FocusReason::Replacing => {
+                Self::view(instance)
+                    .content
+                    .application_view_id()
+                    .map(|_| 0.into())
+            }
+        }
+    }
+}
+
+/// Asks the behavior, until keys are offered to the behaviors themselves (step 6 of ADR 0055).
+///
+/// Passes on a key that the behavior forwards to the instance itself, because the instance is the
+/// last level then, and the key is dropped.
+impl KeyHandler for InstanceControl {
+    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> desktop_system::KeyOutcome {
+        let key = OfferedKeyInput {
+            input,
+            is_focused: context.is_focused,
+            facts: &DesktopKeyFacts {
+                shortcut: Shortcut::from_input(input),
+                fully_zoomed_in: context.fully_zoomed_in,
+            },
+        };
+        match InstanceParts::handle_key_input(self, &key) {
+            KeyOutcome::Consumed(command) => desktop_system::KeyOutcome::Consumed(command.into()),
+            KeyOutcome::Pass | KeyOutcome::Forward(_) => desktop_system::KeyOutcome::Pass,
+        }
     }
 }
 
 /// The last level of the focus path: the application receives every key that reaches it.
 impl KeyHandler for HostedView {
-    fn handle_key(&self, input: &KeyInput, _context: &KeyContext<'_>) -> KeyOutcome {
-        KeyOutcome::Forward(input.view_event().clone())
+    fn handle_key(&self, input: &KeyInput, _context: &KeyContext) -> desktop_system::KeyOutcome {
+        desktop_system::KeyOutcome::Forward(input.view_event().clone())
     }
 }
 

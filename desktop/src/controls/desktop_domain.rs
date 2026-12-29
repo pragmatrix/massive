@@ -1,6 +1,6 @@
 use massive_controls::ControlDomain;
 
-use crate::desktop_system::{DesktopCommand, ZoomLevel};
+use crate::desktop_system::{DesktopCommand, Shortcut, ZoomLevel};
 
 /// The types that the desktop's controls share.
 #[derive(Debug)]
@@ -8,7 +8,18 @@ pub struct DesktopDomain;
 
 impl ControlDomain for DesktopDomain {
     type Command = DesktopCommand;
-    /// The view asks for no facts. The instance is the first control that does.
-    type KeyFacts = ();
+    type KeyFacts = DesktopKeyFacts;
     type ZoomLevel = ZoomLevel;
+}
+
+/// What the desktop's controls have to know for a key.
+///
+/// Without it, every control would recognize the shortcut again, and none could tell whether the
+/// camera is close enough for Cmd+Enter.
+#[derive(Debug, Clone, Copy)]
+pub struct DesktopKeyFacts {
+    /// `None` when the key is no shortcut of the desktop.
+    pub shortcut: Option<Shortcut>,
+    /// Whether the camera shows the focused control itself. Cmd+Enter acts only then.
+    pub fully_zoomed_in: bool,
 }

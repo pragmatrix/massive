@@ -817,9 +817,8 @@ async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
             panic!("starting an instance issues StartInstance");
         };
         let StartInstance {
-            launcher,
+            origin,
             instance,
-            parameters,
             kind,
             focus,
             ..
@@ -827,10 +826,9 @@ async fn group_and_start_instance_keep_the_users_focus() -> Result<()> {
         assert_eq!(created_instance(&result), instance);
         // The tests register no application to spawn, so the instance counts as spawned already.
         let spawned = StartInstance {
-            launcher,
+            origin,
             instance,
             root: Some(InstanceRoot::new().0),
-            parameters,
             kind,
             focus,
         }

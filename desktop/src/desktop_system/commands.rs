@@ -1,6 +1,6 @@
 use derive_more::Debug;
 
-use massive_applications::{InstanceId, InstanceParameters, McpConfiguration, SlotShift};
+use massive_applications::{InstanceId, McpConfiguration, SlotShift};
 use massive_instances::InstanceRoot;
 
 use super::Direction;
@@ -77,21 +77,32 @@ impl From<StartInstance> for DesktopCommand {
     }
 }
 
-/// The payload of [`DesktopCommand::StartInstance`]: an instance to present under `launcher`.
+/// The payload of [`DesktopCommand::StartInstance`]: an instance to present under the launcher of
+/// its `origin`.
 ///
 /// When `root` is `None`, a fresh root is created and the instance is spawned. When `root` is
 /// `Some`, the caller has already spawned the instance, so only presentation happens.
 #[derive(Debug)]
 pub struct StartInstance {
-    pub launcher: LaunchProfileId,
+    pub origin: InstanceOrigin,
     pub instance: InstanceId,
     pub root: Option<InstanceRoot>,
-    pub parameters: InstanceParameters,
     /// The instance kind (ADR 0014): an `Assistant` (`Shift+Cmd+T` or `Shift+Cmd+Enter`) carries
     /// its own temporary Full Screen Mode.
     pub kind: InstanceKind,
     /// With [`FocusIntent::Follow`], the instance takes the focus and the camera zooms to it.
     pub focus: FocusIntent,
+}
+
+/// Where a new instance takes its launcher and its parameters from.
+///
+/// Without it, a control would have to look up the parameters, which it does not hold. An assistant
+/// takes only the launcher from it, and starts without parameters (ADR 0014).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InstanceOrigin {
+    Launcher(LaunchProfileId),
+    /// The new instance starts with the parameters that this one was started with.
+    Instance(InstanceId),
 }
 
 /// What a removal does when instances run below the removed content. The keyboard and the tools

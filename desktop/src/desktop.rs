@@ -24,7 +24,8 @@ use crate::DesktopEnvironment;
 use crate::controls::{InstanceTitleBarMetrics, instance_extent};
 use crate::desktop_system::change::{Changes, DesktopChange, DesktopSystemEffect};
 use crate::desktop_system::{
-    DesktopCommand, DesktopSystem, FocusIntent, Planned, StartInstance, TransactionEffectsMode,
+    DesktopCommand, DesktopSystem, FocusIntent, InstanceOrigin, Planned, StartInstance,
+    TransactionEffectsMode,
 };
 use crate::instance_store::InstanceKind;
 use crate::policy::colors;
@@ -104,7 +105,7 @@ impl Desktop {
         instance_manager.spawn(
             primary_instance,
             primary_application,
-            CreationMode::New(boot_parameters.clone()),
+            CreationMode::New(boot_parameters),
             primary_view_parent,
         )?;
 
@@ -165,10 +166,9 @@ impl Desktop {
         // here is the first launcher of the loaded aggregate before any command
         // replays.
         let primary_instance_command = StartInstance {
-            launcher: boot_launcher,
+            origin: InstanceOrigin::Launcher(boot_launcher),
             instance: primary_instance,
             root: Some(primary_root),
-            parameters: boot_parameters,
             kind: InstanceKind::Primary,
             focus: FocusIntent::Follow,
         }

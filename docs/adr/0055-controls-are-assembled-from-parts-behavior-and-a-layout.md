@@ -1264,10 +1264,17 @@ pub struct DesktopKeyFacts {
     pub selection_is_extended: bool,
 }
 
-/// Where a new instance takes its parameters from.
+/// Where a new instance takes its launcher and its parameters from.
 pub enum InstanceOrigin {
     Launcher(LaunchProfileId),
+    /// The new instance starts with the parameters that this one was started with.
     Instance(InstanceId),
+}
+
+/// The payload of `DesktopCommand::StartInstance`.
+pub struct StartInstance {
+    pub origin: InstanceOrigin,
+    // The instance, its root, its kind, and whether it takes the focus, as today.
 }
 
 /// What a project shows besides its slots.
@@ -1313,24 +1320,26 @@ impl DesktopSystem {
 A project is assembled like this:
 
 ```rust
-fn project_control(
-    id: ProjectId,
-    header: TitleBar,
-    matrix: Matrix,
-    input: SlotsInput,
-) -> ProjectControl {
-    let padding = [project::PADDING, project::PADDING, 0];
-    let layout = ControlLayout::stacked(
-        VStack {
-            spacing: project::HEADER_SPACING,
-            padding: (padding, padding).into(),
-        },
-        [
-            ControlLayoutMember::part(ProjectParts::header),
-            ControlLayoutMember::children(matrix),
-        ],
-    );
-    assemble_control(ProjectParts { id, header }, input, layout)
+impl ProjectParts {
+    pub fn assemble(
+        id: ProjectId,
+        header: TitleBar,
+        matrix: Matrix,
+        input: SlotsInput,
+    ) -> ProjectControl {
+        let padding = [project::PADDING, project::PADDING, 0];
+        let layout = ControlLayout::stacked(
+            VStack {
+                spacing: project::HEADER_SPACING,
+                padding: (padding, padding).into(),
+            },
+            [
+                ControlLayoutMember::part(Self::header),
+                ControlLayoutMember::children(matrix),
+            ],
+        );
+        assemble_control(Self { id, header }, input, layout)
+    }
 }
 ```
 
@@ -1482,14 +1491,16 @@ Then:
    that are not the desktop's.
 2. **View**, 3. **instance**, 4. **launcher**, 5. **project**, each from the inside out.
    `DesktopDomain` comes with the view, whose control needs a domain, and has no key facts yet.
-   `DesktopKeyFacts` and `InstanceOrigin` come with the instance. A migrated control keeps its old
-   `KeyHandler` next to its behavior until step 6. Until then, `InstanceState::view` stays as the
-   bare id of the shown view, because `DesktopTopology` needs it for the focus path and does not see
-   the controls. A check in tests and debug builds compares it with the hosted view. The desktop
-   also keeps setting a `DesktopTarget` as the hit target of each migrated control's layout item
-   until then, because the old hit test expects one, and does so again after a view was shown. A
-   slot that moves within its project gets another layout input with `set_input`, because `take`
-   forgets that the child had the focus.
+   `DesktopKeyFacts` and `InstanceOrigin` come with the instance. `selection_is_extended` follows in
+   step 6, because only the desktop reads it. A migrated control keeps its old `KeyHandler` until
+   step 6. The one of the instance only asks the behavior, so that the key rules exist once. Until
+   then, `InstanceState::view` stays as the bare id of the shown view, because `DesktopTopology`
+   needs it for the focus path and does not see the controls. A check in tests and debug builds
+   compares it with the hosted view. The desktop also keeps setting a `DesktopTarget` as the hit
+   target of each migrated control's layout item until then, because the old hit test expects one. A
+   view has none while it shows nothing, so that a ray passes through it to the instance. A slot
+   that moves within its project gets another layout input with `set_input`, because `take` forgets
+   that the child had the focus.
 6. **Desktop.** `DesktopSystem` holds the assembled `DesktopControl`. Keys, focus, arrow keys, hits,
    and cameras switch to it and to control ids. `control_of`, `target_of`, and `focused_target` are
    added, and the modules under "What moves where" are deleted. `ControlPart::layout_item` is

@@ -5,6 +5,7 @@ use massive_controls::{EventTransitions, TargetedEvent, convert_to_targeted_even
 use massive_instances::ViewPath;
 
 use super::{Commands, DesktopSystem, DesktopTarget};
+use crate::controls::InstanceParts;
 use crate::projects::SlotContent;
 
 impl DesktopSystem {
@@ -57,8 +58,7 @@ impl DesktopSystem {
                     );
                     return Ok(Commands::Empty);
                 };
-                let params = &configuration[launcher_id].params;
-                return Ok(launcher.process(event, params));
+                return Ok(launcher.process(event));
             }
             DesktopTarget::View(instance, view_id) => {
                 self.forward_view_event((instance, view_id).into(), event);
@@ -87,7 +87,9 @@ impl DesktopSystem {
             return;
         }
         // Hit testing already returned view-local coordinates.
-        self.instance_control_mut(instance).send_view_event(event);
+        InstanceParts::view_mut(self.instance_control_mut(instance))
+            .content
+            .send_event(event);
     }
 
     fn remember_unfocused_project_slot(&mut self, target: DesktopTarget) {

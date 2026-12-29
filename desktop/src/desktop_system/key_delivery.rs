@@ -11,11 +11,12 @@ use massive_controls::EventTransition;
 use super::change::{Changes, DesktopChange};
 use super::topology::DesktopTopology;
 use super::{Commands, DesktopSystem, DesktopTarget, InputFocus, KeyInput};
+use crate::controls::InstanceParts;
 use crate::projects::ProjectId;
 
 /// A level of the keyboard focus path that may consume a key.
 pub trait KeyHandler: fmt::Debug {
-    fn handle_key(&self, input: &KeyInput, context: &KeyContext<'_>) -> KeyOutcome;
+    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome;
 }
 
 #[derive(Debug)]
@@ -63,7 +64,6 @@ impl DesktopSystem {
                 fully_zoomed_in: self.zoom_navigation().is_fully_zoomed_in(),
                 focused_slot_project,
                 focus: KeyFocus::new(focused, self.selection.is_extended()),
-                topology: self.aggregates.topology(),
             };
             let levels = self.key_levels(focused);
             offer_key_to_levels(&levels, input, context)
@@ -124,7 +124,7 @@ impl DesktopSystem {
                     DesktopTarget::View(instance, _) => self
                         .control
                         .instance(instance, configuration, instances)
-                        .map(|instance| &instance.view().content as _),
+                        .map(|instance| &InstanceParts::view(instance).content as _),
                 };
                 let handler = handler.expect("everything on the focus path has a control");
                 KeyLevel { target, handler }
@@ -139,7 +139,7 @@ impl DesktopSystem {
 fn offer_key_to_levels(
     levels: &[KeyLevel<'_>],
     input: &KeyInput,
-    context: KeyContext<'_>,
+    context: KeyContext,
 ) -> KeyDelivery {
     for (index, level) in levels.iter().enumerate() {
         // The focus ends the path and is always focusable, so it is the last level.
@@ -168,7 +168,7 @@ fn offer_key_to_levels(
 
 /// What the desktop's key handlers read while deciding.
 #[derive(Debug, Clone, Copy)]
-pub struct KeyContext<'a> {
+pub struct KeyContext {
     /// Whether the receiving level is the keyboard focus itself; keys also pass through the levels
     /// above it.
     pub is_focused: bool,
@@ -181,9 +181,6 @@ pub struct KeyContext<'a> {
     pub focused_slot_project: Option<ProjectId>,
     /// Who owns the keys the desktop shares with applications, such as Cmd+A and Esc.
     pub focus: KeyFocus,
-    /// The launchers and the running instances. A new instance is started with the parameters of
-    /// the one it is started from.
-    pub topology: DesktopTopology<'a>,
 }
 
 /// Where the keyboard focus sits, as far as the keys the desktop shares with applications are

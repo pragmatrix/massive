@@ -13,6 +13,7 @@ use massive_applications::InstanceId;
 use massive_geometry::SizePx;
 
 use super::{Aggregates, DesktopSystem};
+use crate::controls::InstanceParts;
 use crate::projects::{FullScreenMode, LaunchProfileId};
 
 impl DesktopSystem {
@@ -57,9 +58,12 @@ impl DesktopSystem {
                 self.window_state.inner_size,
                 instance_title_bar_metrics.height,
             );
-            self.control
+            let control = self
+                .control
                 .instance_mut(instance, configuration, instances)
-                .expect("a running instance has a control")
+                .expect("a running instance has a control");
+            InstanceParts::view_mut(control)
+                .content
                 .set_view_size(view_size);
         }
     }
