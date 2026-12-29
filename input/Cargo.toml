@@ -15,5 +15,6 @@ derive_more = { workspace = true }
 euclid = { workspace = true }
 itertools = { workspace = true }
 log = { workspace = true }
+serde = { workspace = true }
 tokio = { workspace = true }
 winit = { workspace = true }

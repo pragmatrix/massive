@@ -1,4 +1,5 @@
 //! Most of the code here was taken from the BS2 project.
+mod direction;
 mod event;
 mod event_aggregator;
 mod event_history;
@@ -12,6 +13,7 @@ mod sensor;
 mod tracker;
 mod view_event;
 
+pub use direction::Direction;
 pub use event::*;
 pub use event_aggregator::*;
 pub use event_manager::*;

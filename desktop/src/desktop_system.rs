@@ -63,8 +63,9 @@ pub use fullscreen::view_size;
 pub use key_delivery::{KeyContext, KeyFocus, KeyHandler, KeyOutcome};
 pub use keyboard_focus::InputFocus;
 pub use keyboard_shortcuts::Shortcut;
-pub use massive_applications::{Direction, SlotShift};
+pub use massive_applications::SlotShift;
 pub use massive_controls::KeyInput;
+pub use massive_input::Direction;
 pub use mcp_indicator::McpActivation;
 pub use target::DesktopTarget;
 

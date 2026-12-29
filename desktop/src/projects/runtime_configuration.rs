@@ -18,7 +18,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use massive_applications::{Direction, McpConfiguration};
+use massive_applications::McpConfiguration;
+use massive_input::Direction;
 
 use crate::desktop_system::{ConfigurationCommand, DesktopTarget, SlotShift};
 use crate::policy::when::{self, Booting};

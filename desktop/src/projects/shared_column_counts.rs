@@ -158,7 +158,7 @@ fn own_column_count(project: &Project) -> u32 {
 mod tests {
     use std::collections::HashSet;
 
-    use massive_applications::Direction;
+    use massive_input::Direction;
 
     use super::*;
     use crate::desktop_system::change::ConfigurationChange;

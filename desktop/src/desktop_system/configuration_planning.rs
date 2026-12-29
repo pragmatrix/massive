@@ -8,7 +8,8 @@
 use anyhow::Result;
 use derive_more::{Display, From};
 
-use massive_applications::{Direction, McpConfiguration, SlotShift};
+use massive_applications::{McpConfiguration, SlotShift};
+use massive_input::Direction;
 
 use super::change::{Changes, ConfigurationChange, DesktopChange, move_slots_within, set_focus};
 use super::grouping::{self, FocusAfterGrouping};

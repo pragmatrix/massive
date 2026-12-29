@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use tokio::sync::mpsc::UnboundedSender;
 
+use massive_input::Direction;
 use massive_renderer::RenderPacing;
 use massive_scene::SceneChange;
 use massive_util::ChangeSet;
@@ -166,14 +167,4 @@ pub enum SlotShift {
     #[default]
     Shift,
     Keep,
-}
-
-/// A direction in a matrix or on the desktop. The desktop navigates, extends and moves the
-/// selection, and moves slot content in it, and the CLI's configuration requests carry it.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Direction {
-    Left,
-    Right,
-    Up,
-    Down,
 }
