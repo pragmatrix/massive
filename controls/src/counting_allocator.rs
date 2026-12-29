@@ -1,4 +1,5 @@
-//! A global allocator for the tests that counts the allocations a test makes on its own thread.
+//! A global allocator for tests and benchmarks that counts the allocations of the thread that asks
+//! for it.
 //!
 //! It counts per thread, because the test harness runs the other tests in parallel on other
 //! threads.

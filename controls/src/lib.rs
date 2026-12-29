@@ -31,6 +31,10 @@
 mod animated_box;
 mod arrangement_tree;
 mod badge;
+mod camera_framing;
+mod child_layouter;
+mod control;
+mod control_behavior;
 mod control_part;
 #[cfg(test)]
 mod counting_allocator;
@@ -47,6 +51,20 @@ mod title_bar;
 pub use animated_box::AnimatedBox;
 pub use arrangement_tree::*;
 pub use badge::{Badge, BadgeStyle};
+pub use camera_framing::{OverviewBounds, pixel_perfect_camera};
+pub use child_layouter::{
+    ChildLayouter, ControlLayoutInputs, Matrix, MatrixPoint, MatrixRect, MatrixStyle, MatrixUnit,
+    NoChildren, SingleChild, SlotInput, SlotPosition, SlotScale, SlotsInput, Visor, VisorInput,
+    VisorStyle,
+};
+pub use control::{
+    AnyControl, ChildLayoutInput, Control, ControlChildren, ControlId, ControlLayout,
+    ControlLayoutInput, ControlLayoutMember, ControlPath, assemble_control,
+};
+pub use control_behavior::{
+    CameraContext, ControlBehavior, ControlDomain, FocusReason, Hittability, KeyDelivery, KeyOrder,
+    KeyOutcome, NavigationColumn, OfferedKey,
+};
 pub use control_part::ControlPart;
 pub use elided_text::{ElidedPart, ElidedText};
 pub use event_router::*;

@@ -45,7 +45,7 @@ impl LauncherControl {
         let mut face = LauncherFace::new(name, mcp_activation.launcher_background(), slot_extent);
         face.layout_item_mut()
             .set_hit_target(DesktopTarget::Launcher(id));
-        let mut visor = Arrangement::new(Visor::default());
+        let mut visor = Arrangement::new(Visor::new());
 
         let mut item = Arrangement::new(Layered::new(LayerSizing::PrimaryChild));
         item.insert_at(0.into(), face.layout_item_mut(), LayerRole::Primary);

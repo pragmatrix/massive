@@ -223,8 +223,8 @@ and the nearest hit wins. The answer is a control id.
 
 - Parts are not hit themselves, so a click on a title bar goes to the control that holds it.
 - At the same distance, the higher link count wins, so an item wins over what it covers.
-- A control decides whether a ray can hit it, those inside it, both, or neither. The ray passes
-  through the others, and no control inside can undo what an outer one excludes.
+- A control decides whether a ray can hit it and those inside it, or only those inside it. The ray
+  passes through a control that it cannot hit.
 - While a control has captured the pointer, the ray meets the plane of that control, also outside
   its bounds.
 
@@ -241,8 +241,9 @@ and the nearest hit wins. The answer is a control id.
 - Bevy's [`PointerHits`](https://docs.rs/bevy_picking/latest/bevy_picking/backend/struct.PointerHits.html)
   are sorted by layer first and by distance second. **Difference:** here the distance comes first,
   because controls stand in one 3D space, where the nearer one covers the other.
-- React Native's [`pointerEvents`](https://reactnative.dev/docs/view#pointerevents) has the same
-  four cases: `auto`, `box-only`, `box-none`, and `none`.
+- React Native's [`pointerEvents`](https://reactnative.dev/docs/view#pointerevents) has the same two
+  cases, `auto` and `box-none`. **Difference:** it can also exclude the views inside, with `box-only`
+  and `none`. Nothing needs that here yet.
 
 ## Entering and staying invisible
 

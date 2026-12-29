@@ -65,6 +65,20 @@ impl<L: ArrangementLayouter> Arrangement<L> {
         })
     }
 
+    /// Calls `read` with the layouter, also before a layout run has measured the children.
+    ///
+    /// Without it, the neighbor of a child could not be found until a layout run has measured all
+    /// children.
+    ///
+    /// `read` must not touch any layout item, which panics.
+    pub(crate) fn read_layouter<R>(&self, read: impl FnOnce(&L) -> R) -> R {
+        with_tree(|tree| {
+            let key = tree.live_key(self.item.to_ref());
+            let (_, layouter) = children_and_layouter(&mut tree.records[key]);
+            read(layouter_as(layouter))
+        })
+    }
+
     /// Inserts `child`, or moves it here from where it was.
     ///
     /// `index` counts the children without `child`, and `input` is what the layouter needs to know
@@ -106,6 +120,13 @@ impl<L: ArrangementLayouter> Arrangement<L> {
             layouter.child_inserted(index, input);
             tree.mark_changed(key);
         });
+    }
+
+    /// Returns the layout item, which keeps the layouter and the children until it is dropped.
+    ///
+    /// Without it, an owner would have to name the type of the layouter in its own type.
+    pub(crate) fn into_layout_item(self) -> LayoutItem {
+        self.item
     }
 
     pub fn child_count(&self) -> usize {

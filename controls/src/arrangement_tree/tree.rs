@@ -21,6 +21,7 @@ use massive_motion::MotionProfile;
 use massive_scene::prelude::*;
 use massive_scene::{LocationParent, LocationSpace, Presence, TransitionKind};
 use slotmap::{SecondaryMap, SparseSecondaryMap};
+use smallvec::SmallVec;
 use tokio::task_local;
 
 use super::Hit;
@@ -167,6 +168,25 @@ impl LayoutItemRef {
         with_tree(|tree| tree.records.target_box(self.key()))
     }
 
+    /// Returns the item and its owners, from the inside out, up to but without `end`.
+    ///
+    /// Without it, finding a control would mean searching all controls inside the one that `end`
+    /// belongs to.
+    ///
+    /// Returns `None` when `end` is not among them, such as for an item that was dropped.
+    pub(crate) fn owners_below(self, end: LayoutItemRef) -> Option<ItemChain> {
+        with_tree(|tree| {
+            let mut owners = SmallVec::new();
+            for key in tree.records.outward(self.key()) {
+                if key == end.key() {
+                    return Some(ItemChain(owners));
+                }
+                owners.push(LayoutItemRef::new(key));
+            }
+            None
+        })
+    }
+
     /// Returns the scene location that the item is placed with.
     ///
     /// Place something relative to it, so that it moves with the item.
@@ -177,6 +197,28 @@ impl LayoutItemRef {
     /// Returns the size the item asks for, or `None` before the first run of an arrangement.
     pub fn measured(self) -> Option<MeasuredLayout<3>> {
         with_tree(|tree| tree.records[tree.live_key(self)].measured())
+    }
+}
+
+/// The number of layout items that an [`ItemChain`] holds without allocating.
+///
+/// A view in the root project has 9 items from its own up to the outermost one: its own, and two for
+/// each control around it (instance, launcher, project, desktop). Each nested project adds two, so
+/// this is enough for three of them. An estimate, bounded below by the 9 and above by the 8 bytes
+/// that each item takes on the stack.
+const INLINE_CHAIN_LENGTH: usize = 16;
+
+/// A layout item and its owners, from the inside out.
+///
+/// They are collected first, because owners lead outwards and a walk through the controls goes
+/// inwards.
+#[derive(Debug)]
+pub struct ItemChain(SmallVec<[LayoutItemRef; INLINE_CHAIN_LENGTH]>);
+
+impl ItemChain {
+    /// Returns the items from the outside in.
+    pub fn outside_in(&self) -> impl Iterator<Item = LayoutItemRef> {
+        self.0.iter().rev().copied()
     }
 }
 
@@ -234,6 +276,22 @@ impl Resizes {
     /// Returns whether no item was resized.
     pub fn is_empty(&self) -> bool {
         self.keys.is_empty()
+    }
+
+    /// Returns how many items were resized or own one that was.
+    ///
+    /// Without it, a control could not tell when visiting the resized items takes fewer steps than
+    /// visiting all its children.
+    pub(crate) fn item_count(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// Returns the item at `position` among those counted by [`Self::item_count`].
+    ///
+    /// Their order means nothing. It is not an iterator, because the control that walks them passes
+    /// the resizes on to each.
+    pub(crate) fn item_at(&self, position: usize) -> LayoutItemRef {
+        LayoutItemRef::new(self.keys[position])
     }
 
     /// Lists the item `key` with its new size. Returns whether the item was not listed before.

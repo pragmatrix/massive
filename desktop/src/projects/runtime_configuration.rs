@@ -4,7 +4,6 @@
 //! Projects are stored flat and nest by id link (ADR 0011): a project's slots
 //! name the launchers and projects they host, so no recursive type is needed.
 
-use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 use std::ops::Index;
 use std::{iter, mem};
@@ -21,6 +20,7 @@ use uuid::Uuid;
 use massive_applications::McpConfiguration;
 use massive_input::Direction;
 
+use super::{MatrixPoint, MatrixRect, MatrixUnit, SlotPosition};
 use crate::desktop_system::{ConfigurationCommand, DesktopTarget, SlotShift};
 use crate::policy::when::{self, Booting};
 
@@ -1354,37 +1354,6 @@ pub struct ProjectSlots {
     pub positions: Vec<SlotPosition>,
 }
 
-/// A slot's column and row in its project's matrix. The slot there may be assigned or unassigned.
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Constructor, From)]
-pub struct SlotPosition {
-    pub column: u32,
-    pub row: u32,
-}
-
-/// Positions order in matrix order, row by row and each row by column, the order in which a
-/// project keeps its slots.
-impl Ord for SlotPosition {
-    fn cmp(&self, other: &Self) -> Ordering {
-        (self.row, self.column).cmp(&(other.row, other.column))
-    }
-}
-
-impl PartialOrd for SlotPosition {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-/// Coordinates in a project's matrix, counted in columns along x and rows along y (ADR 0028).
-pub struct MatrixUnit;
-
-/// A position as a point in matrix coordinates, the column along x and the row along y.
-pub type MatrixPoint = euclid::Point2D<u32, MatrixUnit>;
-
-/// A rectangle of positions in a matrix. Like every `Box2D`, it excludes its maximum, so `max` lies
-/// one column and one row past the bottom-right position it contains.
-pub type MatrixRect = euclid::Box2D<u32, MatrixUnit>;
-
 /// The move of a slot's content from one slot position to another (see "Slot move" in the
 /// glossary). Whether both positions lie in the same matrix depends on the move's producer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1485,51 +1454,6 @@ pub fn matrix_bounds(slots: impl IntoIterator<Item = SlotPosition>) -> MatrixRec
 pub fn matrix_bounding_box(points: impl IntoIterator<Item = MatrixPoint>) -> MatrixRect {
     let rect = MatrixRect::from_points(points);
     MatrixRect::new(rect.min, rect.max + vec2(1, 1))
-}
-
-impl From<SlotPosition> for MatrixPoint {
-    fn from(position: SlotPosition) -> Self {
-        Self::new(position.column, position.row)
-    }
-}
-
-impl From<MatrixPoint> for SlotPosition {
-    fn from(point: MatrixPoint) -> Self {
-        Self {
-            column: point.x,
-            row: point.y,
-        }
-    }
-}
-
-impl SlotPosition {
-    /// The column and the row, indexed by axis: the column along the horizontal axis 0, the row
-    /// along the vertical axis 1.
-    pub fn indices(self) -> [usize; 2] {
-        [self.column as usize, self.row as usize]
-    }
-
-    /// The neighboring slot one `direction` step away, `None` past the matrix edge.
-    pub fn neighbor(self, direction: Direction) -> Option<SlotPosition> {
-        match direction {
-            Direction::Left => self
-                .column
-                .checked_sub(1)
-                .map(|column| SlotPosition::new(column, self.row)),
-            Direction::Right => self
-                .column
-                .checked_add(1)
-                .map(|column| SlotPosition::new(column, self.row)),
-            Direction::Up => self
-                .row
-                .checked_sub(1)
-                .map(|row| SlotPosition::new(self.column, row)),
-            Direction::Down => self
-                .row
-                .checked_add(1)
-                .map(|row| SlotPosition::new(self.column, row)),
-        }
-    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, From, Into)]

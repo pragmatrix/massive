@@ -19,12 +19,20 @@ massive-util.workspace = true
 
 anyhow.workspace = true
 derive_more.workspace = true
+euclid.workspace = true
 log.workspace = true
+rustc-hash.workspace = true
 slotmap.workspace = true
+smallvec.workspace = true
 # `task_local!` needs the runtime feature.
 tokio = { workspace = true, features = ["rt"] }
 winit.workspace = true
 
 [dev-dependencies]
+criterion.workspace = true
 # Computes the camera rays that the hit tests take.
 massive-renderer.workspace = true
+
+[[bench]]
+name = "control_tree"
+harness = false

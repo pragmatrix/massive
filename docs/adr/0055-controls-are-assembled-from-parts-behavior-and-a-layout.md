@@ -60,7 +60,7 @@ This has three consequences:
 - **Nothing of it can be reused.** An application that wants its own desktop, with other things in
   it than projects and launchers, would have to copy these modules.
 - **The desktop describes itself twice.** `matrix_navigation.rs` searches neighbors in the
-  configuration, while the `Matrix` rule places the same slots by the same positions.
+  configuration, while the `Matrix` layouter places the same slots by the same positions.
 
 Controls also repeat themselves. `ProjectControl`, `LauncherControl`, and `InstanceControl` each
 create an outer arrangement and an inner one, keep both in step with their list of children, and
@@ -181,16 +181,17 @@ instance that does not exist yet. `DesktopSystem` translates between the two:
 ### The layout is attached when the control is assembled
 
 - A `ControlLayout` says how the parts and the children are arranged: `only` one member, `stacked`
-  members, members `arranged` by any arrangement rule, and `anchored` parts. A control's parts do
-  not know how they are arranged, and `Badge` no longer anchors itself. A layout reads a part
+  members, members `arranged` by any arrangement layouter, and `anchored` parts. A control's parts
+  do not know how they are arranged, and `Badge` no longer anchors itself. A layout reads a part
   through a function on the parts struct, such as `ProjectParts::header`.
 - A part is anchored to a coordinate space or to another layout item, such as the desktop's badge to
   its viewport. It cannot be anchored to the control it belongs to, which does not exist yet.
+  `BadgeStyle::anchoring` returns where the layout anchors a badge of that style.
 - The children are arranged by a **child layouter**, such as `Matrix` or `Visor`. It is a pure
   computation that holds nothing but its style. What it needs to know is the **layout input** of the
   control, such as the column count, and of each child, such as a slot position. Whoever assembles
   the control chooses the child layouter, and any with the same inputs fits.
-- One arrangement rule, the same for all controls and private to `massive-controls`, keeps the
+- One arrangement layouter, the same for all controls and private to `massive-controls`, keeps the
   layout inputs in the arrangement tree and calls the child layouter. The inputs exist only there.
   The control reads and changes them through its `children`, so the child list and the inputs cannot
   diverge. Reading returns a copy, because nothing inside the arrangement tree can be borrowed from
@@ -214,10 +215,11 @@ instance that does not exist yet. `DesktopSystem` translates between the two:
   `child.get_mut::<LauncherParts>()`, or takes it out of its box with `downcast`.
 - A ray hits a control at its outermost layout item, and parts are not hit themselves. A click on a
   title bar or a header therefore still selects the instance or the project.
-- `set_hittable` decides whether a ray can hit a control, those inside it, both, or neither. The ray
-  passes through the others to what is behind them. No control inside can undo what an outer one
-  excludes. In a view, nothing is hittable until its application shows it, so a click there selects
-  its instance.
+- The behavior function `hittability` answers whether a ray can hit a control and those inside
+  it, or only those inside it. The ray passes through a control that it cannot hit to what is behind
+  it. A view cannot be hit until its application shows it, so a click there selects its instance.
+  The hit test asks the control, because a stored answer would have to be changed with every fact
+  that it depends on.
 
 ### Every control can walk what is inside it
 
@@ -226,10 +228,10 @@ desktop control is therefore a control like any other, a project's keys can be t
 desktop, and a whole desktop could be put inside another control. A behavior sees its own control
 and never a path.
 
-- `control_inside_mut` returns the control of an id for changing it. Events, commands, and changes
+- `find_control_mut` returns the control of an id for changing it. Events, commands, and changes
   use it.
-- `offer_key`, `focus_after_arrow`, and `camera_for` ask the controls on the way to the focused one,
-  which `path_to` returns.
+- `offer_key`, `find_focus_after_arrow`, and `compute_camera_for` ask the controls on the way to the
+  focused one, which `path_to` returns.
 - `hit_test` returns what a ray hits inside the control, and the control itself when the ray hits
   nothing inside. While a control has captured the pointer, it returns where the ray meets the plane
   of that control. The application only turns the window position into a ray. The desktop's pointer
@@ -284,13 +286,13 @@ its own windows, such as the desktop, gets the events of the window as they are.
 
 `EventRouter` stays as it is and decides which control an event goes to, now with `ControlId` as its
 target type. It gets the path to a control from the outermost control, which implements
-`PathResolver`. `Control::control_inside_mut` finds the control, and `handle_event` may change it
+`PathResolver`. `Control::find_control_mut` finds the control, and `handle_event` may change it
 and return a command, which is planned like a command from a key. There is no bubbling of events.
 Nothing needs it, and a hit already returns the control that should answer.
 
 ### Controls answer where the focus goes
 
-`child_taking_focus` asks a control which of its children the focus goes to, with a **focus
+`find_child_to_focus` asks a control which of its children the focus goes to, with a **focus
 reason**. A control that answers `None` keeps the focus. Otherwise the child it named is asked in
 turn, until one answers `None`. After `ZoomingIn`, the children are asked with `Replacing`, because
 Zoom In goes one step only. Every other reason stays the same on the way down.
@@ -476,19 +478,35 @@ pub trait ControlBehavior<D: ControlDomain>: Debug + Send + Sized + 'static {
         None
     }
 
-    /// Returns the child that the focus goes on to, or `None` to keep it in this control.
-    fn child_taking_focus(
+    /// Finds the child that the focus goes on to, or returns `None` to keep it in this control.
+    fn find_child_to_focus(
         _control: &Control<Self, D>,
         _reason: FocusReason,
     ) -> Option<ChildIndex> {
         None
     }
+
+    /// Returns which controls a ray can hit, of this one and those inside it.
+    ///
+    /// Each control inside still decides for itself.
+    fn hittability(_control: &Control<Self, D>) -> Hittability {
+        Hittability::All
+    }
 }
 ```
 
-### Keys, focus, and cameras (`massive-controls`)
+### Hits, keys, focus, and cameras (`massive-controls`)
 
 ```rust
+/// Which controls a ray can hit, of a control and those inside it.
+///
+/// The ray passes through a control that it cannot hit to what is behind it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hittability {
+    All,
+    AllButItself,
+}
+
 /// A key that a control may consume.
 pub struct OfferedKey<'a, D: ControlDomain> {
     pub input: &'a KeyInput,
@@ -590,8 +608,8 @@ pub trait AnyControl<D: ControlDomain>: Any + Debug + Send {
     /// See [`ControlBehavior::handle_event`].
     fn handle_event(&mut self, event: ViewEvent) -> Option<D::Command>;
 
-    /// See [`Control::control_taking_focus`].
-    fn control_taking_focus(&self, reason: FocusReason) -> Option<ControlId>;
+    /// See [`Control::find_control_to_focus`].
+    fn find_control_to_focus(&self, reason: FocusReason) -> Option<ControlId>;
 
     // Private: what the walks and the size walk need.
 }
@@ -677,37 +695,22 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlChildren<C, D> {
 
 impl<C: ControlBehavior<D>, D: ControlDomain> Control<C, D> {
     pub fn id(&self) -> ControlId;
-
-    /// Sets whether a ray can hit this control, and whether it can hit those inside it.
-    ///
-    /// No control inside can undo what this excludes. A new control is set to
-    /// [`HittableControls::All`].
-    pub fn set_hittable(&mut self, hittable: HittableControls);
-}
-
-/// Which controls a ray can hit: a control, those inside it, both, or neither.
-///
-/// The ray passes through the others to what is behind them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HittableControls {
-    All,
-    /// The control, also where a control inside covers it.
-    OnlyThis,
-    OnlyInside,
-    Nothing,
 }
 
 /// The walks through this control and everything inside it.
 impl<C: ControlBehavior<D>, D: ControlDomain> Control<C, D> {
-    /// Returns a control, or `None` when it is neither this one nor inside it.
-    pub fn control_inside(&self, control: ControlId) -> Option<&dyn AnyControl<D>>;
+    /// Finds the control with the id `control`: this one, a child, or one further inside.
+    ///
+    /// Returns `None` when it was dropped, is in another control tree, or is not reached through
+    /// children.
+    pub fn find_control(&self, control: ControlId) -> Option<&dyn AnyControl<D>>;
 
-    /// Returns a control for changing it, or `None` when it is neither this one nor inside it.
-    pub fn control_inside_mut(&mut self, control: ControlId) -> Option<&mut dyn AnyControl<D>>;
+    /// Finds a control for changing it. See [`Self::find_control`].
+    pub fn find_control_mut(&mut self, control: ControlId) -> Option<&mut dyn AnyControl<D>>;
 
     /// Returns the controls from this one to `control`.
     ///
-    /// Returns `None` when `control` is neither this one nor inside it.
+    /// Returns `None` when [`Self::find_control`] does not find `control`.
     pub fn path_to(&self, control: ControlId) -> Option<ControlPath<'_, D>>;
 
     /// Offers a key to the controls from this one to the focused one, in the given order.
@@ -724,12 +727,12 @@ impl<C: ControlBehavior<D>, D: ControlDomain> Control<C, D> {
     /// Finds the control inside this one that the focus goes on to.
     ///
     /// Returns `None` when this control keeps the focus.
-    pub fn control_taking_focus(&self, reason: FocusReason) -> Option<ControlId>;
+    pub fn find_control_to_focus(&self, reason: FocusReason) -> Option<ControlId>;
 
     /// Finds the control that an arrow key focuses, and the navigation column from then on.
     ///
     /// Returns `None` when there is nothing in that direction.
-    pub fn focus_after_arrow(
+    pub fn find_focus_after_arrow(
         &self,
         focused: ControlId,
         direction: Direction,
@@ -743,7 +746,7 @@ impl<C: ControlBehavior<D>, D: ControlDomain> Control<C, D> {
     pub fn remember_focus(&mut self, focused: ControlId);
 
     /// Computes the camera for the focused control, or returns `None` when no control knows one.
-    pub fn camera_for(
+    pub fn compute_camera_for(
         &self,
         focused: ControlId,
         context: &CameraContext<D>,
@@ -786,7 +789,7 @@ skipped. Neither the owners nor a `ControlPath` allocate at the usual depth.
 /// Arranges the children of a control, and finds the neighbor of a child.
 ///
 /// Both follow from the same positions, so one type answers both.
-pub trait ChildLayouter: Debug + Send + 'static {
+pub trait ChildLayouter: Any + Debug + Send {
     /// What it needs to know about the control, such as the number of columns.
     type ControlLayoutInput: Copy + Send + 'static;
     /// What it needs to know about each child, such as its slot position.
@@ -823,9 +826,11 @@ pub trait ChildLayouter: Debug + Send + 'static {
     /// Returns the column of a child, or `None` when the children are not arranged in columns.
     fn column_of(
         &self,
-        inputs: &ControlLayoutInputs<Self::ControlLayoutInput, Self::ChildLayoutInput>,
-        child: ChildIndex,
-    ) -> Option<u32>;
+        _inputs: &ControlLayoutInputs<Self::ControlLayoutInput, Self::ChildLayoutInput>,
+        _child: ChildIndex,
+    ) -> Option<u32> {
+        None
+    }
 }
 
 /// Everything that a child layouter needs to know besides the sizes of the children.
@@ -852,12 +857,12 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlLayout<C, D> {
         members: impl IntoIterator<Item = ControlLayoutMember<C, D>>,
     ) -> Self;
 
-    /// Creates a layout with the members arranged by `rule`.
+    /// Creates a layout with the members arranged by `layouter`.
     ///
-    /// Each member comes with what the rule needs to know about it.
-    pub fn arranged<R: ArrangementRule>(
-        rule: R,
-        members: impl IntoIterator<Item = (ControlLayoutMember<C, D>, R::ChildInput)>,
+    /// Each member comes with what the layouter needs to know about it.
+    pub fn arranged<L: ArrangementLayouter>(
+        layouter: L,
+        members: impl IntoIterator<Item = (ControlLayoutMember<C, D>, L::ChildInput)>,
     ) -> Self;
 
     /// Adds a part that is anchored and takes no space, such as a badge in a corner.
@@ -985,8 +990,10 @@ pub struct Visor<T> {
 }
 ```
 
-The visor's inputs are the child at the center and whether the visor is expanded, and the `T` of
-each child. `SlotPosition` and `MatrixRect` move to `massive-controls` together with the matrix.
+The visor's inputs are a `VisorInput<T>`, which holds the child at the center and whether the visor
+is expanded, and the `T` of each child. The center must be one of the children, so whoever takes
+that child also clears it. `SlotPosition` and `MatrixRect` move to `massive-controls` together with
+the matrix.
 
 ### Camera framing (`massive-controls`)
 
@@ -1060,9 +1067,6 @@ impl LayoutItem {
     /// Makes a hit test pass through the item again.
     pub fn clear_hit_target(&mut self);
 
-    /// Makes `owner` the owner of the item (ADR 0052).
-    pub fn owned_by(&mut self, owner: LayoutItemRef);
-
     /// Anchors an outpost and names its owner in one call (ADR 0052).
     pub fn anchor_outpost(
         &mut self,
@@ -1072,18 +1076,23 @@ impl LayoutItem {
     );
 }
 
-impl<L: ArrangementRule> Arrangement<L> {
-    /// Calls `read` with the rule, also before a layout run has measured the children.
+impl<L: ArrangementLayouter> Arrangement<L> {
+    /// Calls `read` with the layouter, also before a layout run has measured the children.
     ///
     /// `read` must not touch any layout item, which panics.
-    pub(crate) fn read_rule<R>(&self, read: impl FnOnce(&L) -> R) -> R;
+    pub(crate) fn read_layouter<R>(&self, read: impl FnOnce(&L) -> R) -> R;
 }
 
 /// Finds the frontmost item under `ray` that is visible, has a hit target, and is `item` or inside
-/// it. What an item owns counts as inside.
+/// it. What an item owns counts as inside. The ray passes through the items that `is_hittable`
+/// refuses.
 ///
 /// Panics when the hit target is not a `T`.
-pub fn hit_test_inside<T: Any + Clone>(ray: &CameraRay, item: LayoutItemRef) -> Option<Hit<T>>;
+pub fn hit_test_inside<T: Any + Clone>(
+    ray: &CameraRay,
+    item: LayoutItemRef,
+    is_hittable: impl Fn(LayoutItemRef) -> bool,
+) -> Option<Hit<T>>;
 
 impl LayoutItemRef {
     /// Returns the item and its owners, from the inside out, up to but without `end`.
@@ -1309,15 +1318,15 @@ pub fn offering_key(shortcut: Option<Shortcut>) -> KeyOrder;
 | Today | Then |
 | --- | --- |
 | `key_delivery.rs`: `KeyHandler`, `KeyLevel`, `KeyContext`, `KeyFocus` | `ControlBehavior`, `Control::offer_key`, `DesktopKeyFacts` |
-| `matrix_navigation.rs`, `NavigationState` | `Control::focus_after_arrow`, `ChildLayouter::neighbor`, `NavigationColumn`, `ControlChildren::last_focused` |
-| `focus_targets.rs` | `child_taking_focus` |
+| `matrix_navigation.rs`, `NavigationState` | `Control::find_focus_after_arrow`, `ChildLayouter::neighbor`, `NavigationColumn`, `ControlChildren::last_focused` |
+| `focus_targets.rs` | `find_child_to_focus` |
 | `zoom_geometry.rs` | `camera`, `OverviewBounds`, and `desired_camera.rs` for selections |
 | `hit_tester.rs` | `Control::hit_test`, and an adapter that calculates the ray |
-| `Matrix`, `Visor` as arrangement rules | child layouters in `massive-controls` |
+| `Matrix`, `Visor` as arrangement layouters | child layouters in `massive-controls` |
 | `instance_manager.rs`, `hosted_view.rs`, `view_state.rs` | `massive-instances`, with `HeldKeys` in `massive-input` |
 | `LauncherControl::entry_from`, `InstanceControl::size` | `LayoutItemEntrance::FromBox` |
 | `SlotControl` | `AnyControl` |
-| The finders of `DesktopControl` | `control_of`, `Control::control_inside` |
+| The finders of `DesktopControl` | `control_of`, `Control::find_control` |
 | `DesktopTopology` as `PathResolver` | the outermost `Control` as `PathResolver` |
 
 `DesktopSystem` keeps the keyboard focus, the zoom level, the navigation column, the selection, the
@@ -1336,19 +1345,23 @@ adds the new entries of `[workspace.dependencies]` there, too.
 
 ## Performance
 
-A prototype of the walks on the real arrangement tree compared control ids with targets that each
-control stores (2026-12-28, Apple M4, release build). It had 200 launchers with one instance and one
-view each in the root project, and one view inside five nested projects. The second figure is the
-one for the nested view.
+The benchmark [`control_tree`](../../controls/benches/control_tree.rs) measures the walks on the real
+types (2026-12-29, Apple M4, release build). Its root project holds 200 launchers with one instance
+and one view each, and one launcher inside five nested projects. The second figure is the one for
+the nested view. All 609 controls are hittable.
 
-| Operation | Control id | Stored target |
-| --- | --- | --- |
-| Finding the control of a view | 57 / 119 ns | 61 / 247 ns |
-| A key to a view | 76 / 133 ns | 136 / 365 ns |
-| A hit test with 605 hittable controls | 66.7 µs | 66.6 µs |
-| A hit test while a view has captured the pointer | 190 / 333 ns | 263 / 557 ns |
-| Finding a launcher by its name | 136 / 400 ns | 22 / 192 ns |
-| Finding the name of a view's control | 133 / 253 ns | stored |
+| Operation | Time |
+| --- | --- |
+| Finding the control of a view | 34 / 130 ns |
+| A key to a view | 39 / 141 ns |
+| A hit test | 57.8 / 57.7 µs |
+| A hit test while a view has captured the pointer | 178 / 401 ns |
+
+A prototype compared control ids with targets that each control stores (2026-12-28, same machine).
+With stored targets, a walk to a view took 7 to 108 % longer, and a key 79 to 174 %, while the hit
+test took the same time. Finding a launcher by its name took 136 ns with control ids and 22 ns with
+stored targets, and finding the name of a view's control 133 ns. The benchmark does not measure
+names, because only the desktop has them.
 
 - **No walk or translation is a hot path.** The walks run once for each key or event. The window's
   title and IME area need the name of the focused control in every frame, which is 0.003 % of the
@@ -1358,40 +1371,46 @@ one for the nested view.
   either way. The [performance
   plan](../controls-performance-plan.md#2-remember-target-boxes-until-the-tree-changes) makes it
   faster.
-- **Excluding what is inside a control costs almost nothing.** The hit test walks up the owners of
-  an item only after the ray hit it. With 610 hittable controls, this adds up to 0.3 µs to 66 µs
-  when the ray meets 10 of them, and 1 µs to 84 µs when it meets all (prototype, 2026-12-29, same
-  conditions).
+- Asking the controls that a ray meets whether they are hittable costs about 50 ns for each. That is
+  less than the noise of the benchmark when a ray meets a few controls, and 30 µs when it meets all
+  609.
 - Finding all launchers one by one by their names would take 28.5 µs, and a walk through the tree
-  takes 1.6 µs.
-- Offering a key allocates nothing. A control took 80 bytes besides its parts, where it would take
-  152 with a stored target. The prototype had no layout inputs, cameras, or arrow keys.
+  takes 1.6 µs (prototype, 2026-12-28).
+- Offering a key allocates nothing for up to eight controls on the path. A control takes 104 bytes
+  besides its parts.
 
-The figures of the next table are from throwaway models of the control tree with 200 launchers
-(2026-12-28). They compare designs and do not predict the time of the real desktop. The models were
-not kept. The benchmark of the first step replaces the figures of both tables.
+The next table compares the same controls with ones that are written by hand as today's desktop
+controls are, on the arrangement tree before the first step (2026-12-29, same conditions). In both,
+the parts are plain boxes that draw nothing. The view of an instance is a part today, and a control
+of its own in this design.
 
 | Operation | Today | This design |
 | --- | --- | --- |
-| New sizes for all 600 controls | 0.6 to 1.0 µs | 2.8 to 3.2 µs |
-| A new size for one view | 25 ns | 62 ns |
-| A new slot extent or MCP activation for everything | 0.13 µs | about the same (estimated) |
-| Creating an instance | 31 allocations | 43 allocations, one more layout item |
+| New sizes for all 600 controls, size walk only | 3.4 µs | 4.5 µs |
+| New sizes for all 600 controls, with the layout run | 77 µs | 121 µs |
+| A new size for one view, size walk only | 175 ns | 46 ns |
+| A new size for one view, with the layout run | 0.42 µs | 0.45 µs |
+| Creating an instance | 5 allocations | 20 allocations, two more layout items |
 
 - An event or a key costs one step for each layout item around the control, and one lookup in each
   control on its path. It does not depend on the rest of the tree.
-- Passing on new sizes got slower. It runs when the window or the font size changes, and not in each
-  frame. A layout run that only moves items still does not walk the controls (ADR 0052). Each
-  child is visited once, also when all views are resized.
+- New sizes for all controls got slower, mostly in the layout run. 12 µs of that are the check
+  whether a resized item is visible, and most of the rest are the two more layout items of each
+  instance (estimated). This happens when the window or the font size changes, and not in each frame.
+  A layout run that only moves items still does not walk the controls (ADR 0052). Each child is
+  visited once, also when all views are resized.
+- A new size for one view passes only the controls around it. Today, the size walk visits every slot
+  of the project.
 - The outline of an extended selection reads the input and the size of each slot with a lookup of
   its own, where today one lookup reads all. A lookup takes about 1 ns, so 200 slots take about
   0.4 µs (estimated). It runs only while a selection is extended.
-- Snapping the sizes of invisible items makes the layout run about 2 µs slower when it resizes 200
-  panels with two items each, 37 µs instead of 35 µs. Storing the whole `Resize` changes the time of
-  run and size walk together by less than 1 %. Both were measured with prototypes on the real
-  arrangement tree (2026-12-28, Apple Silicon, release build).
-- Before the first control is migrated, a benchmark of `massive-controls` measures these operations
-  on the real types. Each migration step runs it again.
+- Snapping the sizes of invisible items costs these 12 µs, because the layout run looks at everything
+  around each resized item. They were measured by removing the check from a copy. Storing the whole
+  `Resize` changes the time of run and size walk together by less than 1 % (prototype, 2026-12-28).
+- A new slot extent or MCP activation is a walk of the desktop. It took 0.13 µs in a throwaway model
+  of today's controls with 200 launchers (2026-12-28). It is estimated to take about the same, and
+  no benchmark measures it yet.
+- Each migration step runs the benchmark again.
 
 ## Implementation plan
 
@@ -1439,8 +1458,8 @@ In `massive-controls`, with test controls:
 - A control that was dropped is not found, also not as the one that captured the pointer. One that
   was taken out is not found from the outermost control, but still finds what is inside it.
 - A control that moved to another parent is found there before the next layout run.
-- For each of the `HittableControls`, a ray hits exactly the controls that it names, and otherwise
-  the one behind. A control inside cannot make itself hittable again.
+- For each `Hittability`, a ray hits exactly the controls that it names, and otherwise
+  the one behind.
 - A control whose only member is another control has an id of its own.
 - A walk that starts at an inner control finds what is inside it and nothing else. A hit test does
   so, too, when an item outside covers the one inside.
@@ -1458,7 +1477,7 @@ In `massive-controls`, with test controls:
 - A resize that shows the same part of a title shapes nothing, and the cost of a resize does not
   grow with the hidden part of the title. Both tests count allocations, and both fail today.
 - `Matrix::neighbor` takes over the six unit tests of `matrix_navigation.rs` that stay in one
-  matrix. The four that cover several matrices become tests of `focus_after_arrow`.
+  matrix. The four that cover several matrices become tests of `find_focus_after_arrow`.
 
 In `massive-input`:
 
@@ -1590,7 +1609,7 @@ In `massive-desktop`:
   every control would store and pass on values that the desktop knows, and a change would take 2.1
   to 2.3 µs instead of 0.13 µs.
 - **A question of its own for Zoom In and Enter.** Rejected, because it names the same children as
-  `child_taking_focus`, and a focus reason tells the two apart.
+  `find_child_to_focus`, and a focus reason tells the two apart.
 - **Reading layout inputs and sizes through a closure.** It borrows them all at once from the
   arrangement tree. Rejected, because the inputs are small enough to copy, and a closure is harder
   to use and must not touch any layout item.

@@ -2,6 +2,7 @@
 //! from where layout put it, plus the project and slot lookups that decide what is framed.
 
 use massive_applications::InstanceId;
+use massive_controls::pixel_perfect_camera;
 use massive_geometry::{
     Centroid, PixelCamera, Quaternion, Rect, Size, SizePx, Transform, TransformedBox, Vector3,
 };
@@ -116,11 +117,11 @@ impl<'a> ZoomGeometry<'a> {
         // In Full Screen Mode (ADR 0014), an instance is as large as the window and scaled down to
         // fit its slot. The camera comes closer by the same scale, so the instance fills the window
         // pixel by pixel.
-        Self::pixel_perfect_camera(self.target_box(instance).transform)
+        pixel_perfect_camera(self.target_box(instance).transform)
     }
 
     fn camera_for_launcher(&self, launcher: LaunchProfileId) -> PixelCamera {
-        Self::pixel_perfect_camera(self.target_box(launcher).transform)
+        pixel_perfect_camera(self.target_box(launcher).transform)
     }
 
     fn camera_for_slot(&self, content: SlotContent) -> Option<PixelCamera> {
@@ -298,15 +299,6 @@ impl<'a> ZoomGeometry<'a> {
         }
     }
 
-    /// Builds a camera that faces what `transform` places, at the distance where one of its pixels
-    /// covers one pixel of the window.
-    fn pixel_perfect_camera(transform: Transform) -> PixelCamera {
-        let look_at = Transform::new(transform.translate, transform.rotate, 1.0);
-        look_at.to_camera().with_distance(
-            PixelCamera::pixel_perfect_distance(PixelCamera::DEFAULT_FOVY) * transform.scale,
-        )
-    }
-
     /// Returns where `target` is once its animations have ended.
     fn target_box(&self, target: impl Into<DesktopTarget>) -> TransformedBox {
         self.control
@@ -330,21 +322,5 @@ impl OverviewBounds {
         self.rect = self.rect.joined(other.rect);
         self.points.append(&mut other.points);
         self
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn focused_scaled_content_keeps_its_local_pixel_scale() {
-        let scale = 0.25;
-        let camera = ZoomGeometry::pixel_perfect_camera(Transform::from_scale(scale));
-
-        assert_eq!(
-            camera.distance,
-            PixelCamera::pixel_perfect_distance(PixelCamera::DEFAULT_FOVY) * scale
-        );
     }
 }
