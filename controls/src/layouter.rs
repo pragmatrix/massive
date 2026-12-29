@@ -1,4 +1,6 @@
 //! Arranging the children of a control: what a child layouter is, and the ready-made ones.
+//!
+//! The layouters for the parts of a control, such as `VStack`, are in `massive-layout`.
 
 mod matrix;
 mod no_children;

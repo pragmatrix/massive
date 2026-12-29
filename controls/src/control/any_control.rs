@@ -44,7 +44,7 @@ pub trait AnyControl<D: ControlDomain>: ControlPart + Any + Debug + Send {
 
     fn child_mut(&mut self, index: ChildIndex) -> &mut dyn AnyControl<D>;
 
-    /// See [`ChildLayouter::neighbor`](crate::ChildLayouter::neighbor).
+    /// See [`ChildLayouter::neighbor`](crate::layouter::ChildLayouter::neighbor).
     fn neighbor_of_child(
         &self,
         child: ChildIndex,
@@ -52,7 +52,7 @@ pub trait AnyControl<D: ControlDomain>: ControlPart + Any + Debug + Send {
         column: Option<u32>,
     ) -> Option<ChildIndex>;
 
-    /// See [`ChildLayouter::column_of`](crate::ChildLayouter::column_of).
+    /// See [`ChildLayouter::column_of`](crate::layouter::ChildLayouter::column_of).
     fn column_of_child(&self, child: ChildIndex) -> Option<u32>;
 
     /// Remembers `child` as the one that last had the focus.

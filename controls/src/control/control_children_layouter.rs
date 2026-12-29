@@ -5,7 +5,7 @@ use massive_layout::{
     ArrangementLayouter, ChildIndex, ChildPlacement, LayoutScratch, Layouter, MeasuredLayout,
 };
 
-use crate::child_layouter::{ChildLayouter, ControlLayoutInputs};
+use crate::layouter::{ChildLayouter, ControlLayoutInputs};
 
 /// Arranges the children of every control, by asking the control's child layouter.
 ///

@@ -14,8 +14,8 @@
 //! A **control** ([`Control`]) is assembled from its parts, its behavior, and its layout, and holds
 //! its child controls (ADR 0055). Its **behavior** ([`ControlBehavior`]) decides how it reacts,
 //! such as to a key. Its **control layout** ([`ControlLayout`]) says where its parts and its
-//! children go. A **child layouter** ([`ChildLayouter`]) arranges the children, such as a
-//! [`Matrix`] or a [`Visor`].
+//! children go. A **child layouter** ([`layouter`]) arranges the children, such as in a
+//! matrix or on a visor.
 //!
 //! A **control id** ([`ControlId`]) identifies a control wherever it moves. The controls that are
 //! nested in each other share a **control domain** ([`ControlDomain`]), which names the types that
@@ -42,7 +42,6 @@ mod animated_box;
 mod arrangement_tree;
 mod badge;
 mod camera_framing;
-mod child_layouter;
 mod control;
 mod control_behavior;
 mod control_part;
@@ -54,6 +53,7 @@ mod event_router;
 mod focus_path;
 mod hover_outline;
 mod key_input;
+pub mod layouter;
 pub mod prelude;
 mod targeted_event;
 mod title_bar;
@@ -61,12 +61,7 @@ mod title_bar;
 pub use animated_box::AnimatedBox;
 pub use arrangement_tree::*;
 pub use badge::{Badge, BadgeStyle};
-pub use camera_framing::{OverviewBounds, pixel_perfect_camera};
-pub use child_layouter::{
-    ChildLayouter, ControlLayoutInputs, Matrix, MatrixPoint, MatrixRect, MatrixStyle, MatrixUnit,
-    NoChildren, SingleChild, SlotInput, SlotPosition, SlotScale, SlotsInput, Visor, VisorInput,
-    VisorStyle,
-};
+pub use camera_framing::{OverviewBounds, box_corners, pixel_perfect_camera, turned_camera};
 pub use control::{
     AnyControl, ChildLayoutInput, Control, ControlChildren, ControlId, ControlLayout,
     ControlLayoutInput, ControlLayoutMember, ControlPath, assemble_control,

@@ -21,9 +21,9 @@ use massive_layout::{ChildIndex, MeasuredLayout};
 use control_children_layouter::ControlChildrenLayouter;
 
 use crate::arrangement_tree::{Arrangement, LayoutItem, LayoutItemRef, Resizes};
-use crate::child_layouter::{ChildLayouter, ControlLayoutInputs};
 use crate::control_behavior::{ControlBehavior, ControlDomain};
 use crate::control_part::ControlPart;
+use crate::layouter::{ChildLayouter, ControlLayoutInputs};
 
 /// Identifies a control for as long as it lives, wherever it moves.
 ///

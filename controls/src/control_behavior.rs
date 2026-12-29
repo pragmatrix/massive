@@ -6,9 +6,9 @@ use massive_geometry::{PixelCamera, SizePx};
 use massive_input::{Direction, ViewEvent};
 use massive_layout::ChildIndex;
 
-use crate::child_layouter::ChildLayouter;
 use crate::control::{Control, ControlId};
 use crate::key_input::KeyInput;
+use crate::layouter::ChildLayouter;
 
 /// The types that all controls of one control tree share.
 ///

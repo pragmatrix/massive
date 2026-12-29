@@ -1,7 +1,7 @@
 use std::num::NonZeroU32;
 
-use massive_controls::{
-    ChildLayouter, ControlLayoutInputs, MatrixStyle, SlotInput, SlotScale, SlotsInput,
+use massive_controls::layouter::{
+    self, ChildLayouter, ControlLayoutInputs, MatrixStyle, SlotInput, SlotScale, SlotsInput,
 };
 use massive_geometry::{SizePx, Transform, TransformedBox};
 use massive_layout::{
@@ -16,7 +16,7 @@ use crate::projects::{MatrixRect, SlotContent, SlotPosition};
 /// A nested project is scaled down until it fits a slot extent.
 #[derive(Debug)]
 pub struct Matrix {
-    layouter: massive_controls::Matrix,
+    layouter: layouter::Matrix,
     /// The columns are those that the project shares with its sibling projects (ADR 0035), so they
     /// line up across them.
     inputs: ControlLayoutInputs<SlotsInput, SlotInput>,
@@ -27,7 +27,7 @@ pub struct Matrix {
 impl Matrix {
     pub fn new(column_count: NonZeroU32, slot_extent: SizePx) -> Self {
         Self {
-            layouter: massive_controls::Matrix {
+            layouter: layouter::Matrix {
                 style: MatrixStyle {
                     spacing: INTERVAL_SPACING,
                 },

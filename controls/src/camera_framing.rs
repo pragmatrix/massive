@@ -3,50 +3,33 @@ use massive_geometry::{
 };
 use massive_scene::prelude::ToCamera;
 
-/// The extent of one or more boxes that a camera shows together.
+/// The rectangle around one or more boxes that a camera shows together.
 ///
-/// Boxes on a visor are turned, so a camera has to fit their corners and not only a rectangle.
-#[derive(Debug, Clone)]
+/// Without it, a camera that shows several boxes, such as all slots of a project, could not tell
+/// how far it has to move away.
+#[derive(Debug, Clone, Copy)]
 pub struct OverviewBounds {
-    /// The rectangle around all boxes, without their depth.
+    /// Leaves out the depth of the boxes.
     rect: Rect,
-    /// The four corners of every box.
-    corners: Vec<Vector3>,
 }
 
 impl OverviewBounds {
-    /// Computes the bounds of `target`, grown by `margin` on every side.
-    ///
-    /// The margin keeps the box away from the edges of the window. It is in the coordinates of the
-    /// box, so it scales with the box.
-    pub fn of(target: &TransformedBox, margin: Size) -> Self {
-        let own_rect = target.size.xy().to_rect();
-        let grown = own_rect.with_outset((margin.width, margin.height));
-        let place = target.pivoted_at_origin();
-        let corners = grown
-            .to_quad()
-            .map(|corner| place.transform_point(corner.with_z(0.0)));
-
-        let [first, others @ ..] = corners;
+    /// Computes the bounds of `target`.
+    pub fn of(target: &TransformedBox) -> Self {
+        let [first, others @ ..] = box_corners(target, Size::default());
         let (min, max) = others.iter().fold((first, first), |(min, max), &corner| {
             (min.min(corner), max.max(corner))
         });
         Self {
             rect: (min.x, min.y, max.x, max.y).into(),
-            corners: corners.into(),
         }
     }
 
     /// Joins two bounds, so that one camera shows both.
-    pub fn joined(mut self, mut other: Self) -> Self {
-        self.rect = self.rect.joined(other.rect);
-        self.corners.append(&mut other.corners);
-        self
-    }
-
-    /// Returns the four corners of every box, for a camera that this type does not compute.
-    pub fn corners(&self) -> &[Vector3] {
-        &self.corners
+    pub fn joined(self, other: Self) -> Self {
+        Self {
+            rect: self.rect.joined(other.rect),
+        }
     }
 
     /// Computes the camera that fits the rectangle around all boxes into the window.
@@ -66,19 +49,35 @@ impl OverviewBounds {
         let look_at: Transform = (center.x, center.y, 0.0).into();
         Some(look_at.to_camera().with_distance(distance))
     }
+}
 
-    /// Computes the camera that is turned by `yaw` and fits the corners of all boxes.
-    ///
-    /// Without the turn, the camera would look at the turned boxes of a visor at an angle.
-    ///
-    /// Returns `None` when no distance fits them.
-    pub fn camera_turned_by(&self, yaw: f64, window_size: SizePx) -> Option<PixelCamera> {
-        // The centroid keeps the depth of turned boxes, which the rectangle leaves out.
-        let centroid = self.corners.centroid()?;
-        let camera = Transform::new(centroid, Quaternion::from_rotation_y(yaw), 1.0).to_camera();
-        let distance = camera.fit_distance_for_points(&self.corners, window_size)?;
-        Some(camera.with_distance(distance))
-    }
+/// Computes the four corners of `target`, grown by `margin` on every side.
+///
+/// A camera that shows turned boxes has to fit their corners, because [`OverviewBounds`] leaves out
+/// their depth.
+///
+/// The margin keeps the box away from the edges of the window. It is in the coordinates of the box,
+/// so it scales with the box.
+pub fn box_corners(target: &TransformedBox, margin: Size) -> [Vector3; 4] {
+    let own_rect = target.size.xy().to_rect();
+    let grown = own_rect.with_outset((margin.width, margin.height));
+    let place = target.pivoted_at_origin();
+    grown
+        .to_quad()
+        .map(|corner| place.transform_point(corner.with_z(0.0)))
+}
+
+/// Computes the camera that is turned by `yaw` and fits `corners`, those of all boxes it shows.
+///
+/// Without the turn, the camera would look at the turned boxes of a visor at an angle.
+///
+/// Returns `None` when there are no corners.
+pub fn turned_camera(corners: &[Vector3], yaw: f64, window_size: SizePx) -> Option<PixelCamera> {
+    // The centroid keeps the depth of turned boxes.
+    let centroid = corners.centroid()?;
+    let camera = Transform::new(centroid, Quaternion::from_rotation_y(yaw), 1.0).to_camera();
+    let distance = camera.fit_distance_for_points(corners, window_size)?;
+    Some(camera.with_distance(distance))
 }
 
 /// Computes the camera that shows what `transform` places pixel by pixel.

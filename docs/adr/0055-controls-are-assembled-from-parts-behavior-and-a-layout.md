@@ -354,8 +354,8 @@ What Zoom In and Zoom Out do to the zoom level and across projects stays in `Des
 0018). So does the camera of an extended selection, in `desired_camera.rs`, because a selection
 spans several slots and no single control owns it.
 
-The calculations behind these cameras move to `massive-controls` as `OverviewBounds` and
-`pixel_perfect_camera`, because every control that answers `camera` needs them.
+The calculations behind these cameras move to `massive-controls` as `OverviewBounds`,
+`turned_camera`, and `pixel_perfect_camera`, because every control that answers `camera` needs them.
 
 ### The desktop tells its controls the slot extent and the MCP activation
 
@@ -947,6 +947,10 @@ pub fn assemble_control<C: ControlBehavior<D>, D: ControlDomain>(
 
 ### The child layouters (`massive-controls`)
 
+They are exported in the module `layouter`, because names such as `Matrix` and `SlotInput` do not
+tell on their own what they belong to. The arrangement layouters, such as `VStack`, stay in
+`massive-layout`.
+
 ```rust
 /// Arranges no children, for a control that has none, such as a hosted view.
 #[derive(Debug)]
@@ -1039,35 +1043,36 @@ the matrix.
 ### Camera framing (`massive-controls`)
 
 ```rust
-/// The extent of one or more boxes that a camera shows together.
-///
-/// Boxes on a visor are turned, so a camera has to fit their corners and not only a rectangle.
+/// The rectangle around one or more boxes that a camera shows together.
+#[derive(Clone, Copy)]
 pub struct OverviewBounds {
-    // Private: the rectangle around all boxes, and their corners.
+    /// Leaves out the depth of the boxes.
+    rect: Rect,
 }
 
 impl OverviewBounds {
-    /// Computes the bounds of `target`, grown by `margin` on every side.
-    ///
-    /// `margin` is in the coordinates of the box, so it scales with the box.
-    pub fn of(target: &TransformedBox, margin: Size) -> Self;
+    /// Computes the bounds of `target`.
+    pub fn of(target: &TransformedBox) -> Self;
 
     /// Joins two bounds, so that one camera shows both.
     pub fn joined(self, other: Self) -> Self;
-
-    /// Returns the four corners of every box, for a camera that this type does not compute.
-    pub fn corners(&self) -> &[Vector3];
 
     /// Computes the camera that fits the rectangle around all boxes into the window.
     ///
     /// Returns `None` when the rectangle is empty.
     pub fn camera(&self, window_size: SizePx) -> Option<PixelCamera>;
-
-    /// Computes the camera that is turned by `yaw` and fits the corners of all boxes.
-    ///
-    /// Returns `None` when no distance fits them.
-    pub fn camera_turned_by(&self, yaw: f64, window_size: SizePx) -> Option<PixelCamera>;
 }
+
+/// Computes the four corners of `target`, grown by `margin` on every side.
+///
+/// A camera that shows turned boxes has to fit their corners, because [`OverviewBounds`] leaves out
+/// their depth. `margin` is in the coordinates of the box, so it scales with the box.
+pub fn box_corners(target: &TransformedBox, margin: Size) -> [Vector3; 4];
+
+/// Computes the camera that is turned by `yaw` and fits `corners`, those of all boxes it shows.
+///
+/// Returns `None` when there are no corners.
+pub fn turned_camera(corners: &[Vector3], yaw: f64, window_size: SizePx) -> Option<PixelCamera>;
 
 /// Computes the camera that shows what `transform` places pixel by pixel.
 pub fn pixel_perfect_camera(transform: Transform) -> PixelCamera;

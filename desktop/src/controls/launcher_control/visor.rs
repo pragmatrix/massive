@@ -1,5 +1,7 @@
 use massive_applications::InstanceId;
-use massive_controls::{ChildLayouter, ControlLayoutInputs, VisorInput, VisorStyle};
+use massive_controls::layouter::{
+    self, ChildLayouter, ControlLayoutInputs, VisorInput, VisorStyle,
+};
 use massive_geometry::Transform;
 use massive_layout::{
     ArrangementLayouter, ChildIndex, ChildPlacement, LayoutScratch, Layouter, MeasuredLayout,
@@ -16,14 +18,14 @@ use crate::policy::constants::visor;
 /// (ADR 0046).
 #[derive(Debug)]
 pub struct Visor {
-    layouter: massive_controls::Visor<InstanceId>,
+    layouter: layouter::Visor<InstanceId>,
     inputs: ControlLayoutInputs<VisorInput<InstanceId>, InstanceId>,
 }
 
 impl Visor {
     pub fn new() -> Self {
         Self {
-            layouter: massive_controls::Visor::new(VisorStyle {
+            layouter: layouter::Visor::new(VisorStyle {
                 max_arc_radians: visor::MAX_ARC_RADIANS,
                 arc_softness_child_count: visor::ARC_SOFTNESS_INSTANCE_COUNT,
             }),

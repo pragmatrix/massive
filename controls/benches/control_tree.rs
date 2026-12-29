@@ -28,11 +28,14 @@ use winit::keyboard::{Key, KeyCode, KeyLocation, ModifiersState, PhysicalKey};
 
 use massive_animation::{AnimationCoordinator, MovementRuntime};
 use massive_context::{self as task_context, TaskContext};
+use massive_controls::layouter::{
+    Matrix, MatrixStyle, NoChildren, SingleChild, SlotInput, SlotPosition, SlotScale, SlotsInput,
+    Visor, VisorInput, VisorStyle,
+};
 use massive_controls::prelude::*;
 use massive_controls::{
     Control, ControlBehavior, ControlDomain, ControlId, ControlLayout, ControlLayoutMember,
-    KeyInput, KeyOrder, Matrix, MatrixStyle, NoChildren, SingleChild, SlotInput, SlotPosition,
-    SlotScale, SlotsInput, Visor, VisorInput, VisorStyle, assemble_control, current_layout,
+    KeyInput, KeyOrder, assemble_control, current_layout,
 };
 use massive_geometry::{PixelCamera, Point, Size3};
 use massive_input::{KeyEvent, ViewEvent};

@@ -7,9 +7,9 @@ use super::{
     PlacedPart,
 };
 use crate::arrangement_tree::{Anchor, Anchoring, Arrangement, LayoutItem};
-use crate::child_layouter::ChildLayouter;
 use crate::control_behavior::{ControlBehavior, ControlDomain};
 use crate::control_part::ControlPart;
+use crate::layouter::ChildLayouter;
 
 /// How the parts and the children of a control are arranged.
 ///

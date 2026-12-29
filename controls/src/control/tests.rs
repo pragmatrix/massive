@@ -21,16 +21,16 @@ use super::{AnyControl, Control, ControlId, ControlLayout, ControlLayoutMember, 
 use crate::arrangement_tree::current_layout::lay_out;
 use crate::arrangement_tree::current_layout::test_task::{MOTION_PROFILE, with_layout_task};
 use crate::arrangement_tree::{Anchoring, LayoutItem, LayoutItemRef, Leaf, Resizes};
-use crate::child_layouter::{
-    ChildLayouter, Matrix, MatrixStyle, NoChildren, SlotInput, SlotPosition, SlotScale, SlotsInput,
-    Visor, VisorInput, VisorStyle,
-};
 use crate::control_behavior::{
     ControlBehavior, ControlDomain, FocusReason, Hittability, KeyDelivery, KeyOrder, KeyOutcome,
     NavigationColumn, OfferedKeyInput,
 };
 use crate::control_part::ControlPart;
 use crate::key_input::KeyInput;
+use crate::layouter::{
+    ChildLayouter, Matrix, MatrixStyle, NoChildren, SlotInput, SlotPosition, SlotScale, SlotsInput,
+    Visor, VisorInput, VisorStyle,
+};
 use crate::title_bar::{TitleBar, TitleBarHeight, TitleBarStyle};
 
 #[tokio::test]

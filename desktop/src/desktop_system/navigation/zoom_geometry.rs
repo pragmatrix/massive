@@ -2,8 +2,8 @@
 //! from where layout put it, plus the project and slot lookups that decide what is framed.
 
 use massive_applications::InstanceId;
-use massive_controls::{OverviewBounds, pixel_perfect_camera};
-use massive_geometry::{PixelCamera, Size, SizePx, Transform, TransformedBox};
+use massive_controls::{OverviewBounds, box_corners, pixel_perfect_camera, turned_camera};
+use massive_geometry::{PixelCamera, Size, SizePx, Transform, TransformedBox, Vector3};
 
 use crate::controls::DesktopControl;
 use crate::desktop_system::topology::DesktopTopology;
@@ -96,8 +96,8 @@ impl<'a> ZoomGeometry<'a> {
         slot_extent: SizePx,
     ) -> PixelCamera {
         let margin = Size::from(slot_extent) * camera::SELECTION_MARGIN_FRACTION;
-        let bounds = OverviewBounds::of(outline, margin);
-        PixelCamera::framing(bounds.corners(), outline.transform.rotate, self.window_size)
+        let corners = box_corners(outline, margin);
+        PixelCamera::framing(&corners, outline.transform.rotate, self.window_size)
             .expect("a rect has corners")
     }
 
@@ -160,18 +160,13 @@ impl<'a> ZoomGeometry<'a> {
             .sum::<f64>()
             / transforms.len() as f64;
 
-        self.fold_instance_bounds(instances)
-            .camera_turned_by(mean_yaw, self.window_size)
-    }
-
-    // Frame only the instance panels, excluding the launcher's own background rect so the
-    // overview doesn't span further left/right than the visible panels.
-    fn fold_instance_bounds(&self, instances: &[InstanceId]) -> OverviewBounds {
-        let bounds = instances
+        // Frame only the instance panels, excluding the launcher's own background rect so the
+        // overview doesn't span further left/right than the visible panels.
+        let corners: Vec<Vector3> = instances
             .iter()
-            .map(|&instance| self.target_bounds(instance))
-            .reduce(OverviewBounds::joined);
-        bounds.expect("Internal error: a launcher with visors must yield bounds")
+            .flat_map(|&instance| box_corners(&self.target_box(instance), Size::default()))
+            .collect();
+        turned_camera(&corners, mean_yaw, self.window_size)
     }
 
     /// The bounds of the matrix row, every assigned slot of that row included — a project-assigned
@@ -212,7 +207,7 @@ impl<'a> ZoomGeometry<'a> {
     }
 
     fn target_bounds(&self, target: impl Into<DesktopTarget>) -> OverviewBounds {
-        OverviewBounds::of(&self.target_box(target), Size::default())
+        OverviewBounds::of(&self.target_box(target))
     }
 
     /// Returns where `target` is once its animations have ended.
