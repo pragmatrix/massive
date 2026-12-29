@@ -1,11 +1,11 @@
 use anyhow::Result;
 use log::warn;
 
-use massive_applications::{InstanceId, ViewEvent, ViewId};
+use massive_applications::ViewEvent;
 use massive_controls::{EventTransitions, TargetedEvent, convert_to_targeted_events};
 
 use super::{Commands, DesktopSystem, DesktopTarget};
-use crate::instance_manager::InstanceManager;
+use crate::instance_manager::{InstanceManager, ViewPath};
 use crate::projects::SlotContent;
 
 impl DesktopSystem {
@@ -67,16 +67,7 @@ impl DesktopSystem {
                 return Ok(launcher.process(event, params));
             }
             DesktopTarget::View(instance, view_id) => {
-                for event in self.view_events_for((instance, view_id), event) {
-                    // Hit testing already returned view-local coordinates.
-                    if let Err(e) =
-                        instance_manager.send_view_event((instance, view_id), event.clone())
-                    {
-                        // This might happen when an instance ends, but we haven't yet received the
-                        // information.
-                        warn!("Sending view event {event:?} failed with {e}");
-                    }
-                }
+                self.forward_view_event((instance, view_id).into(), event, instance_manager);
             }
             DesktopTarget::Desktop | DesktopTarget::Project(_) | DesktopTarget::Instance(_) => {}
         }
@@ -84,16 +75,28 @@ impl DesktopSystem {
         Ok(Commands::Empty)
     }
 
-    /// The events the view receives for `event`, with its key presses and releases paired.
-    fn view_events_for(&mut self, view: (InstanceId, ViewId), event: ViewEvent) -> Vec<ViewEvent> {
-        let (instance, view_id) = view;
+    /// Sends `event` to the view at `path`, with every key release matched by a press.
+    fn forward_view_event(
+        &mut self,
+        path: ViewPath,
+        event: ViewEvent,
+        instance_manager: &InstanceManager,
+    ) {
+        let send = |event: ViewEvent| {
+            // Hit testing already returned view-local coordinates.
+            if let Err(e) = instance_manager.send_view_event(path, event.clone()) {
+                // This might happen when an instance ends, but we haven't yet received the
+                // information.
+                warn!("Sending view event {event:?} failed with {e}");
+            }
+        };
         let shown = self
             .aggregates
             .instances
-            .get_mut(instance)
-            .and_then(|instance| instance.view_mut(view_id));
+            .get_mut(path.instance)
+            .and_then(|instance| instance.view_mut(path.view));
         match shown {
-            Some(view) => view.pair_key_events(event),
+            Some(view) => view.held_keys.match_releases(event, send),
             None => {
                 // Keyboard focus only reaches shown views; hiding a view moves the focus away
                 // first.
@@ -101,7 +104,7 @@ impl DesktopSystem {
                     !matches!(event, ViewEvent::KeyboardInput { .. }),
                     "Key event for a view that isn't shown: {event:?}"
                 );
-                vec![event]
+                send(event);
             }
         }
     }

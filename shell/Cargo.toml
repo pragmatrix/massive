@@ -11,6 +11,7 @@ metrics = ["dep:metrics", "dep:metrics-exporter-prometheus", "massive-scene/metr
 
 [dependencies]
 massive-geometry.workspace = true
+massive-input.workspace = true
 massive-renderer.workspace = true
 massive-motion.workspace = true
 massive-shapes.workspace = true

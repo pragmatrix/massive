@@ -20,6 +20,7 @@ use massive_applications::{
     ViewEvent, ViewId, begin_frame,
 };
 use massive_geometry::{BoxPx, Rect};
+use massive_input::HeldKeys;
 use massive_renderer::FontManager;
 use massive_scene::prelude::*;
 use massive_scene::{AnyCollector, SceneChange};
@@ -349,27 +350,33 @@ impl InstanceHost {
 
     /// Forwards an event from the shell to the instance. A close request becomes the shutdown
     /// request, as the desktop sends it to an instance that it closes.
+    ///
+    /// The open view gets every key release matched by a press.
     fn forward(&mut self, message: InstanceMessage) -> Result<()> {
-        let message = match message {
+        let send = |message| {
+            if self.instance_events.send(message).is_err() {
+                debug!("The instance ended, so it does not receive the shell's event");
+            }
+        };
+        match message {
             InstanceMessage::View(_, ViewEvent::CloseRequested) => {
-                InstanceMessage::Shutdown(self.instance_id)
+                send(InstanceMessage::Shutdown(self.instance_id));
             }
-            InstanceMessage::View(view_id, event) => {
-                match &mut self.view {
-                    ViewSlot::Open(view) if view.id == view_id => {
-                        view.renderer.resize_redraw(&event)?
-                    }
-                    ViewSlot::Open(_) | ViewSlot::Awaiting | ViewSlot::Closed => {}
+            InstanceMessage::View(view_id, event) => match &mut self.view {
+                ViewSlot::Open(view) if view.id == view_id => {
+                    view.renderer.resize_redraw(&event)?;
+                    view.held_keys.match_releases(event, |event| {
+                        send(InstanceMessage::View(view_id, event));
+                    });
                 }
-                InstanceMessage::View(view_id, event)
-            }
+                ViewSlot::Open(_) | ViewSlot::Awaiting | ViewSlot::Closed => {
+                    send(InstanceMessage::View(view_id, event));
+                }
+            },
             message @ (InstanceMessage::ApplyAnimations(_)
             | InstanceMessage::FullscreenRequested
             | InstanceMessage::Shutdown(_)
-            | InstanceMessage::Tool(_)) => message,
-        };
-        if self.instance_events.send(message).is_err() {
-            debug!("The instance ended, so it does not receive the shell's event");
+            | InstanceMessage::Tool(_)) => send(message),
         }
         Ok(())
     }
@@ -381,6 +388,7 @@ struct HostedView {
     id: ViewId,
     window: ShellWindow,
     renderer: AsyncWindowRenderer,
+    held_keys: HeldKeys,
     /// Whether the IME is allowed, so it is only toggled when the view's input area appears or
     /// disappears. Disallowing it discards a pending composition.
     ime_allowed: bool,
@@ -400,6 +408,7 @@ impl HostedView {
             id: info.id,
             window,
             renderer,
+            held_keys: HeldKeys::default(),
             ime_allowed: false,
         })
     }
