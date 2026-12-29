@@ -247,8 +247,12 @@ and both failed before it:
   wrong for joined scripts such as Arabic.
 - **Fitting titles only after a resize ended, or only for visible bars.** Both avoid the cost in
   some cases instead of removing it, and both need more state.
-- **Speeding up the layout run.** It takes 50 to 77 µs when all 200 instances change, and 0.3 µs
-  when one does.
+- **Speeding up the layout run further.** Two changes on 2026-12-29 took it from 121 to 80 µs for
+  all 600 controls of the benchmark
+  ([ADR 0055](adr/0055-controls-are-assembled-from-parts-behavior-and-a-layout.md#performance)). A
+  control with only one part could also do without a layout item of its own, which saves about 11 µs
+  more. Then a control that holds only another control would share its id. Keeping the measured
+  sizes in a table of their own saves 3 µs.
 
 ## How it was measured
 

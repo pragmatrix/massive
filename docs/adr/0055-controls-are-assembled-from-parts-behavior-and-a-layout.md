@@ -1422,26 +1422,26 @@ of its own in this design.
 | Operation | Today | This design |
 | --- | --- | --- |
 | New sizes for all 600 controls, size walk only | 3.4 µs | 4.5 µs |
-| New sizes for all 600 controls, with the layout run | 77 µs | 121 µs |
+| New sizes for all 600 controls, with the layout run | 77 µs | 80 µs |
 | A new size for one view, size walk only | 175 ns | 46 ns |
-| A new size for one view, with the layout run | 0.42 µs | 0.45 µs |
+| A new size for one view, with the layout run | 0.42 µs | 0.40 µs |
 | Creating an instance | 5 allocations | 20 allocations, two more layout items |
 
 - An event or a key costs one step for each layout item around the control, and one lookup in each
   control on its path. It does not depend on the rest of the tree.
-- New sizes for all controls got slower, mostly in the layout run. 12 µs of that are the check
-  whether a resized item is visible, and most of the rest are the two more layout items of each
-  instance (estimated). This happens when the window or the font size changes, and not in each frame.
-  A layout run that only moves items still does not walk the controls (ADR 0052). Each child is
-  visited once, also when all views are resized.
+- New sizes for all controls take about as long as before, although each instance has two more
+  layout items. They cost 33 µs, and the layout run saves that elsewhere (2026-12-29). It keeps the
+  items to measure and to place in one list for each link count instead of in a heap, which saves 30
+  µs. An item hands on to those below it whether it is visible, instead of each looking at
+  everything above it, which saves 10 µs. A layout run that only moves items still does not walk the
+  controls (ADR 0052). Each child is visited once, also when all views are resized.
 - A new size for one view passes only the controls around it. Today, the size walk visits every slot
   of the project.
 - The outline of an extended selection reads the input and the size of each slot with a lookup of
   its own, where today one lookup reads all. A lookup takes about 1 ns, so 200 slots take about
   0.4 µs (estimated). It runs only while a selection is extended.
-- Snapping the sizes of invisible items costs these 12 µs, because the layout run looks at everything
-  around each resized item. They were measured by removing the check from a copy. Storing the whole
-  `Resize` changes the time of run and size walk together by less than 1 % (prototype, 2026-12-28).
+- Storing the whole `Resize` changes the time of run and size walk together by less than 1 %
+  (prototype, 2026-12-28).
 - A new slot extent or MCP activation is a walk of the desktop. It took 0.13 µs in a throwaway model
   of today's controls with 200 launchers (2026-12-28). It is estimated to take about the same, and
   no benchmark measures it yet.

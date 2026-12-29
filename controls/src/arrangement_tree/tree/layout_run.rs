@@ -4,8 +4,7 @@
 //! that ends, it places downward, as long as something changes. Items that are no longer attached
 //! are hidden at the end.
 
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::mem;
 
 use massive_animation::AnimationMode;
 use massive_context as task_context;
@@ -24,13 +23,13 @@ use super::{
 /// Buffers that layout runs and hit tests reuse, so they do not allocate.
 #[derive(Debug, Default)]
 pub struct Scratch {
-    /// The items to measure, those with the most parents and anchors above them first.
-    measure_order: BinaryHeap<(LinkCount, LayoutItemKey)>,
-    /// The items to start placing from, those with the fewest parents and anchors above them first.
-    /// An item may be in it twice, and the second time changes nothing.
-    place_order: BinaryHeap<Reverse<(LinkCount, LayoutItemKey)>>,
+    /// The items to measure.
+    to_measure: ItemsByLinkCount,
+    /// The items to start placing from. An item may be in it twice, and the second time changes
+    /// nothing.
+    to_place: ItemsByLinkCount,
     /// The placed arrangements whose children still have to be placed.
-    arrangements_to_place: Vec<LayoutItemKey>,
+    arrangements_to_place: Vec<PlacedArrangement>,
     /// The boxes that items come out of in this run, relative to their parents.
     entrance_boxes: SparseSecondaryMap<LayoutItemKey, TransformedBox>,
     measurements: Vec<MeasuredLayout<3>>,
@@ -38,6 +37,48 @@ pub struct Scratch {
     layout: LayoutScratch,
     /// The hits of one hit test, without their targets.
     pub hits: Vec<Hit<()>>,
+}
+
+/// Layout items, grouped by the number of parents and anchors above them.
+///
+/// A run measures an item after everything below it and places it after everything above it. The
+/// groups give that order without sorting the items.
+#[derive(Debug, Default)]
+struct ItemsByLinkCount {
+    /// The items with a link count, at the index that is the count. An empty group stays, so that
+    /// later runs do not allocate.
+    groups: Vec<Vec<LayoutItemKey>>,
+}
+
+impl ItemsByLinkCount {
+    fn push(&mut self, link_count: LinkCount, key: LayoutItemKey) {
+        let LinkCount(index) = link_count;
+        if self.groups.len() <= index {
+            self.groups.resize_with(index + 1, Vec::new);
+        }
+        self.groups[index].push(key);
+    }
+
+    /// Returns one more than the highest link count that an item was ever added with.
+    fn group_count(&self) -> usize {
+        self.groups.len()
+    }
+
+    /// Removes and returns an item with `link_count`.
+    fn pop(&mut self, link_count: LinkCount) -> Option<LayoutItemKey> {
+        self.groups[link_count.0].pop()
+    }
+}
+
+/// A placed arrangement whose children have to be placed.
+///
+/// Without its visibility, the run would look at everything above each resized child to find out
+/// whether the child is visible.
+#[derive(Debug, Clone, Copy)]
+struct PlacedArrangement {
+    key: LayoutItemKey,
+    /// Whether it is visible, with everything above it.
+    is_shown: bool,
 }
 
 /// The part of a layout run that places the items.
@@ -94,7 +135,7 @@ impl ArrangementTree {
 
     /// Measures the changed items, and the arrangements above them as long as sizes change.
     ///
-    /// Fills `place_order` with the items to start placing from.
+    /// Fills `to_place` with the items to start placing from.
     fn measure_changed(&mut self) {
         let Self {
             records,
@@ -106,9 +147,7 @@ impl ArrangementTree {
             if !records.contains(key) {
                 continue;
             }
-            scratch
-                .measure_order
-                .push((records.link_count_of(key), key));
+            scratch.to_measure.push(records.link_count_of(key), key);
         }
         // Where an item is anchored does not change its size, so it is placed but not measured.
         for &key in &next_run.relinked {
@@ -116,25 +155,27 @@ impl ArrangementTree {
                 |record: &LayoutItemRecord| matches!(record.link, Link::Anchored { .. });
             if records.get(key).is_some_and(is_anchored) {
                 let link_count = records.link_count_of(key);
-                scratch.place_order.push(Reverse((link_count, key)));
+                scratch.to_place.push(link_count, key);
             }
         }
 
-        while let Some((link_count, key)) = scratch.measure_order.pop() {
-            // An item may be listed several times. Its entries are equal, so they come in a row.
-            while scratch.measure_order.peek() == Some(&(link_count, key)) {
-                scratch.measure_order.pop();
-            }
-            let size_changed = scratch.measure(records, key);
-            match records[key].link {
-                Link::Detached => {}
-                Link::Contained { parent } if size_changed => {
-                    scratch
-                        .measure_order
-                        .push((LinkCount(link_count.0 - 1), parent));
-                }
-                Link::Contained { .. } | Link::Anchored { .. } => {
-                    scratch.place_order.push(Reverse((link_count, key)));
+        // Measuring an item adds only its parent, whose link count is lower by one.
+        for link_count in (0..scratch.to_measure.group_count()).rev().map(LinkCount) {
+            while let Some(key) = scratch.to_measure.pop(link_count) {
+                let size_changed = scratch.measure(records, key);
+                let record = &mut records[key];
+                record.needs_measure = false;
+                match record.link {
+                    Link::Detached => {}
+                    Link::Contained { parent } if size_changed => {
+                        if !mem::replace(&mut records[parent].needs_measure, true) {
+                            let parent_link_count = LinkCount(link_count.0 - 1);
+                            scratch.to_measure.push(parent_link_count, parent);
+                        }
+                    }
+                    Link::Contained { .. } | Link::Anchored { .. } => {
+                        scratch.to_place.push(link_count, key);
+                    }
                 }
             }
         }
@@ -236,41 +277,53 @@ impl Scratch {
 }
 
 impl LayoutRun<'_> {
-    /// Places the items in `place_order` and what is below them.
+    /// Places the items in `to_place` and what is below them.
     ///
     /// Those with the fewest parents and anchors above them come first, so every item is placed
     /// after its parent and its anchor.
     fn place_from_roots(&mut self) {
-        while let Some(Reverse((_, key))) = self.scratch.place_order.pop() {
-            let record = &self.records[key];
-            match (&record.link, &record.kind) {
-                (Link::Anchored { to, .. }, _) => match to.0 {
-                    // Not now, because its anchor is not placed. It is placed when its anchor is.
-                    Anchor::LayoutItem(anchor)
-                        if !self.records.ancestors_are_placed(anchor.key()) => {}
-                    Anchor::LayoutItem(_) | Anchor::Space(_) => self.place_at_anchor(key),
+        let mut link_count = LinkCount(0);
+        // Placing an item adds only items that are anchored below it, whose link counts are higher.
+        while link_count.0 < self.scratch.to_place.group_count() {
+            while let Some(key) = self.scratch.to_place.pop(link_count) {
+                self.place_from(key);
+            }
+            link_count.0 += 1;
+        }
+    }
+
+    /// Places the item `key`, unless it cannot be placed now, and what is below it.
+    fn place_from(&mut self, key: LayoutItemKey) {
+        let record = &self.records[key];
+        match (&record.link, &record.kind) {
+            (Link::Anchored { to, .. }, _) => match to.0 {
+                // Not now, because its anchor is not placed. It is placed when its anchor is.
+                Anchor::LayoutItem(anchor) if !self.records.ancestors_are_placed(anchor.key()) => {}
+                Anchor::LayoutItem(_) | Anchor::Space(_) => self.place_at_anchor(key),
+            },
+            // An arrangement that cannot be placed now keeps `needs_place`, and is placed once
+            // it is attached again.
+            (
+                Link::Contained { .. },
+                LayoutItemKind::Arrangement {
+                    needs_place: true, ..
                 },
-                // An arrangement that cannot be placed now keeps `needs_place`, and is placed once
-                // it is attached again.
-                (
-                    Link::Contained { .. },
-                    LayoutItemKind::Arrangement {
-                        needs_place: true, ..
-                    },
-                ) if self.records.ancestors_are_placed(key) => {
-                    self.scratch.arrangements_to_place.push(key);
-                }
-                (
-                    Link::Contained { .. },
-                    LayoutItemKind::Leaf { .. } | LayoutItemKind::Arrangement { .. },
-                ) => {}
-                (Link::Detached, _) => {
-                    unreachable!("Measuring lists no detached item to place from")
-                }
+            ) if self.records.ancestors_are_placed(key) => {
+                let is_shown = self.records.is_shown(key);
+                self.scratch
+                    .arrangements_to_place
+                    .push(PlacedArrangement { key, is_shown });
             }
-            while let Some(arrangement) = self.scratch.arrangements_to_place.pop() {
-                self.place_children(arrangement);
+            (
+                Link::Contained { .. },
+                LayoutItemKind::Leaf { .. } | LayoutItemKind::Arrangement { .. },
+            ) => {}
+            (Link::Detached, _) => {
+                unreachable!("Measuring lists no detached item to place from")
             }
+        }
+        while let Some(arrangement) = self.scratch.arrangements_to_place.pop() {
+            self.place_children(arrangement);
         }
     }
 
@@ -281,23 +334,26 @@ impl LayoutRun<'_> {
             unreachable!("Only an anchored item is placed at an anchor");
         };
         let (anchor, anchoring) = &**to;
-        let (parent, anchor_size) = match *anchor {
-            Anchor::Space(space) => (space.into(), Size::EMPTY),
+        let (parent, anchor_size, is_anchor_shown) = match *anchor {
+            Anchor::Space(space) => (space.into(), Size::EMPTY, true),
             Anchor::LayoutItem(anchor) => {
+                let is_shown = self.records.is_shown(anchor.key());
                 let anchor = &self.records[anchor.key()];
                 let size = anchor
                     .placed
                     .expect("An item whose ancestors are placed is placed");
-                (LocationParent::Location(anchor.location.id()), size)
+                let parent = LocationParent::Location(anchor.location.id());
+                (parent, size, is_shown)
             }
         };
         let size = record.measured().expect(MEASURED).size;
         let presence = anchored_presence(anchoring, anchor_size, size);
-        self.place_item(key, parent, presence, size);
+        self.place_item(key, parent, presence, size, is_anchor_shown);
     }
 
-    /// Places the children of the arrangement `key`.
-    fn place_children(&mut self, key: LayoutItemKey) {
+    /// Places the children of `arrangement`.
+    fn place_children(&mut self, arrangement: PlacedArrangement) {
+        let PlacedArrangement { key, is_shown } = arrangement;
         let Self {
             records, scratch, ..
         } = self;
@@ -341,20 +397,23 @@ impl LayoutRun<'_> {
                 .transform
                 .pivoted_at_origin(Size3::from(size).center());
             let presence = Presence::new(transform, placement.visible);
-            self.place_item(child, parent, presence, size);
+            self.place_item(child, parent, presence, size, is_shown);
         }
     }
 
     /// Places one item, and lists the items that have to be placed because of it.
     ///
-    /// When its size is new, its control is notified through `resizes`.
+    /// When its size is new, its control is notified through `resizes`. `is_above_shown` says
+    /// whether everything above it is visible.
     fn place_item(
         &mut self,
         key: LayoutItemKey,
         parent: LocationParent,
         presence: Presence,
         size: Size<3>,
+        is_above_shown: bool,
     ) {
+        let is_shown = is_above_shown && presence.alpha > 0.0;
         let record = &self.records[key];
         let entering = record.placed.is_none();
         // Also true for an item that just appears, because `placed` is `None` then.
@@ -367,19 +426,21 @@ impl LayoutRun<'_> {
         }
 
         if resized {
-            let snaps = entering || !self.records.is_shown(key);
+            let snaps = entering || !is_shown;
             self.report_resize(key, Resize { size, snaps });
             // Items anchored to it depend on its size. If it only moves, they move along, because
             // their locations are below its location.
             for &item in self.records.anchored_to(key) {
                 self.scratch
-                    .place_order
-                    .push(Reverse((self.records.link_count_of(item), item)));
+                    .to_place
+                    .push(self.records.link_count_of(item), item);
             }
         }
         match self.records[key].kind {
             LayoutItemKind::Arrangement { needs_place, .. } if resized || needs_place => {
-                self.scratch.arrangements_to_place.push(key);
+                self.scratch
+                    .arrangements_to_place
+                    .push(PlacedArrangement { key, is_shown });
             }
             LayoutItemKind::Leaf { .. } | LayoutItemKind::Arrangement { .. } => {}
         }

@@ -58,6 +58,8 @@ pub struct ArrangementTree {
 #[derive(Debug, Default)]
 struct NextRun {
     /// Items to measure again, because their size, layouter, or children changed.
+    ///
+    /// Those that exist have `needs_measure` set, so none is listed twice.
     changed: Vec<LayoutItemKey>,
     /// Items that got a new parent or anchor, or lost theirs.
     relinked: Vec<LayoutItemKey>,
@@ -329,6 +331,9 @@ pub struct LayoutItemRecord {
     /// The size the last run gave the item. `None` while the item is not placed, and then nothing
     /// below it is placed either.
     placed: Option<Size<3>>,
+    /// Whether the item is listed to be measured, so that it is not listed again. Measuring it
+    /// clears this.
+    needs_measure: bool,
 }
 
 // Every layout item has a record, so records stay within four cache lines of 64 bytes. Box a large
@@ -438,6 +443,7 @@ impl ArrangementTree {
             kind,
             location: ItemLocation::hidden(),
             placed: None,
+            needs_measure: false,
         };
         LayoutItem {
             item: LayoutItemRef::new(self.records.insert(record)),
@@ -460,7 +466,9 @@ impl ArrangementTree {
 
     /// Lets the next run measure the item `key` again.
     fn mark_changed(&mut self, key: LayoutItemKey) {
-        self.next_run.changed.push(key);
+        if !mem::replace(&mut self.records[key].needs_measure, true) {
+            self.next_run.changed.push(key);
+        }
     }
 
     /// Returns the key of `item`.

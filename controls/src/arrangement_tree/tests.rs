@@ -319,6 +319,36 @@ async fn a_first_resize_snaps_and_a_later_one_animates() {
     .await;
 }
 
+/// The runs start below the invisible arrangement, so they do not place it themselves.
+#[tokio::test]
+async fn a_later_resize_snaps_below_an_invisible_arrangement_and_at_an_anchor_inside_it() {
+    with_layout_task(async {
+        let mut invisible = Arrangement::new(Probe::extent());
+        invisible.anchor_to(
+            LocationSpace::World,
+            Anchoring {
+                visible: false,
+                ..pinned(Vector3::ZERO, Vector3::ZERO)
+            },
+        );
+        let mut fixed = Arrangement::new(Probe::fixed([100, 100, 0]));
+        invisible.insert_at(0.into(), &mut fixed, 0);
+        let mut contained = leaf(10);
+        fixed.insert_at(0.into(), &mut contained, 0);
+        let mut anchored = leaf(10);
+        anchored.anchor_to(fixed.to_ref(), pinned(Vector3::ZERO, Vector3::ZERO));
+        lay_out_animating();
+
+        for item in [&mut contained, &mut anchored] {
+            item.set_measured(Size([20, 10, 0]));
+            let (mut resizes, _) = lay_out_resizing();
+            let resize = resizes.take(item).expect("the item got a new size");
+            assert_eq!(mode_applied_in(resize), AnimationMode::Snap);
+        }
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn a_first_size_snaps_its_own_control_while_a_child_controls_later_resize_animates() {
     with_layout_task(async {

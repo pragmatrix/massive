@@ -202,6 +202,10 @@ impl Transform {
     /// origin. The returned `translate` is the image of the origin.
     pub fn pivoted_at_origin(self, pivot: impl Into<Vector3>) -> Self {
         let pivot = pivot.into();
+        // Fast path for translation-only transforms
+        if self.is_translation_only() {
+            return Self::from_translation(self.translate - pivot);
+        }
         let origin_translation = self.translate + self.rotate * (-pivot * self.scale);
         Self::new(origin_translation, self.rotate, self.scale)
     }
