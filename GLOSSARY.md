@@ -656,6 +656,10 @@ _Avoid_: control kind, controller, handler
 How the parts and the children of a control are arranged: a description that is handed over when the control is assembled, and that layout runs use without calling the control (ADR 0055).
 _Avoid_: template, control specification
 
+**Inside a control**:
+Its child controls, and everything inside those. Its parts are not inside it, and where a control is shown does not matter (ADR 0055).
+_Avoid_: below, within
+
 **Control domain**:
 The types that all controls of one control tree share: command, key facts, and zoom level. The application defines it (ADR 0055).
 _Avoid_: tree types, control types

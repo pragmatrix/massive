@@ -224,7 +224,8 @@ and the nearest hit wins. The answer is a control id.
 - Parts are not hit themselves, so a click on a title bar goes to the control that holds it.
 - At the same distance, the higher hit layer wins, then the higher link count, so an item wins over
   what it covers.
-- The ray passes through a control that is not hittable.
+- A control decides whether a ray can hit it, those inside it, both, or neither. The ray passes
+  through the others, and no control inside can undo what an outer one excludes.
 - While a control has captured the pointer, the ray meets the plane of that control, also outside
   its bounds.
 
@@ -242,6 +243,8 @@ and the nearest hit wins. The answer is a control id.
   are sorted by layer first and by distance second. **Difference:** here the distance comes first,
   because controls stand in one 3D space, where the nearer one covers the other. A hit layer decides
   only between controls in the same plane.
+- React Native's [`pointerEvents`](https://reactnative.dev/docs/view#pointerevents) has the same
+  four cases: `auto`, `box-only`, `box-none`, and `none`.
 
 ## Entering and staying invisible
 

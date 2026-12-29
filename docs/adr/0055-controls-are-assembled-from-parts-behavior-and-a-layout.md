@@ -214,8 +214,10 @@ instance that does not exist yet. `DesktopSystem` translates between the two:
   `child.get_mut::<LauncherParts>()`, or takes it out of its box with `downcast`.
 - A ray hits a control at its outermost layout item, and parts are not hit themselves. A click on a
   title bar or a header therefore still selects the instance or the project.
-- `set_hittable` decides whether a ray hits a control or passes through to what is behind it. A view
-  is not hittable until its application shows it, so a click there selects its instance.
+- `set_hittable` decides whether a ray can hit a control, those inside it, both, or neither. The ray
+  passes through the others to what is behind them. No control inside can undo what an outer one
+  excludes. In a view, nothing is hittable until its application shows it, so a click there selects
+  its instance.
 
 ### Every control can walk what is inside it
 
@@ -676,10 +678,23 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlChildren<C, D> {
 impl<C: ControlBehavior<D>, D: ControlDomain> Control<C, D> {
     pub fn id(&self) -> ControlId;
 
-    /// Sets whether a ray hits this control or passes through to what is behind it.
+    /// Sets whether a ray can hit this control, and whether it can hit those inside it.
     ///
-    /// A new control is hittable.
-    pub fn set_hittable(&mut self, hittable: bool);
+    /// No control inside can undo what this excludes. A new control is set to
+    /// [`HittableControls::All`].
+    pub fn set_hittable(&mut self, hittable: HittableControls);
+}
+
+/// Which controls a ray can hit: a control, those inside it, both, or neither.
+///
+/// The ray passes through the others to what is behind them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HittableControls {
+    All,
+    /// The control, also where a control inside covers it.
+    OnlyThis,
+    OnlyInside,
+    Nothing,
 }
 
 /// The walks through this control and everything inside it.
@@ -1131,7 +1146,8 @@ pub struct HostedViewStyle {
 impl HostedView {
     /// Creates the control of a hosted view.
     ///
-    /// It shows nothing, keeps its space, and is not hittable, until the first [`Self::show`].
+    /// It shows nothing, keeps its space, and lets a ray pass through, until the first
+    /// [`Self::show`].
     pub fn assemble<D: ControlDomain>(
         view_size: SizePx,
         root: InstanceRoot,
@@ -1342,6 +1358,10 @@ one for the nested view.
   either way. The [performance
   plan](../controls-performance-plan.md#2-remember-target-boxes-until-the-tree-changes) makes it
   faster.
+- **Excluding what is inside a control costs almost nothing.** The hit test walks up the owners of
+  an item only after the ray hit it. With 610 hittable controls, this adds up to 0.3 µs to 66 µs
+  when the ray meets 10 of them, and 1 µs to 84 µs when it meets all (prototype, 2026-12-29, same
+  conditions).
 - Finding all launchers one by one by their names would take 28.5 µs, and a walk through the tree
   takes 1.6 µs.
 - Offering a key allocates nothing. A control took 80 bytes besides its parts, where it would take
@@ -1419,7 +1439,8 @@ In `massive-controls`, with test controls:
 - A control that was dropped is not found, also not as the one that captured the pointer. One that
   was taken out is not found from the outermost control, but still finds what is inside it.
 - A control that moved to another parent is found there before the next layout run.
-- A ray passes through a control that is not hittable and hits the one behind it.
+- For each of the `HittableControls`, a ray hits exactly the controls that it names, and otherwise
+  the one behind. A control inside cannot make itself hittable again.
 - A control whose only piece is another control has an id of its own.
 - A walk that starts at an inner control finds what is inside it and nothing else. A hit test does
   so, too, when an item outside covers the one inside.
