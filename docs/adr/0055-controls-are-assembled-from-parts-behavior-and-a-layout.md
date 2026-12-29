@@ -1391,9 +1391,10 @@ Four commits come first, because they do not need the assembler:
   width of each end of the text. Today, it shapes the text again for every new width, and once more
   for every character it cuts. Resizing 200 panels with titles of 169 characters takes 166 ms today
   and 0.2 ms then (measured with a prototype). The first resize that cuts these titles also measures
-  their ends, which takes at most 7 ms (estimated). The change stays inside `title_bar.rs`, and no
-  later step touches that code. The design, the measurements, and the bound to meet are change 1 of
-  the [performance plan](../controls-performance-plan.md#1-measure-a-title-once).
+  their ends, which takes at most 7 ms (estimated). The text is a `FittedText` in a
+  module of its own, so that other controls can use it, and no later step touches that code. The
+  design, the measurements, and the bound to meet are change 1 of the
+  [performance plan](../controls-performance-plan.md#1-measure-a-title-once).
 
 Then:
 

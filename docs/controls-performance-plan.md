@@ -94,8 +94,11 @@ struct FittedText {
 - **Cutting can widen a text**, because joined or kerned letters change their widths. An end that
   turns out too wide is replaced by the next shorter one.
 - **Visible difference:** emoji, combining marks, and ligatures are no longer split, so up to 2
-  characters less can be shown. For file paths there is no difference at any width.
-- **Size:** about 90 lines more in `title_bar.rs`. The public API stays the same.
+  characters less can be shown. For file paths in a monospaced font there is no difference at any
+  width. In a proportional font, kerning after the ellipsis hides one more character at less than
+  1 % of the widths.
+- **Size:** about 90 lines more. `FittedText` is a module of its own, so that other controls can use
+  it. The public API of the title bar stays the same.
 
 ### 2. Remember target boxes until the tree changes
 
@@ -247,6 +250,9 @@ and both fail today:
 
 - Apple M4, release build, one thread, with CosmicText. With Parley the slowest title case takes 368
   ms today and 0.17 ms after change 1.
+- The bounds of 2 ms and 7 ms for titles hold with CosmicText only. With Parley and 200 titles of
+  169 characters, a step in which each bar shows another part takes 4.2 ms, and the first cut 13 ms
+  (measured 2026-12-29).
 - The desktop has 5 projects with 40 or 160 launchers each, and one instance per launcher. The visor
   case has one launcher with all instances.
 - The panels are 2560 × 1536 px. The measurements of changes 2 to 4 use short titles, so that
