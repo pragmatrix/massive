@@ -122,9 +122,10 @@ pub struct InstanceState {
     pub parameters: InstanceParameters,
     pub full_screen: InstanceFullScreen,
     pub pacing: RenderPacing,
-    /// The view its control shows, for the [`DesktopTopology`](crate::desktop_system::DesktopTopology),
-    /// which does not see the controls. `None` until the application creates its view, and after it
-    /// destroyed it.
+    /// The id of the view that the instance's control shows.
+    ///
+    /// [`DesktopTopology`](crate::desktop_system::DesktopTopology) needs it, because it does not
+    /// see the controls. `None` until the application creates its view, and after it destroyed it.
     pub view: Option<ViewId>,
 }
 

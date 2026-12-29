@@ -2,7 +2,9 @@ use massive_controls::ControlDomain;
 
 use crate::desktop_system::{DesktopCommand, Shortcut, ZoomLevel};
 
-/// The types that the desktop's controls share.
+/// The [control domain](ControlDomain) of the desktop's controls.
+///
+/// Without it, they could not be nested in one control tree.
 #[derive(Debug)]
 pub struct DesktopDomain;
 

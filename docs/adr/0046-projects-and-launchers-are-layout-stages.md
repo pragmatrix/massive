@@ -21,7 +21,7 @@ of this ADR still hold.
 
 Amended by [ADR 0055](0055-controls-are-assembled-from-parts-behavior-and-a-layout.md)
 (proposed). The matrix and the visor become child layouters without state, which also decide where an
-arrow key goes.
+arrow key goes. What is known about a view is in its `HostedView`, which exists as long as the view.
 
 Amends [ADR 0011](0011-desktop-is-a-fractal-of-projects-in-slots.md), replacing `Aggregates`' flat
 presenter maps with a recursive control tree and adding a content-to-slot index on
@@ -292,19 +292,21 @@ says about where layout runs, its effect rank, and its reads still holds.
   ([ADR 0020](archive/0020-keys-are-delivered-top-down-and-the-consumer-is-the-input-focus.md)). The
   handlers of the desktop, project, launcher, and instance levels move from the presenters to
   `DesktopControl`, `ProjectControl`, `LauncherControl`, and `InstanceControl`.
-- **Views and per-instance state live in `InstanceState`:** Views and per-view state (id, title,
-  cursor, IME area, held keys), together with `launcher`, `pacing`, `parameters`,
-  `full_screen`, `nested_instances`, and `parent_instance`, live in
-  `InstanceState` inside `InstanceStore` keyed by `InstanceId`. That lets `DesktopTopology`, focus,
-  event forwarding, and command dispatch read every view even before it has panel and stack indices
-  or a `HostedView`.
+- **Per-instance state lives in `InstanceState`:** `launcher`, `pacing`, `parameters`,
+  `full_screen`, `nested_instances`, and `parent_instance` live in `InstanceState` inside
+  `InstanceStore`, keyed by `InstanceId`.
+- **What is known about a view lives in its `HostedView`:** its title, cursor, IME area, and held
+  keys ([ADR 0055](0055-controls-are-assembled-from-parts-behavior-and-a-layout.md)). Every view
+  gets a `HostedView` as soon as it exists, so its application can change or destroy it before it
+  has panel and stack indices.
 - Where layout structure differs from the logical target hierarchy, the owning control maps it
   directly:
   - `LauncherControl`'s `Visor` arrangement holds panels rather than instances from Step 3 on.
   - A nested instance's panels are placed into its parent instance's launcher visor by
     `LauncherControl`.
-  - A non-primary view that has not yet been given panel and stack indices has no `HostedView`
-    control and no layout item, so it cannot be hit and focus navigation skips it.
+  - The `HostedView` of a non-primary view that has not yet been given panel and stack indices is
+    held by its `InstanceControl` and is not in the layout, so it cannot be hit and focus navigation
+    skips it.
 
 ### Pure, stateless, single-pass `Layouter`s with pre-measure structural inputs
 
@@ -650,8 +652,6 @@ pub trait Layouter: fmt::Debug + Send {
 - **Before Step 3:** How a collapsed visor behaves when an instance's center visor view and primary
   view sit in different panels, and whether Step 3 introduces a dedicated panel layouter for
   multi-view panels.
-- **Before Step 3:** Where the scene root of an instance waits that exists before its panel. Today
-  the instance's one `HostedView` holds it from the start.
 - **Before Step 4:** How a connector obtains live animated panel and view positions under ADR 0050,
   and how a connector crosses from one panel to the next on the arc.
 - How a visor gets rows so a parent instance can place nested instances below its own panels when

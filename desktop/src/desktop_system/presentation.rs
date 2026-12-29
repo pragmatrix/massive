@@ -80,20 +80,20 @@ impl DesktopSystem {
         view_creation_info: &ViewCreationInfo,
         instance_manager: &InstanceManager,
     ) -> Result<()> {
-        let Some(state) = self.aggregates.instances.get_mut(instance) else {
+        if self.aggregates.instances.get(instance).is_none() {
             bail!("Instance not found (present_view)");
-        };
+        }
         if view_creation_info.role != ViewRole::Primary {
             bail!("Only primary views are supported yet");
         }
-        if state.view.is_some() {
-            bail!("The instance already shows a primary view");
-        }
 
-        state.view = Some(view_creation_info.id);
-        let events = instance_manager.event_sender(instance);
         self.instance_control_mut(instance)
-            .show_view(view_creation_info, events);
+            .show_view(view_creation_info, instance_manager.event_sender(instance))?;
+        self.aggregates
+            .instances
+            .get_mut(instance)
+            .expect("the instance was found above")
+            .view = Some(view_creation_info.id);
         Ok(())
     }
 
@@ -106,19 +106,16 @@ impl DesktopSystem {
             return Ok(());
         }
         let target = DesktopTarget::View(instance, view);
-        if !self.aggregates.topology().exists(target) {
-            bail!("Invalid view: The instance does not show it");
-        }
 
         // Feature: this should initiate a disappearing animation?
         self.move_focus_out_of(target, instance.into())?;
         self.check_not_focused(target)?;
+        self.instance_control_mut(instance).remove_view(view)?;
         self.aggregates
             .instances
             .get_mut(instance)
             .expect("the instance was found above")
             .view = None;
-        self.instance_control_mut(instance).remove_view();
         Ok(())
     }
 

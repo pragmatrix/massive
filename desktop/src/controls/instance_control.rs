@@ -1,9 +1,10 @@
 use std::borrow::BorrowMut;
 
+use anyhow::Result;
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
-use massive_applications::{InstanceId, InstanceMessage, ViewChange, ViewCreationInfo};
+use massive_applications::{InstanceId, InstanceMessage, ViewChange, ViewCreationInfo, ViewId};
 use massive_controls::layouter::SingleChild;
 use massive_controls::prelude::*;
 use massive_controls::{
@@ -133,8 +134,8 @@ impl InstanceParts {
 
 /// The operations of an instance that reach its view, which is a child and not one of its parts.
 ///
-/// It is a trait, because only `massive-controls` can add methods to [`Control`]. The bodies are its
-/// defaults, so that each signature is written once.
+/// It is a trait, because only `massive-controls` can add methods to [`Control`]. The bodies are
+/// its defaults, so that each signature is written once.
 pub trait InstanceOperations: BorrowMut<InstanceControl> {
     /// Returns the control that shows the application's view.
     fn view(&self) -> &Control<HostedView, DesktopDomain> {
@@ -143,8 +144,8 @@ pub trait InstanceOperations: BorrowMut<InstanceControl> {
             .expect("the child of an instance is its hosted view")
     }
 
-    /// Returns the control that shows the application's view, for changing its size or sending it an
-    /// event.
+    /// Returns the control that shows the application's view, for changing its size or sending it
+    /// an event.
     ///
     /// What also changes the title bar or the hit target goes through [`Self::show_view`],
     /// [`Self::remove_view`], and [`Self::apply_view_change`].
@@ -154,28 +155,45 @@ pub trait InstanceOperations: BorrowMut<InstanceControl> {
             .expect("the child of an instance is its hosted view")
     }
 
-    /// Fades in the view the application created, and sends its events to `events`.
-    fn show_view(&mut self, view: &ViewCreationInfo, events: UnboundedSender<InstanceMessage>) {
+    /// Fades in the view the application created, and sends its events to `event_sender`.
+    ///
+    /// Fails when the instance shows a view already.
+    fn show_view(
+        &mut self,
+        view: &ViewCreationInfo,
+        event_sender: UnboundedSender<InstanceMessage>,
+    ) -> Result<()> {
         let target = DesktopTarget::View(self.borrow().content.id, view.id);
         let hosted_view = self.view_mut();
+        hosted_view.content.show(view, event_sender)?;
         hosted_view.layout_item_mut().set_hit_target(target);
-        hosted_view.content.show(view, events);
+        Ok(())
     }
 
     /// Hides the view the application destroyed, and its title.
-    fn remove_view(&mut self) {
+    ///
+    /// Fails when the instance does not show `view`.
+    fn remove_view(&mut self, view: ViewId) -> Result<()> {
         let hosted_view = self.view_mut();
+        hosted_view.content.hide(view)?;
         hosted_view.layout_item_mut().clear_hit_target();
-        hosted_view.content.hide();
         self.borrow_mut().content.set_view_title("");
+        Ok(())
     }
 
-    /// Applies what the application changed about the shown view, also to the title bar.
-    fn apply_view_change(&mut self, change: ViewChange) {
-        if let ViewChange::SetTitle(title) = &change {
-            self.borrow_mut().content.set_view_title(title);
+    /// Applies what the application changed about its view, also to the title bar.
+    ///
+    /// Fails when the instance does not show `view`.
+    fn apply_view_change(&mut self, view: ViewId, change: ViewChange) -> Result<()> {
+        let new_title = match &change {
+            ViewChange::SetTitle(title) => Some(title.clone()),
+            _ => None,
+        };
+        self.view_mut().content.apply_change(view, change)?;
+        if let Some(title) = new_title {
+            self.borrow_mut().content.set_view_title(&title);
         }
-        self.view_mut().content.apply_change(change);
+        Ok(())
     }
 }
 

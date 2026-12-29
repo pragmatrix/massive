@@ -1,9 +1,9 @@
 //! What runs applications and shows their views.
 //!
 //! The **instance manager** ([`InstanceManager`]) runs each instance of an application on a thread
-//! of its own. A **hosted view** ([`HostedView`]) shows the view of an instance and sends
-//! it its events. It hangs the view below an **instance root** ([`InstanceRoot`]), which
-//! exists before the hosted view, because an instance is started with its place in the scene.
+//! of its own. A **hosted view** ([`HostedView`]) shows the view of an instance and sends the
+//! view's events to the instance. It hangs the view below an **instance root** ([`InstanceRoot`]),
+//! which exists before the hosted view, because an instance is started with its place in the scene.
 
 mod hosted_view;
 mod instance_manager;

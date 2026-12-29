@@ -451,8 +451,9 @@ impl DesktopSystem {
         self.aggregates.instances[instance].kind()
     }
 
-    /// The title of the running `instance`'s primary view, empty while its application has set
-    /// none.
+    /// Returns the title of the primary view of the running `instance`.
+    ///
+    /// It is empty while the application has set none.
     pub fn instance_title(&self, instance: InstanceId) -> String {
         self.instance_control(instance)
             .view()
@@ -534,7 +535,8 @@ impl DesktopSystem {
         }
     }
 
-    /// The focused view and what the window shows for it. `None` while no view has the focus.
+    /// Returns the focused view and what the window shows for it, or `None` while no view has the
+    /// focus.
     pub fn focused_view_window_state(&self) -> Option<(ViewPath, ViewWindowState)> {
         let instance = self.keyboard_focus.focused()?.instance()?;
         let hosted_view = &self.instance_control(instance).view().content;

@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use anyhow::{Context, Result, bail};
 use log::debug;
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -16,7 +17,7 @@ use massive_scene::LocationSpace;
 
 use crate::ViewWindowState;
 
-/// Shows the view of an instance and sends it its events.
+/// Shows the view of an instance and sends the view's events to the instance.
 ///
 /// It is itself the parts of a view's control, in any control domain. Without it, every desktop
 /// would have to match the size and the events of a view to what its application knows of them.
@@ -78,11 +79,20 @@ impl HostedView {
         }
     }
 
-    /// Fades in `view` and sends its events to `instance` from now on.
-    pub fn show(&mut self, view: &ViewCreationInfo, instance: UnboundedSender<InstanceMessage>) {
+    /// Fades in `view` and sends its events to `event_sender` from now on.
+    ///
+    /// Fails when a view is shown already.
+    pub fn show(
+        &mut self,
+        view: &ViewCreationInfo,
+        event_sender: UnboundedSender<InstanceMessage>,
+    ) -> Result<()> {
+        if self.application_view.is_some() {
+            bail!("The instance already shows a view");
+        }
         let mut application_view = ApplicationView {
             id: view.id,
-            instance,
+            event_sender,
             size: view.size(),
             window_state: ViewWindowState::default(),
             held_keys: HeldKeys::default(),
@@ -94,22 +104,25 @@ impl HostedView {
         self.application_view = Some(application_view);
         self.movement
             .modify(|movement, context| movement.animated_box.fade_in(context));
+        Ok(())
     }
 
     /// Shows nothing again, keeps the space, and lets a ray pass through.
-    pub fn hide(&mut self) {
+    ///
+    /// Fails when `view` is not the shown one.
+    pub fn hide(&mut self, view: ViewId) -> Result<()> {
+        self.shown_view(view)?;
         self.application_view = None;
         self.movement
             .modify(|movement, _| movement.animated_box.hide());
+        Ok(())
     }
 
     /// Applies what the application changed about its view, such as its title.
     ///
-    /// Does nothing while no view is shown.
-    pub fn apply_change(&mut self, change: ViewChange) {
-        let Some(view) = &mut self.application_view else {
-            return;
-        };
+    /// Fails when `view` is not the shown one.
+    pub fn apply_change(&mut self, view: ViewId, change: ViewChange) -> Result<()> {
+        let view = self.shown_view(view)?;
         match change {
             ViewChange::SetExtent(extent) => self.set_extent(extent),
             ViewChange::SetTitle(title) => {
@@ -122,6 +135,7 @@ impl HostedView {
             }
             ViewChange::SetImeArea(area) => view.window_state.ime_area = area,
         }
+        Ok(())
     }
 
     /// Sends an event to the application, or drops it while no view is shown.
@@ -154,6 +168,14 @@ impl HostedView {
     /// Sets the size the view gets.
     pub fn set_view_size(&mut self, view_size: SizePx) {
         self.item.set_measured(LayoutSize::from(view_size));
+    }
+
+    /// Finds the view that an application names, or fails when it is not the shown one.
+    fn shown_view(&mut self, view: ViewId) -> Result<&mut ApplicationView> {
+        self.application_view
+            .as_mut()
+            .filter(|shown| shown.id == view)
+            .context("The instance does not show this view")
     }
 
     /// Sets the extent the application draws the view at.
@@ -228,7 +250,7 @@ impl Drop for HostedView {
 #[derive(Debug)]
 struct ApplicationView {
     id: ViewId,
-    instance: UnboundedSender<InstanceMessage>,
+    event_sender: UnboundedSender<InstanceMessage>,
     /// The size last sent to the application.
     size: SizePx,
     window_state: ViewWindowState,
@@ -248,7 +270,9 @@ impl ApplicationView {
     fn send(&mut self, event: ViewEvent) {
         self.held_keys.match_releases(event, |event| {
             // An instance that has ended has no use for events.
-            let _ = self.instance.send(InstanceMessage::View(self.id, event));
+            let _ = self
+                .event_sender
+                .send(InstanceMessage::View(self.id, event));
         });
     }
 }

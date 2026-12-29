@@ -17,7 +17,8 @@ Amends:
   creates the arrangements. The trait `Control` becomes `ControlPart`. `LayoutItem::enter_from`
   replaces `Entry` and counts for one run, where an `Entry` applies again each time the item
   appears. On ungrouping, the parent's header moves to its new place when the parent holds nothing
-  else, where ADR 0052 fades it out and creates another one.
+  else, where ADR 0052 fades it out and creates another one. What is known about a view is in its
+  hosted view, where ADR 0052 keeps it in `InstanceState`.
 - [ADR 0018](archive/0018-zoom-is-a-level-relative-to-the-focused-target.md): each control answers
   what the camera frames and which child takes the focus. A project remembers the child that last
   had the focus, where ADR 0018 has it remember a slot.
@@ -25,7 +26,9 @@ Amends:
   is offered to the outermost control first or to the focused one first, depending on the key, where
   ADR 0020 always starts at the outermost.
 - [ADR 0046](0046-projects-and-launchers-are-layout-stages.md): the matrix and the visor become
-  child layouters, which also decide where an arrow key goes.
+  child layouters, which also decide where an arrow key goes. The title, cursor, IME area, and held
+  keys of a view are in its hosted view instead of `InstanceState`, so every view gets a hosted view
+  as soon as it exists, also while it has no place yet.
 
 ## Problems this ADR should solve
 
@@ -124,9 +127,10 @@ decide it.
   title bar that needs it, not before.
 - A part is never replaced by another one, because the new one would not be in the layout. On
   ungrouping, for example, the header of the outer project moves to its new place instead of being
-  created again there (`ProjectOperations::move_header_on`). It does so only when the outer project holds
-  nothing else, because everything in it would be dragged along. The headers of the projects around
-  it move under the same condition, from the inside out, up to the first that holds something else.
+  created again there (`ProjectOperations::move_header_on`). It does so only when the outer project
+  holds nothing else, because everything in it would be dragged along. The headers of the projects
+  around it move under the same condition, from the inside out, up to the first that holds something
+  else.
 - The size walk panics when it finds another part where the layout named one, or another child than
   the one that was inserted.
 - An operation that touches only the parts is a method of the parts struct. One that also needs the
@@ -1183,7 +1187,7 @@ impl HeldKeys {
 ### Hosted views (`massive-instances`)
 
 ```rust
-/// Shows the view of an instance and sends it its events.
+/// Shows the view of an instance and sends the view's events to the instance.
 ///
 /// It is itself the parts of a view's control, in any control domain.
 #[derive(Debug)]
@@ -1206,16 +1210,24 @@ impl HostedView {
         style: HostedViewStyle,
     ) -> Control<Self, D>;
 
-    /// Shows `view` and sends its events to `instance` from now on.
-    pub fn show(&mut self, view: &ViewCreationInfo, instance: UnboundedSender<InstanceMessage>);
+    /// Shows `view` and sends its events to `event_sender` from now on.
+    ///
+    /// Fails when a view is shown already.
+    pub fn show(
+        &mut self,
+        view: &ViewCreationInfo,
+        event_sender: UnboundedSender<InstanceMessage>,
+    ) -> Result<()>;
 
     /// Shows nothing again, keeps the space, and lets a ray pass through.
-    pub fn hide(&mut self);
+    ///
+    /// Fails when `view` is not the shown one.
+    pub fn hide(&mut self, view: ViewId) -> Result<()>;
 
     /// Applies what the application changed about its view, such as its title.
     ///
-    /// Does nothing while no view is shown.
-    pub fn apply_change(&mut self, change: ViewChange);
+    /// Fails when `view` is not the shown one.
+    pub fn apply_change(&mut self, view: ViewId, change: ViewChange) -> Result<()>;
 
     /// Sends an event to the application, or drops it while no view is shown.
     pub fn send_event(&mut self, event: ViewEvent);
@@ -1239,6 +1251,10 @@ impl<D: ControlDomain> ControlBehavior<D> for HostedView {
 
 `InstanceManager`, `InstanceEnd`, `InstanceRoot`, and `ViewWindowState` move there as they are,
 except that `InstanceManager` returns `anyhow::Result` instead of its alias in `massive-shell`.
+
+An application can ask for a second view, or name one that is not shown. The hosted view refuses
+such a request with an error, because no one else knows its view. An event from the desktop for a
+view that is no longer shown is only late, and is dropped.
 
 The hosted view is the only place that knows which view is shown, and the visor's layout input the
 only one that knows the center instance. `InstanceState::view` and the center instance of the
@@ -1507,7 +1523,8 @@ Then:
 6. **Desktop.** `DesktopSystem` holds the assembled `DesktopControl`. Keys, focus, arrow keys, hits,
    and cameras switch to it and to control ids. `control_of`, `target_of`, and `focused_target` are
    added, and the modules under "What moves where" are deleted. `ControlPart::layout_item` is
-   removed, because `layout_item_mut` and `ControlId` serve every caller then.
+   removed, because `layout_item_mut` and `ControlId` serve every caller then. `InstanceState::view`
+   goes away with its last readers, `DesktopTopology` and `forward_view_event`.
 
 ### Tests
 
@@ -1588,8 +1605,8 @@ In `massive-desktop`:
 - What a control does is found in one file, next to what it shows.
 - A control inside a box is no longer checked at compile time. Asking for the wrong type of a child
   returns `None`, where the enum `SlotControl` made the compiler find every case.
-- Each control with operations that need more than its parts has a trait for them, which every caller
-  has to import.
+- Each control with operations that need more than its parts has a trait for them, which every
+  caller has to import.
 - An index of a child must not be kept, because the next insert or take can make it name another
   child.
 - Eight behaviors change:

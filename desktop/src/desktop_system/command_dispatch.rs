@@ -1,6 +1,6 @@
 use std::fmt;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result};
 use log::{debug, warn};
 use serde_json::json;
 
@@ -789,19 +789,16 @@ impl DesktopSystem {
         }
     }
 
-    /// Applies what an application changed about its view. It fails when the instance does not show
-    /// the view, and does nothing when the instance is gone.
+    /// Applies what an application changed about its view.
+    ///
+    /// Fails when the instance does not show the view, and does nothing when the instance is gone.
     fn apply_view_change(&mut self, view_path: ViewPath, change: ViewChange) -> Result<()> {
         let ViewPath { instance, view } = view_path;
-        let Some(state) = self.aggregates.instances.get(instance) else {
+        if self.aggregates.instances.get(instance).is_none() {
             return Ok(());
-        };
-        if state.view != Some(view) {
-            bail!("The instance does not show this view");
         }
         self.instance_control_mut(instance)
-            .apply_view_change(change);
-        Ok(())
+            .apply_view_change(view, change)
     }
 
     /// Builds the configuration command a CLI request stands for and plans it (ADR 0024). The
