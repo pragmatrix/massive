@@ -11,12 +11,14 @@
 //! and the instance store. Every change of those is followed by the same change here.
 
 mod desktop_control;
+mod desktop_domain;
 mod instance_control;
 mod launcher_control;
 mod project_control;
 mod slot_control;
 
 pub use desktop_control::DesktopControl;
+pub use desktop_domain::DesktopDomain;
 pub use instance_control::{
     InstanceControl, InstanceTitleBarMetrics, TITLE_SEPARATOR, instance_extent,
 };

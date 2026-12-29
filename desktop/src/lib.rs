@@ -10,7 +10,6 @@ mod policy;
 mod projects;
 mod security;
 mod tools;
-mod view_state;
 mod window_state;
 
 pub use desktop::Desktop;

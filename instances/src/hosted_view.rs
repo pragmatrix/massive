@@ -1,22 +1,31 @@
 use std::sync::Arc;
 
+use log::debug;
 use tokio::sync::mpsc::UnboundedSender;
 
-use massive_applications::{InstanceMessage, ViewEvent, ViewId};
-use massive_controls::AnimatedBox;
+use massive_applications::{InstanceMessage, ViewChange, ViewCreationInfo, ViewEvent, ViewId};
+use massive_controls::layouter::NoChildren;
 use massive_controls::prelude::*;
+use massive_controls::{
+    AnimatedBox, Control, ControlBehavior, ControlDomain, ControlLayout, ControlLayoutMember,
+    Hittability, KeyOutcome, OfferedKeyInput, assemble_control,
+};
 use massive_geometry::{Color, Quaternion};
+use massive_input::HeldKeys;
 use massive_scene::LocationSpace;
 
-/// Shows the view of an application and tells the application its size.
+use crate::ViewWindowState;
+
+/// Shows the view of an instance and sends it its events.
 ///
-/// It keeps the space free while the application shows no view.
+/// It is itself the parts of a view's control, in any control domain. Without it, every desktop
+/// would have to match the size and the events of a view to what its application knows of them.
 #[derive(Debug)]
 pub struct HostedView {
     item: Leaf,
     view_parent_location: Handle<Location>,
     movement: Movement<HostedViewMovement>,
-    /// `None` while the application shows no view.
+    /// `None` while no view is shown.
     application_view: Option<ApplicationView>,
 }
 
@@ -27,7 +36,21 @@ pub struct HostedViewStyle {
 }
 
 impl HostedView {
-    pub fn new(view_size: SizePx, root: InstanceRoot, style: HostedViewStyle) -> Self {
+    /// Creates the control of a hosted view.
+    ///
+    /// It shows nothing, keeps its space, and lets a ray pass through, until the first
+    /// [`Self::show`].
+    pub fn assemble<D: ControlDomain>(
+        view_size: SizePx,
+        root: InstanceRoot,
+        style: HostedViewStyle,
+    ) -> Control<Self, D> {
+        let view = Self::new(view_size, root, style);
+        let part = ControlLayoutMember::part(|view: &mut Self| view);
+        assemble_control(view, (), ControlLayout::only(part))
+    }
+
+    fn new(view_size: SizePx, root: InstanceRoot, style: HostedViewStyle) -> Self {
         let item = Leaf::new(LayoutSize::from(view_size));
         let mut animated_box = AnimatedBox::new(&item);
         animated_box.hide();
@@ -55,7 +78,69 @@ impl HostedView {
         }
     }
 
-    /// Returns the id of the application's view, or `None` while none is shown.
+    /// Fades in `view` and sends its events to `instance` from now on.
+    pub fn show(&mut self, view: &ViewCreationInfo, instance: UnboundedSender<InstanceMessage>) {
+        let mut application_view = ApplicationView {
+            id: view.id,
+            instance,
+            size: view.size(),
+            window_state: ViewWindowState::default(),
+            held_keys: HeldKeys::default(),
+        };
+        self.set_extent(application_view.size);
+        // The view may have another size than the space kept free for it, and that space does not
+        // get a new size in the next layout.
+        application_view.resize(self.view_size());
+        self.application_view = Some(application_view);
+        self.movement
+            .modify(|movement, context| movement.animated_box.fade_in(context));
+    }
+
+    /// Shows nothing again, keeps the space, and lets a ray pass through.
+    pub fn hide(&mut self) {
+        self.application_view = None;
+        self.movement
+            .modify(|movement, _| movement.animated_box.hide());
+    }
+
+    /// Applies what the application changed about its view, such as its title.
+    ///
+    /// Does nothing while no view is shown.
+    pub fn apply_change(&mut self, change: ViewChange) {
+        let Some(view) = &mut self.application_view else {
+            return;
+        };
+        match change {
+            ViewChange::SetExtent(extent) => self.set_extent(extent),
+            ViewChange::SetTitle(title) => {
+                debug!("Setting title: {title}");
+                view.window_state.title = title;
+            }
+            ViewChange::SetCursor(cursor) => {
+                debug!("Setting cursor: {cursor}");
+                view.window_state.cursor = cursor;
+            }
+            ViewChange::SetImeArea(area) => view.window_state.ime_area = area,
+        }
+    }
+
+    /// Sends an event to the application, or drops it while no view is shown.
+    ///
+    /// Every key release that the application gets matches a press that it got.
+    pub fn send_event(&mut self, event: ViewEvent) {
+        if let Some(view) = &mut self.application_view {
+            view.send(event);
+        }
+    }
+
+    /// Returns what the application asks of the window, or `None` while no view is shown.
+    pub fn window_state(&self) -> Option<&ViewWindowState> {
+        self.application_view
+            .as_ref()
+            .map(|view| &view.window_state)
+    }
+
+    /// Returns the id of the shown view, or `None` while no view is shown.
     pub fn application_view_id(&self) -> Option<ViewId> {
         self.application_view.as_ref().map(|view| view.id)
     }
@@ -74,27 +159,9 @@ impl HostedView {
     /// Sets the extent the application draws the view at.
     ///
     /// The application takes over a new size only some frames after it was told.
-    pub fn set_extent(&mut self, extent: SizePx) {
+    fn set_extent(&mut self, extent: SizePx) {
         self.movement
             .modify(move |movement, _| movement.extent = extent.into());
-    }
-
-    /// Fades in the view the application created.
-    pub fn show(&mut self, mut application_view: ApplicationView) {
-        self.set_extent(application_view.size);
-        // The view may have another size than the space kept free for it, and that space does not
-        // get a new size in the next layout.
-        application_view.resize(self.view_size());
-        self.application_view = Some(application_view);
-        self.movement
-            .modify(|movement, context| movement.animated_box.fade_in(context));
-    }
-
-    /// Hides the view the application destroyed.
-    pub fn hide(&mut self) {
-        self.application_view = None;
-        self.movement
-            .modify(|movement, _| movement.animated_box.hide());
     }
 
     fn set_size(&mut self, size: Size) {
@@ -102,6 +169,30 @@ impl HostedView {
             .modify(move |movement, context| movement.animated_box.resize(context, size));
         if let Some(application_view) = &mut self.application_view {
             application_view.resize(SizePx::new(size.width as u32, size.height as u32));
+        }
+    }
+}
+
+impl<D: ControlDomain> ControlBehavior<D> for HostedView {
+    type ChildLayouter = NoChildren;
+
+    /// Forwards every key, because only the application knows which keys it has a use for.
+    fn handle_key_input(
+        _control: &Control<Self, D>,
+        key: &OfferedKeyInput<D>,
+    ) -> KeyOutcome<D::Command> {
+        KeyOutcome::Forward(key.input.view_event().clone())
+    }
+
+    fn handle_event(control: &mut Control<Self, D>, event: ViewEvent) -> Option<D::Command> {
+        control.content.send_event(event);
+        None
+    }
+
+    fn hittability(control: &Control<Self, D>) -> Hittability {
+        match control.content.application_view {
+            Some(_) => Hittability::All,
+            None => Hittability::AllButItself,
         }
     }
 }
@@ -131,34 +222,34 @@ impl Drop for HostedView {
     }
 }
 
-/// The view of an application, as the desktop reaches it.
+/// The view that a [`HostedView`] shows, and what is known about it only while it is shown.
+///
+/// Without it, the title or the held keys of a view could outlive the view.
 #[derive(Debug)]
-pub struct ApplicationView {
+struct ApplicationView {
     id: ViewId,
     instance: UnboundedSender<InstanceMessage>,
     /// The size last sent to the application.
     size: SizePx,
+    window_state: ViewWindowState,
+    held_keys: HeldKeys,
 }
 
 impl ApplicationView {
-    /// `size` is the size the application created the view with.
-    pub fn new(id: ViewId, instance: UnboundedSender<InstanceMessage>, size: SizePx) -> Self {
-        Self { id, instance, size }
-    }
-
-    pub fn id(&self) -> ViewId {
-        self.id
-    }
-
     fn resize(&mut self, size: SizePx) {
         if self.size == size {
             return;
         }
         self.size = size;
-        // An instance that has ended has no view to resize.
-        let _ = self
-            .instance
-            .send(InstanceMessage::View(self.id, ViewEvent::Resized(size)));
+        self.send(ViewEvent::Resized(size));
+    }
+
+    /// Sends `event`, with every key release matched by a press.
+    fn send(&mut self, event: ViewEvent) {
+        self.held_keys.match_releases(event, |event| {
+            // An instance that has ended has no use for events.
+            let _ = self.instance.send(InstanceMessage::View(self.id, event));
+        });
     }
 }
 

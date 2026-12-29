@@ -124,7 +124,7 @@ impl DesktopSystem {
                     DesktopTarget::View(instance, _) => self
                         .control
                         .instance(instance, configuration, instances)
-                        .map(|instance| instance.view() as _),
+                        .map(|instance| &instance.view().content as _),
                 };
                 let handler = handler.expect("everything on the focus path has a control");
                 KeyLevel { target, handler }

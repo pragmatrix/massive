@@ -1,11 +1,15 @@
+use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
 
-use massive_applications::{InstanceId, InstanceParameters};
+use massive_applications::{
+    InstanceId, InstanceMessage, InstanceParameters, ViewChange, ViewCreationInfo, ViewEvent,
+};
 use massive_controls::prelude::*;
-use massive_controls::{TitleBar, TitleBarHeight, TitleBarStyle};
-use massive_instances::{ApplicationView, HostedView, HostedViewStyle, InstanceRoot};
+use massive_controls::{Control, TitleBar, TitleBarHeight, TitleBarStyle};
+use massive_instances::{HostedView, HostedViewStyle, InstanceRoot};
 use massive_layout::VStack;
 
+use super::DesktopDomain;
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
     DesktopCommand, DesktopTarget, FocusIntent, KeyContext, KeyHandler, KeyInput, KeyOutcome,
@@ -26,7 +30,7 @@ pub struct InstanceControl {
     /// The title bar above the view.
     item: Arrangement<VStack>,
     title_bar: TitleBar,
-    view: HostedView,
+    view: Control<HostedView, DesktopDomain>,
     /// The launcher's name, marked for an assistant, shown after the view's title.
     launcher_title: String,
 }
@@ -57,7 +61,7 @@ impl InstanceControl {
         let view_style = HostedViewStyle {
             background_color: colors::instance::BACKGROUND,
         };
-        let mut view = HostedView::new(view_size, root, view_style);
+        let mut view = HostedView::assemble(view_size, root, view_style);
         view.layout_item_mut()
             .set_hit_target(DesktopTarget::Instance(id));
 
@@ -74,26 +78,21 @@ impl InstanceControl {
         }
     }
 
-    /// Returns what shows the application's view.
-    pub fn view(&self) -> &HostedView {
+    /// Returns the control that shows the application's view.
+    pub fn view(&self) -> &Control<HostedView, DesktopDomain> {
         &self.view
     }
 
     /// Sets the size the view gets.
     pub fn set_view_size(&mut self, view_size: SizePx) {
-        self.view.set_view_size(view_size);
+        self.view.content.set_view_size(view_size);
     }
 
-    /// Sets the extent the application draws the view at.
-    pub fn set_view_extent(&mut self, extent: SizePx) {
-        self.view.set_extent(extent);
-    }
-
-    /// Fades in the view the application created.
-    pub fn show_view(&mut self, view: ApplicationView) {
-        let target = DesktopTarget::View(self.id, view.id());
+    /// Fades in the view the application created, and sends its events to `events`.
+    pub fn show_view(&mut self, view: &ViewCreationInfo, events: UnboundedSender<InstanceMessage>) {
+        let target = DesktopTarget::View(self.id, view.id);
         self.view.layout_item_mut().set_hit_target(target);
-        self.view.show(view);
+        self.view.content.show(view, events);
     }
 
     /// Hides the view the application destroyed, and its title.
@@ -101,12 +100,25 @@ impl InstanceControl {
         self.view
             .layout_item_mut()
             .set_hit_target(DesktopTarget::Instance(self.id));
-        self.view.hide();
+        self.view.content.hide();
         self.set_view_title("");
     }
 
+    /// Applies what the application changed about the shown view, also to the title bar.
+    pub fn apply_view_change(&mut self, change: ViewChange) {
+        if let ViewChange::SetTitle(title) = &change {
+            self.set_view_title(title);
+        }
+        self.view.content.apply_change(change);
+    }
+
+    /// Sends an event to the shown view, or drops it while no view is shown.
+    pub fn send_view_event(&mut self, event: ViewEvent) {
+        self.view.content.send_event(event);
+    }
+
     /// Shows the title of the instance's view in the title bar.
-    pub fn set_view_title(&mut self, title: &str) {
+    fn set_view_title(&mut self, title: &str) {
         self.title_bar
             .set_text(&title_bar_text(title, &self.launcher_title));
     }

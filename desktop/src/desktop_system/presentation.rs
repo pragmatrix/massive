@@ -4,13 +4,12 @@ use log::warn;
 use massive_applications::{InstanceId, ViewCreationInfo, ViewRole};
 use massive_controls::ControlPart;
 use massive_geometry::TransformedBox;
-use massive_instances::{ApplicationView, InstanceManager, ViewPath};
+use massive_instances::{InstanceManager, ViewPath};
 
 use super::change::InstancePresentation;
 use super::{DesktopSystem, DesktopTarget, McpActivation};
 use crate::controls::InstanceControl;
 use crate::instance_store::InstanceState;
-use crate::view_state::ViewState;
 
 impl DesktopSystem {
     /// Adds a started instance to its launcher.
@@ -55,17 +54,9 @@ impl DesktopSystem {
     }
 
     /// Removes a stopped instance. Its launcher fades back in when it was the last one there.
-    pub fn hide_instance(
-        &mut self,
-        instance: InstanceId,
-        instance_manager: &InstanceManager,
-    ) -> Result<()> {
+    pub fn hide_instance(&mut self, instance: InstanceId) -> Result<()> {
         let launcher = self.aggregates.instances[instance].launcher();
-        self.move_focus_out_of(
-            instance.into(),
-            DesktopTarget::Launcher(launcher),
-            instance_manager,
-        )?;
+        self.move_focus_out_of(instance.into(), DesktopTarget::Launcher(launcher))?;
         self.check_not_focused(instance.into())?;
 
         let was_focused = self
@@ -99,16 +90,15 @@ impl DesktopSystem {
             bail!("The instance already shows a primary view");
         }
 
-        let view = view_creation_info.id;
-        state.view = Some(ViewState::new(view));
+        state.view = Some(view_creation_info.id);
         let events = instance_manager.event_sender(instance);
-        let view = ApplicationView::new(view, events, view_creation_info.size());
-        self.instance_control_mut(instance).show_view(view);
+        self.instance_control_mut(instance)
+            .show_view(view_creation_info, events);
         Ok(())
     }
 
     /// Removes the view the application destroyed. It fails when the instance does not show it.
-    pub fn hide_view(&mut self, path: ViewPath, instance_manager: &InstanceManager) -> Result<()> {
+    pub fn hide_view(&mut self, path: ViewPath) -> Result<()> {
         let ViewPath { instance, view } = path;
         if self.aggregates.instances.get(instance).is_none() {
             warn!("Can't hide view: Instance for view not found");
@@ -121,7 +111,7 @@ impl DesktopSystem {
         }
 
         // Feature: this should initiate a disappearing animation?
-        self.move_focus_out_of(target, instance.into(), instance_manager)?;
+        self.move_focus_out_of(target, instance.into())?;
         self.check_not_focused(target)?;
         self.aggregates
             .instances

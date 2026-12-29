@@ -1204,16 +1204,14 @@ impl HostedView {
     ) -> Control<Self, D>;
 
     /// Shows `view` and sends its events to `instance` from now on.
-    pub fn show<D: ControlDomain>(
-        control: &mut Control<Self, D>,
-        view: &ViewCreationInfo,
-        instance: UnboundedSender<InstanceMessage>,
-    );
+    pub fn show(&mut self, view: &ViewCreationInfo, instance: UnboundedSender<InstanceMessage>);
 
     /// Shows nothing again, keeps the space, and lets a ray pass through.
-    pub fn hide<D: ControlDomain>(control: &mut Control<Self, D>);
+    pub fn hide(&mut self);
 
     /// Applies what the application changed about its view, such as its title.
+    ///
+    /// Does nothing while no view is shown.
     pub fn apply_change(&mut self, change: ViewChange);
 
     /// Sends an event to the application, or drops it while no view is shown.
@@ -1231,7 +1229,8 @@ impl HostedView {
 
 impl<D: ControlDomain> ControlBehavior<D> for HostedView {
     type ChildLayouter = NoChildren;
-    // Forwards every key to itself, and sends every event to the application.
+    // Forwards every key to itself, sends every event to the application, and is `AllButItself`
+    // hittable while no view is shown.
 }
 ```
 
@@ -1240,8 +1239,8 @@ except that `InstanceManager` returns `anyhow::Result` instead of its alias in `
 
 The hosted view is the only place that knows which view is shown, and the visor's layout input the
 only one that knows the center instance. `InstanceState::view` and the center instance of the
-instance store go away. `control_of` finds a view by its name only while the hosted view shows that
-view.
+instance store go away, the former in step 6. `control_of` finds a view by its name only while the
+hosted view shows that view.
 
 ### The desktop's controls (`massive-desktop`)
 
@@ -1482,12 +1481,15 @@ Then:
    assembler, the walks, the child layouters, camera framing, and the benchmark, with test controls
    that are not the desktop's.
 2. **View**, 3. **instance**, 4. **launcher**, 5. **project**, each from the inside out.
-   `DesktopDomain`, `DesktopKeyFacts`, and `InstanceOrigin` come with the instance. A migrated
-   control keeps its old `KeyHandler` next to its behavior until step 6. The desktop also keeps
-   setting a `DesktopTarget` as the hit target of each migrated control's layout item until then,
-   because the old hit test expects one, and does so again after a view was shown. A slot that moves
-   within its project gets another layout input with `set_input`, because `take` forgets that the
-   child had the focus.
+   `DesktopDomain` comes with the view, whose control needs a domain, and has no key facts yet.
+   `DesktopKeyFacts` and `InstanceOrigin` come with the instance. A migrated control keeps its old
+   `KeyHandler` next to its behavior until step 6. Until then, `InstanceState::view` stays as the
+   bare id of the shown view, because `DesktopTopology` needs it for the focus path and does not see
+   the controls. A check in tests and debug builds compares it with the hosted view. The desktop
+   also keeps setting a `DesktopTarget` as the hit target of each migrated control's layout item
+   until then, because the old hit test expects one, and does so again after a view was shown. A
+   slot that moves within its project gets another layout input with `set_input`, because `take`
+   forgets that the child had the focus.
 6. **Desktop.** `DesktopSystem` holds the assembled `DesktopControl`. Keys, focus, arrow keys, hits,
    and cameras switch to it and to control ids. `control_of`, `target_of`, and `focused_target` are
    added, and the modules under "What moves where" are deleted. `ControlPart::layout_item` is

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use log::{debug, warn};
 use serde_json::json;
 
@@ -386,10 +386,10 @@ impl DesktopSystem {
                 self.present_instance(*presentation);
             }
             DesktopChange::HideInstance(instance) => {
-                self.hide_instance(instance, instance_manager)?;
+                self.hide_instance(instance)?;
             }
             DesktopChange::SetFocus { target } => {
-                self.focus(target, instance_manager)?;
+                self.focus(target)?;
             }
             DesktopChange::SetNavigationAffinity(column_affinity) => {
                 self.navigation_state
@@ -454,7 +454,7 @@ impl DesktopSystem {
                 // The forwarded transitions may move the pointer focus, which the hover outline
                 // marks.
                 DesktopEffect::UpdateHover.mark();
-                let commands = self.forward_event_transitions(transitions, instance_manager)?;
+                let commands = self.forward_event_transitions(transitions)?;
                 let mut changes = Changes::default();
                 for command in commands {
                     changes += self.plan(command)?;
@@ -491,7 +491,7 @@ impl DesktopSystem {
                     }
                 }
                 DesktopEffect::PersistConfiguration.mark();
-                return self.apply_project_change(project_change, instance_manager);
+                return self.apply_project_change(project_change);
             }
         }
 
@@ -500,27 +500,19 @@ impl DesktopSystem {
 
     /// Applies `change` to the configuration and marks the projects it touched, so that their shared
     /// column counts are refreshed once the transaction's changes have all run (ADR 0035).
-    fn apply_project_change(
-        &mut self,
-        change: ConfigurationChange,
-        instance_manager: &InstanceManager,
-    ) -> Result<ChangeOutput> {
+    fn apply_project_change(&mut self, change: ConfigurationChange) -> Result<ChangeOutput> {
         for project in change.touched_projects() {
             DesktopEffect::RefreshColumnCount(project).mark();
         }
         for project in change.mcp_indicator_projects() {
             DesktopEffect::RefreshMcpIndicators(project).mark();
         }
-        self.apply_configuration_change(change, instance_manager)?;
+        self.apply_configuration_change(change)?;
         Ok(ChangeOutput::default())
     }
 
     /// Applies `change` to the configuration, and with it to the controls.
-    fn apply_configuration_change(
-        &mut self,
-        change: ConfigurationChange,
-        instance_manager: &InstanceManager,
-    ) -> Result<()> {
+    fn apply_configuration_change(&mut self, change: ConfigurationChange) -> Result<()> {
         match change {
             ConfigurationChange::AssignSlot {
                 parent,
@@ -535,11 +527,7 @@ impl DesktopSystem {
             }
             ConfigurationChange::ClearSlot { slot } => {
                 if let Some(content) = self.aggregates.configuration.content_at(slot) {
-                    self.move_focus_out_of(
-                        content.target(),
-                        slot.project.into(),
-                        instance_manager,
-                    )?;
+                    self.move_focus_out_of(content.target(), slot.project.into())?;
                     self.check_not_focused(content.target())?;
                     // Everything below the content goes with its control.
                     drop(self.project_control_mut(slot.project).take_slot(content));
@@ -646,7 +634,7 @@ impl DesktopSystem {
                 for slot in ungrouped.fade_out_header_on(first_content, nesting_depth) {
                     parent.insert_slot(position_of(slot.content(), configuration), slot);
                 }
-                self.move_focus_out_of(project.into(), slot.project.into(), instance_manager)?;
+                self.move_focus_out_of(project.into(), slot.project.into())?;
                 self.check_not_focused(project.into())?;
                 self.navigation_state.forget_focus_slot(project);
                 DesktopEffect::RefreshColumnCount(project).mark();
@@ -775,7 +763,7 @@ impl DesktopSystem {
             }
             InstanceChange::DestroyView(id) => {
                 let view_path: ViewPath = (instance, id).into();
-                self.hide_view(view_path, instance_manager)?;
+                self.hide_view(view_path)?;
                 Ok(ChangeOutput::default())
             }
             InstanceChange::View(view_id, command) => {
@@ -789,32 +777,18 @@ impl DesktopSystem {
         }
     }
 
+    /// Applies what an application changed about its view. It fails when the instance does not show
+    /// the view, and does nothing when the instance is gone.
     fn apply_view_change(&mut self, view_path: ViewPath, change: ViewChange) -> Result<()> {
-        // We can never be sure if the instance does exist here.
-        let Some(state) = self.aggregates.instances.get_mut(view_path.instance) else {
+        let ViewPath { instance, view } = view_path;
+        let Some(state) = self.aggregates.instances.get(instance) else {
             return Ok(());
         };
-        let window_state = &mut state
-            .view_mut(view_path.view)
-            .context("The instance does not show this view")?
-            .window_state;
-        match change {
-            ViewChange::SetExtent(extent) => self
-                .instance_control_mut(view_path.instance)
-                .set_view_extent(extent),
-            ViewChange::SetTitle(title) => {
-                debug!("Setting title: {title}");
-                window_state.title.clone_from(&title);
-                self.instance_control_mut(view_path.instance)
-                    .set_view_title(&title);
-            }
-            ViewChange::SetCursor(cursor) => {
-                debug!("Setting cursor: {cursor}");
-                window_state.cursor = cursor;
-            }
-            ViewChange::SetImeArea(area) => window_state.ime_area = area,
+        if state.view != Some(view) {
+            bail!("The instance does not show this view");
         }
-
+        self.instance_control_mut(instance)
+            .apply_view_change(change);
         Ok(())
     }
 

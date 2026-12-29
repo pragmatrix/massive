@@ -3,7 +3,6 @@ use anyhow::Result;
 use massive_applications::ViewEvent;
 use massive_controls::{EventTransition, RouterStep};
 use massive_input::Event;
-use massive_instances::InstanceManager;
 use massive_renderer::RenderGeometry;
 
 use super::change::{Changes, DesktopChange, set_focus};
@@ -85,11 +84,7 @@ impl DesktopSystem {
         Ok(DesktopChange::ForwardEvents(transitions.into()).into())
     }
 
-    pub(super) fn focus(
-        &mut self,
-        target: Option<DesktopTarget>,
-        instance_manager: &InstanceManager,
-    ) -> Result<()> {
+    pub(super) fn focus(&mut self, target: Option<DesktopTarget>) -> Result<()> {
         let focus_change = self.keyboard_focus.focus(target);
 
         // Layout follows this change later, when `transact` syncs the layout focus (ADR 0002). The
@@ -101,11 +96,8 @@ impl DesktopSystem {
             DesktopEffect::ShowZoomLevel.mark();
             // Invariant: Forwarding focus/unfocus transitions never produces commands.
             assert!(
-                self.forward_event_transitions(
-                    EventTransition::from(change).into(),
-                    instance_manager
-                )?
-                .is_empty()
+                self.forward_event_transitions(EventTransition::from(change).into())?
+                    .is_empty()
             );
         }
 
@@ -156,7 +148,6 @@ impl DesktopSystem {
         &mut self,
         target: DesktopTarget,
         parent: DesktopTarget,
-        instance_manager: &InstanceManager,
     ) -> Result<()> {
         let topology = self.aggregates.topology();
         let is_pointed_at = self
@@ -165,11 +156,8 @@ impl DesktopSystem {
             .is_some_and(|&pointed| topology.is_at_or_below(pointed, target));
         if is_pointed_at && let Some(change) = self.event_router.unfocus_pointer() {
             assert!(
-                self.forward_event_transitions(
-                    EventTransition::from(change).into(),
-                    instance_manager
-                )?
-                .is_empty()
+                self.forward_event_transitions(EventTransition::from(change).into())?
+                    .is_empty()
             );
         }
 
@@ -180,7 +168,7 @@ impl DesktopSystem {
         let moves_focus = is_removed(self.keyboard_focus.focused());
         let moves_window_restore = is_removed(self.keyboard_focus.window_restore());
         if moves_focus {
-            self.focus(Some(parent), instance_manager)?;
+            self.focus(Some(parent))?;
         }
         if moves_window_restore {
             self.keyboard_focus.set_window_restore(Some(parent));

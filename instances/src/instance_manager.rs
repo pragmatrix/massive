@@ -15,7 +15,7 @@ use massive_animation::{AnimationCoordinator, MovementRuntime};
 use massive_applications::task_context::{self, TaskContext};
 use massive_applications::{
     Application, CreationMode, InstanceChange, InstanceContext, InstanceEnvironment,
-    InstanceFuture, InstanceId, InstanceMessage, RuntimeKind, ViewEvent, ViewId,
+    InstanceFuture, InstanceId, InstanceMessage, RuntimeKind, ViewId,
 };
 use massive_scene::AnyCollector;
 use massive_scene::{Handle, Location};
@@ -191,11 +191,6 @@ impl InstanceManager {
             // receives their events.
             None => unbounded_channel().0,
         }
-    }
-
-    pub fn send_view_event(&self, path: impl Into<ViewPath>, event: ViewEvent) -> Result<()> {
-        let (instance, view) = path.into().into();
-        self.send_event(instance, InstanceMessage::View(view, event))
     }
 
     pub fn send_event(&self, instance_id: InstanceId, event: InstanceMessage) -> Result<()> {

@@ -1,9 +1,8 @@
 use anyhow::Result;
-use log::warn;
 
 use massive_applications::ViewEvent;
 use massive_controls::{EventTransitions, TargetedEvent, convert_to_targeted_events};
-use massive_instances::{InstanceManager, ViewPath};
+use massive_instances::ViewPath;
 
 use super::{Commands, DesktopSystem, DesktopTarget};
 use crate::projects::SlotContent;
@@ -12,7 +11,6 @@ impl DesktopSystem {
     pub(super) fn forward_event_transitions(
         &mut self,
         transitions: EventTransitions<DesktopTarget>,
-        instance_manager: &InstanceManager,
     ) -> Result<Commands> {
         let mut commands = Commands::Empty;
 
@@ -29,20 +27,16 @@ impl DesktopSystem {
 
         // Robustness: While we need to forward all transitions we currently process only one intent.
         for event in targeted_events {
-            commands += self.forward_event(event, instance_manager)?;
+            commands += self.forward_event(event)?;
         }
 
         Ok(commands)
     }
 
     /// Forward event transitions to the appropriate handler based on the target type.
-    ///
-    /// Design: I think we need to split the events sent to the view and the events delivered
-    /// internally. This way, we can perhaps remove the access to the `InstanceManager` here.
     pub fn forward_event(
         &mut self,
         TargetedEvent(target, event): TargetedEvent<DesktopTarget>,
-        instance_manager: &InstanceManager,
     ) -> Result<Commands> {
         // Design: This is the only place where we get the proper unfocus traversal for free. But I
         // don't like that.
@@ -67,7 +61,7 @@ impl DesktopSystem {
                 return Ok(launcher.process(event, params));
             }
             DesktopTarget::View(instance, view_id) => {
-                self.forward_view_event((instance, view_id).into(), event, instance_manager);
+                self.forward_view_event((instance, view_id).into(), event);
             }
             DesktopTarget::Desktop | DesktopTarget::Project(_) | DesktopTarget::Instance(_) => {}
         }
@@ -75,38 +69,25 @@ impl DesktopSystem {
         Ok(Commands::Empty)
     }
 
-    /// Sends `event` to the view at `path`, with every key release matched by a press.
-    fn forward_view_event(
-        &mut self,
-        path: ViewPath,
-        event: ViewEvent,
-        instance_manager: &InstanceManager,
-    ) {
-        let send = |event: ViewEvent| {
-            // Hit testing already returned view-local coordinates.
-            if let Err(e) = instance_manager.send_view_event(path, event.clone()) {
-                // This might happen when an instance ends, but we haven't yet received the
-                // information.
-                warn!("Sending view event {event:?} failed with {e}");
-            }
-        };
-        let shown = self
+    /// Sends `event` to the view at `path`, or drops it when the instance no longer shows that view.
+    ///
+    /// Panics if a dropped event is a key event, because hiding a view moves the keyboard focus away
+    /// first.
+    fn forward_view_event(&mut self, path: ViewPath, event: ViewEvent) {
+        let ViewPath { instance, view } = path;
+        if !self
             .aggregates
-            .instances
-            .get_mut(path.instance)
-            .and_then(|instance| instance.view_mut(path.view));
-        match shown {
-            Some(view) => view.held_keys.match_releases(event, send),
-            None => {
-                // Keyboard focus only reaches shown views; hiding a view moves the focus away
-                // first.
-                assert!(
-                    !matches!(event, ViewEvent::KeyboardInput { .. }),
-                    "Key event for a view that isn't shown: {event:?}"
-                );
-                send(event);
-            }
+            .topology()
+            .exists(DesktopTarget::View(instance, view))
+        {
+            assert!(
+                !matches!(event, ViewEvent::KeyboardInput { .. }),
+                "Key event for a view that isn't shown: {event:?}"
+            );
+            return;
         }
+        // Hit testing already returned view-local coordinates.
+        self.instance_control_mut(instance).send_view_event(event);
     }
 
     fn remember_unfocused_project_slot(&mut self, target: DesktopTarget) {

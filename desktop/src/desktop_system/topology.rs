@@ -45,8 +45,7 @@ impl<'a> DesktopTopology<'a> {
             DesktopTarget::View(instance, view) => self
                 .instances
                 .get(instance)
-                .and_then(|state| state.view.as_ref())
-                .is_some_and(|shown| shown.id() == view),
+                .is_some_and(|state| state.view == Some(view)),
         }
     }
 
@@ -149,8 +148,8 @@ impl<'a> DesktopTopology<'a> {
     /// Resolves an instance to its view when it shows one, so keyboard focus reaches the view;
     /// otherwise, the instance itself.
     pub fn instance_focus_target(self, instance: InstanceId) -> DesktopTarget {
-        match &self.instances[instance].view {
-            Some(view) => DesktopTarget::View(instance, view.id()),
+        match self.instances[instance].view {
+            Some(view) => DesktopTarget::View(instance, view),
             None => DesktopTarget::Instance(instance),
         }
     }
@@ -249,8 +248,8 @@ impl<'a> DesktopTopology<'a> {
         for &instance in running {
             let shown = control
                 .instance(instance)
-                .and_then(|control| control.view().application_view_id());
-            let created = self.instances[instance].view.as_ref().map(|view| view.id());
+                .and_then(|control| control.view().content.application_view_id());
+            let created = self.instances[instance].view;
             assert_eq!(shown, created, "{instance:?} shows the wrong view");
         }
     }
@@ -273,7 +272,6 @@ mod tests {
     use super::*;
     use crate::instance_store::{InstanceKind, InstanceState};
     use crate::projects::persistence::parse_configuration;
-    use crate::view_state::ViewState;
 
     /// The focus moves to the neighbor's view, wherever inside the stopping instance it was.
     #[test]
@@ -363,7 +361,7 @@ mod tests {
 
         fn show_view(&mut self, instance: InstanceId) -> ViewId {
             let view = ViewId::new();
-            self.instances.get_mut(instance).unwrap().view = Some(ViewState::new(view));
+            self.instances.get_mut(instance).unwrap().view = Some(view);
             view
         }
     }

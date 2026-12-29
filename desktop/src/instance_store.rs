@@ -10,7 +10,6 @@ use massive_applications::{InstanceId, InstanceParameters, ViewId};
 use massive_renderer::RenderPacing;
 
 use crate::projects::{FullScreenMode, LaunchProfileId, RuntimeConfiguration};
-use crate::view_state::ViewState;
 
 /// The state of every running instance, and the order in which each launcher shows its own.
 #[derive(Debug, Default)]
@@ -123,8 +122,10 @@ pub struct InstanceState {
     pub parameters: InstanceParameters,
     pub full_screen: InstanceFullScreen,
     pub pacing: RenderPacing,
-    /// `None` until the application creates its view, and after it destroyed it.
-    pub view: Option<ViewState>,
+    /// The view its control shows, for the [`DesktopTopology`](crate::desktop_system::DesktopTopology),
+    /// which does not see the controls. `None` until the application creates its view, and after it
+    /// destroyed it.
+    pub view: Option<ViewId>,
 }
 
 impl InstanceState {
@@ -177,11 +178,6 @@ impl InstanceState {
             panic!("a toggled instance is an assistant carrying a temporary mode");
         };
         self.full_screen = InstanceFullScreen::Assistant(mode.toggled());
-    }
-
-    /// Returns the instance's view, or `None` when the instance shows none with this id.
-    pub fn view_mut(&mut self, view: ViewId) -> Option<&mut ViewState> {
-        self.view.as_mut().filter(|shown| shown.id() == view)
     }
 }
 

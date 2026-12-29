@@ -454,10 +454,11 @@ impl DesktopSystem {
     /// The title of the running `instance`'s primary view, empty while its application has set
     /// none.
     pub fn instance_title(&self, instance: InstanceId) -> String {
-        self.aggregates.instances[instance]
-            .view
-            .as_ref()
-            .map(|view| view.window_state.title.clone())
+        self.instance_control(instance)
+            .view()
+            .content
+            .window_state()
+            .map(|window_state| window_state.title.clone())
             .unwrap_or_default()
     }
 
@@ -536,8 +537,9 @@ impl DesktopSystem {
     /// The focused view and what the window shows for it. `None` while no view has the focus.
     pub fn focused_view_window_state(&self) -> Option<(ViewPath, ViewWindowState)> {
         let instance = self.keyboard_focus.focused()?.instance()?;
-        let view = self.aggregates.instances[instance].view.as_ref()?;
-        Some(((instance, view.id()).into(), view.window_state.clone()))
+        let hosted_view = &self.instance_control(instance).view().content;
+        let view = hosted_view.application_view_id()?;
+        Some(((instance, view).into(), hosted_view.window_state()?.clone()))
     }
 
     /// Checks that neither the pointer nor the keyboard focus refers to `target`, which is about to
@@ -583,6 +585,17 @@ impl DesktopSystem {
         self.control
             .launcher_mut(launcher, &self.aggregates.configuration)
             .unwrap_or_else(|| panic!("{launcher:?} has no control"))
+    }
+
+    fn instance_control(&self, instance: InstanceId) -> &InstanceControl {
+        let Aggregates {
+            configuration,
+            instances,
+            ..
+        } = &self.aggregates;
+        self.control
+            .instance(instance, configuration, instances)
+            .unwrap_or_else(|| panic!("{instance:?} has no control"))
     }
 
     fn instance_control_mut(&mut self, instance: InstanceId) -> &mut InstanceControl {

@@ -7,7 +7,7 @@ use massive_geometry::TransformedBox;
 use massive_scene::{Id, Location};
 
 use super::*;
-use crate::controls::{InstanceControl, LauncherControl};
+use crate::controls::LauncherControl;
 
 impl DesktopSystem {
     /// Returns where layout last placed `target`.
@@ -39,7 +39,7 @@ impl DesktopSystem {
 
     /// Returns the view `instance` shows, or `None` before its application created one.
     pub fn view_of(&self, instance: InstanceId) -> Option<ViewId> {
-        Some(self.aggregates.instances[instance].view.as_ref()?.id())
+        self.aggregates.instances[instance].view
     }
 
     /// Returns the text in the title bar of `instance`.
@@ -69,17 +69,6 @@ impl DesktopSystem {
         self.control
             .launcher(launcher, &self.aggregates.configuration)
             .expect("the launcher is on the desktop")
-    }
-
-    fn instance_control(&self, instance: InstanceId) -> &InstanceControl {
-        let Aggregates {
-            configuration,
-            instances,
-            ..
-        } = &self.aggregates;
-        self.control
-            .instance(instance, configuration, instances)
-            .expect("the instance runs")
     }
 
     /// Returns the launcher that `instance` belongs to.
