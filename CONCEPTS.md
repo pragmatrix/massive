@@ -56,7 +56,7 @@ target is the name of a thing in the application, which translates between the t
 - A control keeps its id wherever it moves, and its new path counts at once, before the next layout
   run.
 - The id of a dropped control finds nothing, and no other control gets it.
-- Every control has an outermost layout item of its own, also when it holds only one piece.
+- Every control has an outermost layout item of its own, also when its layout has only one member.
 - Whatever outlives a control or names something that does not exist yet, such as a command or the
   configuration, uses a target.
 
@@ -251,7 +251,7 @@ and the nearest hit wins. The answer is a control id.
 **Solves:** Something new appears from where it belongs, and nothing animates that nobody saw
 before.
 
-**Terms:** entry animation, target box, arrangement tree
+**Terms:** entrance, target box, arrangement tree
 
 **How it works:** An item that a layout run places, and the run before it did not, appears in its
 place or out of a given box. The layout run calculates the start, because only it knows the size of
@@ -264,7 +264,7 @@ the item.
 - When no run has placed the parent yet, or the box is in another coordinate space, the item appears
   in its place.
 - An invisible placement is a placement. An item that turns visible later moves on from its place
-  and has no entry animation.
+  and has no entrance.
 - An item that is invisible after the run takes its new size without animating.
 - Only a layout run takes a placement away, so an item that is detached and inserted elsewhere
   before the next run moves on from its old place.

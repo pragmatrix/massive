@@ -656,6 +656,10 @@ _Avoid_: control kind, controller, handler
 How the parts and the children of a control are arranged: a description that is handed over when the control is assembled, and that layout runs use without calling the control (ADR 0055).
 _Avoid_: template, control specification
 
+**Layout member**:
+What a control layout arranges as one: a part, or all children together (ADR 0055).
+_Avoid_: piece, section, element
+
 **Inside a control**:
 Its child controls, and everything inside those. Its parts are not inside it, and where a control is shown does not matter (ADR 0055).
 _Avoid_: below, within
@@ -679,9 +683,9 @@ _Avoid_: arrival, focus intention
 **Id space**:
 The dense ids of one kind of thing, such as one scene object kind. A released id is reused first, so the ids stay small enough to index plain vectors (ADR 0040).
 
-**Entry animation**:
+**Entrance**:
 How a layout item appears when a layout run places it and the run before did not, or when no run has placed it yet: at once, or out of a given box, such as the place of another layout item. An item that is placed invisibly and turns visible later moves on from its place instead (ADR 0050, ADR 0052, ADR 0055).
-_Avoid_: entry, arrival mode, spawn transform
+_Avoid_: entry, entry animation, entrance style, arrival mode, spawn transform
 
 **Target box**:
 A layout item's 3D box in its coordinate space, from the values its scene location and those above it were last placed at. A running structural animation still moves the item toward it. Camera framing, hit testing, and IME coordinate mapping read it (ADR 0050, ADR 0052).

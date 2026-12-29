@@ -15,7 +15,7 @@ type, function or concept in code or an ADR, and add the term there when you int
 
 `CONCEPTS.md` describes the mechanisms that combine several of these terms, with their rules and
 their counterparts elsewhere. Read the concept before changing how keys, the focus, navigation, the
-camera, hits, or entry animations work, and update it in the same change.
+camera, hits, or entrances work, and update it in the same change.
 
 ## ADRs
 

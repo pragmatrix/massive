@@ -15,7 +15,7 @@ Amends:
   controls are boxed. A control is identified by its outermost layout item, so the event router
   works with ids of controls, which ADR 0052 rejected until it is needed. The control assembler
   creates the arrangements. The trait `Control` becomes `ControlPart`, and `Entry` becomes
-  `EntryAnimation`. On ungrouping, the
+  `LayoutItemEntrance`. On ungrouping, the
   parent's header moves to its new place when the parent holds nothing else, where ADR 0052 fades it
   out and creates another one.
 - [ADR 0018](archive/0018-zoom-is-a-level-relative-to-the-focused-target.md): each control answers
@@ -159,7 +159,7 @@ application.
   it is taken out of the tree, a walk from the outermost control does not find it. After it was
   dropped, nothing finds its id, and no other control gets it.
 - Every control creates an outermost layout item of its own, also when its layout has only one
-  piece. Otherwise, a control whose only piece is another control would share its id.
+  member. Otherwise, a control whose only member is another control would share its id.
 - An id is valid only in the task whose arrangement tree holds the layout item, as every
   `LayoutItemRef` (ADR 0052).
 
@@ -180,10 +180,10 @@ instance that does not exist yet. `DesktopSystem` translates between the two:
 
 ### The layout is attached when the control is assembled
 
-- A `ControlLayout` says how the parts and the children are arranged: `only` one piece, `stacked`
-  pieces, pieces `arranged` by any arrangement rule, and `anchored` parts. A control's parts do not
-  know how they are arranged, and `Badge` no longer anchors itself. A layout reads a part through a
-  function on the parts struct, such as `ProjectParts::header`.
+- A `ControlLayout` says how the parts and the children are arranged: `only` one member, `stacked`
+  members, members `arranged` by any arrangement rule, and `anchored` parts. A control's parts do
+  not know how they are arranged, and `Badge` no longer anchors itself. A layout reads a part
+  through a function on the parts struct, such as `ProjectParts::header`.
 - A part is anchored to a coordinate space or to another layout item, such as the desktop's badge to
   its viewport. It cannot be anchored to the control it belongs to, which does not exist yet.
 - The children are arranged by a **child layouter**, such as `Matrix` or `Visor`. It is a pure
@@ -364,26 +364,26 @@ The calculations behind these cameras move to `massive-controls` as `OverviewBou
   kind of control can therefore not miss the MCP activation indicator, which shows the user where
   agents can act (ADR 0036).
 
-### Where an entry animation starts is calculated by the layout run
+### Where an entrance starts is calculated by the layout run
 
-`EntryAnimation::FromBox` holds the target box that a new item comes out of. The caller reads it
-before the layout run, because the run may move the item it belongs to. The run knows the size of
+`LayoutItemEntrance::FromBox` holds the target box that a new item comes out of. The caller reads
+it before the layout run, because the run may move the item it belongs to. The run knows the size of
 the new item, and starts it in the middle of the box, as large as fits into it. `LauncherControl` no
 longer calculates this from sizes that no run has confirmed.
 
 The box counts from where the parent was before the run, because the parent is still shown there
-when the animation starts. `set_entry_animation` calculates this, so the item has to be inserted
-first. When no run has placed the parent yet, or the box is in another coordinate space, the item
-appears in its place.
+when the animation starts. `set_entrance` calculates this, so the item has to be inserted first.
+When no run has placed the parent yet, or the box is in another coordinate space, the item appears
+in its place.
 
-An entry animation runs when a layout run places an item that the run before it left unplaced, or
+An entrance runs when a layout run places an item that the run before it left unplaced, or
 that no run has placed yet. The item then also gets its size, even if the size is the same as
 before, and its control shows it without animating.
 
 - **An invisible placement is a placement.** The instances of a collapsed visor are placed at its
   front, and only the one at the center is visible. When the visor expands, the others fan out from
-  there. They have no entry animation again and get no size again. An item that is placed invisibly
-  at first has its entry animation then, unseen.
+  there. They have no entrance again and get no size again. An item that is placed invisibly
+  at first has its entrance then, unseen.
 - **Only a layout run takes a placement away.** An item that is detached and inserted elsewhere
   before the next run moves on from its old place. A run that finds the item detached leaves it and
   everything inside it unplaced.
@@ -577,7 +577,7 @@ pub struct Control<C: ControlBehavior<D>, D: ControlDomain> {
     /// The parts, which are only reached through this field.
     pub content: C,
     pub children: ControlChildren<C, D>,
-    // Private: the outer arrangement, a reference to its layout item, and how the pieces of the
+    // Private: the outer arrangement, a reference to its layout item, and how the members of the
     // layout are found in `content`.
 }
 
@@ -841,23 +841,23 @@ pub struct ControlLayoutInputs<I, C> {
 pub struct ControlLayout<C: ControlBehavior<D>, D: ControlDomain>(/* private */);
 
 impl<C: ControlBehavior<D>, D: ControlDomain> ControlLayout<C, D> {
-    /// Creates the layout of a control that consists of one piece.
+    /// Creates the layout of a control that consists of one member.
     ///
     /// The control still has an outermost layout item of its own.
-    pub fn only(piece: ControlLayoutPiece<C, D>) -> Self;
+    pub fn only(member: ControlLayoutMember<C, D>) -> Self;
 
-    /// Creates a layout with the pieces above each other, from top to bottom.
+    /// Creates a layout with the members above each other, from top to bottom.
     pub fn stacked(
         stack: VStack,
-        pieces: impl IntoIterator<Item = ControlLayoutPiece<C, D>>,
+        members: impl IntoIterator<Item = ControlLayoutMember<C, D>>,
     ) -> Self;
 
-    /// Creates a layout with the pieces arranged by `rule`.
+    /// Creates a layout with the members arranged by `rule`.
     ///
-    /// Each piece comes with what the rule needs to know about it.
+    /// Each member comes with what the rule needs to know about it.
     pub fn arranged<R: ArrangementRule>(
         rule: R,
-        pieces: impl IntoIterator<Item = (ControlLayoutPiece<C, D>, R::ChildInput)>,
+        members: impl IntoIterator<Item = (ControlLayoutMember<C, D>, R::ChildInput)>,
     ) -> Self;
 
     /// Adds a part that is anchored and takes no space, such as a badge in a corner.
@@ -872,14 +872,14 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlLayout<C, D> {
     ) -> Self;
 }
 
-/// One piece of a control's layout: a part, or all children together.
-pub struct ControlLayoutPiece<C: ControlBehavior<D>, D: ControlDomain>(/* private */);
+/// One member of a control's layout: a part, or all children together.
+pub struct ControlLayoutMember<C: ControlBehavior<D>, D: ControlDomain>(/* private */);
 
-impl<C: ControlBehavior<D>, D: ControlDomain> ControlLayoutPiece<C, D> {
-    /// Creates a piece from the part that `part` returns.
+impl<C: ControlBehavior<D>, D: ControlDomain> ControlLayoutMember<C, D> {
+    /// Creates a member from the part that `part` returns.
     pub fn part(part: fn(&mut C) -> &mut dyn ControlPart) -> Self;
 
-    /// Creates the piece that holds all children, arranged by `layouter`.
+    /// Creates the member that holds all children, arranged by `layouter`.
     pub fn children<L>(layouter: L) -> Self
     where
         L: ChildLayouter<
@@ -1028,9 +1028,9 @@ pub fn pixel_perfect_camera(transform: Transform) -> PixelCamera;
 /// Where a layout item's animation starts when a run places it and the run before did not.
 ///
 /// An item that only turns visible again was placed all along, so it moves on from its place.
-pub enum EntryAnimation {
+pub enum LayoutItemEntrance {
     /// The item appears in its place.
-    None,
+    AtOnce,
     /// The item starts in the middle of this box, as large as fits into it.
     FromBox(Box<TargetBox>),
 }
@@ -1055,7 +1055,7 @@ impl LayoutItem {
     /// Sets how the item appears.
     ///
     /// Call it after the item was inserted and before the layout run that places it.
-    pub fn set_entry_animation(&mut self, entry_animation: EntryAnimation);
+    pub fn set_entrance(&mut self, entrance: LayoutItemEntrance);
 
     /// Makes a hit test pass through the item again.
     pub fn clear_hit_target(&mut self);
@@ -1278,8 +1278,8 @@ fn project_control(
             padding: (padding, padding).into(),
         },
         [
-            ControlLayoutPiece::part(ProjectParts::header),
-            ControlLayoutPiece::children(matrix),
+            ControlLayoutMember::part(ProjectParts::header),
+            ControlLayoutMember::children(matrix),
         ],
     );
     assemble_control(ProjectParts { id, header }, input, layout)
@@ -1315,7 +1315,7 @@ pub fn offering_key(shortcut: Option<Shortcut>) -> KeyOrder;
 | `hit_tester.rs` | `Control::hit_test`, and an adapter that calculates the ray |
 | `Matrix`, `Visor` as arrangement rules | child layouters in `massive-controls` |
 | `instance_manager.rs`, `hosted_view.rs`, `view_state.rs` | `massive-instances`, with `HeldKeys` in `massive-input` |
-| `LauncherControl::entry_from`, `InstanceControl::size` | `EntryAnimation::FromBox` |
+| `LauncherControl::entry_from`, `InstanceControl::size` | `LayoutItemEntrance::FromBox` |
 | `SlotControl` | `AnyControl` |
 | The finders of `DesktopControl` | `control_of`, `Control::control_inside` |
 | `DesktopTopology` as `PathResolver` | the outermost `Control` as `PathResolver` |
@@ -1418,8 +1418,8 @@ Four commits come first, because they do not need the assembler:
 
 Then:
 
-1. **`massive-controls`.** Rename `Control` to `ControlPart` and `Entry` to `EntryAnimation`. Add
-   `EntryAnimation::FromBox` and the other changes to the arrangement tree. Add the control
+1. **`massive-controls`.** Rename `Control` to `ControlPart` and `Entry` to `LayoutItemEntrance`.
+   Add `LayoutItemEntrance::FromBox` and the other changes to the arrangement tree. Add the control
    assembler, the walks, the child layouters, camera framing, and the benchmark, with test controls
    that are not the desktop's.
 2. **View**, 3. **instance**, 4. **launcher**, 5. **project**, each from the inside out.
@@ -1441,7 +1441,7 @@ In `massive-controls`, with test controls:
 - A control that moved to another parent is found there before the next layout run.
 - For each of the `HittableControls`, a ray hits exactly the controls that it names, and otherwise
   the one behind. A control inside cannot make itself hittable again.
-- A control whose only piece is another control has an id of its own.
+- A control whose only member is another control has an id of its own.
 - A walk that starts at an inner control finds what is inside it and nothing else. A hit test does
   so, too, when an item outside covers the one inside.
 - A ray that hits nothing inside a control hits the control itself.
@@ -1449,8 +1449,8 @@ In `massive-controls`, with test controls:
   ids.
 - A child whose index changed is still the remembered one, and a removed child is not.
 - A child inserted, taken, and inserted again keeps its layout input in step with the child list.
-- `EntryAnimation::FromBox` starts inside the box for both a larger and a smaller item.
-- An item that is placed invisibly and then turns visible has no entry animation again and gets no
+- `LayoutItemEntrance::FromBox` starts inside the box for both a larger and a smaller item.
+- An item that is placed invisibly and then turns visible has no entrance again and gets no
   size again.
 - A title bar in a collapsed visor gets a new width and turns visible before an animation of that
   width would have ended. It is drawn at the new width at once, and its instance still fans out from
@@ -1594,7 +1594,7 @@ In `massive-desktop`:
 - **Reading layout inputs and sizes through a closure.** It borrows them all at once from the
   arrangement tree. Rejected, because the inputs are small enough to copy, and a closure is harder
   to use and must not touch any layout item.
-- **An entry animation that names the other layout item.** Rejected, because the run would read
+- **An entrance that names the other layout item.** Rejected, because the run would read
   where that item goes instead of where it is.
 - **Replacing a part inside a living control.** It would let the outer project take over a header on
   ungrouping. Rejected, because the layout would need a way to exchange a part for this case alone,
