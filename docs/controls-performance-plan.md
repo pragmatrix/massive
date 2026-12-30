@@ -152,18 +152,17 @@ pub struct SpacePresences {
 
 ### 3. Read each box once for the camera
 
-**Today:** the camera on a project looks up every launcher and instance from the root again
-(`launcher_bounds` in
-[`ZoomGeometry`](../desktop/src/desktop_system/navigation/zoom_geometry.rs)). Each instance is
-found by a search through its launcher's visor, so the time is quadratic in the instances of a
-launcher. The camera on a visor (`LauncherParts::camera` in
-[`launcher_control.rs`](../desktop/src/controls/launcher_control.rs)) walks its instances, but
-reads each box twice.
+**Today:** the camera on a project walks down the controls and reads each box once
+(`ProjectParts::camera` in [`project_control.rs`](../desktop/src/controls/project_control.rs)). The
+camera on a visor (`LauncherParts::camera` in
+[`launcher_control.rs`](../desktop/src/controls/launcher_control.rs)) reads each box twice.
 
-**Change:** the camera on a project walks down the controls too, and both read each box once.
+**Change:** the camera on a visor reads each box once, too.
 
-The measurements are outdated. They were taken before the launcher was assembled from parts
-([ADR 0055](adr/0055-controls-are-assembled-from-parts-behavior-and-a-layout.md)).
+The measurements are outdated. They were taken before the launcher and the project were assembled
+from parts ([ADR 0055](adr/0055-controls-are-assembled-from-parts-behavior-and-a-layout.md)). With
+200 instances on one launcher, the camera on the project takes 19 µs and the one on the visor 35 µs
+(2026-12-30, Apple M4, release build).
 
 | Camera on | Instances | Now | Change 3 alone | With change 2 |
 |---|---:|---:|---:|---:|
@@ -204,13 +203,15 @@ The run also decides whether a size animates.
 
 ### 5. Skip regular instances in a window resize (optional)
 
-**Today:** a window resize looks up the control of every instance, although only those in Full
-Screen Mode follow the window
+**Today:** a window resize visits the control of every instance, although only those in Full Screen
+Mode follow the window
 ([`update_all_view_sizes`](../desktop/src/desktop_system/fullscreen.rs)).
 
-**Change:** it checks the mode first. This saves 21 µs of 32 µs at 200 instances and 82 µs of 153 µs
-at 800, for about 15 lines. The resize still visits every instance, which the code already names as
-an accepted exception to incremental work. Avoiding that needs a stored set of these instances.
+**Change:** it checks the mode first. This saved 21 µs of 32 µs at 200 instances and 82 µs of 153 µs
+at 800, for about 15 lines, while each instance was still looked up. Setting all view sizes now
+takes 6.6 µs and 29 µs, so less is left to save. The resize still visits every instance, which the
+code already names as an accepted exception to incremental work. Avoiding that needs a stored set of
+these instances.
 
 ## Acceptance
 

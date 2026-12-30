@@ -120,13 +120,14 @@ impl<C: ControlBehavior<D>, D: ControlDomain> Control<C, D> {
             KeyOrder::OutermostFirst => unasked.next(),
             KeyOrder::FocusedFirst => unasked.next_back(),
         });
+        let key = OfferedKeyInput { input, facts };
         for control in asked {
-            let key = OfferedKeyInput {
-                input,
-                is_focused: control.id() == focused,
-                facts,
+            let outcome = if control.id() == focused {
+                control.handle_key_input(&key)
+            } else {
+                control.handle_key_input_for_inner_control(&key)
             };
-            match control.handle_key_input(&key) {
+            match outcome {
                 KeyOutcome::Pass => {}
                 KeyOutcome::Consumed(command) => return KeyDelivery::Consumed(command),
                 KeyOutcome::Forward(event) => {

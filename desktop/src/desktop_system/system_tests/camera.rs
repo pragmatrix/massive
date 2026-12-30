@@ -381,6 +381,46 @@ async fn an_instance_placed_hidden_fans_out_and_fades_in_when_its_visor_expands(
     .await
 }
 
+/// The camera on a project moves back for the instances of an expanded visor that reach beyond the
+/// project.
+#[tokio::test]
+async fn the_camera_on_a_project_moves_back_for_the_instances_beyond_it() -> Result<()> {
+    with_desktop_context(async {
+        let frame = massive_applications::begin_frame();
+        let camera_distance_with = |instance_count| -> Result<f64> {
+            let (mut system, receiver) = system_from(
+                r#"
+                    startup "/upper"
+                    launcher upper at="0,0"
+                    launcher lower at="0,1"
+                "#,
+            );
+            let mut instance_manager = instance_manager(&receiver);
+            replay_boot(&mut system, &mut instance_manager)?;
+            let launcher = system
+                .aggregates
+                .configuration
+                .boot_launcher()
+                .expect("the test configuration has a startup launcher");
+            for position in 0..instance_count {
+                start_instance(&mut system, &mut instance_manager, launcher, position)?;
+            }
+            while system.zoom_level != ZoomLevel::Project {
+                run(
+                    &mut system,
+                    &mut instance_manager,
+                    DesktopCommand::Zoom(Zoom::Out),
+                )?;
+            }
+            Ok(camera_distance(&system))
+        };
+        assert!(camera_distance_with(5)? > camera_distance_with(1)?);
+        drop(frame.submission::<SceneChange>());
+        Ok(())
+    })
+    .await
+}
+
 /// Three projects stacked vertically, each with one launcher.
 const STACKED_PROJECTS_CONFIG: &str = r#"
     startup "/upper/u"

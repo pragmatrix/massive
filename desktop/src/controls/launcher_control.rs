@@ -199,15 +199,11 @@ impl LauncherOperations for LauncherControl {}
 impl ControlBehavior<DesktopDomain> for LauncherParts {
     type ChildLayouter = Visor<InstanceId>;
 
-    /// Takes keys only while the launcher has the focus itself. Those on their way to one of its
-    /// instances are not meant for it.
+    /// Starts an instance or removes the launcher's slot.
     fn handle_key_input(
         launcher: &LauncherControl,
         key: &OfferedKeyInput<DesktopDomain>,
     ) -> KeyOutcome<DesktopCommand> {
-        if !key.is_focused {
-            return KeyOutcome::Pass;
-        }
         match key.facts.shortcut {
             Some(Shortcut::CommandEnter) => {
                 match when::pressing_command_enter(key.facts.fully_zoomed_in) {

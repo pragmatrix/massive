@@ -217,8 +217,21 @@ impl InstanceOperations for InstanceControl {}
 impl ControlBehavior<DesktopDomain> for InstanceParts {
     type ChildLayouter = SingleChild;
 
-    /// Takes the shortcuts of an instance, and every other key while it has the focus itself.
+    /// Takes the same shortcuts as while the view has the focus, and every other key, too.
     fn handle_key_input(
+        instance: &InstanceControl,
+        key: &OfferedKeyInput<DesktopDomain>,
+    ) -> KeyOutcome<DesktopCommand> {
+        match Self::handle_key_input_for_inner_control(instance, key) {
+            // Dropped here. Otherwise, Esc would leave an instance whose title bar was clicked, and
+            // Cmd+A would select all slots.
+            KeyOutcome::Pass => KeyOutcome::Forward(key.input.view_event().clone()),
+            outcome => outcome,
+        }
+    }
+
+    /// Zooms in on the instance, starts another one from it, or closes it.
+    fn handle_key_input_for_inner_control(
         instance: &InstanceControl,
         key: &OfferedKeyInput<DesktopDomain>,
     ) -> KeyOutcome<DesktopCommand> {
@@ -242,14 +255,7 @@ impl ControlBehavior<DesktopDomain> for InstanceParts {
             }
             _ => {}
         }
-
-        if key.is_focused {
-            // Dropped here. Otherwise, Esc would leave an instance whose title bar was clicked, and
-            // Cmd+A would select all slots.
-            KeyOutcome::Forward(key.input.view_event().clone())
-        } else {
-            KeyOutcome::Pass
-        }
+        KeyOutcome::Pass
     }
 
     /// Computes the camera that shows the instance pixel by pixel when fully zoomed in, also while

@@ -367,8 +367,11 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
             .expect("a project hosts the launcher");
         let middle = project_around(inner);
         let projects = [inner, middle, project_around(middle), ProjectId::ROOT];
-        let header_texts =
-            projects.map(|project| project_control(&system, project).header_text_shapes());
+        let header_texts = projects.map(|project| {
+            project_control(&system, project)
+                .content
+                .header_text_shapes()
+        });
         // Later than now, because a frame in which nothing animates yet starts no earlier than now.
         let start_time = task_context::animation_time() + structural_animation::PROFILE.duration;
         scene.submit(&mut system, frame);
@@ -396,7 +399,11 @@ async fn the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one() 
                 let project = system
                     .project_hosting(launcher)
                     .expect("a project hosts the launcher");
-                fading_text = Some(project_control(&system, project).header_text_shapes());
+                fading_text = Some(
+                    project_control(&system, project)
+                        .content
+                        .header_text_shapes(),
+                );
                 let ungroup = ConfigurationCommand::Ungroup {
                     project,
                     focus: FocusIntent::Keep,
@@ -536,7 +543,9 @@ async fn quick_grouping_keeps_the_header_as_wide_as_the_slots() -> Result<()> {
         // Later than now, because a frame in which nothing animates yet starts no earlier than now.
         let start_time = task_context::animation_time() + structural_animation::PROFILE.duration;
         scene.submit(&mut system, frame);
-        let header_text = project_control(&system, project).header_text_shapes();
+        let header_text = project_control(&system, project)
+            .content
+            .header_text_shapes();
         let [header] = scene
             .visuals_showing(&[header_text])
             .map(|text| text.location);

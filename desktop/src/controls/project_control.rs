@@ -1,49 +1,56 @@
-mod matrix;
-
-use std::collections::HashMap;
-use std::num::NonZeroU32;
+use std::borrow::BorrowMut;
 #[cfg(test)]
 use std::sync::Arc;
 
-use indexmap::IndexMap;
-
+use massive_applications::InstanceId;
+use massive_controls::layouter::{Matrix, MatrixStyle, SlotInput, SlotScale, SlotsInput};
 use massive_controls::prelude::*;
-use massive_controls::{KeyOutcome, TitleBar, TitleBarHeight, TitleBarStyle};
-use massive_geometry::TransformedBox;
-use massive_layout::VStack;
+use massive_controls::{
+    AnyControl, CameraContext, Control, ControlBehavior, ControlLayout, ControlLayoutMember,
+    KeyOutcome, OfferedKeyInput, OverviewBounds, TitleBar, TitleBarHeight, TitleBarStyle,
+    assemble_control,
+};
+use massive_geometry::PixelCamera;
+use massive_layout::{ChildIndex, VStack};
 
-use matrix::Matrix;
-
-use super::SlotControl;
+use super::{DesktopDomain, InstanceOperations, LauncherControl, LauncherOperations};
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
-    DesktopCommand, DesktopTarget, KeyContext, KeyFocus, KeyHandler, KeyInput, McpActivation,
-    SelectionOperation, Shortcut,
+    DesktopCommand, DesktopTarget, McpActivation, SelectionOperation, Shortcut, ZoomLevel,
+    project_header_text,
 };
 use crate::policy::colors;
-use crate::policy::constants::{mcp_indicator, project};
-use crate::projects::{MatrixRect, ProjectId, SlotContent, SlotPosition};
+use crate::policy::constants::{matrix, mcp_indicator, project};
+use crate::projects::{ProjectId, RuntimeConfiguration, SlotContent, SlotPosition};
 
-/// Shows a project: its header above the matrix with its slots (ADR 0011).
+/// A project: its header above the matrix with its slots (ADR 0011).
+///
+/// What the slots hold, launchers and nested projects, are its only children. They are in no
+/// particular order, because the matrix places each one at the position in its layout input.
+pub type ProjectControl = Control<ProjectParts, DesktopDomain>;
+
+/// The control of what a slot holds, which is a [`LauncherControl`] or a [`ProjectControl`].
+pub type SlotControl = dyn AnyControl<DesktopDomain>;
+
+/// The project-specific half of a [`ProjectControl`]: its header, and how it reacts to keys and
+/// which camera shows it.
+///
+/// [`Control`] is generic and owns the slots as its children, so without this type it would not
+/// know what makes it a project.
 #[derive(Debug)]
-pub struct ProjectControl {
+pub struct ProjectParts {
     id: ProjectId,
-    /// The header above the matrix.
-    item: Arrangement<VStack>,
     header: TitleBar,
-    matrix: Arrangement<Matrix>,
-    /// In no particular order, because the matrix knows the position of each slot.
-    slots: IndexMap<SlotContent, SlotControl>,
 }
 
-impl ProjectControl {
-    pub fn new(
+impl ProjectParts {
+    /// Creates the control of a project without slots.
+    pub fn assemble(
         id: ProjectId,
         header_text: &str,
         mcp_activation: McpActivation,
-        column_count: NonZeroU32,
-        slot_extent: SizePx,
-    ) -> Self {
+        slots: SlotsInput,
+    ) -> ProjectControl {
         let style = TitleBarStyle {
             background_color: mcp_activation.project_header_background(),
             text_color: colors::title_bar::TEXT,
@@ -52,25 +59,25 @@ impl ProjectControl {
             height: TitleBarHeight::AtLeast(project::HEADER_MIN_HEIGHT),
             color_motion_profile: mcp_indicator::COLOR_PROFILE,
         };
-        let mut header = TitleBar::new(style, header_text);
-        let mut matrix = Arrangement::new(Matrix::new(column_count, slot_extent));
-
-        let padding = [project::PADDING, project::PADDING, 0];
-        let mut item = Arrangement::new(VStack {
-            spacing: project::HEADER_SPACING,
-            padding: (padding, padding).into(),
-        });
-        item.set_hit_target(DesktopTarget::Project(id));
-        item.insert_at(0.into(), header.layout_item_mut(), ());
-        item.insert_at(1.into(), &mut matrix, ());
-
-        Self {
+        let parts = Self {
             id,
-            item,
-            header,
-            matrix,
-            slots: IndexMap::new(),
-        }
+            header: TitleBar::new(style, header_text),
+        };
+        let padding = [project::PADDING, project::PADDING, 0];
+        let layout = ControlLayout::stacked(
+            VStack::new(project::HEADER_SPACING, (padding, padding)),
+            [
+                ControlLayoutMember::part(Self::header),
+                ControlLayoutMember::children(Matrix::new(MatrixStyle {
+                    spacing: matrix::INTERVAL_SPACING,
+                })),
+            ],
+        );
+        let mut project = assemble_control(parts, slots, layout);
+        project
+            .layout_item_mut()
+            .set_hit_target(DesktopTarget::Project(id));
+        project
     }
 
     pub fn id(&self) -> ProjectId {
@@ -83,88 +90,6 @@ impl ProjectControl {
         self.header.text_shapes()
     }
 
-    pub fn slot(&self, content: SlotContent) -> Option<&SlotControl> {
-        self.slots.get(&content)
-    }
-
-    pub fn slot_mut(&mut self, content: SlotContent) -> Option<&mut SlotControl> {
-        self.slots.get_mut(&content)
-    }
-
-    pub fn slots(&self) -> impl Iterator<Item = &SlotControl> {
-        self.slots.values()
-    }
-
-    pub fn slots_mut(&mut self) -> impl Iterator<Item = &mut SlotControl> {
-        self.slots.values_mut()
-    }
-
-    /// Returns where each slot is shown.
-    ///
-    /// Panics before the layout run that measures a new slot.
-    pub fn slot_positions(&self) -> HashMap<SlotContent, SlotPosition> {
-        self.matrix
-            .read(|matrix, _| matrix.slot_positions().collect())
-            .expect("a layout run has measured every slot")
-    }
-
-    /// Shows `slot` at `position`.
-    ///
-    /// A control that was shown in another project animates to its new place.
-    pub fn insert_slot(&mut self, position: SlotPosition, mut slot: SlotControl) {
-        let content = slot.content();
-        let end = self.matrix.child_count().into();
-        self.matrix
-            .insert_at(end, slot.layout_item_mut(), (position, content));
-        let replaced = self.slots.insert(content, slot);
-        assert!(replaced.is_none(), "slot content is added once");
-    }
-
-    /// Takes the control of `content` out of the project, to drop it or to insert it elsewhere.
-    pub fn take_slot(&mut self, content: SlotContent) -> SlotControl {
-        self.slots
-            .swap_remove(&content)
-            .expect("the content sits in a slot of this project")
-    }
-
-    /// Fades the header out on the slot with `content`, and returns the controls of all slots, to
-    /// insert them elsewhere.
-    ///
-    /// The header moves along with that slot, so it stays above the slots while they move.
-    /// `nesting_depth` is the number of projects above this one. A header covers those of projects
-    /// with a lower one while they fade out, too (see [`TitleBar::fade_out_on`]).
-    pub fn fade_out_header_on(
-        self,
-        content: SlotContent,
-        nesting_depth: usize,
-    ) -> impl Iterator<Item = SlotControl> {
-        self.header
-            .fade_out_on(self.slots[&content].layout_item(), nesting_depth);
-        self.slots.into_values()
-    }
-
-    /// Moves the slot with `content` to `position`.
-    pub fn set_slot_position(&mut self, content: SlotContent, position: SlotPosition) {
-        let slot = &mut self.slots[&content];
-        self.matrix
-            .set_child_input(slot.layout_item_mut(), (position, content));
-    }
-
-    /// Sets the number of columns the matrix lays out (ADR 0035).
-    pub fn set_column_count(&mut self, column_count: NonZeroU32) {
-        self.matrix
-            .update(|matrix| matrix.set_column_count(column_count));
-    }
-
-    /// Sets the size of a slot, here and in all projects below.
-    pub fn set_slot_extent(&mut self, slot_extent: SizePx) {
-        self.matrix
-            .update(|matrix| matrix.set_slot_extent(slot_extent));
-        for slot in self.slots.values_mut() {
-            slot.set_slot_extent(slot_extent);
-        }
-    }
-
     /// Shows a changed header text or MCP activation (ADR 0036).
     pub fn set_header(&mut self, text: &str, mcp_activation: McpActivation) {
         self.header.set_text(text);
@@ -172,12 +97,143 @@ impl ProjectControl {
             .set_background_color(mcp_activation.project_header_background());
     }
 
-    /// Lets a new group appear around its slots, while the slot with `content` moves into it
+    /// Fades the header out on `slot`, one of the slots of the project that is ungrouped.
+    ///
+    /// The header moves along with that slot, so it stays above the slots while they move.
+    /// `nesting_depth` is the number of projects above this one. A header covers those of projects
+    /// with a lower one while they fade out, too (see [`TitleBar::fade_out_on`]).
+    pub fn fade_out_header_on(self, slot: LayoutItemRef, nesting_depth: usize) {
+        self.header.fade_out_on(slot, nesting_depth);
+    }
+
+    /// Returns the header for the layout to place.
+    fn header(&mut self) -> &mut dyn ControlPart {
+        &mut self.header
+    }
+}
+
+/// The operations of a project that reach its slots, which are children and not one of its parts,
+/// or the project's own layout item.
+///
+/// It is a trait, because only `massive-controls` can add methods to [`Control`].
+pub trait ProjectOperations: BorrowMut<ProjectControl> {
+    fn slot(&self, content: SlotContent) -> Option<&SlotControl> {
+        let index = self.index_of_slot(content)?;
+        Some(&self.borrow().children[index])
+    }
+
+    fn slot_mut(&mut self, content: SlotContent) -> Option<&mut SlotControl> {
+        let index = self.index_of_slot(content)?;
+        Some(&mut self.borrow_mut().children[index])
+    }
+
+    /// Searches the slot that shows `content`.
+    fn index_of_slot(&self, content: SlotContent) -> Option<ChildIndex> {
+        let mut slots = self.borrow().children.iter();
+        let index = slots.position(|slot| slot_content(slot) == content)?;
+        Some(index.into())
+    }
+
+    /// Shows `slot`, a launcher or a nested project, at `position`.
+    ///
+    /// A control that was shown in another project animates to its new place.
+    fn insert_slot(&mut self, position: SlotPosition, slot: impl Into<Box<SlotControl>>) {
+        let slot = slot.into();
+        let scale = match slot_content(&*slot) {
+            // A launcher asks for exactly one slot extent (ADR 0044), so it is never scaled.
+            SlotContent::Launcher(_) => SlotScale::Unscaled,
+            SlotContent::Project(_) => SlotScale::Shared,
+        };
+        let children = &mut self.borrow_mut().children;
+        let end = children.len().into();
+        children.insert_at(end, SlotInput { position, scale }, slot);
+    }
+
+    /// Takes the control of `content` out of the project, to drop it or to insert it elsewhere.
+    fn take_slot(&mut self, content: SlotContent) -> Box<SlotControl> {
+        let index = self
+            .index_of_slot(content)
+            .expect("the content sits in a slot of this project");
+        self.borrow_mut().children.take(index)
+    }
+
+    /// Moves the slot with `content` to `position`.
+    fn set_slot_position(&mut self, content: SlotContent, position: SlotPosition) {
+        let index = self
+            .index_of_slot(content)
+            .expect("the content sits in a slot of this project");
+        let children = &mut self.borrow_mut().children;
+        let slot = children.child_input(index);
+        children.set_input(index, SlotInput { position, ..slot });
+    }
+
+    /// Sets the size of a slot, here and in all projects below.
+    fn set_slot_extent(&mut self, slot_extent: SizePx) {
+        let children = &mut self.borrow_mut().children;
+        children.update_input(|slots| slots.slot_extent = slot_extent);
+        for slot in children.iter_mut() {
+            match known_slot_mut(slot) {
+                KnownSlotControl::Project(project) => project.set_slot_extent(slot_extent),
+                KnownSlotControl::Launcher(launcher) => {
+                    launcher.content.set_slot_extent(slot_extent);
+                }
+            }
+        }
+    }
+
+    /// Gives every view in the project, and in all projects below, its size from `view_size_of`.
+    ///
+    /// It walks the controls, because searching each instance by its id would scan the slots around
+    /// it and the instances beside it every time.
+    fn set_view_sizes(&mut self, view_size_of: &impl Fn(InstanceId) -> SizePx) {
+        for slot in self.borrow_mut().children.iter_mut() {
+            match known_slot_mut(slot) {
+                KnownSlotControl::Project(project) => project.set_view_sizes(view_size_of),
+                KnownSlotControl::Launcher(launcher) => {
+                    for instance in launcher.instances_mut() {
+                        let view_size = view_size_of(instance.content.id());
+                        instance.view_mut().content.set_view_size(view_size);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Refreshes the MCP indicators of the project and of everything below it (ADR 0036).
+    ///
+    /// `mcp_activation` is the one around the project. An MCP root covers its whole subtree, so a
+    /// project that is itself an MCP root activates MCP for everything below it, even when nothing
+    /// around it does.
+    fn refresh_mcp_indicators(
+        &mut self,
+        mcp_activation: McpActivation,
+        configuration: &RuntimeConfiguration,
+    ) {
+        let project = self.borrow_mut();
+        let configured = &configuration[project.content.id];
+        let mcp_activation = match configured.mcp {
+            Some(_) => McpActivation::Active,
+            None => mcp_activation,
+        };
+        project
+            .content
+            .set_header(&project_header_text(configured), mcp_activation);
+        for slot in project.children.iter_mut() {
+            match known_slot_mut(slot) {
+                KnownSlotControl::Project(nested) => {
+                    nested.refresh_mcp_indicators(mcp_activation, configuration);
+                }
+                KnownSlotControl::Launcher(launcher) => launcher.set_mcp_activation(mcp_activation),
+            }
+        }
+    }
+
+    /// Lets a new group appear around its slots, while `slot`, one of them, moves into it
     /// (ADR 0026).
-    pub fn animate_in_with(&mut self, content: SlotContent) {
-        let leader = self.slots[&content].layout_item();
-        self.item.follow(leader);
-        self.header.fade_in();
+    fn animate_in_with(&mut self, slot: LayoutItemRef) {
+        let project = self.borrow_mut();
+        project.layout_item_mut().follow(slot);
+        project.content.header.fade_in();
     }
 
     /// Keeps the project and its header with `slot`, a slot anywhere below it, while a grouping or
@@ -185,59 +241,149 @@ impl ProjectControl {
     ///
     /// Call it before `slot` is taken out of its project. Nothing else may be in the project,
     /// because it would be dragged along.
-    pub fn move_header_on(&mut self, slot: LayoutItemRef) {
-        self.header.move_on(slot);
-        self.item.follow(slot);
-    }
-
-    /// Returns the box that the columns and rows of `rect` cover, or `None` when `rect` reaches
-    /// beyond them. A selection's outline goes there (ADR 0025).
-    pub fn matrix_area_box(&self, rect: MatrixRect) -> Option<TransformedBox> {
-        let matrix_box = self.matrix.to_ref().target_box()?.bounds;
-        let measured_size = self.matrix.measured()?.size;
-        self.matrix
-            .read(|matrix, children| matrix.area_box(children, measured_size, matrix_box, rect))?
+    fn move_header_on(&mut self, slot: LayoutItemRef) {
+        let project = self.borrow_mut();
+        project.content.header.move_on(slot);
+        project.layout_item_mut().follow(slot);
     }
 }
 
-impl ControlPart for ProjectControl {
-    fn layout_item(&self) -> LayoutItemRef {
-        self.item.to_ref()
-    }
+impl ProjectOperations for ProjectControl {}
 
-    fn layout_item_mut(&mut self) -> &mut LayoutItem {
-        &mut self.item
+/// Returns what `slot`, a child of a project, shows.
+///
+/// Without it, the control of a slot could not be found by the name that the configuration knows.
+pub fn slot_content(slot: &SlotControl) -> SlotContent {
+    match known_slot(slot) {
+        KnownSlotControl::Project(project) => project.content.id.into(),
+        KnownSlotControl::Launcher(launcher) => launcher.content.id().into(),
     }
+}
 
-    fn apply_layout(&mut self, resizes: &mut Resizes) {
-        if !resizes.affects(&self.item) {
-            return;
-        }
-        self.header.apply_layout(resizes);
-        if resizes.affects(&self.matrix) {
-            for slot in self.slots.values_mut() {
-                slot.apply_layout(resizes);
-            }
+/// The control of a slot with its type known, borrowed as a `P` or an `L`.
+///
+/// Without it, every function that treats projects and launchers differently would have to ask for
+/// both types and handle a control that is neither.
+#[derive(Debug)]
+enum KnownSlotControl<P, L> {
+    Project(P),
+    Launcher(L),
+}
+
+/// Finds out whether `slot` is a project or a launcher.
+///
+/// Panics when it is another kind of control.
+fn known_slot(slot: &SlotControl) -> KnownSlotControl<&ProjectControl, &LauncherControl> {
+    if let Some(project) = slot.get() {
+        KnownSlotControl::Project(project)
+    } else if let Some(launcher) = slot.get() {
+        KnownSlotControl::Launcher(launcher)
+    } else {
+        panic!("A slot holds neither a project nor a launcher (ADR 0055): {slot:?}")
+    }
+}
+
+/// Finds out whether `slot` is a project or a launcher, for changing it.
+///
+/// Panics when it is another kind of control.
+fn known_slot_mut(
+    slot: &mut SlotControl,
+) -> KnownSlotControl<&mut ProjectControl, &mut LauncherControl> {
+    const SAME_TYPE: &str = "the type was found out just before";
+    match known_slot(slot) {
+        KnownSlotControl::Project(_) => KnownSlotControl::Project(slot.get_mut().expect(SAME_TYPE)),
+        KnownSlotControl::Launcher(_) => {
+            KnownSlotControl::Launcher(slot.get_mut().expect(SAME_TYPE))
         }
     }
 }
 
-/// A project receives no text input, so Enter, with or without Cmd, enters it while it is the
-/// keyboard focus (ADR 0018). Cmd+A selects all slots of the project whose matrix holds the focused
-/// slot, unless an instance has the focus, whose application keeps Cmd+A (ADR 0030).
-impl KeyHandler for ProjectControl {
-    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome<DesktopCommand> {
-        let selects_all =
-            context.focused_slot_project == Some(self.id) && context.focus != KeyFocus::Instance;
-        let command = match Shortcut::from_input(input) {
-            Some(Shortcut::SelectAll) if selects_all => DesktopCommand::SelectAll(self.id),
-            _ if !context.is_focused => return KeyOutcome::Pass,
+impl ControlBehavior<DesktopDomain> for ProjectParts {
+    type ChildLayouter = Matrix;
+
+    /// Enters the project or removes its slot (ADR 0018).
+    fn handle_key_input(
+        _project: &ProjectControl,
+        key: &OfferedKeyInput<DesktopDomain>,
+    ) -> KeyOutcome<DesktopCommand> {
+        KeyOutcome::Consumed(match key.facts.shortcut {
             Some(Shortcut::Enter | Shortcut::CommandEnter) => DesktopCommand::Zoom(Zoom::Enter),
             Some(Shortcut::RemoveSlot) => {
                 DesktopCommand::ConfigureSelection(SelectionOperation::Remove)
             }
             _ => return KeyOutcome::Pass,
-        };
-        KeyOutcome::Consumed(command)
+        })
     }
+
+    /// Selects all slots of the project (ADR 0030).
+    fn handle_key_input_for_inner_control(
+        project: &ProjectControl,
+        key: &OfferedKeyInput<DesktopDomain>,
+    ) -> KeyOutcome<DesktopCommand> {
+        match key.facts.shortcut {
+            Some(Shortcut::SelectAll) => {
+                KeyOutcome::Consumed(DesktopCommand::SelectAll(project.content.id))
+            }
+            _ => KeyOutcome::Pass,
+        }
+    }
+
+    /// Computes the camera that shows the project, or the row of the focused child.
+    fn camera(
+        project: &ProjectControl,
+        focused_child: Option<ChildIndex>,
+        context: &CameraContext<DesktopDomain>,
+    ) -> Option<PixelCamera> {
+        let bounds = match (context.zoom_level, focused_child) {
+            (ZoomLevel::Focus | ZoomLevel::Slot, None) | (ZoomLevel::Project, Some(_)) => {
+                project_bounds(project)
+            }
+            (ZoomLevel::Row, Some(child)) => row_bounds(project, child),
+            _ => return None,
+        };
+        bounds.camera(context.window_size)
+    }
+}
+
+/// Computes the bounds of the project with everything in it. Instances on an expanded visor reach
+/// beyond it.
+fn project_bounds(project: &ProjectControl) -> OverviewBounds {
+    project
+        .children
+        .iter()
+        .map(|slot| match known_slot(slot) {
+            KnownSlotControl::Project(nested) => project_bounds(nested),
+            KnownSlotControl::Launcher(launcher) => launcher_bounds(launcher),
+        })
+        .fold(bounds_of(project), OverviewBounds::joined)
+}
+
+fn launcher_bounds(launcher: &LauncherControl) -> OverviewBounds {
+    launcher
+        .instances()
+        .map(bounds_of)
+        .fold(bounds_of(launcher), OverviewBounds::joined)
+}
+
+/// Computes the bounds of all slots in the row of `child`.
+fn row_bounds(project: &ProjectControl, child: ChildIndex) -> OverviewBounds {
+    let children = &project.children;
+    let row = children.child_input(child).position.row;
+    children
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| children.child_input((*index).into()).position.row == row)
+        .map(|(_, slot)| bounds_of(slot))
+        .reduce(OverviewBounds::joined)
+        .expect("the row of a child holds that child")
+}
+
+/// Computes the bounds of a control itself, once its animations have ended.
+fn bounds_of(part: &(impl ControlPart + ?Sized)) -> OverviewBounds {
+    let target = part.layout_item().target_box();
+    OverviewBounds::of(
+        &target
+            .expect("the camera frames only what has been laid out")
+            .bounds,
+    )
 }

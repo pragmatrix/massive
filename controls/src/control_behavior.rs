@@ -35,8 +35,19 @@ pub trait ControlBehavior<D: ControlDomain>: Debug + Send + Sized + 'static {
     /// Any child layouter with the same inputs can arrange the children.
     type ChildLayouter: ChildLayouter + ?Sized;
 
-    /// Decides what a key does while this control or something inside it has the focus.
+    /// Decides what a key does while this control has the focus itself.
     fn handle_key_input(
+        _control: &Control<Self, D>,
+        _key: &OfferedKeyInput<D>,
+    ) -> KeyOutcome<D::Command> {
+        KeyOutcome::Pass
+    }
+
+    /// Decides what a key does while a control inside this one has the focus.
+    ///
+    /// Without it, a shortcut such as the one that starts an instance would not work while an
+    /// application has the focus.
+    fn handle_key_input_for_inner_control(
         _control: &Control<Self, D>,
         _key: &OfferedKeyInput<D>,
     ) -> KeyOutcome<D::Command> {
@@ -88,15 +99,13 @@ pub enum Hittability {
     AllButItself,
 }
 
-/// A key that a control may consume.
+/// A key that a control may consume, together with the key facts.
 ///
-/// Without it, a control could not tell a key that is meant for itself from one that is meant for a
-/// control inside it.
+/// Without the facts, a control could not decide about a key that depends on what it cannot see from
+/// its place in the control tree.
 #[derive(Debug)]
 pub struct OfferedKeyInput<'a, D: ControlDomain> {
     pub input: &'a KeyInput,
-    /// Whether the control that is asked has the keyboard focus itself.
-    pub is_focused: bool,
     pub facts: &'a D::KeyFacts,
 }
 

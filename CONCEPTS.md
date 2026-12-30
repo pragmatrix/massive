@@ -84,7 +84,8 @@ application keeps the keys that are its own.
 
 **How it works:** A key is offered to the controls on the path to the focused one, one after the
 other. The key order says for each shortcut whether the outermost or the focused control is asked
-first. The first control that consumes the key ends the delivery.
+first. The first control that consumes the key ends the delivery. A control decides separately about
+a key while it has the focus itself, and about one while a control inside it does.
 
 **Rules:**
 

@@ -39,6 +39,7 @@ use log::warn;
 
 use massive_applications::InstanceId;
 use massive_applications::task_context::{self, SnapScope};
+use massive_controls::layouter::SlotsInput;
 use massive_controls::{EventRouter, Resizes, current_layout};
 use massive_geometry::{PixelCamera, SizePx};
 use massive_instances::{InstanceManager, ViewPath, ViewWindowState};
@@ -49,7 +50,6 @@ use camera_presentation::{CameraPresentation, CameraPresentationMode};
 use change::{Changes, DesktopChange, DesktopSystemEffect};
 use effects::DesktopEffect;
 use keyboard_focus::KeyboardFocus;
-use mcp_indicator::project_header_text;
 use navigation::NavigationState;
 use selection::Selection;
 pub use topology::DesktopTopology;
@@ -60,19 +60,19 @@ pub use commands::{
 };
 pub use configuration_planning::{Planned, Refusal};
 pub use fullscreen::view_size;
-pub use key_delivery::{KeyContext, KeyFocus, KeyHandler};
+pub use key_delivery::KeyHandler;
 pub use keyboard_focus::InputFocus;
 pub use keyboard_shortcuts::Shortcut;
 pub use massive_applications::SlotShift;
 pub use massive_controls::KeyInput;
 pub use massive_input::Direction;
-pub use mcp_indicator::McpActivation;
+pub use mcp_indicator::{McpActivation, project_header_text};
 pub use target::DesktopTarget;
 
 use crate::DesktopEnvironment;
 use crate::controls::{
     DesktopControl, InstanceControl, InstanceOperations, InstanceTitleBarMetrics, LauncherControl,
-    ProjectControl, instance_extent,
+    ProjectControl, ProjectParts, instance_extent,
 };
 use crate::instance_store::{InstanceKind, InstanceStore};
 use crate::policy::constants::pointer_feedback;
@@ -630,12 +630,14 @@ impl Aggregates {
     /// Creates the control of `project`, with no slots yet.
     fn new_project_control(&self, project: ProjectId, slot_extent: SizePx) -> ProjectControl {
         let configured = &self.configuration[project];
-        ProjectControl::new(
+        ProjectParts::assemble(
             project,
             &project_header_text(configured),
             McpActivation::of(project, &self.configuration),
-            self.shared_column_counts.initial_column_count(configured),
-            slot_extent,
+            SlotsInput {
+                column_count: self.shared_column_counts.initial_column_count(configured),
+                slot_extent,
+            },
         )
     }
 

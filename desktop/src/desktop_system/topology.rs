@@ -1,7 +1,7 @@
 //! What lies where on the desktop: which project a launcher is in, which launcher an instance
 //! belongs to, and what the desktop consists of below any of them.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::iter;
 
 use log::error;
@@ -9,10 +9,7 @@ use log::error;
 use massive_applications::InstanceId;
 use massive_controls::PathResolver;
 
-use crate::controls::{
-    DesktopControl, InstanceOperations, LauncherControl, LauncherOperations, ProjectControl,
-    SlotControl,
-};
+use crate::controls::{DesktopControl, InstanceOperations, LauncherOperations, slot_content};
 use crate::desktop_system::DesktopTarget;
 use crate::instance_store::InstanceStore;
 use crate::policy::when::{self, InstanceSuccessor};
@@ -194,36 +191,42 @@ impl<'a> DesktopTopology<'a> {
     /// the layout run, which has measured every slot.
     pub fn assert_matches_controls(self, control: &DesktopControl, focused: Option<InstanceId>) {
         let expanded = focused.map(|instance| self.instances[instance].launcher());
-        self.assert_project_matches_control(ProjectId::ROOT, control.root(), expanded);
+        self.assert_project_matches_control(ProjectId::ROOT, control, expanded);
     }
 
     fn assert_project_matches_control(
         self,
         project: ProjectId,
-        control: &ProjectControl,
+        control: &DesktopControl,
         expanded: Option<LaunchProfileId>,
     ) {
-        assert_eq!(control.id(), project);
         let configured: HashMap<_, _> = self
             .configuration
             .ordered_slots_of(project)
             .map(|(position, content)| (content, position))
             .collect();
-        let shown = control.slot_positions();
-        assert_eq!(shown, configured, "{project:?} shows the wrong slots");
-        let held: HashSet<_> = control.slots().map(|slot| slot.content()).collect();
+        let slots = &control
+            .project(project, self.configuration)
+            .unwrap_or_else(|| panic!("{project:?} has no control"))
+            .children;
         assert_eq!(
-            held,
-            configured.keys().copied().collect(),
-            "{project:?} holds the wrong slots"
+            slots.len(),
+            configured.len(),
+            "{project:?} shows a wrong number of slots"
         );
-        for slot in control.slots() {
-            match slot {
-                SlotControl::Project(nested) => {
-                    self.assert_project_matches_control(nested.id(), nested, expanded);
+        let shown: HashMap<_, _> = slots
+            .iter()
+            .enumerate()
+            .map(|(index, slot)| (slot_content(slot), slots.child_input(index.into()).position))
+            .collect();
+        assert_eq!(shown, configured, "{project:?} shows the wrong slots");
+        for &content in configured.keys() {
+            match content {
+                SlotContent::Project(nested) => {
+                    self.assert_project_matches_control(nested, control, expanded);
                 }
-                SlotControl::Launcher(launcher) => {
-                    self.assert_launcher_matches_control(launcher, expanded);
+                SlotContent::Launcher(launcher) => {
+                    self.assert_launcher_matches_control(launcher, control, expanded);
                 }
             }
         }
@@ -231,20 +234,23 @@ impl<'a> DesktopTopology<'a> {
 
     fn assert_launcher_matches_control(
         self,
-        control: &LauncherControl,
+        launcher: LaunchProfileId,
+        control: &DesktopControl,
         expanded: Option<LaunchProfileId>,
     ) {
-        let id = control.content.id();
+        let control = control
+            .launcher(launcher, self.configuration)
+            .unwrap_or_else(|| panic!("{launcher:?} has no control"));
         let shown: Vec<_> = control
             .instances()
             .map(|instance| instance.content.id())
             .collect();
-        let running = self.instances.of_launcher(id);
-        assert_eq!(shown, running, "{id:?} shows the wrong instances");
+        let running = self.instances.of_launcher(launcher);
+        assert_eq!(shown, running, "{launcher:?} shows the wrong instances");
         assert_eq!(
             control.children.control_input().is_expanded,
-            expanded == Some(id),
-            "{id:?} does not follow the focus"
+            expanded == Some(launcher),
+            "{launcher:?} does not follow the focus"
         );
         for &instance in running {
             let shown = control

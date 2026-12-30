@@ -13,8 +13,8 @@ use massive_applications::InstanceId;
 use massive_geometry::SizePx;
 
 use super::{Aggregates, DesktopSystem};
-use crate::controls::InstanceOperations;
-use crate::projects::{FullScreenMode, LaunchProfileId};
+use crate::controls::ProjectOperations;
+use crate::projects::{FullScreenMode, LaunchProfileId, ProjectId};
 
 impl DesktopSystem {
     /// Flips `instance`'s temporary Full Screen Mode. Only assistant instances
@@ -51,19 +51,18 @@ impl DesktopSystem {
             instance_title_bar_metrics,
             ..
         } = &self.aggregates;
-        for (instance, state) in instances.iter() {
-            let view_size = view_size(
-                state.presented_full_screen_mode(configuration),
+        let view_size_of = |instance| {
+            view_size(
+                instances[instance].presented_full_screen_mode(configuration),
                 self.default_view_size,
                 self.window_state.inner_size,
                 instance_title_bar_metrics.height,
-            );
-            let control = self
-                .control
-                .instance_mut(instance, configuration, instances)
-                .expect("a running instance has a control");
-            control.view_mut().content.set_view_size(view_size);
-        }
+            )
+        };
+        self.control
+            .project_mut(ProjectId::ROOT, configuration)
+            .expect("the root project has a control")
+            .set_view_sizes(&view_size_of);
     }
 }
 

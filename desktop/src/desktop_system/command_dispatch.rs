@@ -15,7 +15,9 @@ use super::{
     InstanceOrigin, KeyboardFocusReason, McpActivation, Planned, RunningInstances,
     SelectionOperation, StartInstance, ZoomLevel, view_size,
 };
-use crate::controls::{InstanceOperations, LauncherParts, SlotControl};
+use crate::controls::{
+    InstanceOperations, LauncherParts, ProjectOperations, ProjectParts, SlotControl, slot_content,
+};
 use crate::instance_store::InstanceKind;
 use crate::policy::when::{self, ResizingWindow, TogglingFullScreen, Ungrouping};
 use crate::projects::{
@@ -30,7 +32,6 @@ use massive_applications::{
     ConfigurationRequest, ConfigurationTarget, CreationMode, InstanceChange, InstanceId,
     InstanceParameters, InstanceSubmission, SlotShift, ViewChange, ViewCreationInfo, ViewRole,
 };
-use massive_controls::ControlPart;
 use massive_geometry::SizePx;
 use massive_instances::{InstanceManager, InstanceRoot, ViewPath};
 
@@ -596,8 +597,8 @@ impl DesktopSystem {
                 for (position, content) in configuration.ordered_slots_of(project) {
                     group.insert_slot(position, parent.take_slot(content));
                 }
-                group.animate_in_with(first_content);
-                parent.insert_slot(position_of(project, configuration), Box::new(group).into());
+                group.animate_in_with(first_slot);
+                parent.insert_slot(position_of(project, configuration), group);
             }
             ConfigurationChange::Ungroup { slot } => {
                 let project = self
@@ -629,14 +630,21 @@ impl DesktopSystem {
                     .control
                     .project_mut(slot.project, configuration)
                     .expect("the project of an ungrouped slot has a control");
-                let SlotControl::Project(ungrouped) = parent.take_slot(project.into()) else {
-                    unreachable!("an ungrouped slot holds a project");
-                };
+                let mut ungrouped = parent
+                    .take_slot(project.into())
+                    .downcast::<ProjectParts>()
+                    .expect("an ungrouped slot holds a project");
                 // Ungrouping runs from the inside out. The header of a deeper project then covers
                 // those of the projects around it, so each fade goes on when the next one starts.
                 let nesting_depth = configuration.project_depth(slot.project) + 1;
-                for slot in ungrouped.fade_out_header_on(first_content, nesting_depth) {
-                    parent.insert_slot(position_of(slot.content(), configuration), slot);
+                ungrouped
+                    .content
+                    .fade_out_header_on(first_slot, nesting_depth);
+                // From the last one, because taking a slot renumbers those behind it.
+                while let Some(last) = ungrouped.children.len().checked_sub(1) {
+                    let slot = ungrouped.children.take(last.into());
+                    let position = position_of(slot_content(&*slot), configuration);
+                    parent.insert_slot(position, slot);
                 }
                 self.move_focus_out_of(project.into(), slot.project.into())?;
                 self.check_not_focused(project.into())?;
@@ -702,17 +710,18 @@ impl DesktopSystem {
         let slot = configuration
             .slot_of_content(content)
             .expect("added content sits in a slot");
-        let control = match content {
-            SlotContent::Launcher(launcher) => Box::new(LauncherParts::assemble(
+        let control: Box<SlotControl> = match content {
+            SlotContent::Launcher(launcher) => LauncherParts::assemble(
                 launcher,
                 &configuration[launcher].name,
                 McpActivation::of(slot.project, configuration),
                 slot_extent,
-            ))
+            )
             .into(),
-            SlotContent::Project(project) => {
-                Box::new(self.aggregates.new_project_control(project, slot_extent)).into()
-            }
+            SlotContent::Project(project) => self
+                .aggregates
+                .new_project_control(project, slot_extent)
+                .into(),
         };
         self.project_control_mut(slot.project)
             .insert_slot(slot.position, control);

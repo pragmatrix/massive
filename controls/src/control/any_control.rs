@@ -27,6 +27,12 @@ pub trait AnyControl<D: ControlDomain>: ControlPart + Any + Debug + Send {
     /// See [`ControlBehavior::handle_key_input`].
     fn handle_key_input(&self, key: &OfferedKeyInput<D>) -> KeyOutcome<D::Command>;
 
+    /// See [`ControlBehavior::handle_key_input_for_inner_control`].
+    fn handle_key_input_for_inner_control(
+        &self,
+        key: &OfferedKeyInput<D>,
+    ) -> KeyOutcome<D::Command>;
+
     /// See [`ControlBehavior::camera`].
     fn camera(
         &self,
@@ -97,6 +103,13 @@ impl<C: ControlBehavior<D>, D: ControlDomain> AnyControl<D> for Control<C, D> {
 
     fn handle_key_input(&self, key: &OfferedKeyInput<D>) -> KeyOutcome<D::Command> {
         C::handle_key_input(self, key)
+    }
+
+    fn handle_key_input_for_inner_control(
+        &self,
+        key: &OfferedKeyInput<D>,
+    ) -> KeyOutcome<D::Command> {
+        C::handle_key_input_for_inner_control(self, key)
     }
 
     fn camera(

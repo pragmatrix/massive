@@ -1,10 +1,11 @@
 use std::time::Instant;
 
-use massive_controls::{EventTransition, HitTest, KeyOutcome, TargetBox};
+use massive_controls::{EventTransition, HitTest, KeyOutcome, OfferedKeyInput, TargetBox};
 use massive_renderer::RenderGeometry;
 use winit::event::DeviceId;
 
 use super::*;
+use crate::controls::DesktopKeyFacts;
 use crate::desktop_system::commands::SelectionOperation;
 use crate::hit_tester::HitTester;
 
@@ -36,14 +37,16 @@ async fn cmd_enter_on_a_launcher_zooms_first_and_starts_once_fully_in() -> Resul
             ModifiersState::SUPER,
         );
         let consumed_command = |fully_zoomed_in| {
-            let context = KeyContext {
-                is_focused: true,
-                fully_zoomed_in,
-                focused_slot_project: None,
-                focus: KeyFocus::Desktop,
+            let key = OfferedKeyInput {
+                input: &cmd_enter,
+                facts: &DesktopKeyFacts {
+                    shortcut: Shortcut::from_input(&cmd_enter),
+                    fully_zoomed_in,
+                    selection_is_extended: false,
+                },
             };
             let handler = system.launcher_control(launcher);
-            match handler.handle_key(&cmd_enter, &context) {
+            match handler.handle_key(&key) {
                 KeyOutcome::Consumed(command) => Some(command),
                 KeyOutcome::Pass | KeyOutcome::Forward(_) => None,
             }

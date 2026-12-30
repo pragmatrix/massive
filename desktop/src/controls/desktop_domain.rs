@@ -24,4 +24,5 @@ pub struct DesktopKeyFacts {
     pub shortcut: Option<Shortcut>,
     /// Whether the camera shows the focused control itself. Cmd+Enter acts only then.
     pub fully_zoomed_in: bool,
+    pub selection_is_extended: bool,
 }

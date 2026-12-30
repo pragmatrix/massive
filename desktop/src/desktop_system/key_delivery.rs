@@ -1,37 +1,45 @@
-//! Key delivery (ADR 0020): a key travels down the keyboard focus path, outermost level first, and
-//! the first level that consumes it ends the walk.
+//! Key delivery (ADR 0020): a key is offered to the levels of the keyboard focus path one after the
+//! other, until one consumes it. The key decides which end of the path is asked first (ADR 0055).
 
-use std::fmt;
+use std::{fmt, iter};
 
 use anyhow::Result;
 
 use massive_applications::{InstanceId, ViewEvent, ViewId};
-use massive_controls::{Control, ControlBehavior, EventTransition, KeyOutcome, OfferedKeyInput};
+use massive_controls::{
+    Control, ControlBehavior, EventTransition, KeyOrder, KeyOutcome, OfferedKeyInput,
+};
 
 use super::change::{Changes, DesktopChange};
 use super::topology::DesktopTopology;
 use super::{DesktopCommand, DesktopSystem, DesktopTarget, InputFocus, KeyInput, Shortcut};
 use crate::controls::{DesktopDomain, DesktopKeyFacts, InstanceOperations};
-use crate::projects::ProjectId;
+use crate::policy::when;
 
 /// A level of the keyboard focus path that may consume a key.
 pub trait KeyHandler: fmt::Debug {
-    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome<DesktopCommand>;
+    /// See [`ControlBehavior::handle_key_input`].
+    fn handle_key(&self, key: &OfferedKeyInput<DesktopDomain>) -> KeyOutcome<DesktopCommand>;
+
+    /// See [`ControlBehavior::handle_key_input_for_inner_control`].
+    fn handle_key_for_inner_control(
+        &self,
+        key: &OfferedKeyInput<DesktopDomain>,
+    ) -> KeyOutcome<DesktopCommand>;
 }
 
 /// Asks the behavior of an assembled control, until keys are offered to the behaviors themselves
 /// (step 6 of ADR 0055).
 impl<C: ControlBehavior<DesktopDomain>> KeyHandler for Control<C, DesktopDomain> {
-    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome<DesktopCommand> {
-        let key = OfferedKeyInput {
-            input,
-            is_focused: context.is_focused,
-            facts: &DesktopKeyFacts {
-                shortcut: Shortcut::from_input(input),
-                fully_zoomed_in: context.fully_zoomed_in,
-            },
-        };
-        C::handle_key_input(self, &key)
+    fn handle_key(&self, key: &OfferedKeyInput<DesktopDomain>) -> KeyOutcome<DesktopCommand> {
+        C::handle_key_input(self, key)
+    }
+
+    fn handle_key_for_inner_control(
+        &self,
+        key: &OfferedKeyInput<DesktopDomain>,
+    ) -> KeyOutcome<DesktopCommand> {
+        C::handle_key_input_for_inner_control(self, key)
     }
 }
 
@@ -56,24 +64,17 @@ enum KeyDelivery {
 }
 
 impl DesktopSystem {
-    /// Delivers a key down the keyboard focus path and plans what the receiving level asks for.
+    /// Delivers a key along the keyboard focus path and plans what the receiving level asks for.
     pub(super) fn deliver_key_along_focus_path(&self, input: &KeyInput) -> Result<Changes> {
         let delivery = {
             let focused = self.keyboard_focus.focused();
-            let focused_slot_project = focused.and_then(|focused| {
-                self.aggregates
-                    .topology()
-                    .slot_of_target(focused)
-                    .map(|(_, slot)| slot.project)
-            });
-            let context = KeyContext {
-                is_focused: false,
+            let facts = DesktopKeyFacts {
+                shortcut: Shortcut::from_input(input),
                 fully_zoomed_in: self.zoom_navigation().is_fully_zoomed_in(),
-                focused_slot_project,
-                focus: KeyFocus::new(focused, self.selection.is_extended()),
+                selection_is_extended: self.selection.is_extended(),
             };
             let levels = self.key_levels(focused);
-            offer_key_to_levels(&levels, input, context)
+            offer_key_to_levels(&levels, input, &facts)
         };
 
         let mut changes = Changes::Empty;
@@ -140,19 +141,28 @@ impl DesktopSystem {
     }
 }
 
-/// Offers the key to `levels`, outermost first, until one consumes it.
+/// Offers the key to `levels`, which are outermost first, until one consumes it.
 fn offer_key_to_levels(
     levels: &[KeyLevel<'_>],
     input: &KeyInput,
-    context: KeyContext,
+    facts: &DesktopKeyFacts,
 ) -> KeyDelivery {
-    for (index, level) in levels.iter().enumerate() {
+    let mut unasked = levels.iter().enumerate();
+    let order = when::offering_key(facts.shortcut);
+    let asked = iter::from_fn(|| match order {
+        KeyOrder::OutermostFirst => unasked.next(),
+        KeyOrder::FocusedFirst => unasked.next_back(),
+    });
+    let key = OfferedKeyInput { input, facts };
+    for (index, level) in asked {
         // The focus ends the path and is always focusable, so it is the last level.
-        let context = KeyContext {
-            is_focused: index + 1 == levels.len(),
-            ..context
+        let level_is_focused = index + 1 == levels.len();
+        let outcome = if level_is_focused {
+            level.handler.handle_key(&key)
+        } else {
+            level.handler.handle_key_for_inner_control(&key)
         };
-        match level.handler.handle_key(input, &context) {
+        match outcome {
             KeyOutcome::Pass => {}
             KeyOutcome::Consumed(command) => return KeyDelivery::Consumed(command),
             KeyOutcome::Forward(event) => {
@@ -172,54 +182,4 @@ fn offer_key_to_levels(
     }
 
     KeyDelivery::Dropped
-}
-
-/// What the desktop's key handlers read while deciding.
-#[derive(Debug, Clone, Copy)]
-pub struct KeyContext {
-    /// Whether the receiving level is the keyboard focus itself; keys also pass through the levels
-    /// above it.
-    pub is_focused: bool,
-    /// Whether the camera frames the keyboard-focused target itself (zoom level `Focus`). Cmd+Enter
-    /// zooms there first and acts only when already there; controls cannot read the zoom state.
-    pub fully_zoomed_in: bool,
-    /// The project whose matrix holds the keyboard-focused slot. It takes Cmd+A while a launcher
-    /// or a nested project has the focus (ADR 0030). `None` when nothing, the desktop, or the root
-    /// project has the focus, because no slot hosts them.
-    pub focused_slot_project: Option<ProjectId>,
-    /// Who owns the keys the desktop shares with applications, such as Cmd+A and Esc.
-    pub focus: KeyFocus,
-}
-
-/// Where the keyboard focus sits, as far as the keys the desktop shares with applications are
-/// concerned. Extending from an instance hands the focus to its launcher (ADR 0025), and Cmd+A
-/// starts only outside an instance (ADR 0030), so an instance never has the focus while a
-/// selection is extended, and no variant stands for that.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum KeyFocus {
-    /// An instance or one of its views has the focus, so its application keeps the shared keys.
-    Instance,
-    /// A launcher or a project has the focus, and the selection reaches beyond its slot.
-    ExtendedSelection,
-    /// Any other focus outside an instance, including no focus at all.
-    Desktop,
-}
-
-impl KeyFocus {
-    /// Derives the key focus from the keyboard focus and the selection, once per key. It panics
-    /// when an instance has the focus while a selection is extended, because then the focus
-    /// hand-over above was skipped somewhere.
-    pub fn new(focused: Option<DesktopTarget>, selection_is_extended: bool) -> Self {
-        match focused {
-            Some(focused) if focused.is_instance_target() => {
-                assert!(
-                    !selection_is_extended,
-                    "an instance never has the focus while a selection is extended"
-                );
-                Self::Instance
-            }
-            _ if selection_is_extended => Self::ExtendedSelection,
-            _ => Self::Desktop,
-        }
-    }
 }

@@ -373,9 +373,7 @@ fn project() -> Control<ProjectParts, BenchDomain> {
         column_count: NonZeroU32::new(20).expect("20 is not zero"),
         slot_extent: SizePx::new(SLOT, SLOT),
     };
-    let matrix = Matrix {
-        style: MatrixStyle { spacing: [10, 10] },
-    };
+    let matrix = Matrix::new(MatrixStyle { spacing: [10, 10] });
     let layout = ControlLayout::only(ControlLayoutMember::children(matrix));
     assemble_control(ProjectParts, input, layout)
 }

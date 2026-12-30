@@ -94,7 +94,8 @@ impl DesktopSystem {
                 .shared_column_counts
                 .shared_column_count(project);
             self.project_control_mut(project)
-                .set_column_count(column_count);
+                .children
+                .update_input(|slots| slots.column_count = column_count);
         }
     }
 }

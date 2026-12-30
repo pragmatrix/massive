@@ -32,6 +32,10 @@ pub struct MatrixStyle {
 }
 
 impl Matrix {
+    pub fn new(style: MatrixStyle) -> Self {
+        Self { style }
+    }
+
     /// Computes the box that the columns and rows of `rect` cover, such as for a selection.
     ///
     /// Returns `None` before the first layout run or while a child was not measured yet, when
@@ -57,13 +61,9 @@ impl Matrix {
     /// Computes the box that the columns and rows of `rect` cover, the spacing between them
     /// included, in a matrix that is shown at `matrix_box`.
     ///
-    /// It is for a matrix that does not arrange the children of a control, which [`Self::area_box`]
-    /// needs.
-    ///
     /// `measured_size` is the size that the matrix asked for, and `children` are the sizes of its
     /// children. Returns `None` when `rect` is empty or reaches beyond the columns and rows.
-    // TODO: Merge it into `area_box` once the desktop's project is a `Control` (ADR 0055, step 5).
-    pub fn area_box_in(
+    fn area_box_in(
         &self,
         matrix_box: TransformedBox,
         measured_size: Size<3>,
@@ -555,7 +555,7 @@ mod tests {
         column: Option<u32>,
     ) -> Option<usize> {
         let inputs = inputs(4, slots.iter().map(|&(column, row)| unscaled(column, row)));
-        let neighbor = Matrix { style: STYLE }.neighbor(&inputs, child.into(), direction, column);
+        let neighbor = Matrix::new(STYLE).neighbor(&inputs, child.into(), direction, column);
         neighbor.map(Into::into)
     }
 
@@ -584,7 +584,7 @@ mod tests {
         column_count: u32,
         height: Option<u32>,
     ) -> (MeasuredLayout<3>, Vec<Placement<Transform, 3>>) {
-        let matrix = Matrix { style: STYLE };
+        let matrix = Matrix::new(STYLE);
         let inputs = inputs(column_count, slots.iter().map(|&(slot, _)| slot));
         let children: Vec<_> = slots.iter().map(|&(_, child)| child).collect();
 

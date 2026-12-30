@@ -1,18 +1,20 @@
 use massive_applications::InstanceId;
 use massive_controls::prelude::*;
-use massive_controls::{Badge, BadgeStyle, HoverOutline, HoverOutlineStyle, KeyOutcome};
+use massive_controls::{
+    Badge, BadgeStyle, HoverOutline, HoverOutlineStyle, KeyOutcome, OfferedKeyInput,
+};
 use massive_geometry::TransformedBox;
 use massive_layout::VStack;
 use massive_scene::LocationSpace;
 
 use super::{
-    InstanceControl, InstanceOperations, LauncherControl, LauncherOperations, ProjectControl,
-    SlotControl,
+    DesktopDomain, InstanceControl, InstanceOperations, LauncherControl, LauncherOperations,
+    LauncherParts, ProjectControl, ProjectOperations, ProjectParts, SlotControl,
 };
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
-    DesktopCommand, DesktopTarget, DesktopTopology, KeyContext, KeyHandler, KeyInput,
-    SelectionOperation, Shortcut, ZoomLevel,
+    DesktopCommand, DesktopTarget, DesktopTopology, KeyHandler, SelectionOperation, Shortcut,
+    ZoomLevel,
 };
 use crate::instance_store::InstanceStore;
 use crate::policy::when::{self, PressingEscape};
@@ -32,7 +34,7 @@ pub struct DesktopControl {
 
 impl DesktopControl {
     pub fn new(mut root: ProjectControl, window_size: SizePx) -> Self {
-        assert_eq!(root.id(), ProjectId::ROOT);
+        assert_eq!(root.content.id(), ProjectId::ROOT);
         let mut item = Arrangement::new(VStack::default());
         item.anchor_to(LocationSpace::World, Anchoring::default());
         item.insert_at(0.into(), root.layout_item_mut(), ());
@@ -61,11 +63,6 @@ impl DesktopControl {
         }
     }
 
-    /// Returns the control of the root project.
-    pub fn root(&self) -> &ProjectControl {
-        &self.root
-    }
-
     pub fn project(
         &self,
         project: ProjectId,
@@ -74,10 +71,8 @@ impl DesktopControl {
         if project == ProjectId::ROOT {
             return Some(&self.root);
         }
-        match self.slot(project.into(), configuration)? {
-            SlotControl::Project(project) => Some(project),
-            SlotControl::Launcher(_) => unreachable!("a project's slot holds a project"),
-        }
+        self.slot(project.into(), configuration)?
+            .get::<ProjectParts>()
     }
 
     pub fn project_mut(
@@ -88,14 +83,12 @@ impl DesktopControl {
         if project == ProjectId::ROOT {
             return Some(&mut self.root);
         }
-        match self.slot_mut(project.into(), configuration)? {
-            SlotControl::Project(project) => Some(project),
-            SlotControl::Launcher(_) => unreachable!("a project's slot holds a project"),
-        }
+        self.slot_mut(project.into(), configuration)?
+            .get_mut::<ProjectParts>()
     }
 
     /// Keeps the headers of `project` and of the projects around it with `slot`, as far out as each
-    /// project holds nothing else. See [`ProjectControl::move_header_on`].
+    /// project holds nothing else. See [`ProjectOperations::move_header_on`].
     pub fn move_headers_on(
         &mut self,
         project: ProjectId,
@@ -120,10 +113,8 @@ impl DesktopControl {
         launcher: LaunchProfileId,
         configuration: &RuntimeConfiguration,
     ) -> Option<&LauncherControl> {
-        match self.slot(launcher.into(), configuration)? {
-            SlotControl::Launcher(launcher) => Some(launcher),
-            SlotControl::Project(_) => unreachable!("a launcher's slot holds a launcher"),
-        }
+        self.slot(launcher.into(), configuration)?
+            .get::<LauncherParts>()
     }
 
     pub fn launcher_mut(
@@ -131,10 +122,8 @@ impl DesktopControl {
         launcher: LaunchProfileId,
         configuration: &RuntimeConfiguration,
     ) -> Option<&mut LauncherControl> {
-        match self.slot_mut(launcher.into(), configuration)? {
-            SlotControl::Launcher(launcher) => Some(launcher),
-            SlotControl::Project(_) => unreachable!("a launcher's slot holds a launcher"),
-        }
+        self.slot_mut(launcher.into(), configuration)?
+            .get_mut::<LauncherParts>()
     }
 
     pub fn instance(
@@ -250,11 +239,20 @@ impl ControlPart for DesktopControl {
 /// The desktop is the outermost level of key delivery: it owns the shortcuts that act on the
 /// desktop as a whole.
 impl KeyHandler for DesktopControl {
-    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome<DesktopCommand> {
-        let command = match Shortcut::from_input(input) {
+    fn handle_key(&self, key: &OfferedKeyInput<DesktopDomain>) -> KeyOutcome<DesktopCommand> {
+        match key.facts.shortcut {
             // Projects, launchers, and instances enter themselves; the desktop stands for the
             // root project.
-            Some(Shortcut::CommandEnter) if context.is_focused => DesktopCommand::Zoom(Zoom::Enter),
+            Some(Shortcut::CommandEnter) => KeyOutcome::Consumed(DesktopCommand::Zoom(Zoom::Enter)),
+            _ => self.handle_key_for_inner_control(key),
+        }
+    }
+
+    fn handle_key_for_inner_control(
+        &self,
+        key: &OfferedKeyInput<DesktopDomain>,
+    ) -> KeyOutcome<DesktopCommand> {
+        let command = match key.facts.shortcut {
             Some(Shortcut::Navigate(direction)) => DesktopCommand::Navigate(direction),
             Some(Shortcut::ExtendSelection(direction)) => {
                 DesktopCommand::ExtendSelection(direction)
@@ -262,11 +260,10 @@ impl KeyHandler for DesktopControl {
             Some(Shortcut::MoveSelection(direction)) => {
                 DesktopCommand::ConfigureSelection(SelectionOperation::Move(direction))
             }
-            Some(shortcut @ (Shortcut::Escape | Shortcut::CommandEscape)) => {
-                match when::pressing_escape(shortcut == Shortcut::CommandEscape, context.focus) {
+            Some(Shortcut::Escape | Shortcut::CommandEscape) => {
+                match when::pressing_escape(key.facts.selection_is_extended) {
                     PressingEscape::CollapseSelection => DesktopCommand::CollapseSelection,
                     PressingEscape::Escape => DesktopCommand::Escape,
-                    PressingEscape::PassToApplication => return KeyOutcome::Pass,
                 }
             }
             Some(Shortcut::ZoomIn) => DesktopCommand::Zoom(Zoom::In),

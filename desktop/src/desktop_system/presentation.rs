@@ -2,6 +2,7 @@ use anyhow::{Result, bail};
 
 use massive_applications::{InstanceId, ViewCreationInfo, ViewRole};
 use massive_controls::ControlPart;
+use massive_controls::layouter::Matrix;
 use massive_geometry::TransformedBox;
 use massive_instances::{InstanceManager, ViewPath};
 
@@ -143,8 +144,9 @@ impl DesktopSystem {
         let (project, rect) = self
             .selection
             .selected_rect(focused, &self.selection_context())?;
-        self.control
-            .project(project, &self.aggregates.configuration)?
-            .matrix_area_box(rect)
+        let project = self
+            .control
+            .project(project, &self.aggregates.configuration)?;
+        Matrix::area_box(&project.children, rect)
     }
 }

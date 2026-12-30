@@ -174,6 +174,21 @@ impl LayoutItemRef {
         with_tree(|tree| tree.records.target_box(self.key()))
     }
 
+    /// Returns the transform of the item relative to `other` once both have stopped animating, as of
+    /// the last layout run.
+    ///
+    /// Unlike two target boxes, it also answers while something that contains both is taken out of
+    /// the tree, such as a project that is ungrouped.
+    ///
+    /// Returns `None` when one of them is not visible or was dropped, and when one of them moved
+    /// without the other since.
+    pub(crate) fn target_transform_relative_to(self, other: LayoutItemRef) -> Option<Transform> {
+        with_tree(|tree| {
+            tree.records
+                .target_transform_relative_to(self.key(), other.key())
+        })
+    }
+
     /// Returns the item and its owners, from the inside out, up to but without `end`.
     ///
     /// Without it, finding a control would mean searching all controls inside the one that `end`

@@ -9,7 +9,7 @@
 
 use massive_geometry::Color;
 
-use crate::controls::{LauncherOperations, ProjectControl, SlotControl};
+use crate::controls::ProjectOperations;
 use crate::desktop_system::DesktopSystem;
 use crate::instance_store::InstanceKind;
 use crate::policy::colors;
@@ -28,34 +28,7 @@ impl DesktopSystem {
             .project_mut(project, configuration)
             .expect("a configured project has a control");
         let mcp_activation = McpActivation::of(project, configuration);
-        refresh_project_indicators(control, mcp_activation, configuration);
-    }
-}
-
-/// Refreshes the indicators of a project and everything below it. `mcp_activation` is the one
-/// around the project.
-///
-/// An MCP root covers its whole subtree, so what holds for a project holds for everything below it.
-/// A project that is itself an MCP root activates MCP for its subtree, even when nothing above it
-/// does.
-fn refresh_project_indicators(
-    control: &mut ProjectControl,
-    mcp_activation: McpActivation,
-    configuration: &RuntimeConfiguration,
-) {
-    let project = &configuration[control.id()];
-    let mcp_activation = match project.mcp {
-        Some(_) => McpActivation::Active,
-        None => mcp_activation,
-    };
-    control.set_header(&project_header_text(project), mcp_activation);
-    for slot in control.slots_mut() {
-        match slot {
-            SlotControl::Project(nested) => {
-                refresh_project_indicators(nested, mcp_activation, configuration);
-            }
-            SlotControl::Launcher(launcher) => launcher.set_mcp_activation(mcp_activation),
-        }
+        control.refresh_mcp_indicators(mcp_activation, configuration);
     }
 }
 

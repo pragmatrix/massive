@@ -57,7 +57,15 @@ async fn a_key_ends_at_the_first_control_that_does_not_pass_it_on() {
 
         assert_eq!(
             offer(&desktop, KeyOrder::OutermostFirst),
-            (vec!["desktop", "project", "launcher", "view"], None)
+            (
+                vec![
+                    AskedControl::ForInner("desktop"),
+                    AskedControl::ForInner("project"),
+                    AskedControl::ForInner("launcher"),
+                    AskedControl::ForItself("view"),
+                ],
+                None
+            )
         );
 
         let project = desktop.children[0.into()]
@@ -67,11 +75,24 @@ async fn a_key_ends_at_the_first_control_that_does_not_pass_it_on() {
 
         assert_eq!(
             offer(&desktop, KeyOrder::OutermostFirst),
-            (vec!["desktop", "project"], Some("project"))
+            (
+                vec![
+                    AskedControl::ForInner("desktop"),
+                    AskedControl::ForInner("project"),
+                ],
+                Some("project")
+            )
         );
         assert_eq!(
             offer(&desktop, KeyOrder::FocusedFirst),
-            (vec!["view", "launcher", "project"], Some("project"))
+            (
+                vec![
+                    AskedControl::ForItself("view"),
+                    AskedControl::ForInner("launcher"),
+                    AskedControl::ForInner("project"),
+                ],
+                Some("project")
+            )
         );
     })
     .await;
@@ -578,8 +599,16 @@ impl ControlDomain for TestDomain {
     type ZoomLevel = ();
 }
 
-/// The names of the controls that were asked for a key, in their order.
-type Asked = RefCell<Vec<&'static str>>;
+/// The controls that were asked for a key, in their order.
+type Asked = RefCell<Vec<AskedControl>>;
+
+/// The name of a control that was asked for a key, and whether the key was for that control itself
+/// or for one inside it.
+#[derive(Debug, PartialEq, Eq)]
+enum AskedControl {
+    ForItself(&'static str),
+    ForInner(&'static str),
+}
 
 /// A control with a name, a box of its own, and children that an `L` arranges.
 type TestControl<L> = Control<TestParts<L>, TestDomain>;
@@ -602,12 +631,17 @@ impl<L: ChildLayouter> ControlBehavior<TestDomain> for TestParts<L> {
         key: &OfferedKeyInput<TestDomain>,
     ) -> KeyOutcome<&'static str> {
         let name = control.content.name;
-        key.facts.borrow_mut().push(name);
-        if control.content.consumes_keys {
-            KeyOutcome::Consumed(name)
-        } else {
-            KeyOutcome::Pass
-        }
+        key.facts.borrow_mut().push(AskedControl::ForItself(name));
+        control.content.key_outcome()
+    }
+
+    fn handle_key_input_for_inner_control(
+        control: &Control<Self, TestDomain>,
+        key: &OfferedKeyInput<TestDomain>,
+    ) -> KeyOutcome<&'static str> {
+        let name = control.content.name;
+        key.facts.borrow_mut().push(AskedControl::ForInner(name));
+        control.content.key_outcome()
     }
 
     fn find_child_to_focus(
@@ -628,6 +662,14 @@ impl<L: ChildLayouter> ControlBehavior<TestDomain> for TestParts<L> {
 }
 
 impl<L: ChildLayouter> TestParts<L> {
+    fn key_outcome(&self) -> KeyOutcome<&'static str> {
+        if self.consumes_keys {
+            KeyOutcome::Consumed(self.name)
+        } else {
+            KeyOutcome::Pass
+        }
+    }
+
     fn plate(&mut self) -> &mut dyn ControlPart {
         &mut self.plate
     }
@@ -723,7 +765,7 @@ fn matrix(name: &'static str, column_count: u32) -> TestControl<Matrix> {
     children_on_plate(
         parts(name, [column_count * SLOT, SLOT]),
         input,
-        Matrix { style },
+        Matrix::new(style),
     )
 }
 

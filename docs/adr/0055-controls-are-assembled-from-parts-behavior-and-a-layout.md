@@ -211,8 +211,9 @@ instance that does not exist yet. `DesktopSystem` translates between the two:
 ### Children are boxed, and addressed by their index
 
 - A control keeps its children as `AnyControl` in one list, in the order in which its child layouter
-  gets them. A control can therefore hold children of any kind, and `SlotControl`, which only tells
-  a nested project from a launcher, goes away.
+  gets them. A control can therefore hold children of any kind, and the enum `SlotControl`, which
+  only tells a nested project from a launcher, goes away. Its name becomes the alias of the desktop
+  for the `AnyControl` of a slot.
 - A child is addressed by its `ChildIndex`, which holds until the next child is inserted or taken.
   `index_of` finds the index of a control id in a map that the list keeps in step. A map with a fast
   hasher takes about 3 ns at every size, while a search takes 10 ns for 40 children and 39 ns for
@@ -270,6 +271,10 @@ says who is asked first, and `when::offering_key` decides it for each shortcut (
 | Instance | Cmd+Enter until it is fully zoomed in, starting an instance, and closing it. Every other key while it has the focus itself. |
 | View | Every key, which it forwards to its application. |
 
+- **A control states separately what a key does while it has the focus itself, and while a control
+  inside it does.** Key delivery calls `handle_key_input` for the focused control, and
+  `handle_key_input_for_inner_control` for those around it. With one function and a flag, a control
+  that forgets to read the flag would take keys that are meant for something inside it.
 - **Key delivery ends at a focused instance.** An instance has the focus itself after a click on its
   title bar, or while its application shows no view yet. It forwards the keys it has no use for to
   itself, where they are dropped, and the input focus stays at the desktop. Otherwise plain Esc
@@ -367,13 +372,16 @@ The calculations behind these cameras move to `massive-controls` as `OverviewBou
 ### The desktop tells its controls the slot extent and the MCP activation
 
 - A control gets both through its constructor, so it is never shown without them.
-- When one of them changes, a function of the desktop walks the projects and their slots and sets
-  it, one function for each. The MCP activation is derived from the configuration on the way down.
+- When one of them changes, a function of the project sets it, here and in everything below. There
+  is one function for each, and one for the sizes of the views. The MCP activation is derived from
+  the configuration on the way down.
 - The walk ends at the launchers. A launcher passes the MCP activation on to its instances itself,
   because they always show the same one.
-- The two functions and the launcher ask every child for its type and panic on a kind of control
-  they do not know. A new kind of control can therefore not miss the MCP activation indicator, which
-  shows the user where agents can act (ADR 0036).
+- `known_slot` finds out whether a slot holds a project or a launcher, and panics on another kind.
+  It is private to the project control, so a new kind of slot changes only that file. Its functions
+  match on the result, `KnownSlotControl`, so the compiler finds each of them when that gets a new
+  variant. The launcher panics on a child that is no instance. A new kind of control can therefore
+  not miss the MCP activation indicator, which shows the user where agents can act (ADR 0036).
 
 ### Where an entrance starts is calculated by the layout run
 
@@ -467,8 +475,19 @@ pub trait ControlBehavior<D: ControlDomain>: Debug + Send + Sized + 'static {
     /// Any child layouter with the same inputs can arrange the children.
     type ChildLayouter: ChildLayouter + ?Sized;
 
-    /// Decides what a key does while this control or something inside it has the focus.
+    /// Decides what a key does while this control has the focus itself.
     fn handle_key_input(
+        _control: &Control<Self, D>,
+        _key: &OfferedKeyInput<D>,
+    ) -> KeyOutcome<D::Command> {
+        KeyOutcome::Pass
+    }
+
+    /// Decides what a key does while a control inside this one has the focus.
+    ///
+    /// Without it, a shortcut such as the one that starts an instance would not work while an
+    /// application has the focus.
+    fn handle_key_input_for_inner_control(
         _control: &Control<Self, D>,
         _key: &OfferedKeyInput<D>,
     ) -> KeyOutcome<D::Command> {
@@ -523,11 +542,9 @@ pub enum Hittability {
     AllButItself,
 }
 
-/// A key that a control may consume.
+/// A key that a control may consume, together with the key facts.
 pub struct OfferedKeyInput<'a, D: ControlDomain> {
     pub input: &'a KeyInput,
-    /// Whether the control that is asked has the keyboard focus itself.
-    pub is_focused: bool,
     pub facts: &'a D::KeyFacts,
 }
 
@@ -629,6 +646,12 @@ pub trait AnyControl<D: ControlDomain>: ControlPart + Any + Debug + Send {
 
     /// See [`ControlBehavior::handle_key_input`].
     fn handle_key_input(&self, key: &OfferedKeyInput<D>) -> KeyOutcome<D::Command>;
+
+    /// See [`ControlBehavior::handle_key_input_for_inner_control`].
+    fn handle_key_input_for_inner_control(
+        &self,
+        key: &OfferedKeyInput<D>,
+    ) -> KeyOutcome<D::Command>;
 
     /// See [`ControlBehavior::camera`].
     fn camera(
@@ -1154,6 +1177,13 @@ impl LayoutItemRef {
 
     /// Returns the size the item asks for, or `None` before the first run of an arrangement.
     pub fn measured(self) -> Option<MeasuredLayout<3>>;
+
+    /// Returns the transform of the item relative to `other` once both have stopped animating, as
+    /// of the last layout run.
+    ///
+    /// It also answers while something that contains both is taken out of the tree, such as a
+    /// project whose header fades out on one of its slots.
+    pub(crate) fn target_transform_relative_to(self, other: LayoutItemRef) -> Option<Transform>;
 }
 
 /// A layout item and its owners, from the inside out.
@@ -1339,7 +1369,9 @@ impl DesktopSystem {
 
 `DesktopParts`, `LauncherParts`, and `InstanceParts` follow the same pattern as `ProjectParts`.
 Functions that need the children, such as inserting an instance, belong to a trait of their own, such
-as `LauncherOperations`, because only `massive-controls` can add methods to `Control`.
+as `LauncherOperations` or `ProjectOperations`, because only `massive-controls` can add methods to
+`Control`. `ProjectOperations` finds a slot with a search for its content. A function that visits
+every slot or instance walks the controls instead, because a search for each would be quadratic.
 `DesktopParts` has a `Viewport`, a part as large as the window, to which the badge is anchored.
 
 A project is assembled like this:
@@ -1348,22 +1380,21 @@ A project is assembled like this:
 impl ProjectParts {
     pub fn assemble(
         id: ProjectId,
-        header: TitleBar,
-        matrix: Matrix,
-        input: SlotsInput,
+        header_text: &str,
+        mcp_activation: McpActivation,
+        slots: SlotsInput,
     ) -> ProjectControl {
+        let style = /* the header's colors and measures */;
+        let parts = Self { id, header: TitleBar::new(style, header_text) };
         let padding = [project::PADDING, project::PADDING, 0];
         let layout = ControlLayout::stacked(
-            VStack {
-                spacing: project::HEADER_SPACING,
-                padding: (padding, padding).into(),
-            },
+            VStack::new(project::HEADER_SPACING, (padding, padding)),
             [
                 ControlLayoutMember::part(Self::header),
-                ControlLayoutMember::children(matrix),
+                ControlLayoutMember::children(Matrix::new(/* the spacing of the slots */)),
             ],
         );
-        assemble_control(Self { id, header }, input, layout)
+        assemble_control(parts, slots, layout)
     }
 }
 ```
@@ -1398,14 +1429,14 @@ pub fn offering_key(shortcut: Option<Shortcut>) -> KeyOrder;
 | `Matrix`, `Visor` as arrangement layouters | child layouters in `massive-controls` |
 | `instance_manager.rs`, `hosted_view.rs`, `view_state.rs` | `massive-instances`, with `HeldKeys` in `massive-input` |
 | `LauncherControl::entry_from`, `InstanceControl::size` | `LayoutItem::enter_from` |
-| `SlotControl` | `AnyControl` |
+| The enum `SlotControl` | `AnyControl` |
 | The finders of `DesktopControl` | `control_of`, `Control::find_control` |
 | `DesktopTopology` as `PathResolver` | the outermost `Control` as `PathResolver` |
 
 `DesktopSystem` keeps the keyboard focus, the zoom level, the navigation column, the selection, the
-animated camera, and planning and applying commands. It also keeps the functions that go through the
-control tree for it: `refresh_project_indicators`, `set_slot_extent`, and `sync_layout_focus`, which
-expands the visor with the focused instance.
+animated camera, and planning and applying commands. It also keeps `sync_layout_focus`, which
+expands the visor with the focused instance. The functions that go through all projects,
+`refresh_mcp_indicators`, `set_slot_extent`, and `set_view_sizes`, are operations of the project.
 
 These dependencies are new. An application that builds massive's crates in a workspace of its own
 adds the new entries of `[workspace.dependencies]` there, too.
@@ -1483,6 +1514,10 @@ of its own in this design.
 - A new slot extent or MCP activation is a walk of the desktop. It took 0.13 µs in a throwaway model
   of today's controls with 200 launchers (2026-12-28). It is estimated to take about the same, and
   no benchmark measures it yet.
+- Cameras and view sizes walk the controls from step 5 on. With 200 instances on one launcher, the
+  camera on the project takes 19 µs instead of 45 µs, and new view sizes 6.6 µs instead of 28 µs.
+  Grouping 200 slots takes about 160 µs instead of 140 µs, because it searches each of them
+  (2026-12-30, Apple M4, release build).
 - Each migration step runs the benchmark again.
 
 ## Implementation plan
@@ -1516,19 +1551,22 @@ Then:
    that are not the desktop's.
 2. **View**, 3. **instance**, 4. **launcher**, 5. **project**, each from the inside out.
    `DesktopDomain` comes with the view, whose control needs a domain, and has no key facts yet.
-   `DesktopKeyFacts` and `InstanceOrigin` come with the instance. `selection_is_extended` follows in
-   step 6, because only the desktop reads it. Until step 6, one `KeyHandler` serves all assembled
-   controls. It only asks the behavior, so that the key rules exist once, and key delivery drops a
-   key that an instance forwards to itself. `FocusTargets` asks the behavior of the launcher and
-   `ZoomGeometry` those of the launcher and the instance, so the center instance leaves the instance
-   store in step 4. Until step 6, `InstanceState::view` stays as the bare id of the shown view,
-   because `DesktopTopology` needs it for the focus path and does not see the controls. A check in
-   tests and debug builds compares it with the hosted view. The desktop also keeps setting a
-   `DesktopTarget` as the hit target of each migrated control's layout item until then.
-   `assemble_control` sets the control's id there, and the old hit test panics when it reads
-   anything but a `DesktopTarget`. The hit target of a view is cleared while it shows nothing, so
-   that a ray passes through it to the instance. A slot that moves within its project gets another
-   layout input with `set_input`, because `take` forgets that the child had the focus.
+   `DesktopKeyFacts` and `InstanceOrigin` come with the instance. The key order and
+   `selection_is_extended` come with the project, because only the key order lets the innermost
+   project take Cmd+A, and the desktop then no longer has to be told who has the focus. Until step
+   6, one `KeyHandler` serves all assembled controls. It only asks the behavior, so that the key
+   rules exist once, and key delivery drops a key that an instance forwards to itself.
+   `FocusTargets` asks the behavior of the launcher and `ZoomGeometry` those of the project, the
+   launcher, and the instance, so the center instance leaves the instance store in step 4. A project
+   names its child to focus from step 6 on, because `NavigationState` remembers slots until then.
+   Until step 6, `InstanceState::view` stays as the bare id of the shown view, because
+   `DesktopTopology` needs it for the focus path and does not see the controls. A check in tests and
+   debug builds compares it with the hosted view. The desktop also keeps setting a `DesktopTarget`
+   as the hit target of each migrated control's layout item until then. `assemble_control` sets the
+   control's id there, and the old hit test panics when it reads anything but a `DesktopTarget`. The
+   hit target of a view is cleared while it shows nothing, so that a ray passes through it to the
+   instance. A slot that moves within its project gets another layout input with `set_input`,
+   because `take` forgets that the child had the focus.
 6. **Desktop.** `DesktopSystem` holds the assembled `DesktopControl`. Keys, focus, arrow keys, hits,
    and cameras switch to it and to control ids. `control_of`, `target_of`, and `focused_target` are
    added, and the modules under "What moves where" are deleted. `ControlPart::layout_item` is
@@ -1580,6 +1618,7 @@ In `massive-desktop`:
   call `focused_target`. Any other test that has to change shows a gap in this ADR.
 - `the_header_of_the_outer_project_takes_the_place_of_the_ungrouped_one` describes a header that
   moves and starts enlarged, and checks what is drawn.
+- The camera on a project moves back for the instances of an expanded visor that reach beyond it.
 - The pointer over empty space hits the desktop, also while a button that was pressed there is held.
 - After two slots were swapped, Zoom In on a project without a remembered child goes to the one that
   is first now.
@@ -1617,8 +1656,8 @@ In `massive-desktop`:
 - A new kind of control is added in one place. The desktop system changes for new commands, and for
   a control that shows the MCP activation or depends on the slot extent.
 - What a control does is found in one file, next to what it shows.
-- A control inside a box is no longer checked at compile time. Asking for the wrong type of a child
-  returns `None`, where the enum `SlotControl` made the compiler find every case.
+- A control inside a box is no longer checked at compile time. A kind of slot that `known_slot` does
+  not know is found only when the desktop runs.
 - Each control with operations that need more than its parts has a trait for them, which every
   caller has to import.
 - An index of a child must not be kept, because the next insert or take can make it name another

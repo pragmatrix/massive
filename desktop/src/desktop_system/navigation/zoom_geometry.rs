@@ -2,14 +2,16 @@
 //! from where layout put it, plus the project and slot lookups that decide what is framed.
 
 use massive_applications::InstanceId;
-use massive_controls::{CameraContext, ControlBehavior, OverviewBounds, box_corners};
+use massive_controls::{CameraContext, ControlBehavior, box_corners};
 use massive_geometry::{PixelCamera, Size, SizePx, TransformedBox};
 
-use crate::controls::{DesktopControl, DesktopDomain, InstanceParts, LauncherParts};
+use crate::controls::{
+    DesktopControl, DesktopDomain, InstanceParts, LauncherParts, ProjectOperations, ProjectParts,
+};
 use crate::desktop_system::topology::DesktopTopology;
 use crate::desktop_system::{DesktopTarget, ZoomLevel};
 use crate::policy::constants::camera;
-use crate::projects::{LaunchProfileId, ProjectId, ProjectSlot, SlotContent};
+use crate::projects::{ProjectId, ProjectSlot, SlotContent};
 
 /// Resolves where the camera points for a zoom level, from where layout put the targets.
 #[derive(Debug)]
@@ -62,30 +64,24 @@ impl<'a> ZoomGeometry<'a> {
         level: ZoomLevel,
     ) -> PixelCamera {
         let Some((content, slot)) = self.slot_of(target) else {
-            return self.camera_for_project(self.project_of(target));
+            return self
+                .camera_for_project(self.project_of(target), None, ZoomLevel::Focus)
+                .expect("a live project must have a camera");
         };
 
-        match level.normalized(target.is_instance_target()) {
+        let camera = match level.normalized(target.is_instance_target()) {
             ZoomLevel::Focus if target.is_instance_target() => {
                 let instance = target
                     .instance()
                     .expect("an instance target belongs to an instance");
                 self.camera_for_instance(instance)
-                    .expect("a focused instance has been laid out")
             }
-            ZoomLevel::Focus | ZoomLevel::Slot => self
-                .camera_for_slot(content)
-                .expect("a configured project slot must have a camera"),
-            ZoomLevel::Row => {
-                let bounds = self
-                    .matrix_row_bounds_for_project(slot.project, slot.position.row)
-                    .expect("a row containing the focused target must have bounds");
-                bounds
-                    .camera(self.window_size)
-                    .expect("a row containing the focused target must have a camera")
+            ZoomLevel::Focus | ZoomLevel::Slot => self.camera_for_slot(content),
+            level @ (ZoomLevel::Row | ZoomLevel::Project) => {
+                self.camera_for_project(slot.project, Some(content), level)
             }
-            ZoomLevel::Project => self.camera_for_project(slot.project),
-        }
+        };
+        camera.expect("a focused target has been laid out and has a camera")
     }
 
     /// The camera that frames an extended selection, its `outline`, with a margin around it (ADR
@@ -107,10 +103,17 @@ impl<'a> ZoomGeometry<'a> {
         a.joined(&b, self.window_size)
     }
 
-    fn camera_for_project(&self, project: ProjectId) -> PixelCamera {
-        self.project_bounds(project)
-            .camera(self.window_size)
-            .expect("a live project must have camera bounds")
+    /// Computes the camera that `project` answers with at `level`, while `focused_slot`, one of its
+    /// slots, or the project itself has the focus.
+    fn camera_for_project(
+        &self,
+        project: ProjectId,
+        focused_slot: Option<SlotContent>,
+        level: ZoomLevel,
+    ) -> Option<PixelCamera> {
+        let project = self.control.project(project, self.topology.configuration)?;
+        let focused_child = focused_slot.and_then(|content| project.index_of_slot(content));
+        ProjectParts::camera(project, focused_child, &self.camera_context(level))
     }
 
     fn camera_for_instance(&self, instance: InstanceId) -> Option<PixelCamera> {
@@ -137,60 +140,7 @@ impl<'a> ZoomGeometry<'a> {
                     .launcher(launcher, self.topology.configuration)?;
                 LauncherParts::camera(launcher, None, &self.camera_context(ZoomLevel::Slot))
             }
-            SlotContent::Project(nested) => {
-                // Parent slots contain the project's full presented subtree.
-                self.project_bounds(nested).camera(self.window_size)
-            }
+            SlotContent::Project(nested) => self.camera_for_project(nested, None, ZoomLevel::Slot),
         }
-    }
-
-    /// The bounds of the matrix row, every assigned slot of that row included — a project-assigned
-    /// slot widens it like a launcher does.
-    fn matrix_row_bounds_for_project(
-        &self,
-        project_id: ProjectId,
-        row: u32,
-    ) -> Option<OverviewBounds> {
-        self.topology
-            .configuration
-            .ordered_slots_of(project_id)
-            .filter(|(position, _)| position.row == row)
-            .map(|(_, content)| self.target_bounds(content.target()))
-            .reduce(OverviewBounds::joined)
-    }
-
-    /// Returns the bounds of a project with everything in it. Instances on an expanded visor reach
-    /// beyond it.
-    fn project_bounds(&self, project: ProjectId) -> OverviewBounds {
-        self.topology
-            .configuration
-            .ordered_slots_of(project)
-            .map(|(_, content)| match content {
-                SlotContent::Project(nested) => self.project_bounds(nested),
-                SlotContent::Launcher(launcher) => self.launcher_bounds(launcher),
-            })
-            .fold(self.target_bounds(project), OverviewBounds::joined)
-    }
-
-    fn launcher_bounds(&self, launcher: LaunchProfileId) -> OverviewBounds {
-        self.topology
-            .instances
-            .of_launcher(launcher)
-            .iter()
-            .map(|&instance| self.target_bounds(instance))
-            .fold(self.target_bounds(launcher), OverviewBounds::joined)
-    }
-
-    fn target_bounds(&self, target: impl Into<DesktopTarget>) -> OverviewBounds {
-        OverviewBounds::of(&self.target_box(target))
-    }
-
-    /// Returns where `target` is once its animations have ended.
-    fn target_box(&self, target: impl Into<DesktopTarget>) -> TransformedBox {
-        self.control
-            .layout_item_of(target.into(), self.topology)
-            .and_then(|item| item.target_box())
-            .expect("the camera frames only what has been laid out")
-            .bounds
     }
 }

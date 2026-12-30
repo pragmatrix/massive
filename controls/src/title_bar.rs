@@ -130,12 +130,14 @@ impl TitleBar {
     /// The control of the bar must follow `leader` from that run on, so that the bar stays with it.
     pub fn move_on(&self, leader: LayoutItemRef) {
         let bar = self.item.to_ref();
-        let Some(old_place) = place_on(bar, leader) else {
+        let Some(old_place) = bar.target_transform_relative_to(leader) else {
             return;
         };
         // The closure runs at the end of the frame, when the layout run has placed the bar.
         self.movement.modify(move |movement, context| {
-            let (Some(new_place), Some(new_box)) = (place_on(bar, leader), bar.target_box()) else {
+            let (Some(new_place), Some(new_box)) =
+                (bar.target_transform_relative_to(leader), bar.target_box())
+            else {
                 return;
             };
             movement.animated_box.move_from(
@@ -154,10 +156,10 @@ impl TitleBar {
     /// one with the highest `nesting_depth` covers the others. `nesting_depth` is the number of
     /// controls with a title bar that contain the control of this bar.
     ///
-    /// It is dropped at once when it or `parent` is not visible, when one of them got a new parent
-    /// or anchor since the last layout run, or when the transaction snaps.
+    /// It is dropped at once when it or `parent` is not visible, when one of them moved without the
+    /// other since the last layout run, or when the transaction snaps.
     pub fn fade_out_on(mut self, parent: LayoutItemRef, nesting_depth: usize) {
-        let Some(place) = place_on(self.item.to_ref(), parent) else {
+        let Some(place) = self.item.to_ref().target_transform_relative_to(parent) else {
             return;
         };
         let place_location = place
@@ -248,17 +250,6 @@ impl TitleBarMovement {
         }
         self.background.set_shapes([shape].into());
     }
-}
-
-/// Returns where `bar` is on `other` once both have stopped animating.
-///
-/// Returns `None` when one of them is not visible or was dropped, or got a new parent or anchor
-/// since the last layout run.
-fn place_on(bar: LayoutItemRef, other: LayoutItemRef) -> Option<Transform> {
-    let visible_box = |item: LayoutItemRef| item.target_box().filter(|item| item.visible);
-    let bar_box = visible_box(bar)?.bounds;
-    let other_box = visible_box(other)?.bounds;
-    Some(other_box.pivoted_at_origin().inverse() * bar_box.pivoted_at_origin())
 }
 
 /// Returns the size a bar of `style` asks for to show `text`.
