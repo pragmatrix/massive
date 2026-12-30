@@ -43,7 +43,8 @@ pub struct KeyLevel<'a> {
 
 #[derive(Debug)]
 enum KeyDelivery {
-    /// The key fell off the end of the path.
+    /// No level had a use for the key, or an instance that has the focus itself kept it from the
+    /// desktop.
     Dropped,
     Consumed(DesktopCommand),
     /// The key reached the application behind `view`.
@@ -155,14 +156,16 @@ fn offer_key_to_levels(
             KeyOutcome::Pass => {}
             KeyOutcome::Consumed(command) => return KeyDelivery::Consumed(command),
             KeyOutcome::Forward(event) => {
-                let DesktopTarget::View(instance, view) = level.target else {
-                    // An instance forwards the keys it has no use for to itself.
-                    return KeyDelivery::Dropped;
-                };
-                return KeyDelivery::Forwarded {
-                    instance,
-                    view,
-                    event,
+                return match level.target {
+                    DesktopTarget::View(instance, view) => KeyDelivery::Forwarded {
+                        instance,
+                        view,
+                        event,
+                    },
+                    // An instance that has the focus itself forwards a key only to keep it from the
+                    // desktop.
+                    DesktopTarget::Instance(_) => KeyDelivery::Dropped,
+                    _ => unreachable!("only instances and views forward keys"),
                 };
             }
         }

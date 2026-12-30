@@ -279,6 +279,8 @@ impl ControlBehavior<DesktopDomain> for LauncherParts {
 
     /// Finds the center instance of the visor. While there is none, an arrow key finds the one at
     /// the edge the focus comes from, and any other reason the first one.
+    ///
+    /// Returns `None` on Zoom In, which ends at the launcher, and while there are no instances.
     fn find_child_to_focus(launcher: &LauncherControl, reason: FocusReason) -> Option<ChildIndex> {
         let children = &launcher.children;
         let last = children.len().checked_sub(1)?;
@@ -286,10 +288,11 @@ impl ControlBehavior<DesktopDomain> for LauncherParts {
             return None;
         }
         if let Some(center) = children.control_input().center {
-            return launcher
+            let index = launcher
                 .instances()
                 .position(|instance| instance.content.id() == center)
-                .map(ChildIndex::from);
+                .expect("the center of a visor is one of its children");
+            return Some(index.into());
         }
         let at_edge = match reason {
             FocusReason::Moving(Direction::Left) => last,

@@ -2,8 +2,11 @@ use massive_applications::{AccessScope, McpConfiguration};
 
 use super::lookups::width_of;
 use super::rendered_scene::RenderedScene;
+use super::snap_scopes::drawn_title_bar_color;
+use super::tools::configure_mcp;
 use super::*;
 use crate::controls::ProjectControl;
+use crate::policy::colors;
 
 /// Cmd+N inserts between the focused launcher and its right neighbour, which shifts on, and the
 /// new launcher takes the focus.
@@ -867,6 +870,32 @@ async fn mcp_is_configured_only_from_outside_every_mcp_root_and_roots_never_nest
             Some(observe.clone())
         );
 
+        Ok(())
+    })
+    .await
+}
+
+/// A project that becomes an MCP root shows it on the title bars of the instances that already run
+/// inside it, so that the user sees where agents can act (ADR 0036).
+#[tokio::test]
+async fn enabling_mcp_on_a_project_colors_its_running_instances() -> Result<()> {
+    with_desktop_context(async {
+        let frame = massive_applications::begin_frame();
+        let NestedSiblings {
+            mut system,
+            mut instance_manager,
+            instance_a,
+            ..
+        } = nested_siblings()?;
+        drop(frame.submission::<SceneChange>());
+        let title_bar_size = system.title_bar_box(instance_a).bounds.size;
+
+        let frame = massive_applications::begin_frame();
+        configure_mcp(&mut system, &mut instance_manager, "/labs-a", &[])?;
+        assert_eq!(
+            drawn_title_bar_color(frame, title_bar_size),
+            Some(colors::mcp::PRIMARY_TITLE_BAR_BACKGROUND)
+        );
         Ok(())
     })
     .await

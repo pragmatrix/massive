@@ -269,7 +269,7 @@ async fn a_setup_transaction_that_reparents_allocates_no_animation_time() -> Res
 
 /// Submits `frame` and returns the color its submission last draws a background of `size` with,
 /// or `None` if the submission draws no such background.
-fn drawn_title_bar_color(frame: Frame, size: Size3) -> Option<Color> {
+pub fn drawn_title_bar_color(frame: Frame, size: Size3) -> Option<Color> {
     drawn_backgrounds(frame)
         .filter_map(|rect| (Size3::planar(rect.rect.size()) == size).then_some(rect.color))
         .next_back()

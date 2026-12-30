@@ -199,6 +199,50 @@ async fn an_arrow_key_enters_a_visor_without_a_center_at_the_near_edge() -> Resu
     .await
 }
 
+/// An arrow key enters a visor at its center instance, whichever side the focus comes from. Another
+/// instance that stops doesn't change that.
+#[tokio::test]
+async fn an_arrow_key_enters_a_visor_at_its_center_instance() -> Result<()> {
+    with_desktop_context(async {
+        let frame = massive_applications::begin_frame();
+        for (from, direction) in [("left", Direction::Right), ("right", Direction::Left)] {
+            let (mut system, receiver) = system_from(LAUNCHER_ROW_CONFIG);
+            let mut instance_manager = instance_manager(&receiver);
+            replay_boot(&mut system, &mut instance_manager)?;
+            let middle = launcher_named(&system, "middle");
+            let mut instances = Vec::new();
+            for position in 0..4 {
+                instances.push(start_instance(
+                    &mut system,
+                    &mut instance_manager,
+                    middle,
+                    position,
+                )?);
+            }
+            let center = DesktopTarget::Instance(instances[1]);
+
+            for target in [center, launcher_named(&system, from).into()] {
+                system.transact(
+                    set_focus(Some(target), KeyboardFocusReason::InputTransition),
+                    &mut instance_manager,
+                    TransactionEffectsMode::Setup,
+                )?;
+            }
+            for command in [
+                DesktopCommand::StopInstance(instances[3]),
+                DesktopCommand::Navigate(direction),
+            ] {
+                run(&mut system, &mut instance_manager, command)?;
+            }
+            assert_eq!(system.keyboard_focus.focused(), Some(center), "from {from}");
+        }
+
+        drop(frame.submission::<SceneChange>());
+        Ok(())
+    })
+    .await
+}
+
 const LAUNCHER_ROW_CONFIG: &str = r#"
     startup "/left"
     launcher left at="0,0"

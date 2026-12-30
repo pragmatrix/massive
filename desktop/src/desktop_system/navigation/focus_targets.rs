@@ -1,5 +1,5 @@
-//! Focus landing: which target keyboard focus lands on when a slot, launcher or project is
-//! entered without a direction (ADR 0018). Shared by zoom and slot removal.
+//! Focus landing: which target the keyboard focus lands on when a slot, launcher or project is
+//! entered (ADR 0018). Shared by zoom, slot removal, and, for launchers, arrow keys.
 
 use massive_controls::{ControlBehavior, FocusReason};
 
