@@ -85,6 +85,9 @@ impl InstanceParts {
             background_color: colors::instance::BACKGROUND,
         };
         let mut view = HostedView::assemble(view_size, root, view_style);
+        // A control starts with its `ControlId` as hit target, but the desktop's hit test expects a
+        // `DesktopTarget` and panics otherwise, until step 6 of ADR 0055. Without a target, a ray
+        // passes through to the instance.
         view.layout_item_mut().clear_hit_target();
         instance.children.insert_at(0.into(), (), view);
         instance
@@ -185,13 +188,19 @@ pub trait InstanceOperations: BorrowMut<InstanceControl> {
     ///
     /// Fails when the instance does not show `view`.
     fn apply_view_change(&mut self, view: ViewId, change: ViewChange) -> Result<()> {
-        let new_title = match &change {
-            ViewChange::SetTitle(title) => Some(title.clone()),
-            _ => None,
-        };
-        self.view_mut().content.apply_change(view, change)?;
-        if let Some(title) = new_title {
-            self.borrow_mut().content.set_view_title(&title);
+        let is_new_title = matches!(change, ViewChange::SetTitle(_));
+        let Control {
+            content: parts,
+            children,
+            ..
+        } = self.borrow_mut();
+        let hosted_view = &mut children[0.into()]
+            .get_mut::<HostedView>()
+            .expect("the child of an instance is its hosted view")
+            .content;
+        hosted_view.apply_change(view, change)?;
+        if is_new_title && let Some(window_state) = hosted_view.window_state() {
+            parts.set_view_title(&window_state.title);
         }
         Ok(())
     }
@@ -203,9 +212,6 @@ impl ControlBehavior<DesktopDomain> for InstanceParts {
     type ChildLayouter = SingleChild;
 
     /// Takes the shortcuts of an instance, and every other key while it has the focus itself.
-    ///
-    /// It forwards those other keys to itself, where they are dropped. Otherwise, Esc would leave an
-    /// instance whose title bar was clicked, and Cmd+A would select all slots.
     fn handle_key_input(
         instance: &InstanceControl,
         key: &OfferedKeyInput<DesktopDomain>,
@@ -232,13 +238,16 @@ impl ControlBehavior<DesktopDomain> for InstanceParts {
         }
 
         if key.is_focused {
+            // Dropped here. Otherwise, Esc would leave an instance whose title bar was clicked, and
+            // Cmd+A would select all slots.
             KeyOutcome::Forward(key.input.view_event().clone())
         } else {
             KeyOutcome::Pass
         }
     }
 
-    /// Shows the instance pixel by pixel when fully zoomed in, also while its view has the focus.
+    /// Computes the camera that shows the instance pixel by pixel when fully zoomed in, also while
+    /// its view has the focus.
     fn camera(
         instance: &InstanceControl,
         _focused_child: Option<ChildIndex>,
@@ -254,7 +263,8 @@ impl ControlBehavior<DesktopDomain> for InstanceParts {
         Some(pixel_perfect_camera(target.bounds.transform))
     }
 
-    /// Passes the focus on to the view, unless none is shown. Zoom In ends at the instance.
+    /// Finds the shown view, or returns `None` when there is none or on Zoom In, which ends at the
+    /// instance.
     fn find_child_to_focus(instance: &InstanceControl, reason: FocusReason) -> Option<ChildIndex> {
         match reason {
             FocusReason::ZoomingIn => None,

@@ -75,21 +75,60 @@ async fn the_pointer_finds_a_view_but_the_instance_behind_its_title_bar() -> Res
         deliver_view(&mut system, &mut instance_manager, instance)?;
         let view = system.view_of(instance).expect("the view was delivered");
 
-        let geometry = RenderGeometry::new(system.window_state.inner_size, *system.camera.target());
-        let hit_at_center_of = |shown: TargetBox| {
-            let transform = shown.bounds.pivoted_at_origin().to_matrix4();
-            let center = geometry
-                .project_to_surface(shown.bounds.size.center(), &transform, shown.space)
-                .expect("the camera shows the focused instance");
-            let hit_tester =
-                HitTester::new(&system.control, system.aggregates.topology(), &geometry);
-            let (target, _) = hit_tester.hit_test(center, None)?;
-            Some(target)
-        };
         let view = DesktopTarget::View(instance, view);
-        assert_eq!(hit_at_center_of(system.target_box(view)), Some(view));
         assert_eq!(
-            hit_at_center_of(system.title_bar_box(instance)),
+            target_at_center_of(&system, system.target_box(view)),
+            Some(view)
+        );
+        assert_eq!(
+            target_at_center_of(&system, system.title_bar_box(instance)),
+            Some(DesktopTarget::Instance(instance))
+        );
+
+        drop(frame.submission::<SceneChange>());
+        Ok(())
+    })
+    .await
+}
+
+/// A click on the space that an instance keeps for its view selects the instance, before the
+/// application created the view and after it destroyed it.
+#[tokio::test]
+async fn the_pointer_finds_the_instance_while_no_view_is_shown() -> Result<()> {
+    with_desktop_context(async {
+        let frame = massive_applications::begin_frame();
+        let (mut system, mut instance_manager, launcher) = fullscreen_system(CONFIG)?;
+        let instance = start_instance(&mut system, &mut instance_manager, launcher, 0)?;
+        let target_at_view = |system: &DesktopSystem| {
+            let view_box = system
+                .instance_control(instance)
+                .view()
+                .id()
+                .layout_item()
+                .target_box()
+                .expect("the hosted view is placed");
+            target_at_center_of(system, view_box)
+        };
+        assert_eq!(
+            target_at_view(&system),
+            Some(DesktopTarget::Instance(instance))
+        );
+
+        deliver_view(&mut system, &mut instance_manager, instance)?;
+        let view = system.view_of(instance).expect("the view was delivered");
+        assert_eq!(
+            target_at_view(&system),
+            Some(DesktopTarget::View(instance, view))
+        );
+
+        submit(
+            &mut system,
+            &mut instance_manager,
+            instance,
+            InstanceChange::DestroyView(view),
+        )?;
+        assert_eq!(
+            target_at_view(&system),
             Some(DesktopTarget::Instance(instance))
         );
 
@@ -432,4 +471,16 @@ async fn an_event_for_a_removed_launcher_is_dropped() -> Result<()> {
         Ok(())
     })
     .await
+}
+
+/// Returns the target that the pointer finds at the center of `shown`.
+fn target_at_center_of(system: &DesktopSystem, shown: TargetBox) -> Option<DesktopTarget> {
+    let geometry = RenderGeometry::new(system.window_state.inner_size, *system.camera.target());
+    let transform = shown.bounds.pivoted_at_origin().to_matrix4();
+    let center = geometry
+        .project_to_surface(shown.bounds.size.center(), &transform, shown.space)
+        .expect("the camera shows the focused instance");
+    let hit_tester = HitTester::new(&system.control, system.aggregates.topology(), &geometry);
+    let (target, _) = hit_tester.hit_test(center, None)?;
+    Some(target)
 }

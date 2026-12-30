@@ -122,9 +122,9 @@ decide it.
   has to react to events or keys becomes a control. Its struct stays the same and gains a
   `ControlBehavior`, and the field that holds it becomes a `Control<TitleBar, _>`. The layout of the
   control around it does not change, because both are parts.
-- Such a control in a field has an id like any other, but the walks do not find it, because it is
-  not one of the `children`. A function that makes them find it is built together with the first
-  title bar that needs it, not before.
+- Such a control in a field has an id like any other, but no walk finds it and no ray hits it,
+  because it is not one of the `children`. A function that makes the walks find it is built together
+  with the first title bar that needs it, not before.
 - A part is never replaced by another one, because the new one would not be in the layout. On
   ungrouping, for example, the header of the outer project moves to its new place instead of being
   created again there (`ProjectOperations::move_header_on`). It does so only when the outer project
@@ -1518,10 +1518,11 @@ Then:
    then, `InstanceState::view` stays as the bare id of the shown view, because `DesktopTopology`
    needs it for the focus path and does not see the controls. A check in tests and debug builds
    compares it with the hosted view. The desktop also keeps setting a `DesktopTarget` as the hit
-   target of each migrated control's layout item until then, because the old hit test expects one. A
-   view has none while it shows nothing, so that a ray passes through it to the instance. A slot
-   that moves within its project gets another layout input with `set_input`, because `take` forgets
-   that the child had the focus.
+   target of each migrated control's layout item until then. `assemble_control` sets the control's
+   id there, and the old hit test panics when it reads anything but a `DesktopTarget`. The hit
+   target of a view is cleared while it shows nothing, so that a ray passes through it to the
+   instance. A slot that moves within its project gets another layout input with `set_input`,
+   because `take` forgets that the child had the focus.
 6. **Desktop.** `DesktopSystem` holds the assembled `DesktopControl`. Keys, focus, arrow keys, hits,
    and cameras switch to it and to control ids. `control_of`, `target_of`, and `focused_target` are
    added, and the modules under "What moves where" are deleted. `ControlPart::layout_item` is
@@ -1579,6 +1580,9 @@ In `massive-desktop`:
 - Hiding a focused view moves the focus to its instance.
 - A second view stops only the instance that asked for it, and a view that is created after its
   instance was stopped is ignored.
+- The pointer over the place of a view hits the instance, before the view is created and after it is
+  destroyed.
+- An instance started from another one gets the parameters of that one, and an assistant gets none.
 - An instance that is started takes the focus, although the change of the focus was planned before
   the instance had a control.
 - After a click on an instance's title bar, plain Esc and Cmd+A do nothing.
@@ -1716,8 +1720,9 @@ In `massive-desktop`:
 ## Follow-ups
 
 - Operations as methods of the parts struct with `self: &mut Control<Self, D>`, instead of a trait
-  for each control. Stable Rust does not allow it yet (E0658, 2026-12-29). The calls would stay the
-  same.
+  for each control. Stable Rust does not allow it, because a control does not dereference to its
+  parts (E0307, Rust 1.101.0, 2026-12-30). It needs the unstable feature `arbitrary_self_types`,
+  with which `Control` can implement `Receiver` instead of `Deref`. The calls would stay the same.
 - Walks that find a control that is held in a field, with the first title bar that reacts.
 - Hit targets without a value, because after step 6 no control uses the value any more.
 - The rest of what every desktop needs, in [ADR 0056](0056-what-every-desktop-needs-is-reusable.md).

@@ -41,7 +41,9 @@ control assembler creates the arrangements. The trait `Control` becomes `Control
 parent's header moves to its new place on the first moved slot, as in a grouping, when the parent
 holds nothing else. The headers of the projects around it follow under the same condition.
 `ProjectControl::take_over_header` and `TitleBar::fade_out_toward` go away. An item that is not
-visible takes a new size without animating it.
+visible takes a new size without animating it. The title, cursor, IME area, and held keys of a view
+are in its `HostedView` instead of `InstanceState`. The title bar and a `HostedView` that shows no
+view have no hit target, so a ray passes through them to the instance.
 
 `LayoutItem::owned_by`, `set_hit_layer`, and `set_clips_contained_hits` were removed on 2026-12-29,
 because no control used them. An outpost names its owner only in `anchor_outpost`, coplanar hits are

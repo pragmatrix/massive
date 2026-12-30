@@ -83,36 +83,28 @@ impl DesktopSystem {
                     kind,
                     focus,
                 } = *start;
-                let (launcher, parameters) = match origin {
+                let (launcher, parameters, originator) = match origin {
+                    // An instance an agent starts names its launcher, so it does not appear next
+                    // to, or animate out of, the instance the user works in, which may lie outside
+                    // the agent's MCP root.
                     InstanceOrigin::Launcher(launcher) => {
-                        (launcher, &self.aggregates.configuration[launcher].params)
+                        let parameters = &self.aggregates.configuration[launcher].params;
+                        (launcher, parameters, None)
                     }
-                    InstanceOrigin::Instance(origin) => {
-                        let origin = &self.aggregates.instances[origin];
-                        (origin.launcher(), &origin.parameters)
+                    InstanceOrigin::Instance(originator) => {
+                        let state = &self.aggregates.instances[originator];
+                        (state.launcher(), &state.parameters, Some(originator))
                     }
                 };
                 let parameters = match kind {
                     InstanceKind::Primary => parameters.clone(),
                     InstanceKind::Assistant => InstanceParameters::default(),
                 };
-                // An instance an agent starts does not appear next to, or animate out of, the
-                // instance the user works in, which may lie outside the agent's MCP root.
-                let originator = match focus {
-                    FocusIntent::Follow => self
-                        .keyboard_focus
-                        .focused()
-                        .and_then(|focused| focused.instance()),
-                    FocusIntent::Keep => None,
-                };
-                // It stands right of the originator, or at the end when that one is on another
-                // launcher.
+                // It stands right of the originator.
                 let siblings = self.aggregates.instances.of_launcher(launcher);
                 let position = originator.map_or(0, |originator| {
-                    siblings
-                        .iter()
-                        .position(|&sibling| sibling == originator)
-                        .map_or(siblings.len(), |index| index + 1)
+                    let index = siblings.iter().position(|&sibling| sibling == originator);
+                    index.expect("an instance is among those of its launcher") + 1
                 });
                 let (root, view_parent) = match root {
                     Some(root) => (root, None),

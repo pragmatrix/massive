@@ -100,6 +100,7 @@ pub struct StartInstance {
 /// takes only the launcher from it, and starts without parameters (ADR 0014).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InstanceOrigin {
+    /// The new instance starts with the parameters that the configuration has for this launcher.
     Launcher(LaunchProfileId),
     /// The new instance starts with the parameters that this one was started with.
     Instance(InstanceId),
