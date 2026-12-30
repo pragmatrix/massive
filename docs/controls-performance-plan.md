@@ -152,13 +152,18 @@ pub struct SpacePresences {
 
 ### 3. Read each box once for the camera
 
-**Today:** [`ZoomGeometry`](../desktop/src/desktop_system/navigation/zoom_geometry.rs) finds every
-launcher and instance from the root again, which takes 85 ns per instance. `camera_for_visor_arc`
-reads each box twice, and every box allocates a list for its four corners.
+**Today:** the camera on a project looks up every launcher and instance from the root again
+(`launcher_bounds` in
+[`ZoomGeometry`](../desktop/src/desktop_system/navigation/zoom_geometry.rs)). Each instance is
+found by a search through its launcher's visor, so the time is quadratic in the instances of a
+launcher. The camera on a visor (`LauncherParts::camera` in
+[`launcher_control.rs`](../desktop/src/controls/launcher_control.rs)) walks its instances, but
+reads each box twice.
 
-**Change:** the framing walks down the controls and reads each box once, and the corners become an
-array. `LauncherControl` gets `instance_controls()`, which returns its instances in their order on
-the visor.
+**Change:** the camera on a project walks down the controls too, and both read each box once.
+
+The measurements are outdated. They were taken before the launcher was assembled from parts
+([ADR 0055](adr/0055-controls-are-assembled-from-parts-behavior-and-a-layout.md)).
 
 | Camera on | Instances | Now | Change 3 alone | With change 2 |
 |---|---:|---:|---:|---:|
