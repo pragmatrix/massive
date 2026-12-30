@@ -8,6 +8,7 @@ mod schema;
 
 use std::sync::LazyLock;
 
+use log::{info, warn};
 use serde::Serialize;
 use serde_json::Value;
 
@@ -78,12 +79,27 @@ impl<'a> DesktopTools<'a> {
 
     /// Binds a tool connection to the MCP root that covers `target`, or `None` to decline it.
     pub fn bind_connection(&self, target: &Target) -> Option<ToolConnectionRoot> {
-        let covering_mcp_root = self
-            .target_project(target)
-            .and_then(|project| self.system.configuration().mcp_root_of(project));
+        let configuration = self.system.configuration();
+        let target_project = self.target_project(target);
+        let covering_mcp_root =
+            target_project.and_then(|project| configuration.mcp_root_of(project));
         match security::connecting_to_target(covering_mcp_root.is_some()) {
             ConnectingToTarget::Bind => {}
-            ConnectingToTarget::Decline => return None,
+            ConnectingToTarget::Decline => {
+                // The client gets the same answer in both cases, so only the log tells the user
+                // which one it was. `{:?}` escapes line breaks in the client's text.
+                match target_project {
+                    Some(project) => info!(
+                        "Declined a tool connection: no MCP root covers {target:?} in the project \
+                         {:?}",
+                        configuration[project].name
+                    ),
+                    None => warn!(
+                        "Declined a tool connection: {target:?} names nothing on this desktop"
+                    ),
+                }
+                return None;
+            }
         }
         let root = covering_mcp_root.expect("a bound target lies in an MCP root");
         Some(ToolConnectionRoot {
