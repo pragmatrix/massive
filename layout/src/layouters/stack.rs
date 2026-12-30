@@ -25,6 +25,15 @@ pub type VStack = Stack<{ LayoutAxis::VERTICAL.0 }>;
 /// Stacks its children from left to right.
 pub type HStack = Stack<{ LayoutAxis::HORIZONTAL.0 }>;
 
+impl<const AXIS: usize> Stack<AXIS> {
+    pub fn new(spacing: u32, padding: impl Into<Thickness<3>>) -> Self {
+        Self {
+            spacing,
+            padding: padding.into(),
+        }
+    }
+}
+
 impl<const AXIS: usize> Layouter for Stack<AXIS> {
     /// The stack is expandable along `AXIS` if any child is, and along another axis only if all
     /// children are.
@@ -125,10 +134,7 @@ mod tests {
 
     #[test]
     fn vstack_stretches_across_and_shares_its_gain_among_expandable_children() {
-        let stack = VStack {
-            spacing: 3,
-            padding: ([5, 5, 0], [5, 5, 0]).into(),
-        };
+        let stack = VStack::new(3, ([5, 5, 0], [5, 5, 0]));
         let header = MeasuredLayout::new([0, 10, 0].into(), [true, false, false]);
         let first_matrix = MeasuredLayout::new([100, 20, 0].into(), [false, true, false]);
         let second_matrix = MeasuredLayout::new([100, 20, 0].into(), [false, true, false]);
