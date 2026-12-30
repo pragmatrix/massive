@@ -1252,9 +1252,11 @@ impl<D: ControlDomain> ControlBehavior<D> for HostedView {
 `InstanceManager`, `InstanceEnd`, `InstanceRoot`, and `ViewWindowState` move there as they are,
 except that `InstanceManager` returns `anyhow::Result` instead of its alias in `massive-shell`.
 
-An application can ask for a second view, or name one that is not shown. The hosted view refuses
-such a request with an error, because no one else knows its view. An event from the desktop for a
-view that is no longer shown is only late, and is dropped.
+An instance shows one view until [P1](../../ROADMAP.md#p1-an-instance-presents-many-views) is
+solved. When an application asks for another one, or names one that is not shown, the desktop stops
+that instance and logs why. The other instances keep running. An event from the desktop for a view
+that is no longer shown is only late, and is dropped. So is a view that an application creates after
+its instance was stopped.
 
 The hosted view is the only place that knows which view is shown, and the visor's layout input the
 only one that knows the center instance. `InstanceState::view` and the center instance of the
@@ -1575,6 +1577,8 @@ In `massive-desktop`:
 - After two slots were swapped, Zoom In on a project without a remembered child goes to the one that
   is first now.
 - Hiding a focused view moves the focus to its instance.
+- A second view stops only the instance that asked for it, and a view that is created after its
+  instance was stopped is ignored.
 - An instance that is started takes the focus, although the change of the focus was planned before
   the instance had a control.
 - After a click on an instance's title bar, plain Esc and Cmd+A do nothing.

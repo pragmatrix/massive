@@ -41,6 +41,7 @@ mod configuration;
 mod continuity;
 mod focus;
 mod fullscreen;
+mod instances;
 mod layout;
 mod lookups;
 mod navigation;

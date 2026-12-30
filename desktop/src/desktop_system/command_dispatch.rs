@@ -1,7 +1,7 @@
 use std::fmt;
 
 use anyhow::{Context, Result};
-use log::{debug, warn};
+use log::{debug, error, warn};
 use serde_json::json;
 
 use super::change::set_focus;
@@ -28,7 +28,7 @@ use crate::security::{self, ConfiguringMcp, ResizingPanels};
 use massive_applications::prelude::*;
 use massive_applications::{
     ConfigurationRequest, ConfigurationTarget, CreationMode, InstanceChange, InstanceId,
-    InstanceParameters, InstanceSubmission, SlotShift, ViewChange, ViewRole,
+    InstanceParameters, InstanceSubmission, SlotShift, ViewChange, ViewCreationInfo, ViewRole,
 };
 use massive_controls::ControlPart;
 use massive_geometry::SizePx;
@@ -726,6 +726,10 @@ impl DesktopSystem {
             .insert_slot(slot.position, control);
     }
 
+    /// Applies what an instance submitted.
+    ///
+    /// Stops the instance when it asks for a view that the desktop does not support, or names one
+    /// that is not shown, so that a faulty application cannot end the others.
     fn apply_instance_submission(
         &mut self,
         instance: InstanceId,
@@ -734,69 +738,74 @@ impl DesktopSystem {
     ) -> Result<ChangeOutput> {
         let (changes, pacing) = submission.into_parts();
         let mut output = ChangeOutput::default();
+        // An application may still ask for a view after its instance was stopped.
+        let is_present = self.is_present(&instance);
+        let mut view_refusal = None;
 
         for change in changes.release() {
-            output.combine(self.apply_instance_change(instance, change, instance_manager)?);
+            match change {
+                InstanceChange::Scene(change) => submit(change),
+                InstanceChange::Configuration(request) => {
+                    output.combine(self.apply_configuration_request(instance, request)?);
+                }
+                // The instance is gone or stops, so what it wants from its views does not matter.
+                InstanceChange::CreateView(_)
+                | InstanceChange::DestroyView(_)
+                | InstanceChange::View(..)
+                    if !is_present || view_refusal.is_some() => {}
+                InstanceChange::CreateView(creation_info) => {
+                    match self.present_view(instance, &creation_info, instance_manager) {
+                        Ok(()) => {
+                            output.changes +=
+                                self.focus_change_for_new_view(instance, &creation_info)
+                        }
+                        Err(refusal) => view_refusal = Some(refusal),
+                    }
+                }
+                InstanceChange::DestroyView(view) => {
+                    let target = DesktopTarget::View(instance, view);
+                    self.move_focus_out_of(target, instance.into())?;
+                    self.check_not_focused(target)?;
+                    view_refusal = self.hide_view((instance, view).into()).err();
+                }
+                InstanceChange::View(view, change) => {
+                    view_refusal = self
+                        .apply_view_change((instance, view).into(), change)
+                        .err();
+                }
+            }
         }
 
+        if let Some(refusal) = view_refusal {
+            error!("Stopping {instance:?}, because its view request was refused: {refusal:#}");
+            output.changes += self.plan(DesktopCommand::StopInstance(instance))?;
+        }
         self.set_instance_pacing(instance, pacing);
         Ok(output)
     }
 
-    fn apply_instance_change(
-        &mut self,
-        instance: InstanceId,
-        change: InstanceChange,
-        instance_manager: &InstanceManager,
-    ) -> Result<ChangeOutput> {
-        match change {
-            InstanceChange::Scene(change) => {
-                submit(change);
-                Ok(ChangeOutput::default())
+    /// Returns the change that moves the focus from an instance to its new primary view, if the
+    /// instance has the focus itself.
+    ///
+    /// It is a follow-up change, so that the focus transition (and its navigation-affinity reset)
+    /// flows through change application like every other focus change.
+    fn focus_change_for_new_view(&self, instance: InstanceId, view: &ViewCreationInfo) -> Changes {
+        match (self.keyboard_focus.focused(), &view.role) {
+            (Some(DesktopTarget::Instance(focused)), ViewRole::Primary) if focused == instance => {
+                set_focus(
+                    Some(DesktopTarget::View(instance, view.id)),
+                    KeyboardFocusReason::PromotePrimaryView,
+                )
             }
-            InstanceChange::CreateView(creation_info) => {
-                self.present_view(instance, &creation_info, instance_manager)?;
-                let mut output = ChangeOutput::default();
-
-                // If this instance is currently focused and the new view is primary, make it
-                // foreground so that the view is focused. Emitted as a follow-up change so the
-                // focus transition (and its navigation-affinity reset) flows through change
-                // application like every other focus change.
-                if let (Some(DesktopTarget::Instance(focused_instance)), ViewRole::Primary) =
-                    (self.keyboard_focus.focused(), &creation_info.role)
-                    && focused_instance == instance
-                {
-                    output.changes += set_focus(
-                        Some(DesktopTarget::View(instance, creation_info.id)),
-                        KeyboardFocusReason::PromotePrimaryView,
-                    );
-                }
-                Ok(output)
-            }
-            InstanceChange::DestroyView(id) => {
-                let view_path: ViewPath = (instance, id).into();
-                self.hide_view(view_path)?;
-                Ok(ChangeOutput::default())
-            }
-            InstanceChange::View(view_id, command) => {
-                let view_path: ViewPath = (instance, view_id).into();
-                self.apply_view_change(view_path, command)?;
-                Ok(ChangeOutput::default())
-            }
-            InstanceChange::Configuration(request) => {
-                self.apply_configuration_request(instance, request)
-            }
+            _ => Changes::Empty,
         }
     }
 
     /// Applies what an application changed about its view.
     ///
-    /// Fails when the instance does not show the view, and does nothing when the instance is gone.
+    /// Fails when the instance does not show the view.
     fn apply_view_change(&mut self, view_path: ViewPath, change: ViewChange) -> Result<()> {
         let ViewPath { instance, view } = view_path;
-        if self.aggregates.instances.get(instance).is_none() {
-            return Ok(());
-        }
         self.instance_control_mut(instance)
             .apply_view_change(view, change)
     }

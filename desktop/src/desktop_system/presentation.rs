@@ -1,5 +1,4 @@
 use anyhow::{Result, bail};
-use log::warn;
 
 use massive_applications::{InstanceId, ViewCreationInfo, ViewRole};
 use massive_controls::ControlPart;
@@ -72,17 +71,15 @@ impl DesktopSystem {
         Ok(())
     }
 
-    /// Shows the view the application of `instance` created. It fails when the instance shows one
-    /// already.
+    /// Shows the view the application of `instance` created.
+    ///
+    /// Fails when the view is not a primary one, or when the instance shows one already.
     pub fn present_view(
         &mut self,
         instance: InstanceId,
         view_creation_info: &ViewCreationInfo,
         instance_manager: &InstanceManager,
     ) -> Result<()> {
-        if self.aggregates.instances.get(instance).is_none() {
-            bail!("Instance not found (present_view)");
-        }
         if view_creation_info.role != ViewRole::Primary {
             bail!("Only primary views are supported yet");
         }
@@ -92,29 +89,23 @@ impl DesktopSystem {
         self.aggregates
             .instances
             .get_mut(instance)
-            .expect("the instance was found above")
+            .expect("the instance is present, because its control was found")
             .view = Some(view_creation_info.id);
         Ok(())
     }
 
-    /// Removes the view the application destroyed. It fails when the instance does not show it.
+    /// Removes the view the application destroyed.
+    ///
+    /// Move the focus out of the view first. Fails when the instance does not show the view.
     pub fn hide_view(&mut self, path: ViewPath) -> Result<()> {
         let ViewPath { instance, view } = path;
-        if self.aggregates.instances.get(instance).is_none() {
-            warn!("Can't hide view: Instance for view not found");
-            // Robustness: Decide if this should return an error.
-            return Ok(());
-        }
-        let target = DesktopTarget::View(instance, view);
 
         // Feature: this should initiate a disappearing animation?
-        self.move_focus_out_of(target, instance.into())?;
-        self.check_not_focused(target)?;
         self.instance_control_mut(instance).remove_view(view)?;
         self.aggregates
             .instances
             .get_mut(instance)
-            .expect("the instance was found above")
+            .expect("the instance is present, because its control was found")
             .view = None;
         Ok(())
     }
