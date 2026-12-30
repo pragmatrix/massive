@@ -12,6 +12,7 @@ massive-applications.workspace = true
 massive-controls.workspace = true
 massive-geometry.workspace = true
 massive-input.workspace = true
+massive-layout.workspace = true
 massive-scene.workspace = true
 massive-util.workspace = true
 

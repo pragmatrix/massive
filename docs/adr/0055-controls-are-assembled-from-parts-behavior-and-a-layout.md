@@ -187,10 +187,11 @@ instance that does not exist yet. `DesktopSystem` translates between the two:
 
 ### The layout is attached when the control is assembled
 
-- A `ControlLayout` says how the parts and the children are arranged: `only` one member, `stacked`
-  members, members `arranged` by any arrangement layouter, and `anchored` parts. A control's parts
-  do not know how they are arranged, and `Badge` no longer anchors itself. A layout reads a part
-  through a function on the parts struct, such as `ProjectParts::header`.
+- A `ControlLayout` says how the parts and the children are arranged. It starts with any arrangement
+  layouter, such as a stack, and its members are added one after the other: each `part`, all
+  `children` together, and `anchored` parts, which take no space. A control's parts do not know how
+  they are arranged, and `Badge` no longer anchors itself. A layout reads a part through a function
+  on the parts struct, such as `ProjectParts::header`.
 - A part is anchored to a coordinate space or to another layout item, such as the desktop's badge to
   its viewport. It cannot be anchored to the control it belongs to, which does not exist yet.
   `BadgeStyle::anchoring` returns where the layout anchors a badge of that style.
@@ -915,28 +916,32 @@ pub struct ControlLayoutInputs<I, C> {
 
 /// How the parts and the children of a control are arranged.
 ///
-/// It is stated apart from the parts, so the same parts can be arranged differently.
-pub struct ControlLayout<C: ControlBehavior<D>, D: ControlDomain>(/* private */);
+/// It is stated apart from the parts, so the same parts can be arranged differently. The layouter
+/// `L` arranges the members in the order in which they were added.
+pub struct ControlLayout<C: ControlBehavior<D>, D: ControlDomain, L: ArrangementLayouter> {
+    // …
+}
 
-impl<C: ControlBehavior<D>, D: ControlDomain> ControlLayout<C, D> {
-    /// Creates the layout of a control that consists of one member.
-    ///
-    /// The control still has an outermost layout item of its own.
-    pub fn only(member: ControlLayoutMember<C, D>) -> Self;
+impl<C: ControlBehavior<D>, D: ControlDomain, L: ArrangementLayouter> ControlLayout<C, D, L> {
+    /// Creates a layout without members, which `layouter` will arrange.
+    pub fn new(layouter: L) -> Self;
 
-    /// Creates a layout with the members above each other, from top to bottom.
-    pub fn stacked(
-        stack: VStack,
-        members: impl IntoIterator<Item = ControlLayoutMember<C, D>>,
+    /// Adds the part that `part` returns, with what the layouter needs to know about it.
+    pub fn part_with(
+        self,
+        input: L::ChildInput,
+        part: fn(&mut C) -> &mut dyn ControlPart,
     ) -> Self;
 
-    /// Creates a layout with the members arranged by `layouter`.
+    /// Adds all children as one member, with what the layouter needs to know about it.
     ///
-    /// Each member comes with what the layouter needs to know about it.
-    pub fn arranged<L: ArrangementLayouter>(
-        layouter: L,
-        members: impl IntoIterator<Item = (ControlLayoutMember<C, D>, L::ChildInput)>,
-    ) -> Self;
+    /// `child_layouter` arranges the children among themselves.
+    pub fn children_with<M>(self, input: L::ChildInput, child_layouter: M) -> Self
+    where
+        M: ChildLayouter<
+                ControlLayoutInput = ControlLayoutInput<C, D>,
+                ChildLayoutInput = ChildLayoutInput<C, D>,
+            >;
 
     /// Adds a part that is anchored and takes no space, such as a badge in a corner.
     ///
@@ -950,30 +955,25 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlLayout<C, D> {
     ) -> Self;
 }
 
-/// One member of a control's layout: a part, or all children together.
-pub struct ControlLayoutMember<C: ControlBehavior<D>, D: ControlDomain>(/* private */);
+/// The members of a layouter that needs to know nothing about each of them, such as a stack.
+impl<C, D, L: ArrangementLayouter<ChildInput = ()>> ControlLayout<C, D, L> {
+    /// Adds the part that `part` returns.
+    pub fn part(self, part: fn(&mut C) -> &mut dyn ControlPart) -> Self;
 
-impl<C: ControlBehavior<D>, D: ControlDomain> ControlLayoutMember<C, D> {
-    /// Creates a member from the part that `part` returns.
-    pub fn part(part: fn(&mut C) -> &mut dyn ControlPart) -> Self;
-
-    /// Creates the member that holds all children, arranged by `layouter`.
-    pub fn children<L>(layouter: L) -> Self
+    /// Adds all children as one member. `child_layouter` arranges them among themselves.
+    pub fn children<M>(self, child_layouter: M) -> Self
     where
-        L: ChildLayouter<
-                ControlLayoutInput = ControlLayoutInput<C, D>,
-                ChildLayoutInput = ChildLayoutInput<C, D>,
-            >;
+        M: ChildLayouter</* as above */>;
 }
 
 /// Creates a control from its parts.
 ///
 /// `input` is what the child layouter needs to know about the control. Panics if `layout` names the
 /// children more than once.
-pub fn assemble_control<C: ControlBehavior<D>, D: ControlDomain>(
+pub fn assemble_control<C: ControlBehavior<D>, D: ControlDomain, L: ArrangementLayouter>(
     content: C,
     input: ControlLayoutInput<C, D>,
-    layout: ControlLayout<C, D>,
+    layout: ControlLayout<C, D, L>,
 ) -> Control<C, D>;
 ```
 
@@ -1386,14 +1386,9 @@ impl ProjectParts {
     ) -> ProjectControl {
         let style = /* the header's colors and measures */;
         let parts = Self { id, header: TitleBar::new(style, header_text) };
-        let padding = [project::PADDING, project::PADDING, 0];
-        let layout = ControlLayout::stacked(
-            VStack::new(project::HEADER_SPACING, (padding, padding)),
-            [
-                ControlLayoutMember::part(Self::header),
-                ControlLayoutMember::children(Matrix::new(/* the spacing of the slots */)),
-            ],
-        );
+        let layout = ControlLayout::new(VStack::new(project::HEADER_SPACING, project::PADDING))
+            .part(Self::header)
+            .children(Matrix::new(matrix::STYLE));
         assemble_control(parts, slots, layout)
     }
 }

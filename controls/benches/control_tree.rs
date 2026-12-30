@@ -34,8 +34,8 @@ use massive_controls::layouter::{
 };
 use massive_controls::prelude::*;
 use massive_controls::{
-    Control, ControlBehavior, ControlDomain, ControlId, ControlLayout, ControlLayoutMember,
-    KeyInput, KeyOrder, assemble_control, current_layout,
+    Control, ControlBehavior, ControlDomain, ControlId, ControlLayout, KeyInput, KeyOrder,
+    assemble_control, current_layout,
 };
 use massive_geometry::{PixelCamera, Point, Size3};
 use massive_input::{KeyEvent, ViewEvent};
@@ -374,7 +374,7 @@ fn project() -> Control<ProjectParts, BenchDomain> {
         slot_extent: SizePx::new(SLOT, SLOT),
     };
     let matrix = Matrix::new(MatrixStyle { spacing: [10, 10] });
-    let layout = ControlLayout::only(ControlLayoutMember::children(matrix));
+    let layout = ControlLayout::new(VStack::default()).children(matrix);
     assemble_control(ProjectParts, input, layout)
 }
 
@@ -404,17 +404,9 @@ fn launcher() -> (Control<LauncherParts, BenchDomain>, ControlId) {
         max_arc_radians: 1.0,
         arc_softness_child_count: 4.0,
     };
-    let members = [
-        (
-            ControlLayoutMember::part(LauncherParts::face),
-            LayerRole::Primary,
-        ),
-        (
-            ControlLayoutMember::children(Visor::new(style)),
-            LayerRole::Other,
-        ),
-    ];
-    let layout = ControlLayout::arranged(Layered::new(LayerSizing::PrimaryChild), members);
+    let layout = ControlLayout::new(Layered::new(LayerSizing::PrimaryChild))
+        .part_with(LayerRole::Primary, LauncherParts::face)
+        .children_with(LayerRole::Other, Visor::new(style));
     let mut launcher = assemble_control(parts, input, layout);
     let instance = instance();
     let view = instance.children[0.into()].id();
@@ -429,16 +421,14 @@ fn instance() -> Control<InstanceParts, BenchDomain> {
     let parts = InstanceParts {
         title_bar: Plate::new(TITLE_BAR_HEIGHT),
     };
-    let members = [
-        ControlLayoutMember::part(InstanceParts::title_bar),
-        ControlLayoutMember::children(SingleChild),
-    ];
-    let layout = ControlLayout::stacked(VStack::default(), members);
+    let layout = ControlLayout::new(VStack::default())
+        .part(InstanceParts::title_bar)
+        .children(SingleChild);
     let mut instance = assemble_control(parts, (), layout);
     let view = ViewParts {
         plate: Plate::new(SLOT - TITLE_BAR_HEIGHT),
     };
-    let layout = ControlLayout::only(ControlLayoutMember::part(ViewParts::plate));
+    let layout = ControlLayout::new(VStack::default()).part(ViewParts::plate);
     let view = assemble_control(view, (), layout);
     instance.children.insert_at(0.into(), (), view);
     instance

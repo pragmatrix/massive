@@ -1,6 +1,6 @@
 use std::fmt;
 
-use massive_layout::{ArrangementLayouter, VStack};
+use massive_layout::ArrangementLayouter;
 
 use super::{
     AnyChildLayouter, ChildLayoutInput, Control, ControlChildren, ControlLayoutInput, PartAccess,
@@ -13,17 +13,21 @@ use crate::layouter::ChildLayouter;
 
 /// How the parts and the children of a control are arranged.
 ///
-/// It is stated apart from the parts, so the same parts can be arranged differently.
-pub struct ControlLayout<C: ControlBehavior<D>, D: ControlDomain> {
-    arrange_members: ArrangeMembers<C, D>,
+/// It is stated apart from the parts, so the same parts can be arranged differently. The layouter
+/// `L` arranges the members in the order in which they were added.
+pub struct ControlLayout<C: ControlBehavior<D>, D: ControlDomain, L: ArrangementLayouter> {
+    layouter: L,
+    members: Vec<(LayoutMember<C, D>, L::ChildInput)>,
     anchored_parts: Vec<AnchoredPart<C>>,
 }
 
-/// Creates the outer arrangement with all members in it.
+/// One member of a control's layout: a part, or all children together.
 ///
-/// It is a function, because only the place that creates it knows the type of the arrangement
-/// layouter.
-type ArrangeMembers<C, D> = Box<dyn FnOnce(&mut ControlAssembly<'_, C, D>) -> LayoutItem>;
+/// Without it, a layout could not place the children between two parts.
+enum LayoutMember<C: ControlBehavior<D>, D: ControlDomain> {
+    Part(PartAccess<C>),
+    Children(Box<AnyChildLayouter<C, D>>),
+}
 
 /// A part that the layout puts at an anchor instead of into the outer arrangement.
 struct AnchoredPart<C> {
@@ -32,40 +36,39 @@ struct AnchoredPart<C> {
     anchoring: Anchoring,
 }
 
-impl<C: ControlBehavior<D>, D: ControlDomain> ControlLayout<C, D> {
-    /// Creates the layout of a control that consists of one member.
-    ///
-    /// The control still has an outermost layout item of its own.
-    pub fn only(member: ControlLayoutMember<C, D>) -> Self {
-        Self::stacked(VStack::default(), [member])
-    }
-
-    /// Creates a layout with the members above each other, from top to bottom.
-    pub fn stacked(
-        stack: VStack,
-        members: impl IntoIterator<Item = ControlLayoutMember<C, D>>,
-    ) -> Self {
-        Self::arranged(stack, members.into_iter().map(|member| (member, ())))
-    }
-
-    /// Creates a layout with the members arranged by `layouter`.
-    ///
-    /// Each member comes with what the layouter needs to know about it.
-    pub fn arranged<L: ArrangementLayouter>(
-        layouter: L,
-        members: impl IntoIterator<Item = (ControlLayoutMember<C, D>, L::ChildInput)>,
-    ) -> Self {
-        let members: Vec<_> = members.into_iter().collect();
+impl<C: ControlBehavior<D>, D: ControlDomain, L: ArrangementLayouter> ControlLayout<C, D, L> {
+    /// Creates a layout without members, which `layouter` will arrange.
+    pub fn new(layouter: L) -> Self {
         Self {
-            arrange_members: Box::new(move |assembly| {
-                let mut outer = Arrangement::new(layouter);
-                for (index, (member, input)) in members.into_iter().enumerate() {
-                    outer.insert_at(index.into(), assembly.place(member), input);
-                }
-                outer.into_layout_item()
-            }),
+            layouter,
+            members: Vec::new(),
             anchored_parts: Vec::new(),
         }
+    }
+
+    /// Adds the part that `part` returns, with what the layouter needs to know about it.
+    pub fn part_with(
+        mut self,
+        input: L::ChildInput,
+        part: fn(&mut C) -> &mut dyn ControlPart,
+    ) -> Self {
+        self.members.push((LayoutMember::Part(part), input));
+        self
+    }
+
+    /// Adds all children as one member, with what the layouter needs to know about it.
+    ///
+    /// `child_layouter` arranges the children among themselves.
+    pub fn children_with<M>(mut self, input: L::ChildInput, child_layouter: M) -> Self
+    where
+        M: ChildLayouter<
+                ControlLayoutInput = ControlLayoutInput<C, D>,
+                ChildLayoutInput = ChildLayoutInput<C, D>,
+            >,
+    {
+        let children = LayoutMember::Children(Box::new(child_layouter));
+        self.members.push((children, input));
+        self
     }
 
     /// Adds a part that is anchored and takes no space, such as a badge in a corner.
@@ -87,49 +90,32 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlLayout<C, D> {
     }
 }
 
-impl<C: ControlBehavior<D>, D: ControlDomain> fmt::Debug for ControlLayout<C, D> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("ControlLayout").finish_non_exhaustive()
-    }
-}
-
-/// One member of a control's layout: a part, or all children together.
-///
-/// Without it, a layout could not place the children between two parts.
-pub struct ControlLayoutMember<C: ControlBehavior<D>, D: ControlDomain>(LayoutMemberKind<C, D>);
-
-/// Which member of the layout a [`ControlLayoutMember`] stands for.
-///
-/// Without it, the variants would be public, and with them how a member is stored.
-enum LayoutMemberKind<C: ControlBehavior<D>, D: ControlDomain> {
-    Part(PartAccess<C>),
-    Children(Box<AnyChildLayouter<C, D>>),
-}
-
-impl<C: ControlBehavior<D>, D: ControlDomain> ControlLayoutMember<C, D> {
-    /// Creates a member from the part that `part` returns.
-    pub fn part(part: fn(&mut C) -> &mut dyn ControlPart) -> Self {
-        Self(LayoutMemberKind::Part(part))
+/// The members of a layouter that needs to know nothing about each of them, such as a stack.
+impl<C: ControlBehavior<D>, D: ControlDomain, L: ArrangementLayouter<ChildInput = ()>>
+    ControlLayout<C, D, L>
+{
+    /// Adds the part that `part` returns.
+    pub fn part(self, part: fn(&mut C) -> &mut dyn ControlPart) -> Self {
+        self.part_with((), part)
     }
 
-    /// Creates the member that holds all children, arranged by `layouter`.
-    pub fn children<L>(layouter: L) -> Self
+    /// Adds all children as one member. `child_layouter` arranges them among themselves.
+    pub fn children<M>(self, child_layouter: M) -> Self
     where
-        L: ChildLayouter<
+        M: ChildLayouter<
                 ControlLayoutInput = ControlLayoutInput<C, D>,
                 ChildLayoutInput = ChildLayoutInput<C, D>,
             >,
     {
-        Self(LayoutMemberKind::Children(Box::new(layouter)))
+        self.children_with((), child_layouter)
     }
 }
 
-impl<C: ControlBehavior<D>, D: ControlDomain> fmt::Debug for ControlLayoutMember<C, D> {
+impl<C: ControlBehavior<D>, D: ControlDomain, L: ArrangementLayouter> fmt::Debug
+    for ControlLayout<C, D, L>
+{
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self.0 {
-            LayoutMemberKind::Part(_) => "ControlLayoutMember::part",
-            LayoutMemberKind::Children(_) => "ControlLayoutMember::children",
-        })
+        f.debug_struct("ControlLayout").finish_non_exhaustive()
     }
 }
 
@@ -147,9 +133,9 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlAssembly<'_, C, D> {
     /// Returns the layout item of `member`, and records the member as placed.
     ///
     /// Panics if `member` was placed already.
-    fn place(&mut self, member: ControlLayoutMember<C, D>) -> &mut LayoutItem {
-        match member.0 {
-            LayoutMemberKind::Part(part) => {
+    fn place(&mut self, member: LayoutMember<C, D>) -> &mut LayoutItem {
+        match member {
+            LayoutMember::Part(part) => {
                 let placed = part(self.content);
                 let item = placed.layout_item();
                 assert!(
@@ -159,7 +145,7 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlAssembly<'_, C, D> {
                 self.placed_parts.push(PlacedPart { part, item });
                 placed.layout_item_mut()
             }
-            LayoutMemberKind::Children(layouter) => {
+            LayoutMember::Children(layouter) => {
                 self.children.create_arrangement(layouter, self.input)
             }
         }
@@ -170,10 +156,10 @@ impl<C: ControlBehavior<D>, D: ControlDomain> ControlAssembly<'_, C, D> {
 ///
 /// `input` is what the child layouter needs to know about the control. Panics if `layout` names the
 /// children or a part more than once.
-pub fn assemble_control<C: ControlBehavior<D>, D: ControlDomain>(
+pub fn assemble_control<C: ControlBehavior<D>, D: ControlDomain, L: ArrangementLayouter>(
     mut content: C,
     input: ControlLayoutInput<C, D>,
-    layout: ControlLayout<C, D>,
+    layout: ControlLayout<C, D, L>,
 ) -> Control<C, D> {
     let mut assembly = ControlAssembly {
         content: &mut content,
@@ -181,16 +167,22 @@ pub fn assemble_control<C: ControlBehavior<D>, D: ControlDomain>(
         children: ControlChildren::new(),
         placed_parts: Vec::new(),
     };
-    let outer_item = (layout.arrange_members)(&mut assembly);
+    let mut outer = Arrangement::new(layout.layouter);
+    for (index, (member, input)) in layout.members.into_iter().enumerate() {
+        outer.insert_at(index.into(), assembly.place(member), input);
+    }
+    let outer_item = outer.into_layout_item();
     for anchored in layout.anchored_parts {
         let AnchoredPart {
             part,
             anchor,
             anchoring,
         } = anchored;
-        assembly
-            .place(ControlLayoutMember::part(part))
-            .anchor_outpost(anchor, anchoring, outer_item.to_ref());
+        assembly.place(LayoutMember::Part(part)).anchor_outpost(
+            anchor,
+            anchoring,
+            outer_item.to_ref(),
+        );
     }
     let ControlAssembly {
         children,

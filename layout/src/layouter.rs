@@ -229,6 +229,13 @@ impl<const RANK: usize> From<[u32; RANK]> for Padding<RANK> {
     }
 }
 
+/// The same thickness on both sides of an axis.
+impl<const RANK: usize> From<[u32; RANK]> for Thickness<RANK> {
+    fn from(both_sides: [u32; RANK]) -> Self {
+        (both_sides, both_sides).into()
+    }
+}
+
 impl<const RANK: usize> From<([u32; RANK], [u32; RANK])> for Thickness<RANK> {
     fn from((leading, trailing): ([u32; RANK], [u32; RANK])) -> Self {
         Thickness {

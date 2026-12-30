@@ -3,12 +3,11 @@ use std::borrow::BorrowMut;
 use std::sync::Arc;
 
 use massive_applications::InstanceId;
-use massive_controls::layouter::{Matrix, MatrixStyle, SlotInput, SlotScale, SlotsInput};
+use massive_controls::layouter::{Matrix, SlotInput, SlotScale, SlotsInput};
 use massive_controls::prelude::*;
 use massive_controls::{
-    AnyControl, CameraContext, Control, ControlBehavior, ControlLayout, ControlLayoutMember,
-    KeyOutcome, OfferedKeyInput, OverviewBounds, TitleBar, TitleBarHeight, TitleBarStyle,
-    assemble_control,
+    AnyControl, CameraContext, Control, ControlBehavior, ControlLayout, KeyOutcome,
+    OfferedKeyInput, OverviewBounds, TitleBar, TitleBarHeight, TitleBarStyle, assemble_control,
 };
 use massive_geometry::PixelCamera;
 use massive_layout::{ChildIndex, VStack};
@@ -63,16 +62,9 @@ impl ProjectParts {
             id,
             header: TitleBar::new(style, header_text),
         };
-        let padding = [project::PADDING, project::PADDING, 0];
-        let layout = ControlLayout::stacked(
-            VStack::new(project::HEADER_SPACING, (padding, padding)),
-            [
-                ControlLayoutMember::part(Self::header),
-                ControlLayoutMember::children(Matrix::new(MatrixStyle {
-                    spacing: matrix::INTERVAL_SPACING,
-                })),
-            ],
-        );
+        let layout = ControlLayout::new(VStack::new(project::HEADER_SPACING, project::PADDING))
+            .part(Self::header)
+            .children(Matrix::new(matrix::STYLE));
         let mut project = assemble_control(parts, slots, layout);
         project
             .layout_item_mut()

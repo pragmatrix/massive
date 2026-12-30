@@ -8,7 +8,7 @@ mod tests;
 mod walks;
 
 pub use any_control::AnyControl;
-pub use control_layout::{ControlLayout, ControlLayoutMember, assemble_control};
+pub use control_layout::{ControlLayout, assemble_control};
 pub use walks::ControlPath;
 
 use std::ops::{Index, IndexMut};
@@ -126,7 +126,7 @@ type ChildArrangement<C, D> =
 
 /// The panic message when the children are used and have no arrangement.
 const NAMED_BY_LAYOUT: &str = "The layout of this control does not name its children: add \
-    `ControlLayoutMember::children` to its `ControlLayout` (ADR 0055)";
+    them with `ControlLayout::children` (ADR 0055)";
 
 /// Every function but the ones about the list itself panics if the layout does not name the
 /// children.

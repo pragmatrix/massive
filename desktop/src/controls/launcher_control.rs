@@ -5,12 +5,11 @@ use std::borrow::BorrowMut;
 use uuid::Uuid;
 
 use massive_applications::{InstanceId, ViewEvent};
-use massive_controls::layouter::{Visor, VisorInput, VisorStyle};
+use massive_controls::layouter::{Visor, VisorInput};
 use massive_controls::prelude::*;
 use massive_controls::{
-    CameraContext, Control, ControlBehavior, ControlLayout, ControlLayoutMember, FocusReason,
-    KeyOutcome, OfferedKeyInput, assemble_control, box_corners, pixel_perfect_camera,
-    turned_camera,
+    CameraContext, Control, ControlBehavior, ControlLayout, FocusReason, KeyOutcome,
+    OfferedKeyInput, assemble_control, box_corners, pixel_perfect_camera, turned_camera,
 };
 use massive_geometry::PixelCamera;
 use massive_input::Direction;
@@ -58,18 +57,10 @@ impl LauncherParts {
             id,
             face: LauncherFace::new(name, mcp_activation.launcher_background(), slot_extent),
         };
-        let visor = Visor::new(VisorStyle {
-            max_arc_radians: visor::MAX_ARC_RADIANS,
-            arc_softness_child_count: visor::ARC_SOFTNESS_INSTANCE_COUNT,
-        });
         // The face gives the launcher its size, and with it the size of the visor.
-        let layout = ControlLayout::arranged(
-            Layered::new(LayerSizing::PrimaryChild),
-            [
-                (ControlLayoutMember::part(Self::face), LayerRole::Primary),
-                (ControlLayoutMember::children(visor), LayerRole::Other),
-            ],
-        );
+        let layout = ControlLayout::new(Layered::new(LayerSizing::PrimaryChild))
+            .part_with(LayerRole::Primary, Self::face)
+            .children_with(LayerRole::Other, Visor::new(visor::STYLE));
         let mut launcher = assemble_control(parts, COLLAPSED_WITHOUT_CENTER, layout);
         launcher
             .layout_item_mut()

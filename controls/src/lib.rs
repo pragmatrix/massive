@@ -64,7 +64,7 @@ pub use badge::{Badge, BadgeStyle};
 pub use camera_framing::{OverviewBounds, box_corners, pixel_perfect_camera, turned_camera};
 pub use control::{
     AnyControl, ChildLayoutInput, Control, ControlChildren, ControlId, ControlLayout,
-    ControlLayoutInput, ControlLayoutMember, ControlPath, assemble_control,
+    ControlLayoutInput, ControlPath, assemble_control,
 };
 pub use control_behavior::{
     CameraContext, ControlBehavior, ControlDomain, FocusReason, Hittability, KeyDelivery, KeyOrder,

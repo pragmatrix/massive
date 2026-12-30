@@ -8,11 +8,12 @@ use massive_applications::{InstanceMessage, ViewChange, ViewCreationInfo, ViewEv
 use massive_controls::layouter::NoChildren;
 use massive_controls::prelude::*;
 use massive_controls::{
-    AnimatedBox, Control, ControlBehavior, ControlDomain, ControlLayout, ControlLayoutMember,
-    Hittability, KeyOutcome, OfferedKeyInput, assemble_control,
+    AnimatedBox, Control, ControlBehavior, ControlDomain, ControlLayout, Hittability, KeyOutcome,
+    OfferedKeyInput, assemble_control,
 };
 use massive_geometry::{Color, Quaternion};
 use massive_input::HeldKeys;
+use massive_layout::VStack;
 use massive_scene::LocationSpace;
 
 use crate::ViewWindowState;
@@ -47,8 +48,8 @@ impl HostedView {
         style: HostedViewStyle,
     ) -> Control<Self, D> {
         let view = Self::new(view_size, root, style);
-        let part = ControlLayoutMember::part(|view: &mut Self| view);
-        assemble_control(view, (), ControlLayout::only(part))
+        let layout = ControlLayout::new(VStack::default()).part(|view: &mut Self| view);
+        assemble_control(view, (), layout)
     }
 
     fn new(view_size: SizePx, root: InstanceRoot, style: HostedViewStyle) -> Self {

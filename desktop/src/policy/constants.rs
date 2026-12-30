@@ -86,14 +86,15 @@ pub mod project {
     pub const HEADER_MIN_HEIGHT: u32 = 24;
     /// The gap between the header and the matrix.
     pub const HEADER_SPACING: u32 = 10;
-    /// The padding around the project's contents.
-    pub const PADDING: u32 = 10;
+    /// The padding on both sides of the project's contents, indexed by axis.
+    pub const PADDING: [u32; 3] = [10, 10, 0];
 }
 
 /// The matrix of slots in a project.
 pub mod matrix {
-    /// Column and row spacing, indexed by axis.
-    pub const INTERVAL_SPACING: [u32; 2] = [10, 10];
+    use massive_controls::layouter::MatrixStyle;
+
+    pub const STYLE: MatrixStyle = MatrixStyle { spacing: [10, 10] };
 }
 
 /// A launcher and the instances it presents.
@@ -113,8 +114,10 @@ pub mod launcher {
 pub mod visor {
     use std::f64::consts::PI;
 
-    /// The widest angle the arc reaches.
-    pub const MAX_ARC_RADIANS: f64 = PI / 2.0;
-    /// The instance count that controls how fast the arc approaches its widest angle.
-    pub const ARC_SOFTNESS_INSTANCE_COUNT: f64 = 6.0;
+    use massive_controls::layouter::VisorStyle;
+
+    pub const STYLE: VisorStyle = VisorStyle {
+        max_arc_radians: PI / 2.0,
+        arc_softness_child_count: 6.0,
+    };
 }

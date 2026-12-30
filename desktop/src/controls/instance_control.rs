@@ -8,8 +8,8 @@ use massive_applications::{InstanceId, InstanceMessage, ViewChange, ViewCreation
 use massive_controls::layouter::SingleChild;
 use massive_controls::prelude::*;
 use massive_controls::{
-    CameraContext, Control, ControlBehavior, ControlLayout, ControlLayoutMember, FocusReason,
-    KeyOutcome, OfferedKeyInput, TitleBar, TitleBarHeight, TitleBarStyle, assemble_control,
+    CameraContext, Control, ControlBehavior, ControlLayout, FocusReason, KeyOutcome,
+    OfferedKeyInput, TitleBar, TitleBarHeight, TitleBarStyle, assemble_control,
     pixel_perfect_camera,
 };
 use massive_geometry::PixelCamera;
@@ -71,13 +71,9 @@ impl InstanceParts {
             title_bar: TitleBar::new(style, &title_bar_text("", &launcher_title)),
             launcher_title,
         };
-        let layout = ControlLayout::stacked(
-            VStack::default(),
-            [
-                ControlLayoutMember::part(Self::title_bar),
-                ControlLayoutMember::children(SingleChild),
-            ],
-        );
+        let layout = ControlLayout::new(VStack::default())
+            .part(Self::title_bar)
+            .children(SingleChild);
         let mut instance = assemble_control(parts, (), layout);
         instance
             .layout_item_mut()

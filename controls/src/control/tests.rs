@@ -17,7 +17,7 @@ use massive_renderer::RenderGeometry;
 use massive_scene::{CameraRay, Change, LocationSpace, SceneChange, TransitionKind};
 use massive_shapes::Shape;
 
-use super::{AnyControl, Control, ControlId, ControlLayout, ControlLayoutMember, assemble_control};
+use super::{AnyControl, Control, ControlId, ControlLayout, assemble_control};
 use crate::arrangement_tree::current_layout::lay_out;
 use crate::arrangement_tree::current_layout::test_task::{MOTION_PROFILE, with_layout_task};
 use crate::arrangement_tree::{Anchoring, LayoutItem, LayoutItemRef, Leaf, Resizes};
@@ -201,10 +201,11 @@ async fn a_control_around_a_single_control_has_an_id_of_its_own() {
     with_layout_task(async {
         let wrapped = tile("wrapped");
         let wrapped_id = wrapped.id();
-        let member = ControlLayoutMember::part(|wrapper: &mut Wrapper| &mut wrapper.wrapped);
+        let layout = ControlLayout::new(VStack::default())
+            .part(|wrapper: &mut Wrapper| &mut wrapper.wrapped);
 
         let wrapper: Control<Wrapper, TestDomain> =
-            assemble_control(Wrapper { wrapped }, (), ControlLayout::only(member));
+            assemble_control(Wrapper { wrapped }, (), layout);
 
         assert_ne!(wrapper.id(), wrapped_id);
     })
@@ -216,8 +217,8 @@ async fn a_control_around_a_single_control_has_an_id_of_its_own() {
 async fn a_ray_hits_the_control_that_holds_another_as_a_part() {
     with_layout_task(async {
         let wrapped = tile("wrapped");
-        let member = ControlLayoutMember::part(|wrapper: &mut Wrapper| &mut wrapper.wrapped);
-        let layout = ControlLayout::only(member);
+        let layout = ControlLayout::new(VStack::default())
+            .part(|wrapper: &mut Wrapper| &mut wrapper.wrapped);
         let mut wrapper: Control<Wrapper, TestDomain> =
             assemble_control(Wrapper { wrapped }, (), layout);
         show(&mut wrapper);
@@ -751,8 +752,8 @@ const SLOT: u32 = 100;
 
 /// Creates a control without children.
 fn tile(name: &'static str) -> TestControl<NoChildren> {
-    let member = ControlLayoutMember::part(TestParts::plate);
-    assemble_control(parts(name, [SLOT, SLOT]), (), ControlLayout::only(member))
+    let layout = ControlLayout::new(VStack::default()).part(TestParts::plate);
+    assemble_control(parts(name, [SLOT, SLOT]), (), layout)
 }
 
 /// Creates a control with a matrix of slots without gaps, as large as one row of them.
@@ -796,15 +797,10 @@ fn children_on_plate<L: ChildLayouter>(
     input: L::ControlLayoutInput,
     layouter: L,
 ) -> TestControl<L> {
-    let members = [
-        (
-            ControlLayoutMember::part(TestParts::plate),
-            LayerRole::Primary,
-        ),
-        (ControlLayoutMember::children(layouter), LayerRole::Other),
-    ];
-    let layered = Layered::new(LayerSizing::PrimaryChild);
-    assemble_control(parts, input, ControlLayout::arranged(layered, members))
+    let layout = ControlLayout::new(Layered::new(LayerSizing::PrimaryChild))
+        .part_with(LayerRole::Primary, TestParts::plate)
+        .children_with(LayerRole::Other, layouter);
+    assemble_control(parts, input, layout)
 }
 
 fn parts<L>(name: &'static str, size: [u32; 2]) -> TestParts<L> {
@@ -831,11 +827,9 @@ fn titled_panel(background_color: Color) -> Control<TitledPanel, TestDomain> {
         bar: TitleBar::new(style, ""),
         body: Plate::new([100, 20]),
     };
-    let members = [
-        ControlLayoutMember::part(TitledPanel::bar),
-        ControlLayoutMember::part(TitledPanel::body),
-    ];
-    let layout = ControlLayout::stacked(VStack::default(), members);
+    let layout = ControlLayout::new(VStack::default())
+        .part(TitledPanel::bar)
+        .part(TitledPanel::body);
     assemble_control(panel, (), layout)
 }
 
