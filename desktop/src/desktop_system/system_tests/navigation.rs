@@ -149,3 +149,72 @@ async fn esc_escapes_from_an_instance_to_the_root_frame() -> Result<()> {
     })
     .await
 }
+
+/// An arrow key enters a visor at the edge the focus comes from while no instance is at the center,
+/// which is so after the center instance has stopped.
+#[tokio::test]
+async fn an_arrow_key_enters_a_visor_without_a_center_at_the_near_edge() -> Result<()> {
+    with_desktop_context(async {
+        let frame = massive_applications::begin_frame();
+        let first = 0;
+        let last = 1;
+        for (from, direction, expected) in [
+            ("left", Direction::Right, first),
+            ("right", Direction::Left, last),
+        ] {
+            let (mut system, receiver) = system_from(LAUNCHER_ROW_CONFIG);
+            let mut instance_manager = instance_manager(&receiver);
+            replay_boot(&mut system, &mut instance_manager)?;
+            let middle = launcher_named(&system, "middle");
+            let remaining = [
+                start_instance(&mut system, &mut instance_manager, middle, 0)?,
+                start_instance(&mut system, &mut instance_manager, middle, 1)?,
+            ];
+            let center = start_instance(&mut system, &mut instance_manager, middle, 1)?;
+
+            system.transact(
+                set_focus(
+                    Some(launcher_named(&system, from).into()),
+                    KeyboardFocusReason::InputTransition,
+                ),
+                &mut instance_manager,
+                TransactionEffectsMode::Setup,
+            )?;
+            for command in [
+                DesktopCommand::StopInstance(center),
+                DesktopCommand::Navigate(direction),
+            ] {
+                run(&mut system, &mut instance_manager, command)?;
+            }
+            assert_eq!(
+                system.keyboard_focus.focused(),
+                Some(DesktopTarget::Instance(remaining[expected])),
+                "from {from}"
+            );
+        }
+
+        drop(frame.submission::<SceneChange>());
+        Ok(())
+    })
+    .await
+}
+
+const LAUNCHER_ROW_CONFIG: &str = r#"
+    startup "/left"
+    launcher left at="0,0"
+    launcher middle at="1,0"
+    launcher right at="2,0"
+"#;
+
+fn launcher_named(system: &DesktopSystem, name: &str) -> LaunchProfileId {
+    let configuration = &system.aggregates.configuration;
+    configuration
+        .ordered_slots_of(ProjectId::ROOT)
+        .find_map(|(_, content)| match content {
+            SlotContent::Launcher(launcher) if configuration[launcher].name == name => {
+                Some(launcher)
+            }
+            _ => None,
+        })
+        .expect("the root has a launcher with this name")
+}

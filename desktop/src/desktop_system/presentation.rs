@@ -7,7 +7,7 @@ use massive_instances::{InstanceManager, ViewPath};
 
 use super::change::InstancePresentation;
 use super::{DesktopSystem, DesktopTarget, McpActivation};
-use crate::controls::{InstanceOperations, InstanceParts};
+use crate::controls::{InstanceOperations, InstanceParts, LauncherOperations};
 use crate::instance_store::InstanceState;
 
 impl DesktopSystem {
@@ -49,7 +49,7 @@ impl DesktopSystem {
             })
             .map(|originator| originator.layout_item());
         self.launcher_control_mut(launcher)
-            .insert_instance(position, instance, control, originator);
+            .insert_instance(position, control, originator);
     }
 
     /// Removes a stopped instance. Its launcher fades back in when it was the last one there.
@@ -58,15 +58,9 @@ impl DesktopSystem {
         self.move_focus_out_of(instance.into(), DesktopTarget::Launcher(launcher))?;
         self.check_not_focused(instance.into())?;
 
-        let was_focused = self
-            .layout_focus
-            .take_if(|focused| *focused == instance)
-            .is_some();
-        let control = self.launcher_control_mut(launcher);
-        control.remove_instance(instance);
-        if was_focused {
-            control.set_expanded(false);
-        }
+        self.layout_focus.take_if(|focused| *focused == instance);
+        self.launcher_control_mut(launcher)
+            .remove_instance(instance);
         self.aggregates.instances.remove(instance);
         Ok(())
     }

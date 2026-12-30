@@ -1,6 +1,9 @@
 //! Focus landing: which target keyboard focus lands on when a slot, launcher or project is
 //! entered without a direction (ADR 0018). Shared by zoom and slot removal.
 
+use massive_controls::{ControlBehavior, FocusReason};
+
+use crate::controls::{DesktopControl, LauncherParts};
 use crate::desktop_system::topology::DesktopTopology;
 use crate::desktop_system::{DesktopTarget, NavigationState};
 use crate::projects::{LaunchProfileId, ProjectId, SlotContent};
@@ -8,13 +11,19 @@ use crate::projects::{LaunchProfileId, ProjectId, SlotContent};
 /// Resolves the focus target a slot, launcher or project lands on.
 #[derive(Debug)]
 pub struct FocusTargets<'a> {
+    control: &'a DesktopControl,
     topology: DesktopTopology<'a>,
     navigation_state: &'a NavigationState,
 }
 
 impl<'a> FocusTargets<'a> {
-    pub fn new(topology: DesktopTopology<'a>, navigation_state: &'a NavigationState) -> Self {
+    pub fn new(
+        control: &'a DesktopControl,
+        topology: DesktopTopology<'a>,
+        navigation_state: &'a NavigationState,
+    ) -> Self {
         Self {
+            control,
             topology,
             navigation_state,
         }
@@ -24,7 +33,9 @@ impl<'a> FocusTargets<'a> {
     /// instance, else its first instance, else itself; a project is focused as a slot (ADR 0018).
     pub fn slot_focus_target(&self, content: SlotContent) -> DesktopTarget {
         match content {
-            SlotContent::Launcher(launcher) => self.focus_target_for_launcher(launcher),
+            SlotContent::Launcher(launcher) => {
+                self.focus_target_for_launcher(launcher, FocusReason::Entering)
+            }
             SlotContent::Project(project) => DesktopTarget::Project(project),
         }
     }
@@ -37,7 +48,7 @@ impl<'a> FocusTargets<'a> {
         }
 
         if let Some(launcher) = self.first_launcher_depth_first(project) {
-            return self.focus_target_for_launcher(launcher);
+            return self.focus_target_for_launcher(launcher, FocusReason::Entering);
         }
 
         DesktopTarget::Project(project)
@@ -53,13 +64,23 @@ impl<'a> FocusTargets<'a> {
         })
     }
 
-    fn focus_target_for_launcher(&self, launcher: LaunchProfileId) -> DesktopTarget {
-        let instances = self.topology.instances;
-        instances
-            .center_visor_instance(launcher)
-            .or_else(|| instances.of_launcher(launcher).first().copied())
-            .map(|instance| self.topology.instance_focus_target(instance))
-            .unwrap_or(DesktopTarget::Launcher(launcher))
+    /// Returns what the focus goes to when it goes to `launcher`: the instance that the launcher
+    /// names, else the launcher itself.
+    pub fn focus_target_for_launcher(
+        &self,
+        launcher: LaunchProfileId,
+        reason: FocusReason,
+    ) -> DesktopTarget {
+        let control = self
+            .control
+            .launcher(launcher, self.topology.configuration)
+            .expect("a configured launcher has a control");
+        match LauncherParts::find_child_to_focus(control, reason) {
+            Some(index) => self
+                .topology
+                .instance_focus_target(control.children.child_input(index)),
+            None => DesktopTarget::Launcher(launcher),
+        }
     }
 
     fn last_focused_content(&self, project: ProjectId) -> Option<SlotContent> {
@@ -69,7 +90,9 @@ impl<'a> FocusTargets<'a> {
 
     fn focus_target_for_slot(&self, content: SlotContent) -> DesktopTarget {
         match content {
-            SlotContent::Launcher(launcher) => self.focus_target_for_launcher(launcher),
+            SlotContent::Launcher(launcher) => {
+                self.focus_target_for_launcher(launcher, FocusReason::Entering)
+            }
             SlotContent::Project(project) => self.focus_target_for_project(project),
         }
     }

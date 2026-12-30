@@ -1,11 +1,13 @@
 use anyhow::Result;
 
 use massive_applications::ViewEvent;
-use massive_controls::{EventTransitions, TargetedEvent, convert_to_targeted_events};
+use massive_controls::{
+    ControlBehavior, EventTransitions, TargetedEvent, convert_to_targeted_events,
+};
 use massive_instances::ViewPath;
 
 use super::{Commands, DesktopSystem, DesktopTarget};
-use crate::controls::InstanceOperations;
+use crate::controls::{InstanceOperations, LauncherParts};
 use crate::projects::SlotContent;
 
 impl DesktopSystem {
@@ -58,7 +60,8 @@ impl DesktopSystem {
                     );
                     return Ok(Commands::Empty);
                 };
-                return Ok(launcher.process(event));
+                let command = LauncherParts::handle_event(launcher, event);
+                return Ok(command.map_or(Commands::Empty, Commands::from));
             }
             DesktopTarget::View(instance, view_id) => {
                 self.forward_view_event((instance, view_id).into(), event);

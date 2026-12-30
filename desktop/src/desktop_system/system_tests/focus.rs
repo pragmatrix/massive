@@ -1,6 +1,6 @@
 use std::time::Instant;
 
-use massive_controls::{EventTransition, HitTest, TargetBox};
+use massive_controls::{EventTransition, HitTest, KeyOutcome, TargetBox};
 use massive_renderer::RenderGeometry;
 use winit::event::DeviceId;
 
@@ -35,7 +35,7 @@ async fn cmd_enter_on_a_launcher_zooms_first_and_starts_once_fully_in() -> Resul
             false,
             ModifiersState::SUPER,
         );
-        let first_command = |fully_zoomed_in| {
+        let consumed_command = |fully_zoomed_in| {
             let context = KeyContext {
                 is_focused: true,
                 fully_zoomed_in,
@@ -44,17 +44,17 @@ async fn cmd_enter_on_a_launcher_zooms_first_and_starts_once_fully_in() -> Resul
             };
             let handler = system.launcher_control(launcher);
             match handler.handle_key(&cmd_enter, &context) {
-                KeyOutcome::Consumed(commands) => commands.into_iter().next(),
+                KeyOutcome::Consumed(command) => Some(command),
                 KeyOutcome::Pass | KeyOutcome::Forward(_) => None,
             }
         };
 
         assert!(matches!(
-            first_command(false),
+            consumed_command(false),
             Some(DesktopCommand::Zoom(Zoom::Enter))
         ));
         assert!(matches!(
-            first_command(true),
+            consumed_command(true),
             Some(DesktopCommand::StartInstance(_))
         ));
 
@@ -380,8 +380,13 @@ async fn a_visor_follows_a_focus_change_during_a_press_only_on_release() -> Resu
         )?;
         let first_visible =
             |system: &DesktopSystem| system.target_box(DesktopTarget::Instance(first)).visible;
-        let center =
-            |system: &DesktopSystem| system.aggregates.instances.center_visor_instance(launcher);
+        let center = |system: &DesktopSystem| {
+            system
+                .launcher_control(launcher)
+                .children
+                .control_input()
+                .center
+        };
         assert!(!first_visible(&system));
 
         // The press focuses the first instance, and a resize re-lays out the visor meanwhile.

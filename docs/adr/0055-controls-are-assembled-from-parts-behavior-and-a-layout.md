@@ -367,11 +367,13 @@ The calculations behind these cameras move to `massive-controls` as `OverviewBou
 ### The desktop tells its controls the slot extent and the MCP activation
 
 - A control gets both through its constructor, so it is never shown without them.
-- When one of them changes, a function of the desktop walks the control tree and sets it, one
-  function for each. The MCP activation is derived from the configuration on the way down.
-- Both functions ask every child for its type and panic on a kind of control they do not know. A new
-  kind of control can therefore not miss the MCP activation indicator, which shows the user where
-  agents can act (ADR 0036).
+- When one of them changes, a function of the desktop walks the projects and their slots and sets
+  it, one function for each. The MCP activation is derived from the configuration on the way down.
+- The walk ends at the launchers. A launcher passes the MCP activation on to its instances itself,
+  because they always show the same one.
+- The two functions and the launcher ask every child for its type and panic on a kind of control
+  they do not know. A new kind of control can therefore not miss the MCP activation indicator, which
+  shows the user where agents can act (ADR 0036).
 
 ### Where an entrance starts is calculated by the layout run
 
@@ -1336,6 +1338,8 @@ impl DesktopSystem {
 ```
 
 `DesktopParts`, `LauncherParts`, and `InstanceParts` follow the same pattern as `ProjectParts`.
+Functions that need the children, such as inserting an instance, belong to a trait of their own, such
+as `LauncherOperations`, because only `massive-controls` can add methods to `Control`.
 `DesktopParts` has a `Viewport`, a part as large as the window, to which the badge is anchored.
 
 A project is assembled like this:
@@ -1513,16 +1517,18 @@ Then:
 2. **View**, 3. **instance**, 4. **launcher**, 5. **project**, each from the inside out.
    `DesktopDomain` comes with the view, whose control needs a domain, and has no key facts yet.
    `DesktopKeyFacts` and `InstanceOrigin` come with the instance. `selection_is_extended` follows in
-   step 6, because only the desktop reads it. A migrated control keeps its old `KeyHandler` until
-   step 6. The one of the instance only asks the behavior, so that the key rules exist once. Until
-   then, `InstanceState::view` stays as the bare id of the shown view, because `DesktopTopology`
-   needs it for the focus path and does not see the controls. A check in tests and debug builds
-   compares it with the hosted view. The desktop also keeps setting a `DesktopTarget` as the hit
-   target of each migrated control's layout item until then. `assemble_control` sets the control's
-   id there, and the old hit test panics when it reads anything but a `DesktopTarget`. The hit
-   target of a view is cleared while it shows nothing, so that a ray passes through it to the
-   instance. A slot that moves within its project gets another layout input with `set_input`,
-   because `take` forgets that the child had the focus.
+   step 6, because only the desktop reads it. Until step 6, one `KeyHandler` serves all assembled
+   controls. It only asks the behavior, so that the key rules exist once, and key delivery drops a
+   key that an instance forwards to itself. `FocusTargets` asks the behavior of the launcher and
+   `ZoomGeometry` those of the launcher and the instance, so the center instance leaves the instance
+   store in step 4. Until step 6, `InstanceState::view` stays as the bare id of the shown view,
+   because `DesktopTopology` needs it for the focus path and does not see the controls. A check in
+   tests and debug builds compares it with the hosted view. The desktop also keeps setting a
+   `DesktopTarget` as the hit target of each migrated control's layout item until then.
+   `assemble_control` sets the control's id there, and the old hit test panics when it reads
+   anything but a `DesktopTarget`. The hit target of a view is cleared while it shows nothing, so
+   that a ray passes through it to the instance. A slot that moves within its project gets another
+   layout input with `set_input`, because `take` forgets that the child had the focus.
 6. **Desktop.** `DesktopSystem` holds the assembled `DesktopControl`. Keys, focus, arrow keys, hits,
    and cameras switch to it and to control ids. `control_of`, `target_of`, and `focused_target` are
    added, and the modules under "What moves where" are deleted. `ControlPart::layout_item` is

@@ -16,14 +16,14 @@ impl SlotControl {
     pub fn content(&self) -> SlotContent {
         match self {
             Self::Project(project) => project.id().into(),
-            Self::Launcher(launcher) => launcher.id().into(),
+            Self::Launcher(launcher) => launcher.content.id().into(),
         }
     }
 
     pub fn set_slot_extent(&mut self, slot_extent: SizePx) {
         match self {
             Self::Project(project) => project.set_slot_extent(slot_extent),
-            Self::Launcher(launcher) => launcher.set_slot_extent(slot_extent),
+            Self::Launcher(launcher) => launcher.content.set_slot_extent(slot_extent),
         }
     }
 }

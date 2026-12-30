@@ -10,7 +10,8 @@ use massive_applications::InstanceId;
 use massive_controls::PathResolver;
 
 use crate::controls::{
-    DesktopControl, InstanceOperations, LauncherControl, ProjectControl, SlotControl,
+    DesktopControl, InstanceOperations, LauncherControl, LauncherOperations, ProjectControl,
+    SlotControl,
 };
 use crate::desktop_system::DesktopTarget;
 use crate::instance_store::InstanceStore;
@@ -233,17 +234,15 @@ impl<'a> DesktopTopology<'a> {
         control: &LauncherControl,
         expanded: Option<LaunchProfileId>,
     ) {
-        let id = control.id();
-        let shown: Vec<_> = control.instances().collect();
+        let id = control.content.id();
+        let shown: Vec<_> = control
+            .instances()
+            .map(|instance| instance.content.id())
+            .collect();
         let running = self.instances.of_launcher(id);
         assert_eq!(shown, running, "{id:?} shows the wrong instances");
         assert_eq!(
-            control.center_instance(),
-            self.instances.center_visor_instance(id),
-            "{id:?} centers the wrong instance"
-        );
-        assert_eq!(
-            control.is_expanded(),
+            control.children.control_input().is_expanded,
             expanded == Some(id),
             "{id:?} does not follow the focus"
         );

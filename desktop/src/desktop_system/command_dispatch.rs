@@ -15,7 +15,7 @@ use super::{
     InstanceOrigin, KeyboardFocusReason, McpActivation, Planned, RunningInstances,
     SelectionOperation, StartInstance, ZoomLevel, view_size,
 };
-use crate::controls::{InstanceOperations, LauncherControl, SlotControl};
+use crate::controls::{InstanceOperations, LauncherParts, SlotControl};
 use crate::instance_store::InstanceKind;
 use crate::policy::when::{self, ResizingWindow, TogglingFullScreen, Ungrouping};
 use crate::projects::{
@@ -703,7 +703,7 @@ impl DesktopSystem {
             .slot_of_content(content)
             .expect("added content sits in a slot");
         let control = match content {
-            SlotContent::Launcher(launcher) => Box::new(LauncherControl::new(
+            SlotContent::Launcher(launcher) => Box::new(LauncherParts::assemble(
                 launcher,
                 &configuration[launcher].name,
                 McpActivation::of(slot.project, configuration),

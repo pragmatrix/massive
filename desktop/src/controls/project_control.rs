@@ -8,7 +8,7 @@ use std::sync::Arc;
 use indexmap::IndexMap;
 
 use massive_controls::prelude::*;
-use massive_controls::{TitleBar, TitleBarHeight, TitleBarStyle};
+use massive_controls::{KeyOutcome, TitleBar, TitleBarHeight, TitleBarStyle};
 use massive_geometry::TransformedBox;
 use massive_layout::VStack;
 
@@ -17,8 +17,8 @@ use matrix::Matrix;
 use super::SlotControl;
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
-    DesktopCommand, DesktopTarget, KeyContext, KeyFocus, KeyHandler, KeyInput, KeyOutcome,
-    McpActivation, SelectionOperation, Shortcut,
+    DesktopCommand, DesktopTarget, KeyContext, KeyFocus, KeyHandler, KeyInput, McpActivation,
+    SelectionOperation, Shortcut,
 };
 use crate::policy::colors;
 use crate::policy::constants::{mcp_indicator, project};
@@ -226,7 +226,7 @@ impl ControlPart for ProjectControl {
 /// keyboard focus (ADR 0018). Cmd+A selects all slots of the project whose matrix holds the focused
 /// slot, unless an instance has the focus, whose application keeps Cmd+A (ADR 0030).
 impl KeyHandler for ProjectControl {
-    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome {
+    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome<DesktopCommand> {
         let selects_all =
             context.focused_slot_project == Some(self.id) && context.focus != KeyFocus::Instance;
         let command = match Shortcut::from_input(input) {
@@ -238,6 +238,6 @@ impl KeyHandler for ProjectControl {
             }
             _ => return KeyOutcome::Pass,
         };
-        KeyOutcome::Consumed(command.into())
+        KeyOutcome::Consumed(command)
     }
 }

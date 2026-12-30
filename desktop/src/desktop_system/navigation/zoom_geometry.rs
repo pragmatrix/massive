@@ -2,10 +2,10 @@
 //! from where layout put it, plus the project and slot lookups that decide what is framed.
 
 use massive_applications::InstanceId;
-use massive_controls::{OverviewBounds, box_corners, pixel_perfect_camera, turned_camera};
-use massive_geometry::{PixelCamera, Size, SizePx, Transform, TransformedBox, Vector3};
+use massive_controls::{CameraContext, ControlBehavior, OverviewBounds, box_corners};
+use massive_geometry::{PixelCamera, Size, SizePx, TransformedBox};
 
-use crate::controls::DesktopControl;
+use crate::controls::{DesktopControl, DesktopDomain, InstanceParts, LauncherParts};
 use crate::desktop_system::topology::DesktopTopology;
 use crate::desktop_system::{DesktopTarget, ZoomLevel};
 use crate::policy::constants::camera;
@@ -71,6 +71,7 @@ impl<'a> ZoomGeometry<'a> {
                     .instance()
                     .expect("an instance target belongs to an instance");
                 self.camera_for_instance(instance)
+                    .expect("a focused instance has been laid out")
             }
             ZoomLevel::Focus | ZoomLevel::Slot => self
                 .camera_for_slot(content)
@@ -112,61 +113,35 @@ impl<'a> ZoomGeometry<'a> {
             .expect("a live project must have camera bounds")
     }
 
-    fn camera_for_instance(&self, instance: InstanceId) -> PixelCamera {
-        // In Full Screen Mode (ADR 0014), an instance is as large as the window and scaled down to
-        // fit its slot. The camera comes closer by the same scale, so the instance fills the window
-        // pixel by pixel.
-        pixel_perfect_camera(self.target_box(instance).transform)
+    fn camera_for_instance(&self, instance: InstanceId) -> Option<PixelCamera> {
+        let DesktopTopology {
+            configuration,
+            instances,
+        } = self.topology;
+        let instance = self.control.instance(instance, configuration, instances)?;
+        InstanceParts::camera(instance, None, &self.camera_context(ZoomLevel::Focus))
     }
 
-    fn camera_for_launcher(&self, launcher: LaunchProfileId) -> PixelCamera {
-        pixel_perfect_camera(self.target_box(launcher).transform)
+    fn camera_context(&self, zoom_level: ZoomLevel) -> CameraContext<DesktopDomain> {
+        CameraContext {
+            zoom_level,
+            window_size: self.window_size,
+        }
     }
 
     fn camera_for_slot(&self, content: SlotContent) -> Option<PixelCamera> {
         match content {
-            SlotContent::Launcher(launcher) => self.camera_for_launcher_focus(launcher),
+            SlotContent::Launcher(launcher) => {
+                let launcher = self
+                    .control
+                    .launcher(launcher, self.topology.configuration)?;
+                LauncherParts::camera(launcher, None, &self.camera_context(ZoomLevel::Slot))
+            }
             SlotContent::Project(nested) => {
                 // Parent slots contain the project's full presented subtree.
                 self.project_bounds(nested).camera(self.window_size)
             }
         }
-    }
-
-    fn camera_for_launcher_focus(&self, launcher: LaunchProfileId) -> Option<PixelCamera> {
-        let instances = self.topology.instances.of_launcher(launcher);
-        if instances.len() <= 1 {
-            // A launcher with zero or one visor has no arc to union — frame the launcher itself.
-            return Some(self.camera_for_launcher(launcher));
-        }
-
-        self.camera_for_visor_arc(instances)
-    }
-
-    // Orient toward the arc's asymmetric mass: the arc is re-centered on the focused panel, so
-    // an off-center focus fans the other panels to one side and their panel yaws average to a
-    // nonzero angle. Use that mean yaw (≈0 when focus is centered) to rotate the camera toward
-    // the bulk, keeping the fit centered on the union of all visors.
-    fn camera_for_visor_arc(&self, instances: &[InstanceId]) -> Option<PixelCamera> {
-        let transforms: Vec<Transform> = instances
-            .iter()
-            .map(|&instance| self.target_box(instance).transform)
-            .collect();
-        let mean_yaw = transforms
-            .iter()
-            // Panels are pure Y-rotations (`from_rotation_y`), so yaw is recoverable from the
-            // quaternion's y/w components without an euler-rotation dependency.
-            .map(|t| 2.0 * t.rotate.y.atan2(t.rotate.w))
-            .sum::<f64>()
-            / transforms.len() as f64;
-
-        // Frame only the instance panels, excluding the launcher's own background rect so the
-        // overview doesn't span further left/right than the visible panels.
-        let corners: Vec<Vector3> = instances
-            .iter()
-            .flat_map(|&instance| box_corners(&self.target_box(instance), Size::default()))
-            .collect();
-        turned_camera(&corners, mean_yaw, self.window_size)
     }
 
     /// The bounds of the matrix row, every assigned slot of that row included — a project-assigned

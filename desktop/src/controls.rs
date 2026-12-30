@@ -23,6 +23,6 @@ pub use instance_control::{
     InstanceControl, InstanceOperations, InstanceParts, InstanceTitleBarMetrics, TITLE_SEPARATOR,
     instance_extent,
 };
-pub use launcher_control::LauncherControl;
+pub use launcher_control::{LauncherControl, LauncherOperations, LauncherParts};
 pub use project_control::ProjectControl;
 pub use slot_control::SlotControl;

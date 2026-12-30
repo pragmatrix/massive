@@ -16,11 +16,11 @@ use massive_geometry::PixelCamera;
 use massive_instances::{HostedView, HostedViewStyle, InstanceRoot};
 use massive_layout::{ChildIndex, VStack};
 
-use super::{DesktopDomain, DesktopKeyFacts};
+use super::DesktopDomain;
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
-    self, DesktopCommand, DesktopTarget, FocusIntent, InstanceOrigin, KeyContext, KeyHandler,
-    KeyInput, McpActivation, Shortcut, StartInstance, ZoomLevel,
+    DesktopCommand, DesktopTarget, FocusIntent, InstanceOrigin, McpActivation, Shortcut,
+    StartInstance, ZoomLevel,
 };
 use crate::instance_store::InstanceKind;
 use crate::policy::colors;
@@ -39,6 +39,7 @@ pub type InstanceControl = Control<InstanceParts, DesktopDomain>;
 #[derive(Debug)]
 pub struct InstanceParts {
     id: InstanceId,
+    kind: InstanceKind,
     title_bar: TitleBar,
     /// The launcher's name, marked for an assistant, shown after the view's title.
     launcher_title: String,
@@ -66,6 +67,7 @@ impl InstanceParts {
         };
         let parts = Self {
             id,
+            kind,
             title_bar: TitleBar::new(style, &title_bar_text("", &launcher_title)),
             launcher_title,
         };
@@ -93,10 +95,14 @@ impl InstanceParts {
         instance
     }
 
-    /// Shows a changed MCP activation of an instance of this `kind` (ADR 0036).
-    pub fn set_mcp_activation(&mut self, mcp_activation: McpActivation, kind: InstanceKind) {
+    pub fn id(&self) -> InstanceId {
+        self.id
+    }
+
+    /// Shows a changed MCP activation (ADR 0036).
+    pub fn set_mcp_activation(&mut self, mcp_activation: McpActivation) {
         self.title_bar
-            .set_background_color(mcp_activation.instance_title_bar_background(kind));
+            .set_background_color(mcp_activation.instance_title_bar_background(self.kind));
     }
 
     /// Returns the layout item of the title bar.
@@ -274,34 +280,6 @@ impl ControlBehavior<DesktopDomain> for InstanceParts {
                 .application_view_id()
                 .map(|_| 0.into()),
         }
-    }
-}
-
-/// Asks the behavior, until keys are offered to the behaviors themselves (step 6 of ADR 0055).
-///
-/// Passes on a key that the behavior forwards to the instance itself, because the instance is the
-/// last level then, and the key is dropped.
-impl KeyHandler for InstanceControl {
-    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> desktop_system::KeyOutcome {
-        let key = OfferedKeyInput {
-            input,
-            is_focused: context.is_focused,
-            facts: &DesktopKeyFacts {
-                shortcut: Shortcut::from_input(input),
-                fully_zoomed_in: context.fully_zoomed_in,
-            },
-        };
-        match InstanceParts::handle_key_input(self, &key) {
-            KeyOutcome::Consumed(command) => desktop_system::KeyOutcome::Consumed(command.into()),
-            KeyOutcome::Pass | KeyOutcome::Forward(_) => desktop_system::KeyOutcome::Pass,
-        }
-    }
-}
-
-/// The last level of the focus path: the application receives every key that reaches it.
-impl KeyHandler for HostedView {
-    fn handle_key(&self, input: &KeyInput, _context: &KeyContext) -> desktop_system::KeyOutcome {
-        desktop_system::KeyOutcome::Forward(input.view_event().clone())
     }
 }
 

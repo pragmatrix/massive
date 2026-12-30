@@ -1,6 +1,7 @@
 use anyhow::Result;
 
 use massive_applications::ViewEvent;
+use massive_controls::layouter::VisorInput;
 use massive_controls::{EventTransition, RouterStep};
 use massive_input::Event;
 use massive_renderer::RenderGeometry;
@@ -119,24 +120,26 @@ impl DesktopSystem {
         }
         self.layout_focus = live;
 
-        let instances = &mut self.aggregates.instances;
-        if let Some(instance) = live {
-            instances.set_center_visor_instance(instance);
-        }
+        let instances = &self.aggregates.instances;
         let previous_launcher = previous.map(|instance| instances[instance].launcher());
         let live_launcher = live.map(|instance| instances[instance].launcher());
 
-        if previous_launcher != live_launcher {
-            if let Some(launcher) = previous_launcher {
-                self.launcher_control_mut(launcher).set_expanded(false);
-            }
-            if let Some(launcher) = live_launcher {
-                self.launcher_control_mut(launcher).set_expanded(true);
-            }
-        }
-        if let (Some(launcher), Some(instance)) = (live_launcher, live) {
+        if previous_launcher != live_launcher
+            && let Some(launcher) = previous_launcher
+        {
             self.launcher_control_mut(launcher)
-                .set_center_instance(instance);
+                .children
+                .update_input(|visor| visor.is_expanded = false);
+        }
+        if let Some(launcher) = live_launcher {
+            self.launcher_control_mut(launcher)
+                .children
+                .update_input(|visor| {
+                    *visor = VisorInput {
+                        center: live,
+                        is_expanded: true,
+                    }
+                });
         }
     }
 

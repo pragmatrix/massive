@@ -15,17 +15,9 @@ use crate::projects::{FullScreenMode, LaunchProfileId, RuntimeConfiguration};
 #[derive(Debug, Default)]
 pub struct InstanceStore {
     states: HashMap<InstanceId, InstanceState>,
-    /// A launcher without running instances has no entry.
-    launchers: HashMap<LaunchProfileId, LauncherInstances>,
-}
-
-/// The running instances of one launcher.
-#[derive(Debug, Default)]
-struct LauncherInstances {
-    /// From left to right on the visor.
-    ordered: Vec<InstanceId>,
-    /// `None` until one of the instances had the focus, and again once that one has stopped.
-    center: Option<InstanceId>,
+    /// The running instances of each launcher, from left to right on its visor. A launcher without
+    /// running instances has no entry.
+    launchers: HashMap<LaunchProfileId, Vec<InstanceId>>,
 }
 
 impl InstanceStore {
@@ -37,7 +29,6 @@ impl InstanceStore {
         self.launchers
             .entry(state.launcher)
             .or_default()
-            .ordered
             .insert(position, instance);
         let replaced = self.states.insert(instance, state);
         assert!(replaced.is_none(), "{instance:?} is already running");
@@ -53,11 +44,8 @@ impl InstanceStore {
             .launchers
             .get_mut(&state.launcher)
             .expect("the launcher of a running instance has an entry");
-        siblings.ordered.retain(|other| *other != instance);
-        if siblings.center == Some(instance) {
-            siblings.center = None;
-        }
-        if siblings.ordered.is_empty() {
+        siblings.retain(|other| *other != instance);
+        if siblings.is_empty() {
             self.launchers.remove(&state.launcher);
         }
     }
@@ -81,26 +69,8 @@ impl InstanceStore {
     pub fn of_launcher(&self, launcher: LaunchProfileId) -> &[InstanceId] {
         self.launchers
             .get(&launcher)
-            .map(|instances| instances.ordered.as_slice())
+            .map(Vec::as_slice)
             .unwrap_or_default()
-    }
-
-    /// Returns the instance the visor of `launcher` centers on and keeps visible while it is
-    /// collapsed.
-    ///
-    /// `None` when none of its instances has had the focus yet, or when the one that had it last
-    /// has stopped.
-    pub fn center_visor_instance(&self, launcher: LaunchProfileId) -> Option<InstanceId> {
-        self.launchers.get(&launcher)?.center
-    }
-
-    /// Makes the running `instance` the center of its launcher's visor.
-    pub fn set_center_visor_instance(&mut self, instance: InstanceId) {
-        let launcher = self[instance].launcher;
-        self.launchers
-            .get_mut(&launcher)
-            .expect("the launcher of a running instance has an entry")
-            .center = Some(instance);
     }
 }
 
@@ -120,7 +90,7 @@ pub struct InstanceState {
     launcher: LaunchProfileId,
     /// What the instance was started with. An instance started from it inherits them.
     pub parameters: InstanceParameters,
-    pub full_screen: InstanceFullScreen,
+    full_screen: InstanceFullScreen,
     pub pacing: RenderPacing,
     /// The id of the view that the instance's control shows.
     ///
@@ -231,41 +201,5 @@ impl InstanceKind {
             Self::Primary => launcher_mode,
             Self::Assistant => FullScreenMode::Regular,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use uuid::Uuid;
-
-    use super::*;
-
-    /// A visor whose center instance stopped has no center until another instance gets the focus.
-    #[test]
-    fn a_stopped_instance_is_no_longer_the_center() {
-        let launcher = LaunchProfileId::new();
-        let mut instances = InstanceStore::default();
-        let [first, second] = [0, 1].map(|position| {
-            let instance = Uuid::new_v4().into();
-            instances.insert(instance, position, started_from(launcher));
-            instance
-        });
-        instances.set_center_visor_instance(first);
-
-        instances.remove(second);
-        assert_eq!(instances.center_visor_instance(launcher), Some(first));
-
-        instances.insert(second, 1, started_from(launcher));
-        instances.remove(first);
-        assert_eq!(instances.center_visor_instance(launcher), None);
-        assert_eq!(instances.of_launcher(launcher), [second]);
-    }
-
-    fn started_from(launcher: LaunchProfileId) -> InstanceState {
-        InstanceState::new(
-            launcher,
-            InstanceParameters::default(),
-            InstanceKind::Primary,
-        )
     }
 }

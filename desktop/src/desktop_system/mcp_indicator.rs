@@ -9,9 +9,9 @@
 
 use massive_geometry::Color;
 
-use crate::controls::{ProjectControl, SlotControl};
-use crate::desktop_system::{Aggregates, DesktopSystem};
-use crate::instance_store::{InstanceKind, InstanceStore};
+use crate::controls::{LauncherOperations, ProjectControl, SlotControl};
+use crate::desktop_system::DesktopSystem;
+use crate::instance_store::InstanceKind;
 use crate::policy::colors;
 use crate::projects::{Project, ProjectId, RuntimeConfiguration};
 
@@ -22,17 +22,13 @@ impl DesktopSystem {
         if self.aggregates.configuration.project(project).is_none() {
             return;
         }
-        let Aggregates {
-            configuration,
-            instances,
-            ..
-        } = &self.aggregates;
+        let configuration = &self.aggregates.configuration;
         let control = self
             .control
             .project_mut(project, configuration)
             .expect("a configured project has a control");
         let mcp_activation = McpActivation::of(project, configuration);
-        refresh_project_indicators(control, mcp_activation, configuration, instances);
+        refresh_project_indicators(control, mcp_activation, configuration);
     }
 }
 
@@ -46,7 +42,6 @@ fn refresh_project_indicators(
     control: &mut ProjectControl,
     mcp_activation: McpActivation,
     configuration: &RuntimeConfiguration,
-    instances: &InstanceStore,
 ) {
     let project = &configuration[control.id()];
     let mcp_activation = match project.mcp {
@@ -57,16 +52,9 @@ fn refresh_project_indicators(
     for slot in control.slots_mut() {
         match slot {
             SlotControl::Project(nested) => {
-                refresh_project_indicators(nested, mcp_activation, configuration, instances);
+                refresh_project_indicators(nested, mcp_activation, configuration);
             }
-            SlotControl::Launcher(launcher) => {
-                launcher.set_mcp_activation(mcp_activation);
-                for (instance, control) in launcher.instances_mut() {
-                    control
-                        .content
-                        .set_mcp_activation(mcp_activation, instances[instance].kind());
-                }
-            }
+            SlotControl::Launcher(launcher) => launcher.set_mcp_activation(mcp_activation),
         }
     }
 }

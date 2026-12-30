@@ -6,27 +6,33 @@ use std::fmt;
 use anyhow::Result;
 
 use massive_applications::{InstanceId, ViewEvent, ViewId};
-use massive_controls::EventTransition;
+use massive_controls::{Control, ControlBehavior, EventTransition, KeyOutcome, OfferedKeyInput};
 
 use super::change::{Changes, DesktopChange};
 use super::topology::DesktopTopology;
-use super::{Commands, DesktopSystem, DesktopTarget, InputFocus, KeyInput};
-use crate::controls::InstanceOperations;
+use super::{DesktopCommand, DesktopSystem, DesktopTarget, InputFocus, KeyInput, Shortcut};
+use crate::controls::{DesktopDomain, DesktopKeyFacts, InstanceOperations};
 use crate::projects::ProjectId;
 
 /// A level of the keyboard focus path that may consume a key.
 pub trait KeyHandler: fmt::Debug {
-    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome;
+    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome<DesktopCommand>;
 }
 
-#[derive(Debug)]
-pub enum KeyOutcome {
-    /// The level has no use for the key; it continues to the next level.
-    Pass,
-    /// The level took the key and asks for these commands.
-    Consumed(Commands),
-    /// The key reached the application; the level hands it the event.
-    Forward(ViewEvent),
+/// Asks the behavior of an assembled control, until keys are offered to the behaviors themselves
+/// (step 6 of ADR 0055).
+impl<C: ControlBehavior<DesktopDomain>> KeyHandler for Control<C, DesktopDomain> {
+    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome<DesktopCommand> {
+        let key = OfferedKeyInput {
+            input,
+            is_focused: context.is_focused,
+            facts: &DesktopKeyFacts {
+                shortcut: Shortcut::from_input(input),
+                fully_zoomed_in: context.fully_zoomed_in,
+            },
+        };
+        C::handle_key_input(self, &key)
+    }
 }
 
 #[derive(Debug)]
@@ -39,7 +45,7 @@ pub struct KeyLevel<'a> {
 enum KeyDelivery {
     /// The key fell off the end of the path.
     Dropped,
-    Consumed(Commands),
+    Consumed(DesktopCommand),
     /// The key reached the application behind `view`.
     Forwarded {
         instance: InstanceId,
@@ -72,10 +78,8 @@ impl DesktopSystem {
         let mut changes = Changes::Empty;
         let input_focus = match delivery {
             KeyDelivery::Dropped => InputFocus::Desktop,
-            KeyDelivery::Consumed(commands) => {
-                for command in commands {
-                    changes += self.plan(command)?;
-                }
+            KeyDelivery::Consumed(command) => {
+                changes += self.plan(command)?;
                 InputFocus::Desktop
             }
             KeyDelivery::Forwarded {
@@ -124,7 +128,7 @@ impl DesktopSystem {
                     DesktopTarget::View(instance, _) => self
                         .control
                         .instance(instance, configuration, instances)
-                        .map(|instance| &instance.view().content as _),
+                        .map(|instance| instance.view() as _),
                 };
                 let handler = handler.expect("everything on the focus path has a control");
                 KeyLevel { target, handler }
@@ -149,10 +153,11 @@ fn offer_key_to_levels(
         };
         match level.handler.handle_key(input, &context) {
             KeyOutcome::Pass => {}
-            KeyOutcome::Consumed(commands) => return KeyDelivery::Consumed(commands),
+            KeyOutcome::Consumed(command) => return KeyDelivery::Consumed(command),
             KeyOutcome::Forward(event) => {
                 let DesktopTarget::View(instance, view) = level.target else {
-                    unreachable!("Only the application's view level forwards a key");
+                    // An instance forwards the keys it has no use for to itself.
+                    return KeyDelivery::Dropped;
                 };
                 return KeyDelivery::Forwarded {
                     instance,

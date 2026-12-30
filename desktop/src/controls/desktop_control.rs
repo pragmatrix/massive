@@ -1,14 +1,17 @@
 use massive_applications::InstanceId;
 use massive_controls::prelude::*;
-use massive_controls::{Badge, BadgeStyle, HoverOutline, HoverOutlineStyle};
+use massive_controls::{Badge, BadgeStyle, HoverOutline, HoverOutlineStyle, KeyOutcome};
 use massive_geometry::TransformedBox;
 use massive_layout::VStack;
 use massive_scene::LocationSpace;
 
-use super::{InstanceControl, InstanceOperations, LauncherControl, ProjectControl, SlotControl};
+use super::{
+    InstanceControl, InstanceOperations, LauncherControl, LauncherOperations, ProjectControl,
+    SlotControl,
+};
 use crate::desktop_system::change::Zoom;
 use crate::desktop_system::{
-    DesktopCommand, DesktopTarget, DesktopTopology, KeyContext, KeyHandler, KeyInput, KeyOutcome,
+    DesktopCommand, DesktopTarget, DesktopTopology, KeyContext, KeyHandler, KeyInput,
     SelectionOperation, Shortcut, ZoomLevel,
 };
 use crate::instance_store::InstanceStore;
@@ -247,7 +250,7 @@ impl ControlPart for DesktopControl {
 /// The desktop is the outermost level of key delivery: it owns the shortcuts that act on the
 /// desktop as a whole.
 impl KeyHandler for DesktopControl {
-    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome {
+    fn handle_key(&self, input: &KeyInput, context: &KeyContext) -> KeyOutcome<DesktopCommand> {
         let command = match Shortcut::from_input(input) {
             // Projects, launchers, and instances enter themselves; the desktop stands for the
             // root project.
@@ -278,7 +281,7 @@ impl KeyHandler for DesktopControl {
             _ => return KeyOutcome::Pass,
         };
 
-        KeyOutcome::Consumed(command.into())
+        KeyOutcome::Consumed(command)
     }
 }
 

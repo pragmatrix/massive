@@ -60,7 +60,7 @@ pub use commands::{
 };
 pub use configuration_planning::{Planned, Refusal};
 pub use fullscreen::view_size;
-pub use key_delivery::{KeyContext, KeyFocus, KeyHandler, KeyOutcome};
+pub use key_delivery::{KeyContext, KeyFocus, KeyHandler};
 pub use keyboard_focus::InputFocus;
 pub use keyboard_shortcuts::Shortcut;
 pub use massive_applications::SlotShift;
